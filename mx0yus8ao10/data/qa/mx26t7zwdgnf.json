@@ -1,0 +1,180 @@
+{
+  "id": "mx26t7zwdgnf",
+  "at": "2026-11-29T18:43:20.636Z",
+  "q": "请你给我讲解这个 slide 需要了解的所有知识。",
+  "attachments": [
+    {
+      "id": "umx26px04v5wq",
+      "name": "03-riscv-isa.pdf",
+      "file": "umx26px04v5wq-03-riscv-isa.pdf",
+      "relPath": "files/uploads/umx26px04v5wq-03-riscv-isa.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mx0yus8ao10/files/uploads/umx26px04v5wq-03-riscv-isa.pdf",
+      "url": "upload/umx26px04v5wq-03-riscv-isa.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 2026972,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（1.9MB）",
+      "thread": "",
+      "uploadedAt": 1795977646421
+    }
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这份 **RV32I ISA（RISC-V 32位基础整数指令集架构）** 幻灯片讲的是一套**三层软硬件契约**：硬件只提供 32 个高速寄存器和按字节编址的内存，上面依次搭起「算术与访存」「控制流与函数调用」「32位机器码编码」三层规则，且所有设计都服务于一条底线——**让硬件译码和执行尽可能简单、快速**。\n\n### 第一层：寄存器、内存与基本运算（Load-Store 架构）\n- **Register File（寄存器堆）**：RV32 有 **32 个 32 位寄存器**（`x0`–`x31`），其中 **`x0`（`zero`）硬连线恒为 0**（写入无效，常用来清零、丢弃返回值或构造伪指令）。之所以选 32 个，是出于 **\"Smaller is faster, but too small is bad\"** 的权衡：寄存器太多会拉长访问延迟和指令编码位数，太少又会导致变量频繁溢出到慢速内存。\n- **Load-Store Architecture（加载-存储架构）**：算术与逻辑指令只能在寄存器之间做（如 `add rd, rs1, rs2` 对应 `rd = rs1 + rs2`，`#` 为注释），不能直接算内存里的数据；复杂 C 表达式要拆成多条三操作数指令。\n- **Immediate（立即数）与移位**：直接把常数嵌在指令里，如 `addi x3, x4, -10`（因为立即数带符号，所以不需要 `subi`）。移位分三种：**`slli`**（逻辑左移，低位补 0）、**`srli`**（逻辑右移，高位补 0，用于无符号数）、**`srai`**（算术右移，高位补**符号位 Sign Bit**，保持负数符号不变）。\n- **Byte-Addressable（按字节编址）与 Little-Endian（小端序）**：内存每个地址存 1 byte（8 bits），1 **Word（字）= 4 bytes**，因此相邻字的地址相差 4（0, 4, 8, 12…）。小端序规定一个字的**最低有效字节（Least-Significant Byte）放在最小地址**。\n- **内存读写与扩展**：\n  - `lw rd, offset(rs1)` / `sw rs2, offset(rs1)` 用「基址寄存器 `rs1` + 汇编期已知的**字节偏移量** `offset`」算地址（如 `int A[3]` 偏移是 `3×4 = 12` 字节；经典字访问要求总地址为 4 的倍数）。\n  - 读写更小宽度用 `lb`/`lbu`（1 字节）、`lh`/`lhu`（2 字节半字）、`sb`/`sh`。`lb`/`lh` 读入后会把最高位复制到高比特做 **Sign-Extension（符号扩展）**，`lbu`/`lhu` 则高位补 0 做 **Zero-Extension（零扩展）**。**RV32 没有 `lwu`**，因为 32 位数据刚好填满 32 位寄存器，无需扩展。\n\n### 第二层：控制流、汇编便利与函数调用约定\n- **Branch（分支）与 Jump（跳转）**：条件分支先比较两个寄存器再决定是否改写 **PC（Program Counter，程序计数器）**，分有符号（`beq`、`bne`、`blt`、`bge`）和无符号（`bltu`、`bgeu`）；无条件跳转用 `j`。翻译 `if`/`if-else` 时通常**反转条件**跳过不执行的分支体；翻译 `for` 循环则把数组指针每次 `addi +4`（步进 4 字节）并在末尾用 `blt` 跳回循环头。\n- **ABI Symbolic Names（符号寄存器名）与 Pseudo-instructions（伪指令）**：硬件只认 `x0`–`x31`，但汇编器提供可读别名（如 `a0–a7` 传参、`ra` 存返回地址、`sp` 指栈顶）以及伪指令简写（如 `mv rd, rs` 展开为 `addi rd, rs, 0`；`li rd, 13` 展开为 `addi rd, x0, 13`；`j label` 展开为 `jal x0, label`）。\n- **函数调用六步与专用指令**：① 放参数到 `a0–a7` → ② 交出控制权 → ③ 在栈上申请局部空间 → ④ 执行函数体 → ⑤ 结果放 `a0–a1` 并恢复现场 → ⑥ 返回调用点。每条指令占 4 字节存放在内存中：\n  - 调用用 **`jal FunctionLabel`（Jump and Link，跳转并链接）**：一条指令同时完成「把下一条指令地址 `PC+4` 存入 `ra`」和「跳去函数」，这是 **Make the common case fast（常见情况优先）** 并缩小代码体积的典型设计。\n  - 返回用 **`jr ra`（Jump Register，跳往寄存器地址）** 而不是 `j`：因为同一个函数可能被多处调用，返回地址不能写死。\n- **Stack（栈）与 Procedure Frame（栈帧/活动记录）**：栈是内存中后进先出（LIFO）的区域，由 **`sp`（Stack Pointer，`x2`）** 指向栈顶，约定**从高地址向低地址生长**——入栈（Push）先减 `sp` 再 `sw`，出栈（Pop）先 `lw` 再加 `sp`。函数遇到嵌套或递归调用（如 `sumSquare` 调用 `mult`）时，新的 `jal` 会覆盖当前的 `ra` 和参数寄存器，因此必须先压栈保存，用完再弹出恢复。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Callee-saved（被调用者保存）"
+        },
+        {
+          "name": "Caller-saved（调用者保存）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "跨函数调用是否保持不变",
+          "values": [
+            "必须保持不变（Preserved）：调用方可以放心假设它们的值没被改",
+            "不保证不变（Not Preserved）：被调用函数可以随便覆盖"
+          ]
+        },
+        {
+          "aspect": "包含哪些寄存器",
+          "values": [
+            "s0–s11（s0 也作帧指针 fp）、sp、gp、tp",
+            "a0–a7（参数/返回值）、ra（返回地址）、t0–t6（临时寄存器）"
+          ]
+        },
+        {
+          "aspect": "谁负责压栈与恢复",
+          "values": [
+            "被调用函数（Callee）：只要自己用到了，进门必须先压栈，出门必须恢复",
+            "调用函数（Caller）：若调完子函数后还想继续用旧值，调之前自己先压栈"
+          ]
+        },
+        {
+          "aspect": "PPT 典型例子",
+          "values": [
+            "Leaf() 用到了 s0、s1，所以进门 addi sp,sp,-8 保存，出门恢复",
+            "sumSquare() 调 mult() 前必须先保存自己的 ra 和还要用的参数 y (a1)"
+          ]
+        }
+      ],
+      "bottom": "把寄存器分成两派，是为了尽量减少昂贵的内存读写（Spilling/Restoring）：叶子函数优先用 t0–t6 可免去压栈，需要跨调用存活的值放 s0–s11。"
+    },
+    {
+      "t": "text",
+      "md": "### 第三层：32 位机器码编码与六种指令格式\n所有 RV32I 指令都是固定 32 位，按操作数形态分成 **R / I / S / B / U / J** 六种格式。看下面这张对齐图，你能一眼看懂为什么 S、B、J 格式宁可把立即数切碎，也不肯挪动寄存器位域："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "RV32I 六种 32 位指令格式的硬件对齐规律",
+      "alt": "自上而下并排展示 RV32I 的 R、I、S、B、U、J 六种 32 位指令布局，用垂直色块标出第 31 位符号位、rs1/rs2/rd 寄存器位域以及最低 7 位 opcode 的严格对齐关系，并在下方给出三条硬件设计原因说明。",
+      "svg": "<svg viewBox=\"0 0 720 436\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><text x=\"360\" y=\"26\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">RV32I 六种 32 位指令格式：固定位域让硬件译码最快</text><text x=\"101\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">31</text><text x=\"173\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">30..25</text><text x=\"260\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">24..20</text><text x=\"344\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">19..15</text><text x=\"424\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">14..12</text><text x=\"526\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">11..7</text><text x=\"648\" y=\"52\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">6..0</text><rect x=\"74\" y=\"62\" width=\"54\" height=\"254\" rx=\"3\" style=\"fill:var(--marker);opacity:0.16\"/><rect x=\"218\" y=\"62\" width=\"168\" height=\"254\" rx=\"3\" style=\"fill:var(--accent-soft);opacity:0.45\"/><rect x=\"590\" y=\"62\" width=\"116\" height=\"254\" rx=\"3\" style=\"fill:var(--ok);opacity:0.12\"/><text x=\"12\" y=\"88\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">R-type</text><rect x=\"74\" y=\"66\" width=\"144\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"146\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">funct7 (7)</text><rect x=\"218\" y=\"66\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"260\" y=\"88\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs2</text><rect x=\"302\" y=\"66\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"344\" y=\"88\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs1</text><rect x=\"386\" y=\"66\" width=\"76\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"424\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">funct3</text><rect x=\"462\" y=\"66\" width=\"128\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"526\" y=\"88\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rd (5)</text><rect x=\"590\" y=\"66\" width=\"116\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"648\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode (7)</text><text x=\"12\" y=\"130\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">I-type</text><rect x=\"74\" y=\"108\" width=\"228\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><rect x=\"74\" y=\"108\" width=\"54\" height=\"34\" style=\"fill:var(--marker);opacity:0.35;stroke:var(--r-causes)\"/><text x=\"188\" y=\"130\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[11:0]（12位立即数）</text><rect x=\"302\" y=\"108\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"344\" y=\"130\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs1</text><rect x=\"386\" y=\"108\" width=\"76\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"424\" y=\"130\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">funct3</text><rect x=\"462\" y=\"108\" width=\"128\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"526\" y=\"130\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rd (5)</text><rect x=\"590\" y=\"108\" width=\"116\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"648\" y=\"130\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode (7)</text><text x=\"12\" y=\"172\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">S-type</text><rect x=\"74\" y=\"150\" width=\"144\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><rect x=\"74\" y=\"150\" width=\"54\" height=\"34\" style=\"fill:var(--marker);opacity:0.35;stroke:var(--r-causes)\"/><text x=\"146\" y=\"172\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[11:5]</text><rect x=\"218\" y=\"150\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"260\" y=\"172\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs2</text><rect x=\"302\" y=\"150\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"344\" y=\"172\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs1</text><rect x=\"386\" y=\"150\" width=\"76\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"424\" y=\"172\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">funct3</text><rect x=\"462\" y=\"150\" width=\"128\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"526\" y=\"172\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[4:0]（借rd位）</text><rect x=\"590\" y=\"150\" width=\"116\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"648\" y=\"172\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode (7)</text><text x=\"12\" y=\"214\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">B-type</text><rect x=\"74\" y=\"192\" width=\"54\" height=\"34\" style=\"fill:var(--marker);opacity:0.5;stroke:var(--r-causes)\"/><text x=\"101\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">[12]</text><rect x=\"128\" y=\"192\" width=\"90\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"173\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[10:5]</text><rect x=\"218\" y=\"192\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"260\" y=\"214\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs2</text><rect x=\"302\" y=\"192\" width=\"84\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"344\" y=\"214\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs1</text><rect x=\"386\" y=\"192\" width=\"76\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"424\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">funct3</text><rect x=\"462\" y=\"192\" width=\"72\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"498\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">[4:1]</text><rect x=\"534\" y=\"192\" width=\"56\" height=\"34\" style=\"fill:var(--paper);stroke:var(--r-causes)\"/><text x=\"562\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">[11]</text><rect x=\"590\" y=\"192\" width=\"116\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"648\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode (7)</text><text x=\"12\" y=\"256\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">U-type</text><rect x=\"74\" y=\"234\" width=\"388\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><rect x=\"74\" y=\"234\" width=\"54\" height=\"34\" style=\"fill:var(--marker);opacity:0.35;stroke:var(--r-causes)\"/><text x=\"268\" y=\"256\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[31:12]（高 20 位立即数，用于 LUI / AUIPC）</text><rect x=\"462\" y=\"234\" width=\"128\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"526\" y=\"256\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rd (5)</text><rect x=\"590\" y=\"234\" width=\"116\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"648\" y=\"256\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode (7)</text><text x=\"12\" y=\"298\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">J-type</text><rect x=\"74\" y=\"276\" width=\"54\" height=\"34\" style=\"fill:var(--marker);opacity:0.5;stroke:var(--r-causes)\"/><text x=\"101\" y=\"298\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">[20]</text><rect x=\"128\" y=\"276\" width=\"120\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"188\" y=\"298\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[10:1]</text><rect x=\"248\" y=\"276\" width=\"54\" height=\"34\" style=\"fill:var(--paper);stroke:var(--r-causes)\"/><text x=\"275\" y=\"298\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">[11]</text><rect x=\"302\" y=\"276\" width=\"160\" height=\"34\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"382\" y=\"298\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">imm[19:12]</text><rect x=\"462\" y=\"276\" width=\"128\" height=\"34\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"526\" y=\"298\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">rd (5)</text><rect x=\"590\" y=\"276\" width=\"116\" height=\"34\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"648\" y=\"298\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode (7)</text><line x1=\"101\" y1=\"346\" x2=\"101\" y2=\"316\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr)\"/><rect x=\"14\" y=\"348\" width=\"214\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"121\" y=\"372\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">第 31 位永远是符号位</text><text x=\"121\" y=\"394\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">硬件用一根固定连线</text><text x=\"121\" y=\"412\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">直接做高位符号扩展</text><line x1=\"344\" y1=\"346\" x2=\"344\" y2=\"316\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr)\"/><rect x=\"240\" y=\"348\" width=\"246\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"363\" y=\"372\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs1 / rs2 / rd 位域严格对齐</text><text x=\"363\" y=\"394\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">译码的同时就能先读寄存器，</text><text x=\"363\" y=\"412\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">宁可把立即数拆散放进空位</text><line x1=\"648\" y1=\"346\" x2=\"648\" y2=\"316\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr)\"/><rect x=\"498\" y=\"348\" width=\"208\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"602\" y=\"372\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode 固定在最低 7 位</text><text x=\"602\" y=\"394\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">先凭 opcode 认出指令大类，</text><text x=\"602\" y=\"412\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">再结合 funct3/funct7 定操作</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "除了位域对齐，编码部分还有 **4 个最容易考到的细节**：\n1. **I-type 的三种身份**：① 算术立即数（`imm[11:0]` 范围 $[-2048, +2047]$，其中移位指令 `SLLI`/`SRLI`/`SRAI` 只用低 5 位 `shamt` 表示 0–31 位移量，用第 30 位区分 `SRLI` 和 `SRAI`）；② Load 指令（`rs1 + imm` 算地址，`funct3` 决定宽度与有/无符号）；③ **`JALR`**（`rd = PC + 4`，`PC = rs1 + imm`，注意 **`JALR` 的立即数不乘以 2**）。\n2. **B-type / J-type 的 PC-Relative Addressing（PC 相对寻址）与 ×2 缩放**：不跳转时 `PC = PC + 4`；跳转时 `PC = PC + offset`（以当前指令为基准，偏移 0 表示跳回自己）。为了兼容 16 位压缩指令扩展（`n×16-bit`），RISC-V 规定分支/跳转偏移量**以 2 字节为单位**（最低位 `imm[0]` 恒为 0 不存储）：\n   - **B-type**：12 位存出 13 位偶数偏移 $[-4096, +4094]$ 字节，在纯 32 位 CPU 上最远跳 $\\pm 2^{10}$ 条指令（若跳到奇数倍的 2 字节地址会报错）。\n   - **J-type（`JAL`）**：20 位存出 21 位偶数偏移，最远跳 $\\pm 2^{19}$ 个半字 = $\\pm 2^{18}$ 条 32 位指令。\n3. **U-type（`LUI` / `AUIPC`）与 `0xDEADBEEF` 符号扩展坑**：单条指令放不下 32 位常数，需要用 `lui` 填高 20 位（清零低 12 位）+ `addi` 补低 12 位。但因为 `addi` 的 12 位立即数**永远做符号扩展**，一旦低 12 位最高位是 `1`（例如 `0xEEF` 是负数），直接相加会把高 20 位**多减 1**（算出 `0xDEADAEEF`）。解法是把高 20 位**提前加 1**（`lui x10, 0xDEADC` + `addi x10, x10, 0xEEF`），汇编伪指令 `li` 会自动帮你做这个修正。`auipc` 则是把高 20 位加到当前 `PC` 上（如 `auipc x10, 0` 把当前标签地址装进 `x10`）。\n4. **课程范围边界**：PPT 最后一页完整 RV32I 表中，右下角的系统/同步指令（`FENCE`、`ECALL`、`EBREAK`、`CSR*`）明确标注了 **Not for this course!**。"
+    },
+    {
+      "t": "fold",
+      "title": "完整算例与代码对照：C → 汇编（if / loop / Leaf / 嵌套调用）与机器码手工编码（点击展开）",
+      "md": "### 一、C 代码映射到 RISC-V 汇编\n\n**1. 算术与数组访存**\n```asm\n# a = b + c + d - e;  (a:x10, b:x1, c:x2, d:x3, e:x4)\nadd x10, x1,  x2      # a_temp = b + c\nadd x10, x10, x3      # a_temp = a_temp + d\nsub x10, x10, x4      # a = a_temp - e\n\n# A[10] = h + A[3];   (base &A[0]:x13, h:x12)\nlw  x10, 12(x13)      # 3 * 4 = 12 bytes, 读 A[3]\nadd x10, x12, x10     # h + A[3]\nsw  x10, 40(x13)      # 10 * 4 = 40 bytes, 写回 A[10]\n```\n\n**2. `if-else` 与 `for` 循环**\n```asm\n# if (i == j) f = g + h; else f = g - h;\n      bne x13, x14, Else   # 条件取反：不等才跳 Else\n      add x10, x11, x12    # then 分支\n      j   Exit             # 必须跳过 Else！\nElse: sub x10, x11, x12    # else 分支\nExit:\n\n# int sum = 0; for (int i=0; i<20; i++) sum += A[i];\n      add  x9,  x8,  x0    # x9 = &A[0]\n      add  x10, x0,  x0    # sum = 0\n      add  x11, x0,  x0    # i = 0\n      addi x13, x0,  20    # 上限 20\nLoop: lw   x12, 0(x9)      # 读 A[i]\n      add  x10, x10, x12   # sum += A[i]\n      addi x9,  x9,  4     # 指针每次加 4 字节（1 个 int）\n      addi x11, x11, 1     # i++\n      blt  x11, x13, Loop  # i < 20 则继续循环\n```\n\n**3. 叶子函数 `Leaf()` vs 嵌套调用 `sumSquare()`（栈操作对照）**\n```asm\n# int Leaf(int g, int h, int i, int j) { return (g+h) - (i+j); }\nLeaf: addi sp, sp, -8      # Push：栈向下扩 8 字节（2 个字）\n      sw   s1, 4(sp)       # Callee-saved：保存 s1\n      sw   s0, 0(sp)       # Callee-saved：保存 s0\n      add  s0, a0, a1      # g + h\n      add  s1, a2, a3      # i + j\n      sub  a0, s0, s1      # 返回值放 a0\n      lw   s0, 0(sp)       # Pop：恢复 s0\n      lw   s1, 4(sp)       # 恢复 s1\n      addi sp, sp, 8       # 回收栈空间\n      jr   ra              # 返回调用者\n\n# int sumSquare(int x, int y) { return mult(x, x) + y; }\nsumSquare:\n      addi sp, sp, -8      # 准备调用子函数，先保现场\n      sw   ra, 4(sp)       # 保存自己的返回地址（jal mult 会覆盖它）\n      sw   a1, 0(sp)       # 保存 y（等下要改 a1 传 x，且 mult 不保证保留 a1）\n      mv   a1, a0          # 准备参数 mult(x, x)\n      jal  mult            # 调用 mult，结果返回在 a0\n      lw   a1, 0(sp)       # 恢复 y\n      add  a0, a0, a1      # mult(x,x) + y\n      lw   ra, 4(sp)       # 恢复自己的返回地址\n      addi sp, sp, 8       # 回收栈空间\n      jr   ra\n```\n\n---\n\n### 二、五类典型机器码手工编码速查\n\n| 汇编指令 | 格式 | 各字段拆解（从高到低 bit 31 → 0） | 关键要点 |\n| :--- | :---: | :--- | :--- |\n| `add x18, x19, x10` | **R** | `0000000` \\| `01010`(rs2=10) \\| `10011`(rs1=19) \\| `000`(ADD) \\| `10010`(rd=18) \\| `0110011` | `opcode=0110011` 对应所有 R-type 算术指令 |\n| `addi x15, x1, -50` | **I** | `111111001110`(-50补码) \\| `00001`(rs1=1) \\| `000`(ADD) \\| `01111`(rd=15) \\| `0010011` | 12 位补码：$-50 = 4096 - 50$ 或取反加一 |\n| `lw x14, 8(x2)` | **I** | `000000001000`(+8) \\| `00010`(rs1=2) \\| `010`(LW) \\| `01110`(rd=14) \\| `0000011` | `funct3=010` 表示 32-bit word |\n| `sw x14, 8(x2)` | **S** | `0000000`(imm[11:5]) \\| `01110`(rs2=14) \\| `00010`(rs1=2) \\| `010`(SW) \\| `01000`(imm[4:0]) \\| `0100011` | `imm[11:5]` 与 `imm[4:0]` 拼回 `0000000_01000 = 8` |\n| `beq x19, x10, +16` | **B** | `0`([12]) \\| `000000`([10:5]) \\| `01010`(rs2=10) \\| `10011`(rs1=19) \\| `000`(BEQ) \\| `1000`([4:1]) \\| `0`([11]) \\| `1100011` | 跳过 4 条指令 = 16 字节 = 13 位 `0_0_000000_1000_0`，丢弃最低位 `0` 后按位填入 |"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：PPT 里留下的设计思考题，以及和性能课的联系（点击展开）",
+      "md": "### 1. PPT 第 39 页提问：为什么不把 `opcode`、`funct3`、`funct7` 合并成一个连续的 17 位字段？\n如果拼成一个连续字段，R-type 的 `rs1`/`rs2`/`rd` 就会被挤到别的位置，和 I/S/B/U/J 格式错开。把 `opcode`、`funct3`、`funct7` 拆开插在寄存器位域的缝隙里，换来的是**所有格式的寄存器编号永远在同一个比特位**——CPU 取指后不用等译码完成，就能直接把 `inst[19:15]` 和 `inst[24:20]` 线连到寄存器堆去读数，缩短了关键路径延迟。\n\n### 2. PPT 第 60 页玄机：为什么 B-type 的立即数顺序看起来那么「乱」？\n对比 S-type 和 B-type 还原出来的 32 位立即数：\n- `inst[31]` 永远是符号位，直接扇出填满高 20 位；\n- `inst[30:25]` 在 S-type 和 B-type 里都对应立即数的 `[10:5]`；\n- `inst[11:8]` 在 S-type 和 B-type 里都对应立即数的 `[4:1]`；\n- **唯一改变位置的只有第 7 位 `inst[7]`**（在 S-type 是 `imm[0]`，在 B-type 挪去当 `imm[11]`，因为 B-type 的 `imm[0]` 恒为 0）。\n\n这样设计把立即数生成器的多路选择器（MUX）成本压到了最低——表面上对人类反直觉，对硅片上的布线却极其友好。\n\n### 3. 为什么需要 `AUIPC`？\n现代程序经常被操作系统随机加载到不同的内存基址（如动态链接库、地址空间随机化 ASLR）。`AUIPC` 配合 `ADDI`/`LW`/`JALR` 可以构造出 **Position-Independent Code（位置无关代码）**：无论程序被搬到内存哪里，都能相对于当前 `PC` 精确定位全局变量或跳转目标。\n\n### 4. 和上一单元（性能铁律 / 阿姆达尔定律）的直接联系\n回顾处理器性能铁律 $\\text{CPU Time} = \\text{IC} \\times \\text{CPI} \\times T_{\\text{clk}}$：\n- **`jal` 一条顶两条**、**伪指令简化常用模式**：减少指令数 **IC**，践行 **Make the common case fast**。\n- **32 个寄存器（不大不小）** + **固定 32 位定长编码** + **固定位域**：直接压低译码和寄存器读取的硬件延迟，从而缩短时钟周期 $T_{\\text{clk}}$ 并为后续的流水线（Pipelining）铺路。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 269,
+      "end": 367,
+      "text": "之所以选 32 个，是出于 \"Smaller is faster, but too small is bad\" 的权衡：寄存器太多会拉长访问延迟和指令编码位数，太少又会导致变量频繁溢出到慢速内存。"
+    },
+    {
+      "start": 648,
+      "end": 807,
+      "text": "Byte-Addressable（按字节编址）与 Little-Endian（小端序）：内存每个地址存 1 byte（8 bits），1 Word（字）= 4 bytes，因此相邻字的地址相差 4（0, 4, 8, 12…）。小端序规定一个字的最低有效字节（Least-Significant Byte）放在最小地址。"
+    },
+    {
+      "start": 990,
+      "end": 1026,
+      "text": "读入后会把最高位复制到高比特做 Sign-Extension（符号扩展）"
+    },
+    {
+      "start": 1535,
+      "end": 1629,
+      "text": "① 放参数到 a0–a7 → ② 交出控制权 → ③ 在栈上申请局部空间 → ④ 执行函数体 → ⑤ 结果放 a0–a1 并恢复现场 → ⑥ 返回调用点。每条指令占 4 字节存放在内存中："
+    },
+    {
+      "start": 1960,
+      "end": 2036,
+      "text": "函数遇到嵌套或递归调用（如 sumSquare 调用 mult）时，新的 jal 会覆盖当前的 ra 和参数寄存器，因此必须先压栈保存，用完再弹出恢复。"
+    },
+    {
+      "start": 2106,
+      "end": 2148,
+      "text": "调用方可以放心假设它们的值没被改不保证不变（Not Preserved）：被调用函数"
+    },
+    {
+      "start": 2161,
+      "end": 2224,
+      "text": "s0–s11（s0 也作帧指针 fp）、sp、gp、tpa0–a7（参数/返回值）、ra（返回地址）、t0–t6（临时寄存器）"
+    },
+    {
+      "start": 2846,
+      "end": 2884,
+      "text": "叶子函数优先用 t0–t6 可免去压栈，需要跨调用存活的值放 s0–s11。"
+    },
+    {
+      "start": 2905,
+      "end": 2962,
+      "text": "所有 RV32I 指令都是固定 32 位，按操作数形态分成 R / I / S / B / U / J 六种格式。"
+    },
+    {
+      "start": 3916,
+      "end": 3990,
+      "text": "为了兼容 16 位压缩指令扩展（n×16-bit），RISC-V 规定分支/跳转偏移量以 2 字节为单位（最低位 imm[0] 恒为 0 不存储）："
+    },
+    {
+      "start": 4244,
+      "end": 4299,
+      "text": "单条指令放不下 32 位常数，需要用 lui 填高 20 位（清零低 12 位）+ addi 补低 12 位。"
+    },
+    {
+      "start": 4386,
+      "end": 4518,
+      "text": "解法是把高 20 位提前加 1（lui x10, 0xDEADC + addi x10, x10, 0xEEF），汇编伪指令 li 会自动帮你做这个修正。auipc 则是把高 20 位加到当前 PC 上（如 auipc x10, 0 把当前标签地址装进 x10）。"
+    },
+    {
+      "start": 7539,
+      "end": 7727,
+      "text": "如果拼成一个连续字段，R-type 的 rs1/rs2/rd 就会被挤到别的位置，和 I/S/B/U/J 格式错开。把 opcode、funct3、funct7 拆开插在寄存器位域的缝隙里，换来的是所有格式的寄存器编号永远在同一个比特位——CPU 取指后不用等译码完成，就能直接把 inst[19:15] 和 inst[24:20] 线连到寄存器堆去读数，缩短了关键路径延迟。"
+    },
+    {
+      "start": 7806,
+      "end": 7835,
+      "text": "inst[31] 永远是符号位，直接扇出填满高 20 位；"
+    },
+    {
+      "start": 7836,
+      "end": 7927,
+      "text": "inst[30:25] 在 S-type 和 B-type 里都对应立即数的 [10:5]；\ninst[11:8] 在 S-type 和 B-type 里都对应立即数的 [4:1]；"
+    },
+    {
+      "start": 8021,
+      "end": 8046,
+      "text": "把立即数生成器的多路选择器（MUX）成本压到了最低"
+    }
+  ]
+}

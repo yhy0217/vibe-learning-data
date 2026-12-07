@@ -1,0 +1,35 @@
+{
+  "id": "mx2weg8qf1hg",
+  "at": "2026-11-30T06:39:41.498Z",
+  "q": "所以 wordline 概念实际上是都不管是 sram cell 还是 dff 实现的 register file 都是有且都一样是吗\nWL 拉高其实就是全局 enable + 地址 5 进 32 出译码器的输出信号？\n但是你不是说拉高本质是接到电源吗，怎么理解这两者的关系\n你说 WL_CLK 脉冲 是什么意思？什么叫做 只放行短脉冲？",
+  "thread": "mx2ivdy9x6c8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你这四个追问正好把**门级逻辑**和**晶体管物理**彻底焊在了一起，逐一拆开：\n\n1. **Wordline 是不是 SRAM 和 DFF 都有？** 逻辑上都靠「译码器选行」，但作用范围不同：**SRAM 里的 Wordline 既管读又管写**（直接连到整行访问管）；而 **DFF + MUX** 里左边那根横线通常叫 **Write Enable（写使能）**，**只管写、不管读**（读由右边 MUX 独立选出）。\n2. **「WL = 译码器 AND 使能」和「拉高 = 接到电源」是什么关系？** 它们是**同一件事的两个视角**——在门级说「AND 门输出逻辑 `1`」，展开到晶体管级就是**这个 AND 门内部的 PMOS 导通，把 WL 这根金属导线直接接到了电源 $V_{DD}$（1V）上**！\n3. **什么是 `WL_CLK` 短脉冲？为什么只放行短脉冲？** **Pulse（脉冲）** 就是电压在极短时间里「冲高一小会儿、马上归零」的方波。1 个时钟周期内必须把「**拉高字线开门读写**」和「**关门后给位线重新预充 1V**」错开——所以字线只在前半拍放行一小段短脉冲，测完压差立刻关门，既防止预充电源把格子冲翻，又省电。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "门级「输出 1」等于晶体管「接电源」，以及字线短脉冲的错峰时序",
+      "alt": "上半部分将门级的与门输出 WL1 为 1 展开为晶体管级，展示内部 PMOS 导通直接把电源 1V 接到 WL1 金属导线；下半部分用单周期波形图展示 WL_CLK 短脉冲只在前半拍开门，后半拍归零关门后再开启 Precharge 预充，两者严格错开",
+      "svg": "<svg viewBox=\"0 0 720 344\"><defs><marker id=\"ak\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"ao\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"20\" y=\"28\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">把两件事打通：门级「输出 1」的物理本质，与「字线短脉冲」</text><rect x=\"20\" y=\"44\" width=\"680\" height=\"122\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.2\"/><text x=\"36\" y=\"66\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">Gate Level（门级视角）</text><text x=\"36\" y=\"96\" font-size=\"13\" style=\"fill:var(--ink)\">译码器选中第 1 行 (1)</text><line x1=\"174\" y1=\"92\" x2=\"202\" y2=\"92\" style=\"stroke:var(--ink);stroke-width:1.8\"/><text x=\"36\" y=\"128\" font-size=\"13\" style=\"fill:var(--r-causes)\">WL_CLK 脉冲有效 (1)</text><line x1=\"174\" y1=\"124\" x2=\"202\" y2=\"124\" style=\"stroke:var(--r-causes);stroke-width:1.8\"/><path d=\"M 202 82 L 224 82 A 26 26 0 0 1 224 134 L 202 134 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"222\" y=\"113\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">AND</text><line x1=\"250\" y1=\"108\" x2=\"306\" y2=\"108\" style=\"stroke:var(--r-causes);stroke-width:2.6\" marker-end=\"url(#ao)\"/><text x=\"278\" y=\"99\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">WL1 = 1</text><line x1=\"320\" y1=\"108\" x2=\"368\" y2=\"108\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#ak)\"/><text x=\"344\" y=\"98\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">展开内部</text><rect x=\"378\" y=\"54\" width=\"308\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.4\"/><text x=\"440\" y=\"72\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">电源 VDD (1V)</text><line x1=\"414\" y1=\"76\" x2=\"466\" y2=\"76\" style=\"stroke:var(--r-causes);stroke-width:2.2\"/><line x1=\"440\" y1=\"76\" x2=\"440\" y2=\"108\" style=\"stroke:var(--r-causes);stroke-width:2.4\"/><rect x=\"410\" y=\"82\" width=\"60\" height=\"20\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.5;stroke:var(--r-causes);stroke-width:1.3\"/><text x=\"440\" y=\"96\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">PMOS 导通</text><line x1=\"440\" y1=\"108\" x2=\"504\" y2=\"108\" style=\"stroke:var(--r-causes);stroke-width:2.8\" marker-end=\"url(#ao)\"/><circle cx=\"440\" cy=\"108\" r=\"3.5\" style=\"fill:var(--r-causes)\"/><line x1=\"440\" y1=\"108\" x2=\"440\" y2=\"136\" style=\"stroke:var(--rule);stroke-width:1.6;stroke-dasharray:3,3\"/><text x=\"440\" y=\"149\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-3)\">NMOS 断开 (GND)</text><text x=\"514\" y=\"94\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">WL1 金属线被拉高到 1V</text><text x=\"514\" y=\"116\" font-size=\"13\" style=\"fill:var(--ink-2)\">门级输出 1 的物理本质，</text><text x=\"514\" y=\"136\" font-size=\"13\" style=\"fill:var(--ink-2)\">就是门内管子把线接电源</text><rect x=\"20\" y=\"178\" width=\"680\" height=\"154\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.4\"/><text x=\"36\" y=\"200\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">什么是「只放行短脉冲」？（1 个时钟周期内的错峰安排）</text><line x1=\"414\" y1=\"210\" x2=\"414\" y2=\"298\" style=\"stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:5,4\"/><text x=\"292\" y=\"218\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">前半拍：开门读写期</text><text x=\"542\" y=\"218\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">后半拍：关门预充期</text><text x=\"36\" y=\"246\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">WL_CLK 短脉冲</text><rect x=\"190\" y=\"226\" width=\"198\" height=\"28\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.45\"/><polyline points=\"168,254 190,254 190,226 388,226 388,254 672,254\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2.4\"/><text x=\"289\" y=\"245\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">开门测完压差立刻关</text><text x=\"542\" y=\"246\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">保持 0V（全部格子关门隔离）</text><text x=\"36\" y=\"288\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Precharge 预充</text><rect x=\"424\" y=\"268\" width=\"236\" height=\"28\" rx=\"4\" style=\"fill:var(--accent-soft)\"/><polyline points=\"168,296 424,296 424,268 660,268 660,296 672,296\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2.4\"/><text x=\"289\" y=\"288\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">关闭（不干扰位线放电）</text><text x=\"542\" y=\"287\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">门关严后把位线安全充回 1V</text><text x=\"360\" y=\"320\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">字线短脉冲与预充严格错开，既防止预充电源冲翻格子，又避免位线一直漏电浪费功耗。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "到这里，你已经把 **Register File** 从 **ISA 架构层（32 个寄存器）-> 微架构/RTL 层 -> 门级（DFF + MUX / Decoder + AND）-> 晶体管与电压波形层（6T/8T SRAM + 电源拉高 + 短脉冲预充）** 四层全部严丝合缝地串起来了！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 83,
+      "end": 182,
+      "text": "SRAM 里的 Wordline 既管读又管写（直接连到整行访问管）；而 DFF + MUX 里左边那根横线通常叫 Write Enable（写使能），只管写、不管读（读由右边 MUX 独立选出）。"
+    },
+    {
+      "start": 382,
+      "end": 423,
+      "text": "1 个时钟周期内必须把「拉高字线开门读写」和「关门后给位线重新预充 1V」错开——"
+    }
+  ]
+}

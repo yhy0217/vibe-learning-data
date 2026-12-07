@@ -1,0 +1,35 @@
+{
+  "id": "mxbfci0mn534",
+  "at": "2026-12-06T05:52:12.598Z",
+  "q": "但是这个逻辑链条中没有 jal / lw / addi 能表示的 imm 太小这个部分啊，我应该怎么把这个部分结合进去？\n是不是立即位数太少所以需要 u-type instruction, 但是为什么具体需要 auipc（以 pc 为 base 而不是 0 为 base）是因为需要 pc-relative addressing -> 是因为以上的分析",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的拆解**完全精准**！这正好是两条**相互独立（正交）的约束**汇合在一起，共同决定了 `AUIPC` 的诞生：\n\n1. **约束一（解决「够不够得着」→ 为什么需要 U-type）**：因为 RV32I 采用 **Fixed-Length 32-bit Instruction（32 位定长指令）**，留给立即数的位数非常紧——`addi`、`lw`、`jalr`（**I-type**）只有 12 位有符号立即数（最多偏移 $\\pm 2\\text{ KB}$），`jal`（**J-type**）也只有 20 位（最多跳 $\\pm 1\\text{ MB}$），单条指令根本覆盖不了 32 位（4 GB）地址空间。所以 ISA 必须设计 **U-type（Upper Immediate，高位立即数）**指令，把 32 位地址拆成「高 20 位 + 低 12 位」两条指令来拼。\n2. **约束二（解决「以谁为起点」→ 为什么在 `LUI` 之外还要 `AUIPC`）**：如果只解决位宽问题，以 `0` 为起点的 **`LUI`（Load Upper Immediate，加载高位立即数）**就够了，但它拼出来的是写死的绝对地址；而 OS 的 **ASLR** 与共享库要求 **PIC（Position-Independent Code，位置无关代码）**，必须采用 **PC-relative Addressing（PC 相对寻址）**，于是硬件才在 `LUI` 的旁边，把加法起点从 `0` 换成 `PC`，造出了 **`AUIPC`（Add Upper Immediate to PC）**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "两条独立约束如何汇合出 LUI 与 AUIPC",
+      "alt": "上下两层汇合图：上方左框写32位定长指令立即数位宽不够（I-type仅±2KB、J-type仅±1MB），上方右框写ASLR与共享库要求位置无关代码（必须以PC为起点）；下方左框是只满足位宽约束、起点为0的LUI，下方右框用黄色高亮同时满足两条约束、起点为PC的AUIPC。",
+      "svg": "<svg viewBox=\"0 0 720 410\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-hl\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"20\" y=\"16\" width=\"325\" height=\"146\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"36\" y=\"44\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">约束一：32 位定长指令位宽不够</text><text x=\"36\" y=\"72\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">I-type（addi、lw、jalr）只有 12 位立即数</text><text x=\"36\" y=\"94\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">最多偏移 ±2 KB；J-type（jal）最多跳 ±1 MB</text><text x=\"36\" y=\"118\" font-size=\"13.5\" style=\"fill:var(--ink)\">单条指令够不到 4 GB 地址空间，必须用</text><text x=\"36\" y=\"140\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">U-type 把地址拆成高 20 位和低 12 位来拼</text><rect x=\"375\" y=\"16\" width=\"325\" height=\"146\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"391\" y=\"44\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">约束二：ASLR 与共享库要求位置无关</text><text x=\"391\" y=\"72\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">操作系统会随机搬动程序或共享同一份代码</text><text x=\"391\" y=\"94\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">机器码里不能写死绝对地址（需要 PIC）</text><text x=\"391\" y=\"118\" font-size=\"13.5\" style=\"fill:var(--ink)\">寻址必须以当前 PC 为起点算相对距离</text><text x=\"391\" y=\"140\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">即采用 PC-relative Addressing</text><line x1=\"182\" y1=\"162\" x2=\"182\" y2=\"234\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#arr)\"/><text x=\"170\" y=\"203\" text-anchor=\"end\" font-size=\"13\" style=\"fill:var(--ink-2)\">只解位宽，起点固定为 0</text><line x1=\"268\" y1=\"162\" x2=\"452\" y2=\"234\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#arr-hl)\"/><rect x=\"296\" y=\"186\" width=\"128\" height=\"24\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1\"/><text x=\"360\" y=\"202\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">两条约束同时满足</text><line x1=\"538\" y1=\"162\" x2=\"538\" y2=\"234\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#arr-hl)\"/><text x=\"550\" y=\"203\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">把起点换成 PC</text><rect x=\"20\" y=\"242\" width=\"315\" height=\"150\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"36\" y=\"270\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">LUI（Load Upper Immediate）</text><text x=\"36\" y=\"295\" font-size=\"14\" style=\"fill:var(--ink-2)\">把高 20 位直接放在 0 之上（绝对基准）</text><text x=\"36\" y=\"322\" font-size=\"13.5\" style=\"fill:var(--ink)\">再配一条 addi、lw 或 jalr 补上低 12 位</text><text x=\"36\" y=\"344\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">用途：拼出 32 位大常数或绝对地址</text><text x=\"36\" y=\"366\" font-size=\"13.5\" style=\"fill:var(--r-contrast)\">局限：地址写死，无法支持 ASLR 和 PIC</text><rect x=\"365\" y=\"242\" width=\"335\" height=\"150\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--marker);stroke-width:2.5\"/><text x=\"381\" y=\"270\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">AUIPC（Add Upper Imm to PC）</text><text x=\"381\" y=\"295\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">把高 20 位加到当前 PC 之上（相对基准）</text><text x=\"381\" y=\"322\" font-size=\"13.5\" style=\"fill:var(--ink)\">再配一条 addi、lw 或 jalr 补上低 12 位</text><text x=\"381\" y=\"344\" font-size=\"13.5\" style=\"fill:var(--ink)\">用途：覆盖整个 4 GB 的 PC 相对寻址</text><text x=\"381\" y=\"366\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">优势：既够得着任意远，又能随处搬家</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果跳转目标很近（$\\pm 1\\text{ MB}$ 内），一条自带 PC 相对寻址的 `jal` 就直接搞定了；一旦需要**读数据**（`lw` 只能用通用寄存器当基址，不能直接加 `PC`）或者**超远距离跳转**（超过 $\\pm 1\\text{ MB}$），编译器就会打出 **`AUIPC` + `addi`/`lw`/`jalr`** 的两步组合技，同时越过「立即数太短」和「不能写死绝对地址」两道坎。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：AUIPC 的三种经典两步组合技与低 12 位符号扩展细节",
+      "md": "### 1. 三种经典两步组合技\n在 RISC-V 汇编里，你经常看到的伪指令（Pseudo-instruction）底层都会被汇编器展开成 `AUIPC` 配一条 I-type 指令：\n\n- **远距离函数调用（`call symbol`）**：\n  ```asm\n  auipc ra, hi20        # ra = PC + (hi20 << 12)\n  jalr  ra, lo12(ra)    # 跳去 ra + lo12，并把返回地址存回 ra\n  ```\n  突破了 `jal` 只能跳 $\\pm 1\\text{ MB}$ 的限制，能跳到 32 位空间里的任何位置。\n- **获取全局变量地址（`la rd, symbol`，Load Address）**：\n  ```asm\n  auipc rd, hi20        # rd = PC + (hi20 << 12)\n  addi  rd, rd, lo12    # rd = PC + 完整 32 位偏移\n  ```\n- **直接读取全局变量（`lw rd, symbol`）**：\n  ```asm\n  auipc rd, hi20        # 先把高 20 位相对地址算进 rd\n  lw    rd, lo12(rd)    # 再用 lw 自带的 12 位偏移完成最后一步访存\n  ```\n\n### 2. 一个容易踩坑的硬件细节：低 12 位是「有符号数」\n`addi`、`lw`、`jalr` 里的 12 位立即数都会经过 **Sign Extension（符号扩展）**，范围是 $[-2048, +2047]$：\n- 当目标偏移量的低 12 位最高位（第 11 位）为 `1` 时，硬件会把它当成**负数**来减。\n- 为了抵消这多减掉的 $2^{12} = 4096$，汇编器/链接器在生成机器码时会自动把 `AUIPC`（或 `LUI`）里的 `hi20` 提前 **`+ 1`**（相当于先多加 4096，再由低 12 位减回来），最终精准落到目标地址。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 1456,
+      "end": 1476,
+      "text": "AUIPC 配一条 I-type 指令："
+    }
+  ]
+}

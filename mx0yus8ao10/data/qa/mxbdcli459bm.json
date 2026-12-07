@@ -1,0 +1,40 @@
+{
+  "id": "mxbdcli459bm",
+  "at": "2026-12-06T04:56:17.884Z",
+  "q": "ok 那你就应该告诉我为什么 要求程序能随机搬家（ASLR）、能多进程共享动态库（Shared Library），这样有什么好处",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这两件事分别是现代操作系统在**安全**和**效率**上的两大刚需：**ASLR（Address Space Layout Randomization，地址空间布局随机化）**靠每次启动随机换地址来防黑客精准攻击；**Shared Library（共享动态库，如 `.so`/`.dll`）**靠让上百个进程共用物理内存里的同一份库代码，既大幅省内存，又能在修补安全漏洞时只换库文件、不用重新编译所有软件。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么操作系统需要 ASLR 和共享动态库",
+      "alt": "左右两栏对比两大好处：左栏展示 ASLR 随机搬家前后对比，不搬家时黑客可直接跳向固定地址 0x401000 劫持程序，开启 ASLR 后每次随机换地址让黑客扑空；右栏展示进程 A（映射到 0x2000）和进程 B（映射到 0x8000）共同指向物理内存里唯一一份只读 libc 机器码，省去重复拷贝且方便统一修补漏洞。",
+      "svg": "<svg viewBox=\"0 0 720 306\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"16\" y=\"16\" width=\"332\" height=\"274\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"30\" y=\"42\" font-size=\"15\" font-weight=\"bold\">1. ASLR 随机搬家：防黑客精准劫持</text><rect x=\"30\" y=\"58\" width=\"304\" height=\"96\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"42\" y=\"80\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">不搬家（固定地址）</text><text x=\"42\" y=\"103\" font-size=\"13.5\">危险函数每次都在 0x401000</text><text x=\"42\" y=\"124\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">黑客改写返回地址直奔 0x401000</text><text x=\"42\" y=\"145\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">一击命中，程序被劫持！</text><rect x=\"30\" y=\"168\" width=\"304\" height=\"106\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"42\" y=\"190\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">开启 ASLR（每次启动随机搬家）</text><text x=\"42\" y=\"213\" font-size=\"13.5\">这次搬到 0x72A000，下次又换别处</text><text x=\"42\" y=\"235\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">黑客猜不中位置，跳旧地址直接扑空</text><text x=\"42\" y=\"260\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">靠 AUIPC 跟着 PC 平移，自己不迷路</text><rect x=\"372\" y=\"16\" width=\"332\" height=\"274\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"386\" y=\"42\" font-size=\"15\" font-weight=\"bold\">2. 共享动态库：省内存、统一修漏洞</text><rect x=\"386\" y=\"58\" width=\"142\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"457\" y=\"82\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">进程 A（浏览器）</text><text x=\"457\" y=\"106\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--accent)\">libc 在 0x2000</text><rect x=\"548\" y=\"58\" width=\"142\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"619\" y=\"82\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">进程 B（终端）</text><text x=\"619\" y=\"106\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--accent)\">libc 在 0x8000</text><line x1=\"457\" y1=\"126\" x2=\"506\" y2=\"164\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><line x1=\"619\" y1=\"126\" x2=\"570\" y2=\"164\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><text x=\"538\" y=\"149\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">虚拟映射</text><rect x=\"386\" y=\"168\" width=\"304\" height=\"106\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"400\" y=\"194\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">物理内存只存一份 libc（只读）</text><text x=\"400\" y=\"217\" font-size=\"13.5\">100 个进程共用一份，省掉 99 份内存</text><text x=\"400\" y=\"239\" font-size=\"13.5\">修补库漏洞时只换这一份，不用重编译</text><text x=\"400\" y=\"262\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">靠 AUIPC 让不同虚拟地址共用同一份码</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "把这条因果链从上到下连起来就全通了：**操作系统为了安全（ASLR）和省内存（共享库）** → 要求同一份只读机器码能被放进任意内存地址运行 → 所以需要 **Position-Independent Code（位置无关代码）** → 所以硬件层面才专门设计了以当前 `PC` 为起点的 **`AUIPC`** 指令。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 26,
+      "end": 98,
+      "text": "**ASLR（Address Space Layout Randomization，地址空间布局随机化）**靠每次启动随机换地址来防黑客精准攻击"
+    },
+    {
+      "start": 99,
+      "end": 191,
+      "text": "**Shared Library（共享动态库，如 .so/.dll）**靠让上百个进程共用物理内存里的同一份库代码，既大幅省内存，又能在修补安全漏洞时只换库文件、不用重新编译所有软件。"
+    },
+    {
+      "start": 484,
+      "end": 505,
+      "text": "靠 AUIPC 让不同虚拟地址共用同一份码"
+    }
+  ]
+}

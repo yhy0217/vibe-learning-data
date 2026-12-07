@@ -1,0 +1,40 @@
+{
+  "id": "mx2unhuymhiz",
+  "at": "2026-11-30T05:50:44.266Z",
+  "q": "实际芯片里，Register File 如果端口很多（比如 2R1W 甚至超标量 CPU 的 8R4W），为了防止同时读写互相干扰，常会用 8T SRAM（把读端口和写端口分开），或者干脆用标准 D Flip-Flop（触发器） 阵列直接拼出来。\n\n这个怎么理解？",
+  "thread": "mx2ivdy9x6c8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这句话拆开看其实就两件事——**为什么 6T SRAM 扛不住多端口同时读写**，以及 **8T SRAM 和 DFF 阵列各怎么破局**：\n\n1. **为什么需要 2R1W 甚至 8R4W？** 单条指令（如 `add x3, x1, x2`）就需要同一拍 **2 读 1 写（2R1W）**；现代 **Superscalar（超标量）** CPU 一拍同时发射 4 条指令，就要 **8 读 4 写（8R4W）**。\n2. **6T SRAM 为什么会「同时读写互相干扰」？** 6T 只有 1 对位线，读和写共用同一条路；更致命的是，6T 读的时候预充高电平的位线直接连进记忆环，如果多口同时开门往里灌电流，很容易把存着的数据冲翻（**Read Disturb，读干扰**）。\n3. **8T SRAM 的解法**：在 6T 旁边多加 **2 只 NMOS 管**专职当 **Read Port（读端口）**，让其中一只管子的**绝缘栅极**去「偷看」记忆环的电压而不抽电流——从此**读归读、写归写，同一拍互不干扰**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "8T SRAM Cell：把写端口（6T）和独立读端口（2T）物理分开",
+      "alt": "左侧是原本的 6T SRAM 单元现在专职保存和写入，右侧新增两只串联的 NMOS 组成独立读端口，下方感应管的绝缘栅极连到 Q 非只感应电压不抽电流，上方开关管听读字线控制把读位线拉向地线，实现读写并行且无读干扰",
+      "svg": "<svg viewBox=\"0 0 720 338\"><text x=\"24\" y=\"30\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">8T SRAM Cell：把「写端口」和「读端口」彻底物理分开</text><rect x=\"24\" y=\"48\" width=\"386\" height=\"222\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"217\" y=\"72\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">原本的 6T 部分（专职保存与写端口）</text><line x1=\"40\" y1=\"96\" x2=\"394\" y2=\"96\" style=\"stroke:var(--ink-2);stroke-width:2.2\"/><text x=\"217\" y=\"90\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">Write Wordline（写字线）</text><line x1=\"56\" y1=\"106\" x2=\"56\" y2=\"230\" style=\"stroke:var(--ink-2);stroke-width:2\"/><text x=\"56\" y=\"245\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">WBL</text><line x1=\"378\" y1=\"106\" x2=\"378\" y2=\"230\" style=\"stroke:var(--ink-2);stroke-width:2\"/><text x=\"378\" y=\"245\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">WBL 非</text><line x1=\"100\" y1=\"96\" x2=\"100\" y2=\"156\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><line x1=\"334\" y1=\"96\" x2=\"334\" y2=\"156\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><line x1=\"56\" y1=\"168\" x2=\"146\" y2=\"168\" style=\"stroke:var(--ink);stroke-width:1.8\"/><line x1=\"288\" y1=\"168\" x2=\"378\" y2=\"168\" style=\"stroke:var(--ink);stroke-width:1.8\"/><rect x=\"84\" y=\"155\" width=\"32\" height=\"26\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.3\"/><text x=\"100\" y=\"173\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">写管</text><rect x=\"318\" y=\"155\" width=\"32\" height=\"26\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.3\"/><text x=\"334\" y=\"173\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">写管</text><rect x=\"146\" y=\"130\" width=\"142\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"217\" y=\"156\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">4T 记忆环</text><text x=\"180\" y=\"184\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">左 Q</text><text x=\"254\" y=\"184\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">右 Q 非</text><text x=\"217\" y=\"261\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">写时只走写字线与写位线</text><rect x=\"426\" y=\"48\" width=\"270\" height=\"222\" rx=\"10\" style=\"fill:var(--accent-soft);fill-opacity:0.5;stroke:var(--accent);stroke-width:1.6\"/><text x=\"561\" y=\"72\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">新增的 2T 独立读端口</text><text x=\"648\" y=\"100\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">RBL 读位线</text><polyline points=\"648,108 648,128 584,128 584,158\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2.4\"/><line x1=\"440\" y1=\"142\" x2=\"568\" y2=\"142\" style=\"stroke:var(--r-causes);stroke-width:2.2\"/><text x=\"498\" y=\"133\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">RWL 读字线</text><rect x=\"568\" y=\"128\" width=\"32\" height=\"28\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.55;stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"584\" y=\"147\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">读管1</text><line x1=\"584\" y1=\"156\" x2=\"584\" y2=\"178\" style=\"stroke:var(--accent);stroke-width:2.2\"/><rect x=\"568\" y=\"178\" width=\"32\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"584\" y=\"197\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">读管2</text><line x1=\"584\" y1=\"206\" x2=\"584\" y2=\"224\" style=\"stroke:var(--ink);stroke-width:2\"/><line x1=\"572\" y1=\"224\" x2=\"596\" y2=\"224\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"584\" y=\"239\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">接地 GND</text><polyline points=\"254,204 254,224 446,224 446,192 566,192\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2.4\"/><circle cx=\"254\" cy=\"204\" r=\"3.5\" style=\"fill:var(--r-causes)\"/><text x=\"504\" y=\"184\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">栅极绝缘偷看</text><text x=\"561\" y=\"261\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">读时不抽记忆环电流，可与写并行</text><rect x=\"24\" y=\"282\" width=\"672\" height=\"44\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"360\" y=\"309\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">想加更多读口，就在右侧多挂几组 2T 读端口；若端口极多而行数不多，直接用 DFF 配多个 MUX 反而更省心。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "至于后半句「**或者干脆用标准 D Flip-Flop 阵列直接拼出来**」：因为每多加 1 个读写端口，SRAM 单元的面积和位线导线就会按**端口数的平方**迅速膨胀；如果寄存器个数不多（比如只有 32 个）但端口特别多，或者为了加快芯片设计进度不想专门定制多端口 SRAM，工程师就会直接用 **DFF + 多个并行 MUX** 来拼。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：现代超标量 CPU 真的会造一个 8R4W 的巨型 SRAM 吗？",
+      "md": "其实 8R4W 单个 SRAM 阵列在物理上极其庞大且耗电，所以真实的超标量 CPU（如 Intel、AMD、Apple Silicon）常用一个更聪明的架构技巧——**Replicated Register File（复制寄存器堆）**：\n- 与其造 1 个极难设计的 **8R4W** 寄存器堆，不如放 **2 个完全一模一样的 4R4W 寄存器堆**。\n- **写的时候**：4 个写口同时把新数据**一式两份**写进两个寄存器堆，让它们时刻保持同步。\n- **读的时候**：前半组执行单元读左边那份（4 个读口），后半组执行单元读右边那份（4 个读口），合起来就轻松实现了 **8R4W**，而且速度更快、面积更小！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 84,
+      "end": 181,
+      "text": "单条指令（如 add x3, x1, x2）就需要同一拍 2 读 1 写（2R1W）；现代 Superscalar（超标量） CPU 一拍同时发射 4 条指令，就要 8 读 4 写（8R4W）。"
+    },
+    {
+      "start": 206,
+      "end": 227,
+      "text": "6T 只有 1 对位线，读和写共用同一条路"
+    }
+  ]
+}

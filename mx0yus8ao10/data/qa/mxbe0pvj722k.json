@@ -1,0 +1,40 @@
+{
+  "id": "mxbe0pvj722k",
+  "at": "2026-12-06T05:15:03.295Z",
+  "q": "诶但是我不是很懂 aslr 的逻辑，因为本来你虚拟空间到物理空间的映射不是本来在每次启动时都因为内存分配情况不同而不同的吗",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你抓到一个特别关键的细节！**Physical Address（物理地址）**确实每次启动都在变，但 **ASLR** 随机化的不是物理地址，而是 **Virtual Address（虚拟地址）**。\n\n因为程序运行时，CPU 执行的指令、指针以及黑客注入的跳转目标，**全部用的是虚拟地址，根本看不见物理地址**。如果不开 ASLR，不管底层物理内存换到哪一格，操作系统每次都会把代码映射到**完全相同的虚拟地址**（比如永远在 `0x401000`）；**MMU（Memory Management Unit，内存管理单元）**查 **Page Table（页表）**时会自动替黑客翻译到最新的物理地址，物理随机对黑客来说完全透明。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么物理地址随机挡不住黑客，必须用 ASLR 随机化虚拟地址",
+      "alt": "左右对比图：左侧展示没开 ASLR 时，物理内存每次启动虽然位置不同（0x1A000 变 0x9C000），但虚拟地址空间里代码永远固定在 0x401000，黑客写入虚拟地址 0x401000 后由页表自动翻译命中；右侧展示开启 ASLR 后，每次启动连虚拟地址也随机搬家（0x55A10000 变 0x56F80000），黑客盲猜 0x401000 落到未映射空地，被 MMU 直接拦截。",
+      "svg": "<svg viewBox=\"0 0 720 416\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"20\" y=\"16\" width=\"330\" height=\"384\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"185\" y=\"40\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">没开 ASLR（只变物理地址）</text><rect x=\"36\" y=\"54\" width=\"298\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"185\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">黑客注入跳转目标（只能填虚拟地址）</text><text x=\"185\" y=\"96\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">直接跳向固定虚拟地址 0x401000</text><line x1=\"185\" y1=\"106\" x2=\"185\" y2=\"122\" style=\"stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"36\" y=\"124\" width=\"298\" height=\"116\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"185\" y=\"147\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Virtual Address Space（虚拟地址空间）</text><text x=\"185\" y=\"171\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">第 1 次启动：代码在 0x401000</text><text x=\"185\" y=\"195\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">第 2 次启动：代码仍在 0x401000</text><text x=\"185\" y=\"223\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">每次都在原位，黑客一打一个准</text><line x1=\"185\" y1=\"240\" x2=\"185\" y2=\"278\" style=\"stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"84\" y=\"246\" width=\"202\" height=\"22\" rx=\"4\" style=\"fill:var(--sheet)\"/><text x=\"185\" y=\"261\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Page Table（页表）自动翻译</text><rect x=\"36\" y=\"280\" width=\"298\" height=\"106\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"185\" y=\"302\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Physical Memory（物理内存）</text><text x=\"185\" y=\"325\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">第 1 次在 0x1A000，第 2 次在 0x9C000</text><text x=\"185\" y=\"349\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">物理位置虽然每次都在变，但页表会</text><text x=\"185\" y=\"370\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">替黑客精准指路，拦不住攻击</text><rect x=\"370\" y=\"16\" width=\"330\" height=\"384\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"535\" y=\"40\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">开启 ASLR（连虚拟地址也随机）</text><rect x=\"386\" y=\"54\" width=\"298\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"535\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">黑客注入跳转目标（只能填虚拟地址）</text><text x=\"535\" y=\"96\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">继续盲猜旧的虚拟地址 0x401000</text><line x1=\"535\" y1=\"106\" x2=\"535\" y2=\"122\" style=\"stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"386\" y=\"124\" width=\"298\" height=\"116\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--accent);stroke-width:1.6\"/><text x=\"535\" y=\"147\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Virtual Address Space（虚拟地址空间）</text><text x=\"535\" y=\"171\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">第 1 次启动：代码在 0x55A10000</text><text x=\"535\" y=\"195\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">第 2 次启动：代码搬到 0x56F80000</text><text x=\"535\" y=\"223\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">0x401000 是未映射空地，黑客扑空</text><line x1=\"535\" y1=\"240\" x2=\"535\" y2=\"278\" style=\"stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"434\" y=\"246\" width=\"202\" height=\"22\" rx=\"4\" style=\"fill:var(--sheet)\"/><text x=\"535\" y=\"261\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">MMU 查无此页，直接报错拦截</text><rect x=\"386\" y=\"280\" width=\"298\" height=\"106\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"535\" y=\"302\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Physical Memory（物理内存）</text><text x=\"535\" y=\"325\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">物理位置同样每次随机分配</text><text x=\"535\" y=\"349\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">但在虚拟地址层就被挡住并触发崩溃，</text><text x=\"535\" y=\"370\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">黑客根本碰不到真正的目标代码</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "这也正好接回上一题：CPU 里的 `PC` 存的同样是**虚拟地址**。开启 ASLR 后每次启动 `PC` 的虚拟地址都会变，如果机器码里用 `LUI` 写死绝对虚拟地址就会全失效，所以才需要 `AUIPC` 相对当前 `PC` 算偏移。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 13,
+      "end": 92,
+      "text": "**Physical Address（物理地址）**确实每次启动都在变，但 ASLR 随机化的不是物理地址，而是 Virtual Address（虚拟地址）。"
+    },
+    {
+      "start": 806,
+      "end": 818,
+      "text": "PC 存的同样是虚拟地址"
+    },
+    {
+      "start": 819,
+      "end": 844,
+      "text": "开启 ASLR 后每次启动 PC 的虚拟地址都会变"
+    }
+  ]
+}

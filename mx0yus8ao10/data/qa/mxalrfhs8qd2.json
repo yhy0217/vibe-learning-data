@@ -1,0 +1,59 @@
+{
+  "id": "mxalrfhs8qd2",
+  "at": "2026-12-05T16:04:00.688Z",
+  "q": "但是片上缓存也是由 Memory controller 来做 mapping 吗",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**不是！** **Memory Controller（内存控制器）** 只管片外 **DRAM** 内存条，根本不插手片上缓存。片上 **SRAM Cache（L1 / L2 / L3）** 的地址映射、查找和替换，是由每级缓存自带的 **Cache Controller（缓存控制器）**（配合核心内的 **LSU，Load-Store Unit，加载存储单元**）直接用硬件电路完成的。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Cache Controller（缓存控制器）"
+        },
+        {
+          "name": "Memory Controller（内存控制器）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "管哪块硬件",
+          "values": [
+            "片上 SRAM 缓存（L1、L2、L3，长在 CPU 芯片内部）",
+            "片外 DRAM 内存条（通常集成在 CPU 边缘的 IMC 区域）"
+          ]
+        },
+        {
+          "aspect": "怎么切物理地址",
+          "values": [
+            "按固定位宽硬切为 Tag（标签）、Index（组索引）、Offset（块内偏移）",
+            "拆解映射为 Channel（通道）、Rank、Bank、DRAM Row、Column"
+          ]
+        },
+        {
+          "aspect": "什么时候出手",
+          "values": [
+            "每次取指或读写内存，第一时间就由它查缓存",
+            "只有最末级缓存（LLC / L3）也 Cache Miss（未命中）时才轮到它"
+          ]
+        },
+        {
+          "aspect": "额外负责什么",
+          "values": [
+            "决定缓存满了踢谁（替换策略）与多核 Cache Coherence（缓存一致性）",
+            "控制 DRAM 电容定时刷新（Refresh）、读写请求排队调度与时序信号"
+          ]
+        }
+      ],
+      "bottom": "一句话：Cache Controller 管片上 SRAM 的极速查表，Memory Controller 只在缓存全没命中时负责去片外 DRAM 搬数据。"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果你的循环数据小到全部能放进 L1 / L2，**Cache Controller** 每次都能直接 **Cache Hit（命中）** 返回数据，**Memory Controller** 全程都在「待机睡觉」，连一次片外 DRAM 访问都不会触发——这就是缓存能把延迟从近百纳秒压到几纳秒的根本原因。"
+    }
+  ]
+}

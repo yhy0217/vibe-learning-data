@@ -1,0 +1,55 @@
+{
+  "id": "mx5gi8w03fmk",
+  "at": "2026-12-02T01:38:03.264Z",
+  "q": "啊，system call 也是属于 exception 吗？系统调用难道都是 exception 触发的吗？我甚至不知道为什么 如果 sret 跳回 ecall 自己，就会无限重复发请求陷入死循环？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**是的！System Call（系统调用）在硬件层面就是通过 Exception 机制触发的**——准确地说，它是一种**用户程序故意触发的 Synchronous Exception（同步异常）**。\n\n为什么非得走异常机制，不能像调用普通函数那样直接 `jal` 跳进 OS？因为用户程序运行在 **User Mode（用户态）**，如果允许它随便 `jal` 跳进内核内存的任意位置，恶意程序就能绕过安全检查直接接管整台电脑。于是硬件只给用户态留了一扇**唯一的「按门铃」指令**：在 RISC-V 里叫 **`ecall`**（Environment Call，环境调用；在 x86-64 里叫 `syscall`，在 ARM 里叫 `svc`）。\n\n当程序想读文件或打印屏幕时，先把参数放进 `a0–a7`，再执行 `ecall`。这条指令在电路里**直接复用和 Page Fault 完全同一套硬件 Trap 机制**：拉响 1-bit 报警线 → 强行把 `PC` 切到 OS 唯一信任的大门 `stvec` → 把 `scause` 写成 `8`（代表「用户态系统调用」）→ 把 `sepc` 记成 `ecall` 自己的地址 → 翻转成内核态。\n\n而 **`sret` 如果直接跳回 `ecall` 会死循环**，是因为 **`ecall` 是一个无条件的门铃**——它不像 `lw` 那样修好页表就不报警了，CPU 只要再次踩到 `ecall`，就会 100% 再次触发异常跳进 OS："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 Page Fault 可以跳回原指令重跑，而 ecall 跳回原指令会死循环",
+      "alt": "左右并排对比图：左侧展示 lw 触发 Page Fault 是有条件报警，OS 补填页表后 sret 直接回到 0x1008（不加 4），第 2 次执行 lw 时页表已合法，不再报警并顺利流向下一条指令 0x100C；右侧展示 ecall 触发 System Call 是无条件门铃，如果 sret 直接回到 0x2008，CPU 会再次踩到 ecall 无条件重新进 OS 陷入死循环，因此 OS 必须在 sret 前手动把 sepc 加 4 改成 0x200C，跳过门铃直接执行下一条指令。",
+      "svg": "<svg viewBox=\"0 0 720 340\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"b-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"b-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"b-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"338\" height=\"320\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"181\" y=\"36\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">lw（Page Fault）：有条件报警</text><rect x=\"24\" y=\"54\" width=\"164\" height=\"40\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"106\" y=\"79\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">0x1008: lw a0, 0(sp)</text><rect x=\"24\" y=\"158\" width=\"164\" height=\"38\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-2)\"/><text x=\"106\" y=\"182\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">0x100C: 下一条指令</text><rect x=\"236\" y=\"54\" width=\"102\" height=\"82\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"287\" y=\"78\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">OS 处理</text><text x=\"287\" y=\"100\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">补填页表</text><text x=\"287\" y=\"120\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">不改 sepc</text><path d=\"M 188 68 L 232 68\" fill=\"none\" stroke-width=\"2\" style=\"stroke:var(--r-contrast)\" marker-end=\"url(#b-red)\"/><text x=\"210\" y=\"62\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">缺页</text><path d=\"M 236 86 L 192 86\" fill=\"none\" stroke-width=\"2\" style=\"stroke:var(--accent)\" marker-end=\"url(#b-blue)\"/><text x=\"214\" y=\"103\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">sret 回原处</text><path d=\"M 106 94 L 106 153\" fill=\"none\" stroke-width=\"2.6\" style=\"stroke:var(--ok)\" marker-end=\"url(#b-ok)\"/><text x=\"114\" y=\"122\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">第 2 次页表已好</text><text x=\"114\" y=\"140\" font-size=\"12.5\" style=\"fill:var(--ok)\">不再报警，顺利往下走</text><rect x=\"24\" y=\"214\" width=\"314\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"38\" y=\"239\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">为什么 sepc 不加 4？</text><text x=\"38\" y=\"262\" font-size=\"13\" style=\"fill:var(--ink-2)\">因为第 1 次 lw 根本没读到数据，</text><text x=\"38\" y=\"282\" font-size=\"13\" style=\"fill:var(--ink-2)\">必须回到 0x1008 重新执行一遍；</text><text x=\"38\" y=\"302\" font-size=\"13\" style=\"fill:var(--ink-2)\">页表修好后它自然不会再次报错。</text><rect x=\"370\" y=\"10\" width=\"338\" height=\"320\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"539\" y=\"36\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">ecall（System Call）：无条件门铃</text><rect x=\"382\" y=\"54\" width=\"164\" height=\"40\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"464\" y=\"79\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">0x2008: ecall（按门铃）</text><rect x=\"382\" y=\"158\" width=\"164\" height=\"38\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"464\" y=\"182\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">0x200C: 下一条指令</text><rect x=\"594\" y=\"54\" width=\"102\" height=\"86\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"645\" y=\"77\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">OS 处理</text><text x=\"645\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">帮用户干活</text><text x=\"645\" y=\"118\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">sepc 加 4</text><path d=\"M 546 66 L 590 66\" fill=\"none\" stroke-width=\"2\" style=\"stroke:var(--r-contrast)\" marker-end=\"url(#b-red)\"/><text x=\"568\" y=\"60\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">求助</text><path d=\"M 594 86 L 550 86\" fill=\"none\" stroke-width=\"2\" stroke-dasharray=\"4 3\" style=\"stroke:var(--r-contrast)\" marker-end=\"url(#b-red)\"/><text x=\"484\" y=\"114\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">若不加 4：又踩 ecall 无限死循环！</text><path d=\"M 645 140 L 645 177 L 551 177\" fill=\"none\" stroke-width=\"2.6\" style=\"stroke:var(--ok)\" marker-end=\"url(#b-ok)\"/><text x=\"618\" y=\"168\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">sret 跳到 0x200C</text><rect x=\"382\" y=\"214\" width=\"314\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"396\" y=\"239\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">为什么必须 sepc = sepc + 4？</text><text x=\"396\" y=\"262\" font-size=\"13\" style=\"fill:var(--ink-2)\">因为 ecall 唯一的功能就是触发异常，</text><text x=\"396\" y=\"282\" font-size=\"13\" style=\"fill:var(--ink-2)\">跳回 0x2008 就会永远重复按门铃；</text><text x=\"396\" y=\"302\" font-size=\"13\" style=\"fill:var(--ink-2)\">OS 办完事必须手动跳过这 4 个字节。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以底层逻辑非常统一：**CPU 硬件压根不区分你是「犯错进来的」还是「按门铃求助进来的」**——它一律把 `sepc` 记成当前指令地址并切进 `stvec`。真正做决定的是 OS：读完 `scause` 后，觉得该重跑（比如缺页），就原样 `sret`；觉得已经办完了（比如 `ecall` 系统调用），就先把 `sepc` 加 4 再 `sret`。"
+    },
+    {
+      "t": "fold",
+      "title": "理清最容易混的三个词：Trap、Exception 与 Interrupt",
+      "md": "在 RISC-V 体系结构里，所有「打断当前程序、强行把控制权切给 OS」的事件统称为 **Trap（陷入/陷阱）**，下面只分两大类，它们在电路里**共用同一套 `stvec` / `sepc` / `scause` / `sret` 机制**：\n\n| 类别 | 触发来源 | 典型例子 | `sepc` 记录什么？ |\n| :--- | :--- | :--- | :--- |\n| **Exception（异常，同步）** | **CPU 内部当前正在执行的某条指令**直接引起的 | Page Fault（缺页）、Illegal Instruction（非法指令）、**`ecall`（系统调用）** | 这条引起异常的指令地址（缺页原样返回重跑，`ecall` 由 OS 手动 `+4` 跳过） |\n| **Interrupt（中断，异步）** | **CPU 外部硬件事件**随时发来的电信号，和当前指令无关 | 时钟滴答（Timer Interrupt，用于多任务切换）、键盘敲击、网卡收到数据包 | 被打断时「还没执行完的那条指令」地址（处理完原样 `sret` 接着跑，不加 4） |\n\n一句话记住：**Exception（包含系统调用）是指令自己引发的，Interrupt 是外设敲门引发的；但在微架构电路眼里，它们最后都是同一根拉高后切 `PC` 到 `stvec` 的报警电线**（区别只是 `scause` 最高位是 `0` 还是 `1`）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 3,
+      "end": 94,
+      "text": "System Call（系统调用）在硬件层面就是通过 Exception 机制触发的——准确地说，它是一种用户程序故意触发的 Synchronous Exception（同步异常）。"
+    },
+    {
+      "start": 95,
+      "end": 200,
+      "text": "为什么非得走异常机制，不能像调用普通函数那样直接 jal 跳进 OS？因为用户程序运行在 User Mode（用户态），如果允许它随便 jal 跳进内核内存的任意位置，恶意程序就能绕过安全检查直接接管整台电脑。"
+    },
+    {
+      "start": 299,
+      "end": 336,
+      "text": "当程序想读文件或打印屏幕时，先把参数放进 a0–a7，再执行 ecall。"
+    },
+    {
+      "start": 481,
+      "end": 583,
+      "text": "而 sret 如果直接跳回 ecall 会死循环，是因为 ecall 是一个无条件的门铃——它不像 lw 那样修好页表就不报警了，CPU 只要再次踩到 ecall，就会 100% 再次触发异常跳进 OS："
+    },
+    {
+      "start": 1101,
+      "end": 1144,
+      "text": "觉得已经办完了（比如 ecall 系统调用），就先把 sepc 加 4 再 sret。"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "mxaq2p67u847",
+  "at": "2026-12-05T18:04:44.911Z",
+  "q": "啊但是就是如果缺页不就代表这块内存没有被映射到页表中吗，那 os 去访问这个物理地址做 allocation 的时候不是只会遇到缺页吗，这个 allocation 的方式是怎样的，页表这个东西是进程级别的还是共享的？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你卡住的这个点非常经典，一句话就能解开：**「缺页」指的是用户进程自己的 `User_VA` 还没连上任何物理页，绝不代表 OS 内核连不上物理内存！**\n\n用酒店来打比方：物理内存就像一整栋大楼的房间。**OS 内核开机时就拿着一把「万能总钥匙（Direct Map）」**，大楼里每一间空房它随时都能直接开门打扫（绝不会缺页）；所谓**用户进程缺页**，只是客人手里还没领到某间房的**房卡（用户页表映射）**而已。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "OS 分配物理页为何不缺页，以及页表的私有与共享结构",
+      "alt": "上下两栏结构图：上栏展示 OS 分配三步走（用户进程 A 访问未映射 User_VA 触发缺页；OS 内核查 Free List 挑出空闲物理页 0x5000、通过早就映射好的 Direct Map 万能总钥匙直接将其清零而不触发缺页、再把 0x5000 填进进程 A 的页表发房卡）；下栏展示页表的进程私有与内核共享结构（进程 A 和进程 B 各自拥有独立页表，低半区用户空间完全隔离，但高半区内核空间共同指向唯一一份共享的内核页表）。",
+      "svg": "<svg viewBox=\"0 0 720 362\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ar\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"ag\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"ab\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"14\" y=\"10\" width=\"692\" height=\"172\" rx=\"12\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.6\"/><text x=\"28\" y=\"33\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">一、为什么 OS 分配空闲物理页时不缺页？（万能总钥匙 vs 客人房卡）</text><rect x=\"28\" y=\"46\" width=\"176\" height=\"122\" rx=\"9\" style=\"fill:var(--paper);stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"116\" y=\"69\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">用户进程 A</text><text x=\"116\" y=\"93\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">访问 User_VA</text><text x=\"116\" y=\"116\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">页表里 Valid = 0</text><text x=\"116\" y=\"143\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">没领到房卡 → 缺页！</text><line x1=\"204\" y1=\"107\" x2=\"238\" y2=\"107\" style=\"stroke:var(--r-contrast);stroke-width:2.2\" marker-end=\"url(#ar)\"/><text x=\"222\" y=\"98\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">缺页</text><rect x=\"242\" y=\"46\" width=\"236\" height=\"122\" rx=\"9\" style=\"fill:var(--accent-soft);stroke:var(--marker);stroke-width:2.6\"/><text x=\"360\" y=\"68\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">OS 内核分配三步（全程不缺页）</text><text x=\"254\" y=\"93\" font-size=\"12.5\" style=\"fill:var(--ink)\">1. 查 Free List 挑空页 0x5000</text><text x=\"254\" y=\"116\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">2. 走 Direct Map 直接清零</text><text x=\"254\" y=\"139\" font-size=\"12.5\" style=\"fill:var(--ink)\">3. 把 0x5000 填进进程 A 页表</text><text x=\"360\" y=\"159\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">OS 早有万能总钥匙，读写空页绝不缺页</text><line x1=\"478\" y1=\"107\" x2=\"512\" y2=\"107\" style=\"stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#ag)\" marker-start=\"url(#ag)\"/><text x=\"495\" y=\"98\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">清零</text><rect x=\"516\" y=\"46\" width=\"176\" height=\"122\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"604\" y=\"69\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">物理内存 DRAM</text><text x=\"604\" y=\"94\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">空物理页 PA = 0x5000</text><text x=\"604\" y=\"119\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">内核 Direct Map 早已</text><text x=\"604\" y=\"138\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">提前映射好这间空房</text><text x=\"604\" y=\"158\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">只是还没发给进程 A</text><rect x=\"14\" y=\"194\" width=\"692\" height=\"158\" rx=\"12\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.6\"/><text x=\"28\" y=\"217\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">二、页表是进程私有还是共享？（低半区各管各的，高半区共用一份）</text><rect x=\"28\" y=\"229\" width=\"188\" height=\"110\" rx=\"9\" style=\"fill:var(--paper);stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"122\" y=\"249\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">进程 A 的页表</text><rect x=\"38\" y=\"259\" width=\"168\" height=\"32\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"122\" y=\"280\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">高半区：内核空间</text><rect x=\"38\" y=\"297\" width=\"168\" height=\"32\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"122\" y=\"318\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">低半区：A 私有用户页</text><rect x=\"256\" y=\"238\" width=\"208\" height=\"66\" rx=\"9\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"360\" y=\"263\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">共享的内核页表（唯一一份）</text><text x=\"360\" y=\"287\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">含 Direct Map，进内核免切换</text><rect x=\"504\" y=\"229\" width=\"188\" height=\"110\" rx=\"9\" style=\"fill:var(--paper);stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"598\" y=\"249\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">进程 B 的页表</text><rect x=\"514\" y=\"259\" width=\"168\" height=\"32\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"598\" y=\"280\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">高半区：内核空间</text><rect x=\"514\" y=\"297\" width=\"168\" height=\"32\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"598\" y=\"318\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">低半区：B 私有用户页</text><line x1=\"206\" y1=\"275\" x2=\"252\" y2=\"275\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#ab)\"/><line x1=\"514\" y1=\"275\" x2=\"468\" y2=\"275\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#ab)\"/><text x=\"360\" y=\"330\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">进程 A 和 B 的低半区完全隔离，互看不见对方内存</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "把你的两个具体追问再收束成两条干脆的结论：\n1. **物理内存分配（Allocation）是怎么做的？** OS 自己在常驻内核内存里维护着一份**空闲页框表（Free Page Frame List，Linux 里叫 Buddy Allocator 伙伴系统）**，像前台的「空房登记簿」。缺页时 OS 从表里摘下一个空闲物理页（如 `0x5000`），通过内核的 **Direct Map** 把它清零（防止残留上一个进程的隐私数据），最后把这条映射写进该进程的用户页表即可。\n2. **页表是进程私有还是共享的？** **整体是进程私有（Per-Process）的，但高半区内核映射是全局共享的。** 每个进程有自己独立的根页表，保证进程 A 和进程 B 的用户空间彻底隔离；而所有进程页表的高半区都指向**同一份内核页表**，这样发生系统调用或 Page Fault 陷入内核时，CPU 连页表都不用切换就能直接干活！"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：为什么还要「按需分配（Demand Paging）」而不是程序一启动就全部分好？",
+      "md": "你可能会顺手想到：既然分配就是查 Free List → 清零 → 填页表，干嘛不程序一启动就把所有内存全分配完，省得触发 Page Fault？\n\n这就是现代 OS 极经典的优化——**Demand Paging（按需分页 / 懒分配）**：\n- 当你在 C/C++ 里调用 `malloc(1GB)` 时，OS **根本不会立刻给你分配 1GB 物理内存**！它只是在内核的账本里轻飘飘记了一笔「这 1GB 虚拟地址合法归你了」，但对应的页表项依然保持 `Valid = 0`。\n- 直到你的程序**真正第一次读写到其中某个 4 KB 区域**时，硬件才触发一次 Page Fault，OS 这才现挑一页空闲物理内存清零并填进页表。\n- 好处极大：**既大幅加快程序启动速度，又避免了「申请了一大块但其实只用了一点点」造成的物理内存浪费**。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 20,
+      "end": 71,
+      "text": "「缺页」指的是用户进程自己的 User_VA 还没连上任何物理页，绝不代表 OS 内核连不上物理内存！"
+    },
+    {
+      "start": 155,
+      "end": 195,
+      "text": "所谓用户进程缺页，只是客人手里还没领到某间房的**房卡（用户页表映射）**而已。"
+    },
+    {
+      "start": 580,
+      "end": 606,
+      "text": "进程 A 和 B 的低半区完全隔离，互看不见对方内存"
+    }
+  ]
+}

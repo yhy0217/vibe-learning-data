@@ -1,0 +1,65 @@
+{
+  "id": "mx727ahrqo11",
+  "at": "2026-12-03T04:33:09.855Z",
+  "q": "所以对于冻结我们应该处理当前阶段的输入寄存器（设阶段是 x，则 prev/x)\n对于 flush 我们应该处理输出寄存器是吗 (x/next)",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "只对了一半：**冻结（Freeze）确实是锁住 `prev/X` 及更上游**，但 **Flush（清空）并不能简单概括成只处理 `X/next`**。\n\n因为当阶段 `X` 触发事件时，左侧 **`prev/X` 及更上游** 与右侧 **`X/next`** 管的不是同一批指令：\n- **Stall（暂停）**：左冻右清——冻结 `prev/X` 及更上游（保住等待中的指令），同时把 **`X/next` 清成 NOP 气泡（Inject Bubble）**，防止还没算完的指令溜进下一级。\n- **Branch Misprediction（分支预测错误）**：只清左、不清右——清空 `prev/X` 及更上游（杀掉误取的年轻指令），但 **`X/next` 绝对不能清**，因为阶段 `X` 里的分支指令本身是合法的（例如 `jalr` 还要继续流到 `WB` 写回 `ra`）。\n- **Exception（异常）**：左右全清——清空 `prev/X` 及更上游（杀掉年轻指令），**同时清空 `X/next`**（杀掉阶段 `X` 里出错的那条指令本身，防止它留下架构副作用）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "以出问题的阶段 X 为界：左侧 prev/X 与右侧 X/next 分别怎么处理",
+      "alt": "三行对比微架构图，以当前出问题的阶段 X 为中心，横向排列左侧 prev/X 及更上游、阶段 X、右侧 X/next 和更下游四个区域，对比 Stall 暂停（左冻右塞 NOP）、分支猜错（只清左侧，右侧正常放行）与 Exception 异常（左右全清）三种场景下各流水线寄存器的控制动作。",
+      "svg": "<svg viewBox=\"0 0 720 426\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"720\" height=\"426\" rx=\"10\" style=\"fill:var(--sheet)\"/><text x=\"360\" y=\"28\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">以出问题的阶段 X 为界：左侧 prev/X 与右侧 X/next 分别怎么处理</text><text x=\"76\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">触发场景</text><text x=\"256\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">左侧：prev/X 及更上游</text><text x=\"415\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">阶段 X</text><text x=\"549\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">右侧：X/next</text><text x=\"675\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">更下游</text><line x1=\"10\" y1=\"66\" x2=\"710\" y2=\"66\" style=\"stroke:var(--rule);stroke-width:1.5\"/><rect x=\"10\" y=\"78\" width=\"132\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"76\" y=\"114\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Stall 暂停</text><text x=\"76\" y=\"140\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">如 MEM 缓存未命中</text><rect x=\"158\" y=\"78\" width=\"196\" height=\"88\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"256\" y=\"114\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Freeze 冻结（EN 置 0）</text><text x=\"256\" y=\"140\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">锁住 X 的输入与年轻指令</text><line x1=\"354\" y1=\"122\" x2=\"370\" y2=\"122\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"372\" y=\"78\" width=\"86\" height=\"88\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--marker);stroke-width:2\"/><text x=\"415\" y=\"114\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">阶段 X</text><text x=\"415\" y=\"140\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">原地等待</text><line x1=\"458\" y1=\"122\" x2=\"474\" y2=\"122\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"476\" y=\"78\" width=\"146\" height=\"88\" rx=\"8\" style=\"fill:var(--r-causes);fill-opacity:0.15;stroke:var(--r-causes);stroke-width:2\"/><text x=\"549\" y=\"114\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">清空塞入 NOP</text><text x=\"549\" y=\"140\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">拦住未完成结果</text><line x1=\"622\" y1=\"122\" x2=\"638\" y2=\"122\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"640\" y=\"78\" width=\"70\" height=\"88\" rx=\"8\" style=\"fill:var(--ok);fill-opacity:0.12;stroke:var(--ok);stroke-width:1.5\"/><text x=\"675\" y=\"114\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">照常</text><text x=\"675\" y=\"138\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">流动</text><rect x=\"10\" y=\"182\" width=\"132\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"76\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">分支猜错</text><text x=\"76\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">如 EX 发现跳错</text><rect x=\"158\" y=\"182\" width=\"196\" height=\"88\" rx=\"8\" style=\"fill:var(--r-contrast);fill-opacity:0.12;stroke:var(--r-contrast);stroke-width:2\"/><text x=\"256\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Flush 清零</text><text x=\"256\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">杀掉误取的年轻指令</text><line x1=\"354\" y1=\"226\" x2=\"370\" y2=\"226\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"372\" y=\"182\" width=\"86\" height=\"88\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--marker);stroke-width:2\"/><text x=\"415\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">阶段 X</text><text x=\"415\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">自身合法</text><line x1=\"458\" y1=\"226\" x2=\"474\" y2=\"226\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"476\" y=\"182\" width=\"146\" height=\"88\" rx=\"8\" style=\"fill:var(--ok);fill-opacity:0.15;stroke:var(--ok);stroke-width:2\"/><text x=\"549\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">正常放行</text><text x=\"549\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">不清空，继续往后</text><line x1=\"622\" y1=\"226\" x2=\"638\" y2=\"226\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"640\" y=\"182\" width=\"70\" height=\"88\" rx=\"8\" style=\"fill:var(--ok);fill-opacity:0.12;stroke:var(--ok);stroke-width:1.5\"/><text x=\"675\" y=\"218\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">照常</text><text x=\"675\" y=\"242\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">流动</text><rect x=\"10\" y=\"286\" width=\"132\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"76\" y=\"322\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Exception 异常</text><text x=\"76\" y=\"348\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">如 MEM 触发缺页</text><rect x=\"158\" y=\"286\" width=\"196\" height=\"88\" rx=\"8\" style=\"fill:var(--r-contrast);fill-opacity:0.12;stroke:var(--r-contrast);stroke-width:2\"/><text x=\"256\" y=\"322\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Flush 清零</text><text x=\"256\" y=\"348\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">杀掉所有年轻指令</text><line x1=\"354\" y1=\"330\" x2=\"370\" y2=\"330\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"372\" y=\"286\" width=\"86\" height=\"88\" rx=\"8\" style=\"fill:var(--r-contrast);fill-opacity:0.12;stroke:var(--r-contrast);stroke-width:2\"/><text x=\"415\" y=\"322\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">阶段 X</text><text x=\"415\" y=\"348\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">自身出错</text><line x1=\"458\" y1=\"330\" x2=\"474\" y2=\"330\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"476\" y=\"286\" width=\"146\" height=\"88\" rx=\"8\" style=\"fill:var(--r-contrast);fill-opacity:0.12;stroke:var(--r-contrast);stroke-width:2\"/><text x=\"549\" y=\"322\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Flush 清零</text><text x=\"549\" y=\"348\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">杀掉当前出错指令</text><line x1=\"622\" y1=\"330\" x2=\"638\" y2=\"330\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"640\" y=\"286\" width=\"70\" height=\"88\" rx=\"8\" style=\"fill:var(--ok);fill-opacity:0.12;stroke:var(--ok);stroke-width:1.5\"/><text x=\"675\" y=\"322\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">照常</text><text x=\"675\" y=\"346\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">流动</text><text x=\"360\" y=\"406\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">口诀：左侧 prev/X 决定年轻指令是等还是死；右侧 X/next 只看阶段 X 自己能不能继续往下走。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，写 RTL 时不用死背「冻结找输入、Flush 找输出」，只要问两句：**后面的年轻指令还要不要？（要就冻 `prev/X` 及上游，不要就清 `prev/X` 及上游）** 以及 **当前阶段 `X` 这条指令自己能不能往下交差？（没做完或出错就清 `X/next`，合法做完就放行 `X/next`）**。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 158,
+      "end": 193,
+      "text": "同时把 X/next 清成 NOP 气泡（Inject Bubble）"
+    },
+    {
+      "start": 239,
+      "end": 246,
+      "text": "只清左、不清右"
+    },
+    {
+      "start": 291,
+      "end": 293,
+      "text": "阶段"
+    },
+    {
+      "start": 294,
+      "end": 308,
+      "text": "X 里的分支指令本身是合法的"
+    },
+    {
+      "start": 349,
+      "end": 420,
+      "text": "左右全清——清空 prev/X 及更上游（杀掉年轻指令），同时清空 X/next（杀掉阶段 X 里出错的那条指令本身，防止它留下架构副作用）。"
+    },
+    {
+      "start": 506,
+      "end": 520,
+      "text": "左侧：prev/X 及更上游"
+    },
+    {
+      "start": 524,
+      "end": 533,
+      "text": "右侧：X/next"
+    },
+    {
+      "start": 823,
+      "end": 925,
+      "text": "后面的年轻指令还要不要？（要就冻 prev/X 及上游，不要就清 prev/X 及上游） 以及 当前阶段 X 这条指令自己能不能往下交差？（没做完或出错就清 X/next，合法做完就放行 X/next）。"
+    }
+  ]
+}

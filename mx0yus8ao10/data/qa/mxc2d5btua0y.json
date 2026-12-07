@@ -1,0 +1,45 @@
+{
+  "id": "mxc2d5btua0y",
+  "at": "2026-12-06T16:36:33.977Z",
+  "q": "但是我觉得很奇怪啊，对于 branching 为什么不把 imm 的意义设置成“跳过几个 instruction” 而是 “跳过几个 bytes” 直接在译码的时候根据指令长度操作呢？这样不是可以某种意义上跳得更远吗",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的直觉在**Fixed-Length ISA（定长指令集，每条指令长度完全一样）**里完全正确——像早期的 MIPS 就是把 `imm` 定义成「跳过几条 4 字节指令」（硬件 `imm << 2`），确实跳得远一倍。但 RISC-V 支持 **Variable-Length Instructions（变长指令，16 位压缩指令和 32 位标准指令可以混排）**，硬件在执行当前分支时**根本不知道中间要跳过的几条指令各自多长**，所以不能按「条数」算，只能按所有指令长度的最大公约数（**2 字节半字**）来算。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么变长指令集里不能按「跳过几条指令」来跳转",
+      "alt": "上下对照的混排指令内存条与译码器气泡图：上方展示在2字节和4字节指令混排时，按跳过3条指令跳转会让译码器无法在不读取中间指令的情况下算出目标字节地址；下方展示RISC-V由编译器提前算好总偏移12字节并存为imm=+6个半字，硬件直接做一次PC+6×2加法跨过中间所有指令精准落到地址12。",
+      "svg": "<svg viewBox=\"0 0 720 420\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"30\" y=\"28\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">假设按「指令条数」跳（imm = +3 条）：硬件算不出目标地址在哪</text><path d=\"M 30 64 Q 210 30 385 60\" fill=\"none\" stroke-width=\"2.2\" stroke-dasharray=\"6,4\" marker-end=\"url(#arr-red)\" style=\"stroke:var(--r-contrast)\"/><text x=\"210\" y=\"48\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">目标地址 = 0 + 4 + ? + ? + ? （未知）</text><rect x=\"30\" y=\"64\" width=\"120\" height=\"38\" rx=\"4\" stroke-width=\"1.5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"90\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">当前 beq (4B)</text><rect x=\"150\" y=\"64\" width=\"60\" height=\"38\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"180\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">第1条?</text><rect x=\"210\" y=\"64\" width=\"120\" height=\"38\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"270\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">第2条多长?</text><rect x=\"330\" y=\"64\" width=\"60\" height=\"38\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"360\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">第3条?</text><rect x=\"390\" y=\"64\" width=\"120\" height=\"38\" rx=\"4\" stroke-width=\"1.8\" stroke-dasharray=\"5,3\" style=\"fill:var(--sheet);stroke:var(--r-contrast)\"/><text x=\"450\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">目标在哪?</text><rect x=\"510\" y=\"64\" width=\"180\" height=\"38\" stroke-width=\"1\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"600\" y=\"88\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">后续内存</text><text x=\"30\" y=\"118\" font-size=\"13\" style=\"fill:var(--ink-2)\">地址 0</text><text x=\"150\" y=\"118\" font-size=\"13\" style=\"fill:var(--ink-3)\">4</text><text x=\"210\" y=\"118\" font-size=\"13\" style=\"fill:var(--ink-3)\">?</text><text x=\"330\" y=\"118\" font-size=\"13\" style=\"fill:var(--ink-3)\">?</text><text x=\"390\" y=\"118\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">?</text><rect x=\"30\" y=\"128\" width=\"660\" height=\"70\" rx=\"8\" stroke-width=\"1.2\" style=\"fill:var(--paper);stroke:var(--r-contrast)\"/><text x=\"46\" y=\"148\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Decoder（译码器）的困境：</text><text x=\"46\" y=\"168\" font-size=\"14\" style=\"fill:var(--ink)\">手里只有当前这条 beq 指令，根本看不见中间 3 条指令里谁是 2 字节、谁是 4 字节。</text><text x=\"46\" y=\"188\" font-size=\"14\" style=\"fill:var(--ink)\">想按条数算目标地址，就得把中间指令全取出来挨个量长度，跳转速度会彻底崩掉。</text><line x1=\"30\" y1=\"212\" x2=\"690\" y2=\"212\" stroke-width=\"1\" stroke-dasharray=\"4,4\" style=\"stroke:var(--rule)\"/><text x=\"30\" y=\"236\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">RISC-V 按「2 字节半字」跳（imm = +6，即 +12 字节）：一步算出目标地址</text><path d=\"M 30 272 Q 210 238 386 268\" fill=\"none\" stroke-width=\"2.5\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><text x=\"210\" y=\"256\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">直接算 PC + 6 × 2 = 12，跨过中间一切指令</text><rect x=\"30\" y=\"272\" width=\"120\" height=\"38\" rx=\"4\" stroke-width=\"1.5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"90\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">当前 beq (4B)</text><rect x=\"150\" y=\"272\" width=\"60\" height=\"38\" stroke-width=\"1.2\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"180\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">2B</text><rect x=\"210\" y=\"272\" width=\"120\" height=\"38\" stroke-width=\"1.2\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"270\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">4B 指令</text><rect x=\"330\" y=\"272\" width=\"60\" height=\"38\" stroke-width=\"1.2\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"360\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">2B</text><rect x=\"390\" y=\"272\" width=\"120\" height=\"38\" rx=\"4\" stroke-width=\"2\" style=\"fill:var(--marker);stroke:var(--ink)\"/><text x=\"450\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">目标指令 (4B)</text><rect x=\"510\" y=\"272\" width=\"180\" height=\"38\" stroke-width=\"1\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"600\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">后续内存</text><text x=\"30\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">地址 0</text><text x=\"150\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">4</text><text x=\"210\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">6</text><text x=\"330\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">10</text><text x=\"390\" y=\"326\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">12</text><text x=\"510\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">16</text><rect x=\"30\" y=\"336\" width=\"660\" height=\"70\" rx=\"8\" stroke-width=\"1.2\" style=\"fill:var(--paper);stroke:var(--accent)\"/><text x=\"46\" y=\"356\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">Compiler（编译器）与硬件的分工：</text><text x=\"46\" y=\"376\" font-size=\"14\" style=\"fill:var(--ink)\">编译时早就知道中间指令一共占 12 字节，直接把 imm = +6（6 个半字）写进指令里。</text><text x=\"46\" y=\"396\" font-size=\"14\" style=\"fill:var(--ink)\">硬件执行时完全不用管中间夹了什么指令，一次加法 PC + (imm &lt;&lt; 1) 就精准落位。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果一个架构承诺永远只有 4 字节定长指令（如经典 MIPS），就能放心按「指令条数」跳（`imm << 2`）来换双倍距离；而 RISC-V 用这一倍的分支跳转距离，换来了整个生态可以自由混排 16 位、32 位甚至未来 48/64 位指令的扩展性。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与权衡：牺牲了一倍的分支距离，实际写程序够用吗？",
+      "md": "完全够用，而且这笔交易非常划算：\n\n1. **绝大部分条件分支都是局部短跳**：程序里的 `if-else`、`for` / `while` 循环体通常只有几条到几十条指令。B-type 提供的 $\\pm 4\\text{ KB}$ 范围可以覆盖 $\\pm 1024$ 条 32 位指令（混排 RVC 压缩指令时最多能到 $\\pm 2048$ 条），已经覆盖了绝大多数函数的局部控制流。\n2. **真遇到超过 $\\pm 4\\text{ KB}$ 的超远条件分支怎么办？** **Assembler（汇编器）** 会自动把一条超远的条件分支改写成「反向短分支 + `jal`」两条指令（称为 **Branch Relaxation，分支松弛**）：\n```asm\n# 原本想写：beq x1, x2, far_target   (超过 ±4KB)\n# 汇编器自动改写成：\nbne x1, x2, skip_jump   # 条件反过来，不成立就直接跳过下面这行（仅跳 +8 字节）\njal x0, far_target      # 条件成立时用 J-type 跳 ±1 MB\nskip_jump:\n```\n3. **硬件极其干净**：无论未来 RISC-V 扩展出多长的指令（只要长度是 2 字节的倍数），分支单元的加法器永远只需要 `PC + SignExtend(imm << 1)` 这一套固定电路，不需要任何额外的长度查表逻辑。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 102,
+      "end": 171,
+      "text": "但 RISC-V 支持 Variable-Length Instructions（变长指令，16 位压缩指令和 32 位标准指令可以混排）"
+    },
+    {
+      "start": 172,
+      "end": 239,
+      "text": "硬件在执行当前分支时根本不知道中间要跳过的几条指令各自多长，所以不能按「条数」算，只能按所有指令长度的最大公约数（2 字节半字）来算。"
+    },
+    {
+      "start": 761,
+      "end": 824,
+      "text": "而 RISC-V 用这一倍的分支跳转距离，换来了整个生态可以自由混排 16 位、32 位甚至未来 48/64 位指令的扩展性。"
+    }
+  ]
+}

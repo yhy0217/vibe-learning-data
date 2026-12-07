@@ -1,0 +1,16 @@
+{
+  "id": "mxanwhy6u6ga",
+  "at": "2026-12-05T17:03:56.382Z",
+  "q": "我记得除了 L1 i-cache d-cache 做 spliting 之外还有一个地方也做了 instruction 和 data 的 splitting，是哪里？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "是 **L1 TLB（Translation Lookaside Buffer，一级地址转换旁路缓冲）**！它和 L1 Cache 成对拆分成了 **iTLB（Instruction TLB，专给取指翻译地址）** 和 **dTLB（Data TLB，专给数据访存翻译地址）**。\n\n之所以这两个硬件都要在 L1 拆开，原因完全一样——消除流水线里的 **Structural Hazard（结构冒险，两个阶段同一拍抢同一个硬件端口）**：\n- 每一个时钟周期里，流水线前端的 **IF（取指阶段）** 要拿 `PC` 查地址取指令，同时后端的 **MEM（访存阶段）** 要拿访存地址读写数据。\n- 拆成「**iTLB + L1 i-Cache**」和「**dTLB + L1 d-Cache**」两条独立快车道后，取指和访存就能在同一拍各走各的、互不堵车；而往下到了 L2（**L2 Unified TLB** 和 **L2 / L3 Unified Cache**），访问频率低得多，就又重新合并成统一共享池，避免一边满、一边空的容量浪费。\n\n（注：如果你指的是软件/OS 视角，进程虚拟内存也会把 **Text Segment（代码段，只读可执行）** 和 **Data / Heap / Stack（数据区，可读写不可执行）** 分开，但那是出于安全隔离，硬件电路里和 L1 Cache 配对拆分的正是 **L1 iTLB / dTLB**。）"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果一颗流水线 CPU 只拆分了 L1 i-Cache 和 d-Cache，却忘了拆 L1 TLB，那 **IF** 和 **MEM** 还是会在地址翻译这一步撞车排队，流水线的吞吐（**IPC**）照样会被卡住。"
+    }
+  ]
+}
