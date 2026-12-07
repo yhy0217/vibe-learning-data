@@ -1,0 +1,58 @@
+{
+  "id": "mx9qxlk83280",
+  "at": "2026-12-05T01:41:00.392Z",
+  "q": "但是栈本身它在一开始分配的时候就不会是 sp = fp 也就是说会有一定空间大小是吧\n那么所以实际上一个函数的栈本身在物理内存中也不会是连续的对吗\n但是这个是否违反了空间连续性？\n“ALU 把 fp 里的 0x1000\n减去固定偏移 12 字节，\n得到精确地址 0x0FF4，” -> 你这里说的是虚拟地址还会物理地址？",
+  "quotes": [
+    "Stack Allocation（栈上分配）本质上只是「圈地址」：CPU 并没有专门为变量建什么新硬件，所谓在栈上分配空间，仅仅是执行 addi sp, sp, -16 把栈顶指针往下挪，在连续的虚拟地址空间里划出一块属于当前函数的 Stack Frame（栈帧）。"
+  ],
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "四个问题正好串成同一条底层链路，逐个直接拆开：\n\n1. **进门时 `sp` 和 `fp` 确实不相等**：绝大多数函数进门第一件事就是执行 `addi sp, sp, -N`（先挪出整个栈帧大小），再把 `fp` 钉在栈帧高地址起点，所以运行期间 `fp - sp = N`（这就是当前函数的 **Stack Frame** 大小）。\n2. **`0x0FF4` 是 Virtual Address（虚拟地址），不是物理地址**：在现代有操作系统的电脑上，CPU 寄存器（`pc`、`sp`、`fp`）和 ALU 算出来的**全是虚拟地址**。紧接着它会被送进硬件 **MMU（内存管理单元）** 里的 **TLB（Translation Lookaside Buffer，地址转换旁路缓冲）**，瞬间翻译成真正的 **Physical Address（物理地址）**，再去访问 Cache 或 DRAM。\n3. **一个函数的栈帧在物理内存中大多也是连续的，只在跨 4 KB 页边界时才可能断开**：操作系统按 **Page（内存页，通常 4 KB = 4096 字节）** 分配物理内存——**页与页之间**在物理 DRAM 里可能分散在各处，但**同一个 4 KB 页内部在物理上严格连续**。普通函数的栈帧往往只有几十到几百字节，完全塞得进同一页，所以物理上也是连续的；只有恰好跨过 4 KB 页边界时，前后两半才可能落在不同的物理页里。\n4. **这完全不违反 Spatial Locality（空间局部性）**：因为硬件吃局部性的粒度远小于 4 KB——一条 **Cache Line（缓存行）** 只有 **64 字节**，一个 4 KB 物理页里整整有 **64 条连续的 Cache Line**！只要在同一页内读写相邻变量，硬件照样整条 64 字节拉进 L1 SRAM Cache，空间局部性稳稳生效。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "虚拟地址 0x0FF4 如何翻译到物理页，以及为什么不破坏空间局部性",
+      "alt": "左中右三栏架构图：左侧展示虚拟地址空间中连续的两个4KB页（Page A与Page B），fp=0x1000和x=0x0FF4同在Page A内；中间展示ALU算出虚拟地址0x0FF4并经TLB/MMU只换页号、保留低12位页内偏移；右侧展示物理DRAM中两个分散的4KB页帧（Frame #12与Frame #87），强调每个4KB物理页内部严格连续且包含64条64字节Cache Line，因此完全满足空间局部性",
+      "svg": "<svg viewBox=\"0 0 720 355\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ar\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arg\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"14\" y=\"14\" width=\"224\" height=\"326\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"26\" y=\"38\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Virtual Address（虚拟）</text><text x=\"26\" y=\"56\" font-size=\"13\" style=\"fill:var(--ink-2)\">软件看到的栈：永远连续</text><rect x=\"26\" y=\"70\" width=\"200\" height=\"138\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"36\" y=\"90\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">虚拟页 Page A（4 KB）</text><rect x=\"36\" y=\"100\" width=\"180\" height=\"26\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"44\" y=\"118\" font-size=\"13\" style=\"fill:var(--ink)\">fp 锚点：0x1000</text><rect x=\"36\" y=\"130\" width=\"180\" height=\"30\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--marker);stroke-width:2\"/><text x=\"44\" y=\"150\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">变量 x：0x0FF4（页内）</text><rect x=\"36\" y=\"166\" width=\"180\" height=\"26\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"44\" y=\"184\" font-size=\"13\" style=\"fill:var(--ink-2)\">sp 栈顶（与 fp 差 N 字节）</text><line x1=\"20\" y1=\"218\" x2=\"232\" y2=\"218\" style=\"stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:5 4\"/><text x=\"60\" y=\"234\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">4 KB 页边界（Page Boundary）</text><rect x=\"26\" y=\"244\" width=\"200\" height=\"82\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"36\" y=\"266\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">虚拟页 Page B（下 4 KB）</text><text x=\"36\" y=\"288\" font-size=\"13\" style=\"fill:var(--ink-2)\">只有栈深到跨过红线，</text><text x=\"36\" y=\"308\" font-size=\"13\" style=\"fill:var(--ink-2)\">才会用到这一页。</text><rect x=\"264\" y=\"48\" width=\"178\" height=\"114\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"276\" y=\"72\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. ALU 算虚拟地址</text><rect x=\"276\" y=\"84\" width=\"154\" height=\"30\" rx=\"5\" style=\"fill:var(--code-bg)\"/><text x=\"286\" y=\"104\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">0x1000 - 12 = 0x0FF4</text><text x=\"276\" y=\"134\" font-size=\"13\" style=\"fill:var(--ink-2)\">CPU 寄存器与指令里，</text><text x=\"276\" y=\"152\" font-size=\"13\" style=\"fill:var(--ink-2)\">全都是虚拟地址。</text><rect x=\"264\" y=\"192\" width=\"178\" height=\"124\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"276\" y=\"216\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">MMU / TLB 翻译</text><text x=\"276\" y=\"240\" font-size=\"13\" style=\"fill:var(--ink)\">按 4 KB 页查表翻译：</text><text x=\"276\" y=\"262\" font-size=\"13\" style=\"fill:var(--ink)\">• 页号：换成物理页框号</text><text x=\"276\" y=\"284\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">• 页内偏移：原封不动！</text><text x=\"276\" y=\"304\" font-size=\"12\" style=\"fill:var(--ink-2)\">（所以页内顺序完全不变）</text><line x1=\"226\" y1=\"145\" x2=\"260\" y2=\"104\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#ar)\"/><line x1=\"353\" y1=\"162\" x2=\"353\" y2=\"188\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#ar)\"/><rect x=\"468\" y=\"14\" width=\"238\" height=\"326\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"480\" y=\"38\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. Physical DRAM（物理）</text><text x=\"480\" y=\"56\" font-size=\"13\" style=\"fill:var(--ink-2)\">页内严格连续，页间可分散</text><rect x=\"480\" y=\"70\" width=\"214\" height=\"138\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"490\" y=\"92\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">物理页 Frame #12（4 KB 连续）</text><rect x=\"490\" y=\"104\" width=\"194\" height=\"42\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--marker);stroke-width:2\"/><text x=\"498\" y=\"122\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">64 B Cache Line（含变量 x）</text><text x=\"498\" y=\"140\" font-size=\"12\" style=\"fill:var(--ink-2)\">整条拉进 L1 SRAM Cache</text><text x=\"490\" y=\"168\" font-size=\"13\" style=\"fill:var(--ink)\">一页 4 KB = 64 条连续缓存行，</text><text x=\"490\" y=\"188\" font-size=\"13\" style=\"fill:var(--ink)\">完全撑得住空间局部性！</text><text x=\"528\" y=\"228\" font-size=\"13\" style=\"fill:var(--ink-3)\">⋮ 物理地址可能不相邻 ⋮</text><rect x=\"480\" y=\"244\" width=\"214\" height=\"82\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"490\" y=\"266\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">物理页 Frame #87（另一处 4 KB）</text><text x=\"490\" y=\"288\" font-size=\"13\" style=\"fill:var(--ink-2)\">对应虚拟 Page B；页内照样</text><text x=\"490\" y=\"308\" font-size=\"13\" style=\"fill:var(--ink-2)\">连续，只是和 #12 隔开了。</text><path d=\"M 442 230 L 476 140\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#ar)\"/><path d=\"M 442 278 L 476 286\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:4 3\" marker-end=\"url(#arg)\"/></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以可以记住这条规律：**虚拟地址管「软件看起来永远连续」，4 KB 物理页管「内存按块灵活分配」，64 字节 Cache Line 管「硬件吃满空间局部性」**——三层尺度相差几十倍，各司其职、互不冲突。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 43,
+      "end": 147,
+      "text": "绝大多数函数进门第一件事就是执行 addi sp, sp, -N（先挪出整个栈帧大小），再把 fp 钉在栈帧高地址起点，所以运行期间 fp - sp = N（这就是当前函数的 Stack Frame 大小）。"
+    },
+    {
+      "start": 199,
+      "end": 233,
+      "text": "CPU 寄存器（pc、sp、fp）和 ALU 算出来的全是虚拟地址。"
+    },
+    {
+      "start": 236,
+      "end": 352,
+      "text": "它会被送进硬件 MMU（内存管理单元） 里的 TLB（Translation Lookaside Buffer，地址转换旁路缓冲），瞬间翻译成真正的 Physical Address（物理地址），再去访问 Cache 或 DRAM。"
+    },
+    {
+      "start": 393,
+      "end": 433,
+      "text": "操作系统按 Page（内存页，通常 4 KB = 4096 字节） 分配物理内存"
+    },
+    {
+      "start": 435,
+      "end": 458,
+      "text": "页与页之间在物理 DRAM 里可能分散在各处，"
+    },
+    {
+      "start": 459,
+      "end": 479,
+      "text": "同一个 4 KB 页内部在物理上严格连续"
+    }
+  ]
+}

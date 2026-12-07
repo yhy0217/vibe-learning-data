@@ -1,0 +1,35 @@
+{
+  "id": "mxbebqx0bhee",
+  "at": "2026-12-06T05:23:37.860Z",
+  "q": "你的意思是说他通过塞入超长垃圾数据（但是为什么 os 可以允许这种行为发生呢... stack overflow 不会有办法检测吗？还是说这个是在栈内溢出但是没有超过 os 划定的 栈的范围，所以 os 检测不到？这个东西是不是甚至不是 os 检测而是 hw 检测的？）overwrite ra, 然后 在从栈弹出 ra 并 jr 之后就跳到这个黑客写好的地址，然后这个写好的地址就是系统库 libc 里现成函数 system() 的固定虚拟地址，那 cpu 读到地址跳过去执行 shared lib 又怎么了？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你把底层硬件的盲区**完全猜中了**！分两步拆开看：\n\n1. **为什么硬件和 OS 都拦不住溢出覆盖 `ra`？** 确实像你猜的——这是**硬件 MMU（Memory Management Unit，内存管理单元）**负责检测的，但 MMU 管内存权限的最小单位是 **Page（内存页，通常 4 KB）**。平时无限递归触发的 **Stack Overflow（栈溢出）**，是把整块栈撑爆、撞到了栈底专门设成不可读写的 **Guard Page（保护页）**，MMU 才会立刻报 **Page Fault（缺页异常）**让 OS 杀掉进程；而黑客的 **Stack Buffer Overflow（栈缓冲区溢出）**只越界了几十字节，**`buf` 和 `ra` 都在同一块合法可写的栈页里**，MMU 眼里「你只是在写自己的合法栈内存」，完全放行。\n2. **跳去执行 `libc` 里的 `system()` 又怎么了？** 因为 `system()` 是 C 标准库自带的「核按钮」——它的功能就是**直接启动操作系统命令行 Shell（`/bin/sh`）去执行任意命令**。只要黑客在篡改 `ra` 的同时顺手把参数（如 RISC-V 里的 `a0`）指向字符串 `\"/bin/sh\"`（`libc` 里甚至自带这个字符串），CPU 一跳进 `system()`，黑客就直接拿到了这个程序的**交互式命令行控制权**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么硬件放行了溢出和跳转，以及跳进 system() 的后果",
+      "alt": "左右两栏图：左侧展示硬件 MMU 只按 4 KB 内存页检查权限，buf 溢出覆盖紧挨着的返回地址 ra 全都在合法可写的栈页内部，MMU 看不见栈内变量边界所以放行，只有撑爆整块栈撞到底部 Guard Page 保护页才会被拦截；右侧展示 CPU 执行 jr ra 跳进有合法可执行权限的 libc 代码页后，调用 system(\"/bin/sh\") 直接启动系统命令行，让黑客接管程序权限。",
+      "svg": "<svg viewBox=\"0 0 720 370\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker><marker id=\"arr-r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"20\" y=\"16\" width=\"330\" height=\"338\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.6\"/><text x=\"185\" y=\"40\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第一关：写越界时，硬件为什么不拦？</text><rect x=\"36\" y=\"54\" width=\"298\" height=\"194\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.6\"/><text x=\"185\" y=\"74\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">合法可写的栈页（4 KB Writable Page）</text><rect x=\"52\" y=\"84\" width=\"266\" height=\"42\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--rule)\"/><text x=\"185\" y=\"110\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">buf[16]（局部数组，写满后溢出）</text><line x1=\"185\" y1=\"126\" x2=\"185\" y2=\"144\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-r)\"/><rect x=\"52\" y=\"146\" width=\"266\" height=\"42\" rx=\"6\" style=\"fill:var(--r-contrast);fill-opacity:0.12;stroke:var(--r-contrast)\"/><text x=\"185\" y=\"172\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Return Address（紧挨着，被改写）</text><rect x=\"48\" y=\"200\" width=\"274\" height=\"36\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes)\"/><text x=\"185\" y=\"223\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">MMU 只查页权限：都在可写页内，放行！</text><rect x=\"36\" y=\"260\" width=\"298\" height=\"80\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:5,3\"/><text x=\"185\" y=\"282\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Guard Page（栈底保护页，禁止读写）</text><text x=\"185\" y=\"305\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">只有无限递归撑爆栈并撞到这里，</text><text x=\"185\" y=\"327\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">MMU 才会报 Page Fault 让 OS 拦截</text><rect x=\"370\" y=\"16\" width=\"330\" height=\"338\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.6\"/><text x=\"535\" y=\"40\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第二关：跳进 system() 为什么致命？</text><rect x=\"386\" y=\"54\" width=\"298\" height=\"62\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"535\" y=\"79\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">CPU 执行 jr ra 跳进 libc 代码页</text><text x=\"535\" y=\"101\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">该页有合法可执行权限，MMU 再次放行</text><line x1=\"535\" y1=\"116\" x2=\"535\" y2=\"138\" style=\"stroke:var(--ink-3);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"386\" y=\"140\" width=\"298\" height=\"82\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"535\" y=\"165\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">执行 libc 里的 system(\"/bin/sh\")</text><text x=\"535\" y=\"188\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">这个标准库函数的本职工作就是：</text><text x=\"535\" y=\"210\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">直接启动一个系统命令行 Shell</text><line x1=\"535\" y1=\"222\" x2=\"535\" y2=\"244\" style=\"stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#arr-r)\"/><rect x=\"386\" y=\"246\" width=\"298\" height=\"94\" rx=\"8\" style=\"fill:var(--r-contrast);fill-opacity:0.08;stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"535\" y=\"271\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">后果：黑客接管程序权限</text><text x=\"535\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">若这是服务器或管理员权限程序，</text><text x=\"535\" y=\"319\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">黑客就能直接敲命令偷数据、装木马</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "正因为硬件 MMU 看不见「栈页内部」的越界，现代系统才叠加了三层防线：编译器在 `buf` 和 `ra` 之间埋随机暗号 **Stack Canary（栈金丝雀）**防覆盖、硬件给栈加上 **NX（No-Execute，数据页禁止执行代码）**、操作系统再靠 **ASLR** 把 `libc` 和代码的虚拟地址每次洗牌——三层配合才把这条攻击链堵死。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 140,
+      "end": 249,
+      "text": "平时无限递归触发的 Stack Overflow（栈溢出），是把整块栈撑爆、撞到了栈底专门设成不可读写的 Guard Page（保护页），MMU 才会立刻报 **Page Fault（缺页异常）**让 OS 杀掉进程；"
+    },
+    {
+      "start": 374,
+      "end": 440,
+      "text": "system() 是 C 标准库自带的「核按钮」——它的功能就是直接启动操作系统命令行 Shell（/bin/sh）去执行任意命令。"
+    }
+  ]
+}

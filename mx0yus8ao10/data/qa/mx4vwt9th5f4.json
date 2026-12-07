@@ -1,0 +1,117 @@
+{
+  "id": "mx4vwt9th5f4",
+  "at": "2026-12-01T16:01:30.929Z",
+  "q": "oh 所以 dram 也是分 bank 的，是因为可以接受延迟 + 面积太大不可能接受复制吗？\n你之前是不是说 L1 cache 没有 banking / spliting 但是 L2 & L3 一般会做 spliting？那他们会做 banking吗？L1 会做 banking 吗？",
+  "thread": "mx3xo80exa51",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先帮你把两个地方精准纠偏一下：\n\n1. **DRAM 做 Banking（分体）**：你说对了一半——确实是因为面积和密度限制，绝不可能给 1T1C 单元做多端口或整块复制；但它的目的**不是「因为可以接受延迟」**，恰恰相反，是为了**「藏住（Hide）慢延迟」**。单个 Bank 关旧行、开新行要等几十纳秒，把芯片分成 8~32 个独立 Bank 后，趁 Bank 0 在慢吞吞换物理行时，内存控制器立刻去读写已经开好行的 Bank 1，把这段死等时间遮盖掉（**Bank-Level Parallelism，体级并行**）。\n2. **L1 / L2 / L3 的 Splitting 与 Banking 恰好和你记的相反**：\n   - **Split（指令与数据分离）** 是 **L1** 才做的（拆成 **L1I** 和 **L1D**），因为 CPU 每一拍既要取指令又要读写数据；**L2 和 L3** 通常是 **Unified（指令数据统一存放）**，只不过 **L3** 在多核芯片上会按核心切成多个 **L3 Slice（分布式切片）**。\n   - **Banking（物理分体）** 则是 **L1D、L2、L3、DRAM 全都会做**——只是每一层靠它解决的痛点不同。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "同样是 Banking（多体分块）：L1D 用来省面积顶并发，DRAM 用来藏延迟塞满总线",
+      "alt": "左右对比图：左侧展示 L1D Cache 如何用 4 个独立 Bank 在同一拍并行响应 Load A（Bank 0）和 Load B（Bank 2），避免造昂贵的真多端口 SRAM，撞进同一 Bank 时才发生 Bank Conflict 晚一拍；右侧用时间轴展示 DRAM 如何让 Bank 0 慢吞吞换物理行时，由 Bank 1 顶上向共享数据总线传数据，从而藏住换物理行延迟、拉满整体吞吐。",
+      "svg": "<svg viewBox=\"0 0 720 356\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr2\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr3\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"16\" y=\"14\" width=\"336\" height=\"328\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"32\" y=\"40\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1D Cache：用多 Bank 顶住并发访存</text><text x=\"32\" y=\"60\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">省掉昂贵的多端口晶体管，按地址分流请求</text><rect x=\"32\" y=\"78\" width=\"144\" height=\"46\" rx=\"7\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"104\" y=\"98\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load A（同一拍）</text><text x=\"104\" y=\"116\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">地址指向 Bank 0</text><rect x=\"192\" y=\"78\" width=\"144\" height=\"46\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"264\" y=\"98\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load B（同一拍）</text><text x=\"264\" y=\"116\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">地址指向 Bank 2</text><line x1=\"96\" y1=\"124\" x2=\"67\" y2=\"164\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr1)\"/><line x1=\"256\" y1=\"124\" x2=\"223\" y2=\"164\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr2)\"/><rect x=\"34\" y=\"168\" width=\"66\" height=\"74\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"67\" y=\"200\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 0</text><text x=\"67\" y=\"222\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">独立端口</text><rect x=\"112\" y=\"168\" width=\"66\" height=\"74\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"145\" y=\"200\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Bank 1</text><text x=\"145\" y=\"222\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">空闲</text><rect x=\"190\" y=\"168\" width=\"66\" height=\"74\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"223\" y=\"200\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 2</text><text x=\"223\" y=\"222\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">独立端口</text><rect x=\"268\" y=\"168\" width=\"66\" height=\"74\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"301\" y=\"200\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Bank 3</text><text x=\"301\" y=\"222\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">空闲</text><rect x=\"32\" y=\"258\" width=\"304\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"44\" y=\"284\" font-size=\"13.5\" style=\"fill:var(--ink)\">不同 Bank：同一拍并行读出，不卡流水线</text><text x=\"44\" y=\"310\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">撞同一 Bank：Bank Conflict，晚一拍重放</text><rect x=\"368\" y=\"14\" width=\"336\" height=\"328\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"384\" y=\"40\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">DRAM：用多 Bank 藏住行开关延迟</text><text x=\"384\" y=\"60\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">1T1C 单元绝不能加端口，靠错开干活填满总线</text><text x=\"446\" y=\"90\" font-size=\"13\" style=\"fill:var(--ink-3)\">时间向右推进</text><line x1=\"534\" y1=\"86\" x2=\"676\" y2=\"86\" style=\"stroke:var(--ink-3);stroke-width:1.4\" marker-end=\"url(#arr3)\"/><text x=\"384\" y=\"128\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 0</text><rect x=\"446\" y=\"104\" width=\"126\" height=\"36\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.4;stroke-dasharray:5 3\"/><text x=\"509\" y=\"127\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">换物理行（慢）</text><rect x=\"576\" y=\"104\" width=\"110\" height=\"36\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"631\" y=\"127\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">传数据</text><text x=\"384\" y=\"174\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 1</text><rect x=\"446\" y=\"150\" width=\"126\" height=\"36\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"509\" y=\"173\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">传数据</text><rect x=\"576\" y=\"150\" width=\"110\" height=\"36\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.4;stroke-dasharray:5 3\"/><text x=\"631\" y=\"173\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">换物理行</text><text x=\"384\" y=\"224\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">数据总线</text><rect x=\"446\" y=\"200\" width=\"126\" height=\"36\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"509\" y=\"223\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 1 供数</text><rect x=\"576\" y=\"200\" width=\"110\" height=\"36\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"631\" y=\"223\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 0 供数</text><rect x=\"384\" y=\"258\" width=\"304\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"396\" y=\"284\" font-size=\"13.5\" style=\"fill:var(--ink)\">Bank 0 慢吞吞换物理行时，Bank 1 照常供数</text><text x=\"396\" y=\"310\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">单次延迟没变短，但整体总线吞吐大幅提升</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "L1 Cache"
+        },
+        {
+          "name": "L2 Cache"
+        },
+        {
+          "name": "L3 Cache"
+        },
+        {
+          "name": "DRAM 主存"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "指令与数据是否分离（Split）",
+          "values": [
+            "是（Split：L1I 与 L1D 分开），每拍同时取指和读写数据互不抢路",
+            "否（Unified：指令数据混存），容量动态共享、命中率更高",
+            "否（Unified），但物理上会按核心切成多个 L3 Slice（分布式切片）",
+            "否（Unified），代码和数据统一按物理地址存放在内存里"
+          ]
+        },
+        {
+          "aspect": "是否做 Banking（多体分块）",
+          "values": [
+            "会（L1D 常见 8~16 个 Bank）",
+            "会（常见 4~8 个 Bank）",
+            "会（多 Slice 本身就是粗粒度 Bank，内部再细分子 Bank）",
+            "会（单颗芯片常见 8~32 个独立 Bank）"
+          ]
+        },
+        {
+          "aspect": "做 Banking 的核心目的",
+          "values": [
+            "一拍并发响应 2~3 条 Load 和 1~2 条 Store，避免造昂贵的真多端口 SRAM",
+            "同时承接 L1 未命中、硬件预取和核间监听，并切小阵列降 RC 延迟",
+            "让十几个核心并发访问不挤爆单端口，同时把几十 MB 阵列折小",
+            "隐藏几十纳秒的换物理行延迟，让外部数据总线一直有活干"
+          ]
+        },
+        {
+          "aspect": "两个请求撞进同一 Bank",
+          "values": [
+            "Bank Conflict（存储体冲突）：其中一条晚 1 拍重放",
+            "排队等待，延迟多几拍",
+            "在环形总线或 Mesh 上排队仲裁",
+            "Row Conflict（行冲突）：关旧行再开新行，额外多等几十纳秒"
+          ]
+        }
+      ],
+      "bottom": "一句话记牢：Split（分离）是「按用途拆（指令 vs 数据）」，只发生在 L1；Banking（分体）是「按地址切块换并发」，从 L1D 到 DRAM 全链路都在用。"
+    },
+    {
+      "t": "text",
+      "md": "所以，为什么只有 **Register File（寄存器堆）** 敢直接做「真多端口」（一拍能同时读 6~10 个寄存器）而不靠 Banking？因为寄存器堆总共才几百字节，多加晶体管也占不了多少面积；一旦到了几十 KB 的 **L1D** 乃至几十 GB 的 **DRAM**，真多端口的面积和功耗代价直接爆炸，**Banking（分体并发）** 就成了全存储层次唯一划算的通用解法。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 104,
+      "end": 123,
+      "text": "为了**「藏住（Hide）慢延迟」**"
+    },
+    {
+      "start": 168,
+      "end": 251,
+      "text": "趁 Bank 0 在慢吞吞换物理行时，内存控制器立刻去读写已经开好行的 Bank 1，把这段死等时间遮盖掉（Bank-Level Parallelism，体级并行）。"
+    },
+    {
+      "start": 426,
+      "end": 479,
+      "text": "Banking（物理分体） 则是 L1D、L2、L3、DRAM 全都会做——只是每一层靠它解决的痛点不同。"
+    },
+    {
+      "start": 501,
+      "end": 528,
+      "text": "L1D 用来省面积顶并发，DRAM 用来藏延迟塞满总线"
+    },
+    {
+      "start": 1045,
+      "end": 1117,
+      "text": "会（L1D 常见 8~16 个 Bank）会（常见 4~8 个 Bank）会（多 Slice 本身就是粗粒度 Bank，内部再细分子 Bank）"
+    },
+    {
+      "start": 1305,
+      "end": 1337,
+      "text": "Bank Conflict（存储体冲突）：其中一条晚 1 拍重放"
+    },
+    {
+      "start": 2314,
+      "end": 2394,
+      "text": "一旦到了几十 KB 的 L1D 乃至几十 GB 的 DRAM，真多端口的面积和功耗代价直接爆炸，Banking（分体并发） 就成了全存储层次唯一划算的通用解法。"
+    }
+  ]
+}

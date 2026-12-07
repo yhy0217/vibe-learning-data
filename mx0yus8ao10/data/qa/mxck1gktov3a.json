@@ -1,0 +1,40 @@
+{
+  "id": "mxck1gktov3a",
+  "at": "2026-12-07T00:51:21.773Z",
+  "q": "怎么理解被缓存块边界劈成两半？怎么理解缓存块？缓存块就是 cache line 吗？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**是的，缓存块（Cache Block）就是 Cache Line（缓存行）**，两者在计算机体系结构里是同一个概念（教材常叫 Cache Block，工程界常叫 Cache Line）。\n\n- **怎么理解 Cache Line（缓存行）？** CPU 往缓存搬数据绝不按 1 字节零买，而是把整个内存按固定大小（现代 CPU 几乎都是 **64 字节**）切成一箱一箱的固定区间：`0~63` 是第 0 箱，`64~127` 是第 1 箱……每次缺数据时，硬件一定**整箱一起搬进缓存**。这利用的是 **Spatial Locality（空间局部性，刚读完一个地址，大概率马上要读紧挨着的下一个地址）**。（顺带区分一下：上一轮说每次从 L1 缓存捞 16 字节给 Fetch Buffer，那个叫 **Fetch Block（取指块）**，相当于从 64 字节大箱里分 4 次、每次端出 16 字节，两者边界都是按固定倍数一刀切死的。）\n- **怎么理解「被边界劈成两半」？** 因为支持 16 位 RVC 压缩指令后，指令按 2 字节紧密排布，起始地址可以是任意偶数。如果前面的指令刚好占满地址 `0~61`，接下来排到地址 `62` 时偏偏来了一条 **4 字节（32 位）指令**（占 `62~65`），它就会横跨 `63 | 64` 这道 **Cache Line Boundary（缓存行边界）**——低半截 `H0` 留在第 0 箱末尾，高半截 `H1` 掉进第 1 箱开头。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "一条 4 字节指令如何被 Cache Line（缓存行）边界劈成两半",
+      "alt": "左右并排的两箱64字节Cache Line结构图：左侧Cache Line 0装地址0到63，末尾62到63是黄色高亮的指令低半截H0；中间红色虚线标出63与64之间的缓存行边界；右侧Cache Line 1装地址64到127，开头64到65是同一条指令的高半截H1；底部说明读完第0箱只拿到H0，必须等第1箱也到达后才能在Fetch Buffer里拼回完整指令。",
+      "svg": "<svg viewBox=\"0 0 720 300\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"24\" y=\"30\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">一条 4 字节指令如何被 Cache Line（缓存行）边界「劈成两半」</text><rect x=\"24\" y=\"52\" width=\"324\" height=\"130\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.6\"/><text x=\"38\" y=\"76\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Cache Line 0（第 0 箱，共 64 字节）</text><text x=\"38\" y=\"97\" font-size=\"13\" style=\"fill:var(--ink-2)\">固定装地址 0 到 63，一整箱搬进缓存</text><rect x=\"38\" y=\"112\" width=\"184\" height=\"54\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"130\" y=\"144\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">前面指令混排 (0~61)</text><rect x=\"224\" y=\"112\" width=\"112\" height=\"54\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:2\"/><text x=\"280\" y=\"135\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">H0 (低16位)</text><text x=\"280\" y=\"155\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">地址 62~63</text><rect x=\"372\" y=\"52\" width=\"324\" height=\"130\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:6,4\"/><text x=\"386\" y=\"76\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cache Line 1（第 1 箱，共 64 字节）</text><text x=\"386\" y=\"97\" font-size=\"13\" style=\"fill:var(--ink-2)\">固定装地址 64 到 127（可能还没进缓存）</text><rect x=\"384\" y=\"112\" width=\"112\" height=\"54\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:2\"/><text x=\"440\" y=\"135\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">H1 (高16位)</text><text x=\"440\" y=\"155\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">地址 64~65</text><rect x=\"498\" y=\"112\" width=\"184\" height=\"54\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"590\" y=\"144\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">后续指令 (66~127)</text><line x1=\"360\" y1=\"46\" x2=\"360\" y2=\"194\" style=\"stroke:var(--r-contrast);stroke-width:2.5;stroke-dasharray:6,4\"/><rect x=\"288\" y=\"194\" width=\"144\" height=\"26\" rx=\"13\" style=\"fill:var(--r-contrast)\"/><text x=\"360\" y=\"212\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--sheet)\">63 | 64 缓存行边界</text><rect x=\"24\" y=\"232\" width=\"672\" height=\"56\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"40\" y=\"255\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">同一条 4 字节指令（地址 62~65）被硬生生拆在两箱里：</text><text x=\"40\" y=\"276\" font-size=\"14\" style=\"fill:var(--ink)\">读完第 0 箱只拿到 H0，必须等第 1 箱也搬进缓存拿到 H1，才能在 Fetch Buffer 里拼回完整指令。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，你可以把这件事和你刚学过的 **Natural Alignment（自然对齐）** 串起来：如果一个 CPU 只支持纯 32 位指令（没有 16 位 RVC），那每条指令的起始地址一定是 4 的倍数（`0, 4, …, 60, 64`），**永远不可能跨过 64 字节的 Cache Line 边界**；正是为了引入 16 位 RVC 节省代码体积，放弃了 4 字节对齐，硬件才不得不付出「处理跨边界半截指令」的代价。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 206,
+      "end": 280,
+      "text": "每次缺数据时，硬件一定整箱一起搬进缓存。这利用的是 Spatial Locality（空间局部性，刚读完一个地址，大概率马上要读紧挨着的下一个地址）"
+    },
+    {
+      "start": 289,
+      "end": 393,
+      "text": "上一轮说每次从 L1 缓存捞 16 字节给 Fetch Buffer，那个叫 Fetch Block（取指块），相当于从 64 字节大箱里分 4 次、每次端出 16 字节，两者边界都是按固定倍数一刀切死的。）"
+    },
+    {
+      "start": 968,
+      "end": 1125,
+      "text": "如果一个 CPU 只支持纯 32 位指令（没有 16 位 RVC），那每条指令的起始地址一定是 4 的倍数（0, 4, …, 60, 64），永远不可能跨过 64 字节的 Cache Line 边界；正是为了引入 16 位 RVC 节省代码体积，放弃了 4 字节对齐，硬件才不得不付出「处理跨边界半截指令」的代价。"
+    }
+  ]
+}

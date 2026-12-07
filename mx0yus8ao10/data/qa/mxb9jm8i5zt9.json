@@ -1,0 +1,40 @@
+{
+  "id": "mxb9jm8i5zt9",
+  "at": "2026-12-06T03:09:46.962Z",
+  "q": "因为 addi 的 12 位立即数永远做符号扩展，一旦低 12 位最高位是 1（例如 0xEEF 是负数），直接相加会把高 20 位多减 1（算出 0xDEADAEEF）\n\n这个为什么呀",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "因为 `addi` 在把 12 位立即数扩成 32 位时，永远执行 **Sign Extension（符号扩展，左边空出来的 20 位全部复制最高位）**；只要低 12 位最高位是 1，扩完后高 20 位就会全变成 1（即 `0xFFFFF`），而在 **Two's Complement（二进制补码）** 规则下，高 20 位加上全 1 就完全等价于减 1。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 addi 加上 0xEEF 会把高 20 位多减 1",
+      "alt": "把 32 位加法拆成高 20 位和低 12 位两列竖式：上方是 lui 放入的 0xDEADB 与 0x000，中间是 addi 把 0xEEF 符号扩展后在左列填满 0xFFFFF（标黄提示等价于减 1），下方结果左列变成 0xDEADA。",
+      "svg": "<svg viewBox=\"0 0 720 350\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arrL\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 0 L 10 5 L 0 10 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"345\" y=\"28\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">高 20 位（第 31 到 12 位）</text><text x=\"591\" y=\"28\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">低 12 位（第 11 到 0 位）</text><text x=\"24\" y=\"68\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第一步：lui 指令</text><text x=\"24\" y=\"90\" font-size=\"14\" style=\"fill:var(--ink-2)\">把高 20 位放进高位</text><rect x=\"210\" y=\"42\" width=\"270\" height=\"62\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"345\" y=\"68\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">0xDEADB</text><text x=\"345\" y=\"92\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">原本想要的高 20 位</text><rect x=\"492\" y=\"42\" width=\"198\" height=\"62\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"591\" y=\"68\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">0x000</text><text x=\"591\" y=\"92\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">低位自动补零</text><text x=\"184\" y=\"158\" text-anchor=\"middle\" font-size=\"22\" font-weight=\"bold\" style=\"fill:var(--accent)\">+</text><text x=\"24\" y=\"144\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第二步：addi 指令</text><text x=\"24\" y=\"166\" font-size=\"14\" style=\"fill:var(--ink-2)\">Sign Extension</text><text x=\"24\" y=\"186\" font-size=\"14\" style=\"fill:var(--ink-2)\">把符号位向左填满</text><rect x=\"210\" y=\"118\" width=\"270\" height=\"78\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:2\"/><text x=\"345\" y=\"145\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">0xFFFFF</text><text x=\"345\" y=\"168\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">高位全被填成 1</text><text x=\"345\" y=\"188\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">在补码里这就相当于减 1</text><rect x=\"492\" y=\"118\" width=\"198\" height=\"78\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"591\" y=\"145\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">0xEEF</text><text x=\"591\" y=\"168\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">二进制 1110 1110 1111</text><text x=\"591\" y=\"188\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">最高位是 1（负数）</text><line x1=\"496\" y1=\"142\" x2=\"482\" y2=\"142\" style=\"stroke:var(--r-causes);stroke-width:2.5\" marker-end=\"url(#arrL)\"/><line x1=\"210\" y1=\"210\" x2=\"690\" y2=\"210\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"24\" y=\"250\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">直接相加的结果</text><text x=\"24\" y=\"272\" font-size=\"14\" style=\"fill:var(--r-contrast)\">高 20 位少算了 1</text><rect x=\"210\" y=\"222\" width=\"270\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"345\" y=\"250\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">0xDEADA</text><text x=\"345\" y=\"274\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">原本的 0xDEADB 减掉了 1</text><rect x=\"492\" y=\"222\" width=\"198\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"591\" y=\"250\" text-anchor=\"middle\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ok)\">0xEEF</text><text x=\"591\" y=\"274\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">低 12 位结果正确</text><rect x=\"20\" y=\"302\" width=\"670\" height=\"38\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"355\" y=\"326\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">高 20 位相加后超出的第 32 位进位会被 32 位寄存器丢弃，所以加 0xFFFFF 刚好少 1。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果目标常数的低 12 位最高位是 1（也就是落在 `0x800` 到 `0xFFF`），汇编器就会提前给 `lui` 的高 20 位加 1（改填 `0xDEADC`），这样后面加上 `addi` 带来的减 1 刚好抵消，最终得到正确的 `0xDEADBEEF`。"
+    },
+    {
+      "t": "fold",
+      "title": "一步步算清楚：为什么加 0xFFFFF 等于减 1（点击展开）",
+      "md": "1. **先看 `0xEEF` 扩展后的真实数值**：\n   12 位的 `0xEEF` 写成二进制是 `1110 1110 1111`，最高位（第 11 位）是 `1`，说明它是负数。做 32 位 **Sign Extension（符号扩展）** 后，左边 20 位全补 `1`，变成 `0xFFFFFEEF`（十进制是 $-273$）。\n\n2. **再看十六进制竖式相加**：\n   $$\\text{0xDEADB000} + \\text{0xFFFFFEEF} = \\text{0x1DEADAEEF}$$\n   因为寄存器只有 32 位，最左边的进位 `1`（第 32 位）溢出丢弃，留下的结果就是 **`0xDEADAEEF`**。\n\n3. **为什么 `0xFFFFF` 等价于 $-1$**：\n   在 20 位里，$\\text{0xFFFFF} = 2^{20} - 1$。任何数加上 $2^{20} - 1$ 再把超过 20 位的进位 $2^{20}$ 丢掉，净效果就是**减 1**：\n   $$(\\text{0xDEADB} + 2^{20} - 1) \\bmod 2^{20} = \\text{0xDEADB} - 1 = \\text{0xDEADA}$$\n\n4. **正确拼法（提前加 1 抵消）**：\n   - `lui rd, 0xDEADC` → 寄存器变成 `0xDEADC000`\n   - `addi rd, rd, 0xEEF`（即加 `-273`）→ `0xDEADC000 + 0xFFFFFEEF = 0xDEADBEEF`"
+    }
+  ],
+  "marks": [
+    {
+      "start": 146,
+      "end": 167,
+      "text": "高 20 位加上全 1 就完全等价于减 1"
+    },
+    {
+      "start": 1008,
+      "end": 1135,
+      "text": "在 20 位里，0xFFFFF=220−1\\text{0xFFFFF} = 2^{20} - 10xFFFFF=220−1。任何数加上 220−12^{20} - 1220−1 再把超过 20 位的进位 2202^{20}220 丢掉，净效果就是减 1："
+    }
+  ]
+}

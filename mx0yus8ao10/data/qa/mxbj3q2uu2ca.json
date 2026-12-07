@@ -1,0 +1,60 @@
+{
+  "id": "mxbj3q2uu2ca",
+  "at": "2026-12-06T07:37:21.606Z",
+  "q": "怎么理解 jal 和 jalr 的不同，为什么他们一个是 J-format 一个是 I-format",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "`jal`（**Jump and Link**）和 `jalr`（**Jump and Link Register**）干的其实是同一件事——**跳去新地址，同时把返回地址 `PC + 4` 存进 `rd`**；它们唯一的本质区别在于**跳转起点（Base Address）是谁**，而这一点直接决定了它们分别采用 **J-format** 和 **I-format**：\n\n- **`jal` 用 J-format（起点固定是 `PC`）**：因为 `PC` 是硬件自带的隐式起点，指令里**不需要填源寄存器 `rs1`**，也不需要 `funct3`；省出来的这 **8 位**（5 位 `rs1` + 3 位 `funct3`）全部并给立即数，刚好拼出 **20 位立即数**，让它尽可能跳得远（$\\pm 1\\text{ MB}$）。\n- **`jalr` 用 I-format（起点来自通用寄存器 `rs1`）**：它需要同时指定「存返回地址的 `rd` + 存目标基址的 `rs1` + 12 位偏移 `imm`」，这和 `addi`、`lw` 的操作数结构**一模一样**。为了保持硬件译码极简，RISC-V 直接让它复用 **I-format**，这样 `rs1`、`rd` 和 12 位立即数永远落在固定的比特位上，连寄存器读口和加法器数据通路都能直接共享。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 jal 是 J-format 而 jalr 是 I-format：32 位编码位宽对照",
+      "alt": "上下两条按32位比特位严格对齐的指令编码条：上方是J-format的jal，左起20位立即数、5位rd、7位opcode；下方是I-format的jalr，左起12位立即数、黄色高亮的5位rs1与3位funct3、5位rd、7位opcode。中间用虚线标出第19到12位这8位是分水岭，右侧rd与opcode完全对齐以复用硬件译码电路。",
+      "svg": "<svg viewBox=\"0 0 720 362\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"40\" y=\"30\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">J-format（jal）：起点固定是当前 PC，不用指定源寄存器</text><rect x=\"40\" y=\"42\" width=\"400\" height=\"54\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"240\" y=\"66\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">20 位立即数 imm（省下的 8 位全给它）</text><text x=\"240\" y=\"86\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">目标由当前 PC 加偏移算出，最远跳 ±1 MB</text><rect x=\"440\" y=\"42\" width=\"100\" height=\"54\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"490\" y=\"66\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">rd（5位）</text><text x=\"490\" y=\"86\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">存返回地址</text><rect x=\"540\" y=\"42\" width=\"140\" height=\"54\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"610\" y=\"66\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode（7位）</text><text x=\"610\" y=\"86\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">指令种类</text><line x1=\"280\" y1=\"96\" x2=\"280\" y2=\"220\" stroke-dasharray=\"5 4\" style=\"stroke:var(--marker);stroke-width:2\"/><line x1=\"440\" y1=\"96\" x2=\"440\" y2=\"220\" stroke-dasharray=\"5 4\" style=\"stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"160\" y=\"148\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">jal 起点是当前 PC</text><text x=\"160\" y=\"168\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">不用 rs1，省出 8 位扩到 20 位</text><rect x=\"290\" y=\"128\" width=\"140\" height=\"50\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2\"/><text x=\"360\" y=\"150\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">这 8 位是分水岭</text><text x=\"360\" y=\"169\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">决定是长偏移还是 rs1</text><text x=\"456\" y=\"148\" font-size=\"13.5\" style=\"fill:var(--ink)\">右侧 rd 与 opcode 位置对齐</text><text x=\"456\" y=\"168\" font-size=\"13\" style=\"fill:var(--ink-2)\">硬件译码电路直接复用</text><text x=\"40\" y=\"208\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">I-format（jalr）：起点来自寄存器 rs1，与 addi、lw 共享格式</text><rect x=\"40\" y=\"220\" width=\"240\" height=\"54\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"160\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">12 位立即数 imm</text><text x=\"160\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">相对 rs1 偏移 ±2 KB</text><rect x=\"280\" y=\"220\" width=\"100\" height=\"54\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--marker);stroke-width:2\"/><text x=\"330\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">rs1（5位）</text><text x=\"330\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">目标基址</text><rect x=\"380\" y=\"220\" width=\"60\" height=\"54\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.12;stroke:var(--marker);stroke-width:1.5\"/><text x=\"410\" y=\"244\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">funct3</text><text x=\"410\" y=\"264\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">3位</text><rect x=\"440\" y=\"220\" width=\"100\" height=\"54\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"490\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">rd（5位）</text><text x=\"490\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">存返回地址</text><rect x=\"540\" y=\"220\" width=\"140\" height=\"54\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"610\" y=\"244\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode（7位）</text><text x=\"610\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">指令种类</text><rect x=\"40\" y=\"292\" width=\"640\" height=\"54\" rx=\"8\" style=\"fill:var(--code-bg)\"/><text x=\"360\" y=\"315\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">jal 负责「编译时就定死的近距离跳转」（比如调用附近函数）</text><text x=\"360\" y=\"337\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">jalr 负责「运行时才知道地址的动态跳转」（函数返回、函数指针、配合 AUIPC 远跳）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果目标地址在编译链接时就确定、且离当前 `PC` 不超过 $\\pm 1\\text{ MB}$，直接一条 `jal` 搞定；一旦目标地址是**运行时动态算出来放在寄存器里的**（比如函数返回要跳回 `ra`、C 语言的**函数指针**、C++ 虚函数表，或者刚才讲的 `auipc + jalr` 跨越全 4 GB 远跳），就必须用 `jalr`。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：jal / jalr 衍生的常见伪指令与两个硬件细节",
+      "md": "### 1. 很多熟悉的控制流指令，底层都是 `jal` 或 `jalr`\nRISC-V 把 `x0`（恒为 `0` 的寄存器）当成「垃圾桶」，只要把 `rd` 填成 `x0` 就相当于**只跳转、不保存返回地址**：\n\n| 你写的汇编伪指令 | 真正执行的底层指令 | 含义 |\n| :--- | :--- | :--- |\n| `j label` | `jal x0, label` | 无条件直接跳转（丢弃返回地址） |\n| `ret` | `jalr x0, 0(ra)` | 函数返回：跳回 `ra` 里的地址，不保存新的返回地址 |\n| `jr rs1` | `jalr x0, 0(rs1)` | 跳到寄存器 `rs1` 存的动态地址（常用于 `switch` 跳转表） |\n| `call func` | `auipc ra, hi20` + `jalr ra, lo12(ra)` | 全 32 位地址空间的位置无关函数调用 |\n\n### 2. 为什么 `jalr` 的目标是 `(rs1 + imm) & ~1`（把最低位强行清零）？\n和 `jal` 隐含补 `0` 的理由一致——指令地址必须 **2 字节对齐**。`jalr` 把加法结果的最低位强行清零，一方面保证跳过去的永远是偶数地址，另一方面也方便编译器/运行时在函数指针的最低位临时塞 1 bit 的元数据标记（Pointer Tagging），跳转时硬件自动抹掉。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 86,
+      "end": 154,
+      "text": "它们唯一的本质区别在于跳转起点（Base Address）是谁，而这一点直接决定了它们分别采用 J-format 和 I-format："
+    },
+    {
+      "start": 171,
+      "end": 179,
+      "text": "起点固定是 PC"
+    },
+    {
+      "start": 184,
+      "end": 197,
+      "text": "PC 是硬件自带的隐式起点"
+    },
+    {
+      "start": 278,
+      "end": 314,
+      "text": "让它尽可能跳得远（±1 MB\\pm 1\\text{ MB}±1 MB）。"
+    },
+    {
+      "start": 331,
+      "end": 344,
+      "text": "起点来自通用寄存器 rs1"
+    },
+    {
+      "start": 1391,
+      "end": 1425,
+      "text": "auipc ra, hi20 + jalr ra, lo12(ra)"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "id": "mx5jd76yzl0k",
+  "at": "2026-12-02T02:58:06.634Z",
+  "q": "当我们拉高 stall = 1 的时候 pipeline 会发生什么？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "拉高 **`stall = 1`**（流水线暂停）时，电路干的不是「清零杀掉」，而是**「按暂停键，把流水线一分为二」**：\n\n- **停滞点及上游（`PC`、`IF/ID`、`ID/EX`、`EX/MEM`）全部冻结（Freeze）**：把这些触发器的写使能端接成 **`EN = ~stall`**（等价于把旧输出 `Q` 绕回输入 `D`）。一旦 `stall = 1`，时钟上升沿再怎么跳，它们都锁死旧值原地不动，指令一条都不丢。\n- **停滞点的下游接口（`MEM/WB` 寄存器）必须塞入一个 NOP 气泡（Inject Bubble）**：因为 MEM 阶段那条 `lw` 还没拿到数据，绝不能让它在下一拍溜进 WB 写脏寄存器；但原本已经在 WB 阶段的更老指令不受影响，正常写回退休。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "当 MEM 阶段拉高 stall = 1 时：上游冻结保现场，下游切口塞 NOP，更老指令照常退休",
+      "alt": "五级流水线暂停微架构图：左侧大框标出 PC、IF/ID、ID/EX、EX/MEM 全部收到 EN = ~stall = 0 信号而原地冻结；中间 MEM + MMU 阶段因 TLB Miss 拉高 stall = 1；右侧 MEM/WB 流水线寄存器收到清零信号塞入 NOP 气泡防止未完成指令写脏寄存器；最右侧 WB 阶段的更老指令正常写回退休。底部左右并排对比 Stall（保住旧值原地等待）与 Flush（清成全 0 杀掉年轻指令）的电路区别。",
+      "svg": "<svg viewBox=\"0 0 720 350\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"s-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"s-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"s-org\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"s-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"10\" y=\"14\" width=\"286\" height=\"164\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5 3\"/><text x=\"153\" y=\"36\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">上游全部冻结（EN = 0）：原地保住指令</text><rect x=\"20\" y=\"54\" width=\"42\" height=\"86\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"41\" y=\"92\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC</text><text x=\"41\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--accent)\">锁死</text><path d=\"M 62 97 L 78 97\" fill=\"none\" stroke-width=\"1.8\" style=\"stroke:var(--ink-2)\" marker-end=\"url(#s-ink)\"/><rect x=\"82\" y=\"54\" width=\"48\" height=\"86\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"106\" y=\"92\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">IF/ID</text><text x=\"106\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--accent)\">锁死</text><path d=\"M 130 97 L 146 97\" fill=\"none\" stroke-width=\"1.8\" style=\"stroke:var(--ink-2)\" marker-end=\"url(#s-ink)\"/><rect x=\"150\" y=\"54\" width=\"48\" height=\"86\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"174\" y=\"92\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID/EX</text><text x=\"174\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--accent)\">锁死</text><path d=\"M 198 97 L 214 97\" fill=\"none\" stroke-width=\"1.8\" style=\"stroke:var(--ink-2)\" marker-end=\"url(#s-ink)\"/><rect x=\"218\" y=\"54\" width=\"64\" height=\"86\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"250\" y=\"92\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">EX/MEM</text><text x=\"250\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--accent)\">锁死</text><path d=\"M 282 97 L 308 97\" fill=\"none\" stroke-width=\"1.8\" style=\"stroke:var(--ink-2)\" marker-end=\"url(#s-ink)\"/><rect x=\"312\" y=\"46\" width=\"144\" height=\"102\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:2\"/><text x=\"384\" y=\"74\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">MEM 阶段 + MMU</text><text x=\"384\" y=\"99\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">TLB Miss 等查页表</text><text x=\"384\" y=\"124\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">拉高 stall = 1</text><path d=\"M 456 97 L 476 97\" fill=\"none\" stroke-width=\"1.8\" style=\"stroke:var(--ink-2)\" marker-end=\"url(#s-ink)\"/><rect x=\"480\" y=\"46\" width=\"86\" height=\"102\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"523\" y=\"74\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">MEM/WB</text><text x=\"523\" y=\"99\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">塞入 NOP</text><text x=\"523\" y=\"122\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">RegWrite = 0</text><path d=\"M 566 97 L 586 97\" fill=\"none\" stroke-width=\"1.8\" style=\"stroke:var(--ink-2)\" marker-end=\"url(#s-ink)\"/><rect x=\"590\" y=\"46\" width=\"118\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"649\" y=\"74\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">WB 阶段</text><text x=\"649\" y=\"99\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">更老的指令</text><text x=\"649\" y=\"122\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ok)\">正常写回退休</text><path d=\"M 384 148 L 384 198 L 41 198 L 41 144\" fill=\"none\" stroke-width=\"2.2\" style=\"stroke:var(--accent)\" marker-end=\"url(#s-blue)\"/><path d=\"M 106 198 L 106 144\" fill=\"none\" stroke-width=\"2\" style=\"stroke:var(--accent)\" marker-end=\"url(#s-blue)\"/><path d=\"M 174 198 L 174 144\" fill=\"none\" stroke-width=\"2\" style=\"stroke:var(--accent)\" marker-end=\"url(#s-blue)\"/><path d=\"M 250 198 L 250 144\" fill=\"none\" stroke-width=\"2\" style=\"stroke:var(--accent)\" marker-end=\"url(#s-blue)\"/><text x=\"214\" y=\"217\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">EN = ~stall = 0（关闭写使能，拒绝更新）</text><path d=\"M 384 198 L 523 198 L 523 152\" fill=\"none\" stroke-width=\"2.2\" style=\"stroke:var(--r-contrast)\" marker-end=\"url(#s-red)\"/><text x=\"523\" y=\"217\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">下游切口清成 NOP</text><rect x=\"12\" y=\"236\" width=\"340\" height=\"102\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5\"/><text x=\"26\" y=\"261\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">Stall（暂停冻结）的电路本质</text><text x=\"26\" y=\"285\" font-size=\"13\" style=\"fill:var(--ink)\">把触发器写使能 EN 置 0（旧输出 Q 绕回 D 端）。</text><text x=\"26\" y=\"306\" font-size=\"13\" style=\"fill:var(--ink)\">指令和数据原封不动留着，等 stall 变回 0 后</text><text x=\"26\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">立刻无缝继续跑（用于 TLB Miss、Cache Miss、数据冒险）。</text><rect x=\"368\" y=\"236\" width=\"340\" height=\"102\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"382\" y=\"261\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Flush（冲刷清零）的电路本质</text><text x=\"382\" y=\"285\" font-size=\"13\" style=\"fill:var(--ink)\">用 MUX 强行把触发器 D 端切到全 0（NOP 气泡）。</text><text x=\"382\" y=\"306\" font-size=\"13\" style=\"fill:var(--ink)\">彻底作废并丢弃年轻指令，永不恢复</text><text x=\"382\" y=\"326\" font-size=\"13\" style=\"fill:var(--ink-2)\">（用于分支预测猜错、或触发 Exception 时）。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果 MMU 的 Page Table Walker 查页表花了 30 拍，流水线就会这样原地冻住 30 拍（这 30 拍里 `IPC` 掉成 0，**CPI** 被直接拉高）；等到第 31 拍回填完 TLB 并把 `stall` 拉回 `0`，上游被冻住的指令立刻无缝解冻，照常往前流动。"
+    },
+    {
+      "t": "fold",
+      "title": "小检验：如果卡住的是 ID 阶段（而不是 MEM 阶段），哪几个寄存器冻结、哪里塞 NOP？",
+      "md": "套用同一条**「一分为二」铁律**就能直接推出来：\n\n- **场景**：经典的 **Load-Use Data Hazard**——上一条 `lw` 还在 EX 阶段（数据要到 MEM 阶段才读出来），下一条 `add` 已经在 ID 阶段急着要读这个寄存器，必须暂停 1 拍。\n- **停滞点是 ID 阶段**：\n  1. **上游冻结**：`PC` 和 `IF/ID` 关闭写使能（`EN = 0`），让 `add` 留在 ID 阶段多等 1 拍。\n  2. **下游切口塞 NOP**：往 `ID/EX` 寄存器里塞入一个 NOP 气泡（防止 `add` 带着还没更新的旧数据溜进 EX）。\n  3. **更下游照常跑**：已经在 EX、MEM、WB 里的更老指令（包括那条 `lw`）完全不冻，正常往后推进把数据读出来！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 58,
+      "end": 99,
+      "text": "停滞点及上游（PC、IF/ID、ID/EX、EX/MEM）全部冻结（Freeze）"
+    },
+    {
+      "start": 100,
+      "end": 187,
+      "text": "把这些触发器的写使能端接成 EN = ~stall（等价于把旧输出 Q 绕回输入 D）。一旦 stall = 1，时钟上升沿再怎么跳，它们都锁死旧值原地不动，指令一条都不丢。"
+    },
+    {
+      "start": 188,
+      "end": 309,
+      "text": "停滞点的下游接口（MEM/WB 寄存器）必须塞入一个 NOP 气泡（Inject Bubble）：因为 MEM 阶段那条 lw 还没拿到数据，绝不能让它在下一拍溜进 WB 写脏寄存器；但原本已经在 WB 阶段的更老指令不受影响，正常写回退休。"
+    },
+    {
+      "start": 566,
+      "end": 577,
+      "text": "指令和数据原封不动留着"
+    },
+    {
+      "start": 645,
+      "end": 674,
+      "text": "用 MUX 强行把触发器 D 端切到全 0（NOP 气泡）"
+    },
+    {
+      "start": 675,
+      "end": 717,
+      "text": "彻底作废并丢弃年轻指令，永不恢复（用于分支预测猜错、或触发 Exception 时）"
+    },
+    {
+      "start": 937,
+      "end": 957,
+      "text": "Load-Use Data Hazard"
+    },
+    {
+      "start": 1159,
+      "end": 1206,
+      "text": "已经在 EX、MEM、WB 里的更老指令（包括那条 lw）完全不冻，正常往后推进把数据读出来！"
+    }
+  ]
+}

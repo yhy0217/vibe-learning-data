@@ -1,0 +1,44 @@
+{
+  "id": "mxbe3ejzkiej",
+  "at": "2026-12-06T05:17:08.591Z",
+  "q": "那如果没有 aslr 黑客是怎么因为（什么东西？程序？？）在原位而产生攻击的呢",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "所谓「在原位」，指的是**程序自身的代码、加载的系统库（比如 `libc`），以及栈（Stack）在虚拟地址空间里的位置固定不变**；黑客只要抓到一个内存越界漏洞，就能借这些固定地址把 CPU 拐去执行危险代码。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "没有 ASLR 时，黑客如何靠固定虚拟地址劫持程序（Return-to-libc）",
+      "alt": "四步流程图：左侧画栈帧（含输入缓冲区 buf 和返回地址 ra）与系统库 libc，右侧分四步讲解：1.正常栈帧里 buf 与返回地址紧挨着；2.超长输入触发缓冲区溢出覆盖返回地址；3.黑客填入 libc 中 system() 的固定虚拟地址，函数返回时劫持 CPU 跳转执行；4.开启 ASLR 后 libc 每次随机搬家，提前抄来的地址落空失效。",
+      "steps": [
+        {
+          "say": "函数运行时，Stack（栈）里紧挨着放着输入缓冲区 buf 和 Return Address（返回地址），后者记着函数结束该回哪。"
+        },
+        {
+          "say": "若程序没检查输入长度，黑客塞进超长数据触发 Buffer Overflow（缓冲区溢出），把返回地址覆盖成目标地址。"
+        },
+        {
+          "say": "黑客填入系统库 libc 里现成函数 system() 的固定虚拟地址；函数一返回，CPU 读到假地址就乖乖跳过去执行。"
+        },
+        {
+          "say": "「在原位」指程序代码、libc 和栈的虚拟地址固定，黑客能在自己电脑提前抄下精确地址；开了 ASLR 每次随机搬家，抄来的地址踩空，程序直接拦截。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 404\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"18\" y=\"22\" width=\"240\" height=\"178\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.6\"/><text x=\"138\" y=\"42\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Stack Frame（当前函数栈帧）</text><rect x=\"32\" y=\"54\" width=\"212\" height=\"58\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--rule)\"/><text x=\"138\" y=\"74\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">buf[16]（接收用户输入）</text><text x=\"138\" y=\"96\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\" data-step=\"1-1\">正常输入：\"Alice\"</text><rect x=\"32\" y=\"124\" width=\"212\" height=\"60\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.4\"/><text x=\"138\" y=\"146\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Return Address（返回地址）</text><text x=\"138\" y=\"168\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\" data-step=\"1-1\">原值：回到调用者 main()</text><g data-step=\"2\"><rect x=\"34\" y=\"82\" width=\"208\" height=\"28\" rx=\"4\" style=\"fill:var(--r-contrast);fill-opacity:0.15;stroke:var(--r-contrast)\"/><text x=\"138\" y=\"100\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">超长垃圾数据塞满并溢出</text><line x1=\"138\" y1=\"110\" x2=\"138\" y2=\"124\" style=\"stroke:var(--r-contrast);stroke-width:2.2\" marker-end=\"url(#arr-r)\"/><text x=\"138\" y=\"168\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">被覆盖为 0x7ffff7a52000</text></g><rect x=\"28\" y=\"120\" width=\"220\" height=\"68\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"2-2\"/><g data-step=\"3\"><line x1=\"138\" y1=\"184\" x2=\"138\" y2=\"240\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-r)\"/><rect x=\"84\" y=\"205\" width=\"108\" height=\"22\" rx=\"4\" style=\"fill:var(--sheet)\"/><text x=\"138\" y=\"220\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">ret 劫持跳转</text><rect x=\"18\" y=\"242\" width=\"240\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"138\" y=\"263\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Shared Library（系统库 libc）</text><rect x=\"32\" y=\"274\" width=\"212\" height=\"44\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"138\" y=\"293\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">现成的 system() 函数</text><text x=\"138\" y=\"311\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">固定虚拟地址 0x7ffff7a52000</text></g><rect x=\"14\" y=\"238\" width=\"248\" height=\"94\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"3-3\"/><g data-step=\"4\"><rect x=\"18\" y=\"340\" width=\"240\" height=\"50\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.6;stroke-dasharray:5,3\"/><text x=\"138\" y=\"361\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">开启 ASLR：libc 每次随机搬家</text><text x=\"138\" y=\"380\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">0x7ffff7a52000 变空地，攻击失效</text></g><rect x=\"14\" y=\"336\" width=\"248\" height=\"58\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"4-4\"/><g data-say=\"1\"><text x=\"278\" y=\"44\" font-size=\"15\" style=\"fill:var(--ink)\">函数运行时，<tspan font-weight=\"bold\">Stack（栈）</tspan>里紧挨着放</text><text x=\"278\" y=\"66\" font-size=\"15\" style=\"fill:var(--ink)\">输入缓冲区 buf 和 <tspan font-weight=\"bold\">Return Address</tspan></text><text x=\"278\" y=\"88\" font-size=\"15\" style=\"fill:var(--ink)\">（返回地址），记着函数结束该回哪。</text></g><g data-say=\"2\"><text x=\"278\" y=\"132\" font-size=\"15\" style=\"fill:var(--ink)\">若没检查输入长度，黑客塞入超长数据</text><text x=\"278\" y=\"154\" font-size=\"15\" style=\"fill:var(--ink)\">触发 <tspan font-weight=\"bold\">Buffer Overflow</tspan>（缓冲区溢出），</text><text x=\"278\" y=\"176\" font-size=\"15\" style=\"fill:var(--ink)\">顺着内存把后面的返回地址彻底覆盖。</text></g><g data-say=\"3\"><text x=\"278\" y=\"220\" font-size=\"15\" style=\"fill:var(--ink)\">黑客填入系统库 <tspan font-weight=\"bold\">libc</tspan> 里现成函数</text><text x=\"278\" y=\"242\" font-size=\"15\" style=\"fill:var(--ink)\">system() 的固定虚拟地址；函数一返回，</text><text x=\"278\" y=\"264\" font-size=\"15\" style=\"fill:var(--ink)\">CPU 读到假地址，就乖乖跳过去执行。</text></g><g data-say=\"4\"><text x=\"278\" y=\"306\" font-size=\"15\" style=\"fill:var(--ink)\">「在原位」指程序代码、libc 和栈的</text><text x=\"278\" y=\"328\" font-size=\"15\" style=\"fill:var(--ink)\">虚拟地址固定，黑客能在自己电脑提前</text><text x=\"278\" y=\"350\" font-size=\"15\" style=\"fill:var(--ink)\">抄下精确地址；开了 <tspan font-weight=\"bold\">ASLR</tspan> 每次随机</text><text x=\"278\" y=\"372\" font-size=\"15\" style=\"fill:var(--ink)\">搬家，抄来的地址踩空，程序直接拦截。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，**ASLR** 并不是修复代码里的溢出漏洞，而是把黑客用来精准点穴的「固定虚拟地址地图」每次都重新洗牌，让攻击大概率变成无害的程序崩溃。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 11,
+      "end": 60,
+      "text": "程序自身的代码、加载的系统库（比如 libc），以及栈（Stack）在虚拟地址空间里的位置固定不变"
+    }
+  ]
+}

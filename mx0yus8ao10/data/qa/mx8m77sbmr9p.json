@@ -1,0 +1,65 @@
+{
+  "id": "mx8m77sbmr9p",
+  "at": "2026-12-04T06:40:44.843Z",
+  "q": "怎么理解你说的 ② 交出控制权？\n还有 Make the common case fast（常见情况优先） 并缩小代码体积的典型设计？\n\n函数调用六步与专用指令：① 放参数到 a0–a7 → ② 交出控制权 → ③ 在栈上申请局部空间 → ④ 执行函数体 → ⑤ 结果放 a0–a1 并恢复现场 → ⑥ 返回调用点。每条指令占 4 字节存放在内存中：\n调用用 jal FunctionLabel（Jump and Link，跳转并链接）：一条指令同时完成「把下一条指令地址 PC+4 存入 ra」和「跳去函数」，这是 Make the common case fast（常见情况优先） 并缩小代码体积的典型设计。",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这两句话说的是同一枚硬币的两面——**硬件怎么切换正在跑的函数**，以及**为什么要专门为它做一条二合一指令**：\n\n### 1. 怎么理解「② 交出控制权（Transfer Control）」？\n- 听起来很抽象，在 CPU 硬件上其实**只干了一件事：改写 `PC`（Program Counter，程序计数器）**。\n- 平时 CPU 每拍自动 `PC = PC + 4`，沿着调用者（Caller）的代码一条条往下跑——此时「控制权」在 Caller 手里。\n- 执行 `jal FunctionLabel` 时，硬件瞬间把 **`PC` 改成目标函数 `FunctionLabel` 的首地址**。从下一拍起，取指单元（IF）开始源源不断地取被调用者（Callee）的指令来执行——**`PC` 指着谁的代码，CPU 的控制权就在谁手里**；Caller 原地暂停，直到 Callee 末尾执行 `jr ra` 把 `PC` 改回 `ra`，控制权才交还。\n\n### 2. 为什么 `jal` 是 Make the common case fast 并缩小代码体积的典型设计？\n- **什么是 Common Case（常见情况）？** 现代程序高度模块化，**函数调用是程序里最频繁的控制流操作之一**。\n- **为什么合二为一更划算？** 如果没有 `jal`，每次调用至少得写 2 条指令（先算并保存 `PC+4` 到 `ra`，再跳转），占 8 字节、花 2 拍。但硬件每拍取指时**本来就已经顺手算好了 `PC+4`**，只需多拉一根连线把它送进寄存器堆写 `ra`，就能在**同一拍并行完成「存路标 + 改 PC」**。\n- **直接命中性能铁律与缓存**：按处理器性能铁律 $\\text{Time} = \\text{IC} \\times \\text{CPI} \\times T_{\\text{clk}}$，高频函数调用的动态指令数（**IC**）直接砍半；同时每处调用从 8 字节缩成 4 字节，程序代码体积变小，**L1 I-Cache（指令缓存）** 能装下更多热代码，进一步减少取指未命中。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "拆开做 vs jal 二合一：同拍并行交出控制权并减半代码体积",
+      "alt": "左右对比微架构图：左侧展示如果没有 jal，每次函数调用必须拆成两条指令（共 8 字节、2 拍），先存 PC+4 到 ra，再改 PC 交出控制权；右侧展示 RISC-V 的 jal func（仅 4 字节、1 拍），硬件内部两条支路同一拍并行完成「顺手把现成的 PC+4 写入 ra」和「把 PC 改成 func 入口以交出控制权」，同时降低指令数与代码体积。",
+      "svg": "<svg viewBox=\"0 0 720 326\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-g\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink-3)\"/></marker><marker id=\"a-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"720\" height=\"326\" rx=\"10\" style=\"fill:var(--sheet)\"/><text x=\"360\" y=\"26\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">「交出控制权（改写 PC）」与 jal 二合一的硬件优势</text><rect x=\"16\" y=\"46\" width=\"292\" height=\"242\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"162\" y=\"70\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">若拆成两条指令（无 jal）</text><rect x=\"32\" y=\"84\" width=\"260\" height=\"56\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"162\" y=\"107\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">指令 1（4 字节）：把 PC+4 存入 ra</text><text x=\"162\" y=\"128\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">先留好回家的路标（第 1 拍）</text><line x1=\"162\" y1=\"140\" x2=\"162\" y2=\"164\" marker-end=\"url(#a-g)\" style=\"stroke:var(--ink-3);stroke-width:2\"/><rect x=\"32\" y=\"168\" width=\"260\" height=\"56\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"162\" y=\"191\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">指令 2（4 字节）：把 PC 改成函数入口</text><text x=\"162\" y=\"212\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">再交出控制权（第 2 拍）</text><rect x=\"32\" y=\"240\" width=\"260\" height=\"34\" rx=\"6\" style=\"fill:var(--r-contrast);fill-opacity:0.12;stroke:var(--r-contrast)\"/><text x=\"162\" y=\"262\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">每次调用：2 条指令、占 8 字节</text><rect x=\"330\" y=\"46\" width=\"374\" height=\"242\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"517\" y=\"70\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">RISC-V 的 jal（二合一，1 条指令搞定）</text><rect x=\"346\" y=\"122\" width=\"108\" height=\"66\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--marker);stroke-width:2\"/><text x=\"400\" y=\"149\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">jal func</text><text x=\"400\" y=\"172\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">仅占 4 字节</text><path d=\"M454,142 C472,142 472,115 492,115\" fill=\"none\" marker-end=\"url(#a-b)\" style=\"stroke:var(--accent);stroke-width:2.5\"/><path d=\"M454,168 C472,168 472,197 492,197\" fill=\"none\" marker-end=\"url(#a-ok)\" style=\"stroke:var(--ok);stroke-width:2.5\"/><rect x=\"496\" y=\"84\" width=\"194\" height=\"62\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"593\" y=\"109\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">动作 1：ra 存入 PC+4</text><text x=\"593\" y=\"132\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">顺手复用现成的 PC+4</text><rect x=\"496\" y=\"166\" width=\"194\" height=\"62\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"593\" y=\"191\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">动作 2：PC 改为 func</text><text x=\"593\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">下一拍改取对方代码</text><rect x=\"346\" y=\"240\" width=\"344\" height=\"34\" rx=\"6\" style=\"fill:var(--ok);fill-opacity:0.15;stroke:var(--ok)\"/><text x=\"518\" y=\"262\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">1 拍并行：指令数减半，代码体积减半</text><text x=\"360\" y=\"310\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">「交出控制权」就是把 PC 指向对方代码；把高频调用合成 1 条 jal，就是 Make the common case fast。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "更巧妙的是，RISC-V 连普通的无条件跳转 `j label` 都没单独设计一条硬件指令——直接复用 `jal x0, label`（把不需要的 `PC+4` 扔进永远为 0 的黑洞寄存器 `x0`），既加速了最常见的函数调用，又把硬件译码电路压到了最简。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 112,
+      "end": 141,
+      "text": "改写 PC（Program Counter，程序计数器）。"
+    },
+    {
+      "start": 190,
+      "end": 209,
+      "text": "此时「控制权」在 Caller 手里。"
+    },
+    {
+      "start": 233,
+      "end": 268,
+      "text": "硬件瞬间把 PC 改成目标函数 FunctionLabel 的首地址。"
+    },
+    {
+      "start": 507,
+      "end": 565,
+      "text": "如果没有 jal，每次调用至少得写 2 条指令（先算并保存 PC+4 到 ra，再跳转），占 8 字节、花 2 拍。"
+    },
+    {
+      "start": 752,
+      "end": 772,
+      "text": "高频函数调用的动态指令数（IC）直接砍半"
+    },
+    {
+      "start": 802,
+      "end": 827,
+      "text": "L1 I-Cache（指令缓存） 能装下更多热代码"
+    },
+    {
+      "start": 1113,
+      "end": 1133,
+      "text": "「交出控制权」就是把 PC 指向对方代码"
+    },
+    {
+      "start": 1185,
+      "end": 1216,
+      "text": "RISC-V 连普通的无条件跳转 j label 都没单独设计"
+    }
+  ]
+}

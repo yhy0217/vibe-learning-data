@@ -1,0 +1,72 @@
+{
+  "id": "mxba6nvjhrg3",
+  "at": "2026-12-06T03:27:42.175Z",
+  "q": "我还是没懂，什么叫做 相对 PC 寻址？\n\n为什么 AUIPC 把高 20 位偏移加到当前 PC 上，再由 ADDI、LW 或 JALR 补上低 12 位偏移\n无论程序被搬到内存哪里，算出的地址都会跟着 PC 一起平移，机器码一字不用改？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**PC-Relative Addressing（相对 PC 寻址）**的核心规律就一条：机器码里**只写死「目标离当前指令有多远」**，而真正的起点地址是由 CPU 运行时自动读取 **PC（Program Counter，程序计数器，永远装着当前正在执行指令的真实内存地址）** 来提供的。下面一步步看两条指令是怎么配合、又为什么搬家后一字不用改："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "相对 PC 寻址：AUIPC 配合下条指令如何跟着 PC 自动平移",
+      "alt": "五步分步演示：先展示程序加载在 0x1000 时相对 PC 寻址只记距离 0x4100；再展示偏移量拆成 AUIPC 的高 20 位 0x4 和下条指令的低 12 位 0x100；接着分两步算出 0x5000 和最终地址 0x5100；最后展示程序整体搬家到 0x7000 后，PC 自动变新地址，同一份机器码直接算出新位置 0xB100。",
+      "steps": [
+        {
+          "say": "相对 PC 寻址就是不记死地址 0x5100，只记目标离当前 PC（程序计数器）有多远（这里差 0x4100）。"
+        },
+        {
+          "say": "一条指令塞不下 32 位偏移，于是拆成两半写进机器码：AUIPC 拿高 20 位，下条指令拿低 12 位。"
+        },
+        {
+          "say": "运行时，CPU 先把活的当前 PC 加上高 20 位，算出中间地址 0x5000。"
+        },
+        {
+          "say": "紧接着下一条指令补上低 12 位 0x100，刚好凑齐 0x5100，命中变量 x。"
+        },
+        {
+          "say": "搬家后，硬件里的 PC 自动变成 0x7000；原封不动的机器码再算一遍，结果自动跟着平移到 0xB100！"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 520\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-g\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><line x1=\"348\" y1=\"12\" x2=\"348\" y2=\"508\" style=\"stroke:var(--rule);stroke-dasharray:4 4\"/><g><rect x=\"14\" y=\"14\" width=\"324\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"24\" y=\"32\" font-size=\"13\" style=\"fill:var(--ink-2)\">程序加载在 0x1000</text><rect x=\"24\" y=\"42\" width=\"126\" height=\"48\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"32\" y=\"61\" font-size=\"13\" font-weight=\"bold\">PC = 0x1000</text><text x=\"32\" y=\"79\" font-size=\"13\" style=\"fill:var(--ink-2)\">当前 AUIPC 指令</text><line x1=\"150\" y1=\"66\" x2=\"210\" y2=\"66\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><text x=\"180\" y=\"57\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">+0x4100</text><rect x=\"214\" y=\"42\" width=\"114\" height=\"48\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"224\" y=\"61\" font-size=\"13\" font-weight=\"bold\">0x5100</text><text x=\"224\" y=\"79\" font-size=\"13\" style=\"fill:var(--ink-2)\">全局变量 x</text></g><rect data-step=\"1-1\" x=\"12\" y=\"12\" width=\"328\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:2.5\"/><g data-say=\"1\"><text x=\"360\" y=\"30\" font-size=\"15.5\"><tspan x=\"360\" dy=\"0\"><tspan font-weight=\"bold\">相对 PC 寻址</tspan>就是不记</tspan><tspan x=\"360\" dy=\"22\">死地址 0x5100，只记目标</tspan><tspan x=\"360\" dy=\"22\">离当前 <tspan font-weight=\"bold\">PC</tspan>（程序计数器）</tspan><tspan x=\"360\" dy=\"22\">有多远（这里差 0x4100）。</tspan></text></g><g data-step=\"2\"><rect x=\"14\" y=\"118\" width=\"324\" height=\"80\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"24\" y=\"136\" font-size=\"13\" style=\"fill:var(--ink-2)\">编译写死在机器码里的偏移量 0x4100</text><rect x=\"24\" y=\"146\" width=\"146\" height=\"42\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"32\" y=\"164\" font-size=\"13\" font-weight=\"bold\">AUIPC 存高 20 位</text><text x=\"32\" y=\"181\" font-size=\"13\" style=\"fill:var(--ink-2)\">0x4（代表 0x4000）</text><text x=\"179\" y=\"172\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">+</text><rect x=\"190\" y=\"146\" width=\"138\" height=\"42\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"198\" y=\"164\" font-size=\"13\" font-weight=\"bold\">ADDI/LW 存低 12 位</text><text x=\"198\" y=\"181\" font-size=\"13\" style=\"fill:var(--ink-2)\">0x100</text></g><rect data-step=\"2-2\" x=\"12\" y=\"116\" width=\"328\" height=\"84\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:2.5\"/><g data-say=\"2\"><text x=\"360\" y=\"134\" font-size=\"15.5\"><tspan x=\"360\" dy=\"0\">一条指令塞不下 32 位偏</tspan><tspan x=\"360\" dy=\"22\">移，于是拆成两半写进机</tspan><tspan x=\"360\" dy=\"22\">器码：<tspan font-weight=\"bold\">AUIPC</tspan> 拿高 20 位，</tspan><tspan x=\"360\" dy=\"22\">下条指令拿低 12 位。</tspan></text></g><g data-step=\"3\"><rect x=\"14\" y=\"214\" width=\"324\" height=\"74\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"24\" y=\"233\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">执行 AUIPC t0, 0x4</text><rect x=\"24\" y=\"242\" width=\"96\" height=\"36\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"72\" y=\"265\" text-anchor=\"middle\" font-size=\"13\">PC 0x1000</text><text x=\"129\" y=\"265\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">+</text><rect x=\"138\" y=\"242\" width=\"72\" height=\"36\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"174\" y=\"265\" text-anchor=\"middle\" font-size=\"13\">0x4000</text><line x1=\"212\" y1=\"260\" x2=\"232\" y2=\"260\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><rect x=\"236\" y=\"242\" width=\"92\" height=\"36\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"282\" y=\"265\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\">t0=0x5000</text></g><rect data-step=\"3-3\" x=\"12\" y=\"212\" width=\"328\" height=\"78\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:2.5\"/><g data-say=\"3\"><text x=\"360\" y=\"232\" font-size=\"15.5\"><tspan x=\"360\" dy=\"0\">运行时，CPU 先把活的</tspan><tspan x=\"360\" dy=\"22\">当前 PC 加上高 20 位，</tspan><tspan x=\"360\" dy=\"22\">算出中间地址 0x5000。</tspan></text></g><g data-step=\"4\"><rect x=\"14\" y=\"302\" width=\"324\" height=\"74\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"24\" y=\"321\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">执行 ADDI t0, t0, 0x100</text><rect x=\"24\" y=\"330\" width=\"96\" height=\"36\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"72\" y=\"353\" text-anchor=\"middle\" font-size=\"13\">t0 0x5000</text><text x=\"129\" y=\"353\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">+</text><rect x=\"138\" y=\"330\" width=\"68\" height=\"36\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"172\" y=\"353\" text-anchor=\"middle\" font-size=\"13\">0x100</text><line x1=\"208\" y1=\"348\" x2=\"228\" y2=\"348\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr-g)\"/><rect x=\"232\" y=\"330\" width=\"96\" height=\"36\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"280\" y=\"353\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">0x5100 (x)</text></g><rect data-step=\"4-4\" x=\"12\" y=\"300\" width=\"328\" height=\"78\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:2.5\"/><g data-say=\"4\"><text x=\"360\" y=\"320\" font-size=\"15.5\"><tspan x=\"360\" dy=\"0\">紧接着下一条指令补上低</tspan><tspan x=\"360\" dy=\"22\">12 位 0x100，刚好凑齐</tspan><tspan x=\"360\" dy=\"22\">0x5100，命中变量 x。</tspan></text></g><g data-step=\"5\"><rect x=\"14\" y=\"392\" width=\"324\" height=\"108\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"412\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">程序整体搬家到 0x7000（平移 +0x6000）</text><rect x=\"24\" y=\"422\" width=\"96\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--r-causes)\"/><text x=\"72\" y=\"443\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">PC 0x7000</text><text x=\"128\" y=\"443\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">+</text><rect x=\"136\" y=\"422\" width=\"102\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"187\" y=\"443\" text-anchor=\"middle\" font-size=\"13\">0x4000+0x100</text><line x1=\"240\" y1=\"438\" x2=\"252\" y2=\"438\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr-g)\"/><rect x=\"256\" y=\"422\" width=\"74\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"293\" y=\"443\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">0xB100</text><text x=\"24\" y=\"474\" font-size=\"13\">机器码里的 0x4 和 0x100 一字未改</text><text x=\"24\" y=\"491\" font-size=\"13\" style=\"fill:var(--ok)\">搬家后的变量 x 也刚好平移到了 0xB100</text></g><rect data-step=\"5-5\" x=\"12\" y=\"390\" width=\"328\" height=\"112\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:2.5\"/><g data-say=\"5\"><text x=\"360\" y=\"410\" font-size=\"15.5\"><tspan x=\"360\" dy=\"0\">搬家后，硬件里的 PC 自</tspan><tspan x=\"360\" dy=\"22\">动变成 0x7000；原封不动</tspan><tspan x=\"360\" dy=\"22\">的机器码再算一遍，结果</tspan><tspan x=\"360\" dy=\"22\">自动跟着平移到 0xB100！</tspan></text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以关键在于**「动静分离」**：机器码里存的是**静态的相对距离**（高 20 位 + 低 12 位），而起点是硬件里**动态的 `PC`**；只要整个程序作为一个整体平移了 $\\Delta$，`PC` 会自动加上 $\\Delta$，最终算出的地址也就自动加上了 $\\Delta$，机器码完全不需要重写。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：一行公式看懂平移，以及 ADDI / LW / JALR 各自怎么接力（点击展开）",
+      "md": "### 1. 用一行公式看清为什么自动平移\n假设程序整体往高地址搬家了 $\\Delta$ 字节：\n- 指令的新地址：$\\text{PC}_{\\text{new}} = \\text{PC}_{\\text{old}} + \\Delta$\n- 变量的新地址：$\\text{Target}_{\\text{new}} = \\text{Target}_{\\text{old}} + \\Delta$\n- 两者距离（机器码里存的偏移）：$\\text{offset} = \\text{hi20} + \\text{lo12} = \\text{Target}_{\\text{old}} - \\text{PC}_{\\text{old}}$（**不含基址，搬家前后不变**）\n\n运行时 CPU 算出的结果：\n$$\\text{PC}_{\\text{new}} + \\text{hi20} + \\text{lo12} = (\\text{PC}_{\\text{old}} + \\Delta) + (\\text{Target}_{\\text{old}} - \\text{PC}_{\\text{old}}) = \\text{Target}_{\\text{old}} + \\Delta = \\text{Target}_{\\text{new}}$$\n\n### 2. 为什么后半条可以是 ADDI、LW 或 JALR？\n这三条指令都属于 **I-type**，都自带一个 12 位偏移量，刚好接住 `AUIPC` 算出的中间地址 `t0`：\n- **`AUIPC` + `ADDI`**：只算出目标地址放进寄存器（比如取全局变量的地址 `&x`）。\n- **`AUIPC` + `LW`**：算出地址的同时，直接去内存把变量的值读进寄存器（`lw a0, 0x100(t0)`）。\n- **`AUIPC` + `JALR`**：算出远程函数入口地址并直接跳过去调用（最远可跳前后 $\\pm 2\\text{ GB}$，比单条 `JAL` 的 $\\pm 1\\text{ MB}$ 远得多）。\n\n### 3. 和你刚才问的符号扩展连起来\n和 `LUI + ADDI` 一样，如果低 12 位最高位是 1（落在 `0x800`–`0xFFF`，符号扩展后会变成负数、多减 1），汇编器也会提前给 `AUIPC` 的高 20 位加 1 来抵消。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 0,
+      "end": 32,
+      "text": "PC-Relative Addressing（相对 PC 寻址）"
+    },
+    {
+      "start": 41,
+      "end": 86,
+      "text": "机器码里只写死「目标离当前指令有多远」，而真正的起点地址是由 CPU 运行时自动读取 PC"
+    },
+    {
+      "start": 402,
+      "end": 428,
+      "text": "AUIPC 拿高 20 位，下条指令拿低 12 位。"
+    },
+    {
+      "start": 469,
+      "end": 496,
+      "text": "运行时，CPU 先把活的当前 PC 加上高 20 位，"
+    },
+    {
+      "start": 2066,
+      "end": 2143,
+      "text": "如果低 12 位最高位是 1（落在 0x800–0xFFF，符号扩展后会变成负数、多减 1），汇编器也会提前给 AUIPC 的高 20 位加 1 来抵消。"
+    }
+  ]
+}

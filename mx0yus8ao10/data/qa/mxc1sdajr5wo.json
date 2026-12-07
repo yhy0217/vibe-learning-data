@@ -1,0 +1,90 @@
+{
+  "id": "mxc1sdajr5wo",
+  "at": "2026-12-06T16:20:24.523Z",
+  "q": "那 b-format 他的 PC 表达式是什么？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "B-format（如 `beq`、`bne`、`blt`、`bge`）是 **Conditional Branch（条件分支，满足条件才跳、不满足就往下走）**，所以它的下一条指令地址 `PC_next` 是一个**二选一**的表达式：比较条件成立（**Branch Taken**）就跳到相对当前 `PC` 的目标地址，不成立（**Branch Not Taken**）就顺序执行 `PC + 4`。"
+    },
+    {
+      "t": "view",
+      "kind": "formula",
+      "tex": "\\text{PC}_{\\text{next}} = \\begin{cases} \\text{PC} + \\text{SignExtend}(\\text{imm}[12:1] \\ll 1) & \\text{if condition is true (Taken)} \\\\ \\text{PC} + 4 & \\text{if condition is false (Not Taken)} \\end{cases}",
+      "parts": [
+        {
+          "sym": "\\text{PC}",
+          "means": "当前这条 B-type 分支指令自己在内存里的地址（不是 PC + 4）"
+        },
+        {
+          "sym": "\\text{imm}[12:1] \\ll 1",
+          "means": "指令里存的 12 位偏移量末尾补一个 0（相当于乘以 2），拼出 13 位偶数 Byte Offset（字节偏移量），范围 [-4096, +4094] 字节"
+        },
+        {
+          "sym": "\\text{SignExtend}(\\cdot)",
+          "means": "Sign Extension（符号扩展）：把 13 位有符号偏移量的最高位（符号位）复制填满到 32 位，这样往回跳的负数才能和 32 位 PC 正确相加"
+        },
+        {
+          "sym": "\\text{PC} + 4",
+          "means": "标准 32 位 B-type 指令本身占 4 字节，条件不成立时直接顺着执行紧挨着的下一条指令"
+        }
+      ],
+      "read": "如果两个寄存器 rs1 和 rs2 满足比较条件，就把当前指令地址 PC 加上“12位立即数先乘 2、再符号扩展成 32 位”的字节偏移量；如果不满足条件，就把 PC 加 4 继续往下执行。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "B-type (beq / bne 等)"
+        },
+        {
+          "name": "J-type (jal)"
+        },
+        {
+          "name": "I-type (jalr)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "何时跳转",
+          "values": [
+            "条件成立才跳，否则走 PC + 4",
+            "无条件必跳",
+            "无条件必跳"
+          ]
+        },
+        {
+          "aspect": "PC_next 跳转表达式",
+          "values": [
+            "PC + SignExtend(imm[12:1] << 1)",
+            "PC + SignExtend(imm[20:1] << 1)",
+            "(rs1 + SignExtend(imm[11:0])) & ~1"
+          ]
+        },
+        {
+          "aspect": "立即数是否隐含 ×2",
+          "values": [
+            "是（末位补 0，2 字节对齐）",
+            "是（末位补 0，2 字节对齐）",
+            "否（按 1 字节算，加完后最低位清零）"
+          ]
+        },
+        {
+          "aspect": "是否写返回地址 rd",
+          "values": [
+            "否（没有 rd 槽位，不保存返回地址）",
+            "是（rd = PC + 4）",
+            "是（rd = PC + 4）"
+          ]
+        }
+      ],
+      "bottom": "B-type 和 J-type 一样采用 PC-Relative Addressing（PC 相对寻址）并隐含 ×2，区别只是 B-type 多了条件判断、偏移位宽更短（12 位），且不保存返回地址。"
+    },
+    {
+      "t": "text",
+      "md": "所以，因为基准是**当前分支指令自己的 `PC`**（而不是 `PC + 4`），如果一条分支指令的偏移量填了 `0`（例如 `beq x0, x0, 0`），条件成立时 `PC_next = PC + 0`，CPU 就会永远跳回自己这一行，形成原地死循环。"
+    }
+  ]
+}

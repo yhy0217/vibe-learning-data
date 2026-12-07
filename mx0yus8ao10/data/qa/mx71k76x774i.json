@@ -1,0 +1,118 @@
+{
+  "id": "mx71k76x774i",
+  "at": "2026-12-03T04:15:12.489Z",
+  "q": "所以 stall 发生在下游指令需要比一个 cycle 更多的时候，其本质就是把下游 pipeline 寄存器锁死在当前值（更像是 frozen），实现方式是拉低寄存器的写 en。但是下游的指令在这个之后应该是还是可以正常流动的对吗？\n\nflush 发生在当前阶段处理的指令是错误的 （分支预测错误）/ 触发 exception（还有什么别的场景？）时候，其本质就是把当前阶段的 pipeline 寄存器清 0 （更像是 clear），实现方式是在每个 pipeline 寄存器前接一个 MUX ，可接受的 input 有正常流动的数据和 0，当 flush 拉高时它作为 sel 信号选择 0 作为触发器 input 然后把触发器 D 端切到全 0。\n\n所以是不是可以总结为 stall （冻结）都是发生在出问题点（具体怎么定义“出问题点”？）更年轻的指令上，也就是流水线更上游的部分；flush / nop 都是发生在当前 或者更下游 / 更年长的指令上\n\n但是因为我们说的 flush & stall 都是针对流水线寄存器，所以理论上其实不独属于某个阶段，而是都是两个阶段间的，比如\n1. IF/ID\n2. ID/EX\n3. EX/MEM\n4. MEM/WB\n是吗？但是我应该怎么理解“阶段”和流水线寄存器之间的关系，以及各个流水线之间的寄存器都有哪些？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你对硬件电路机制（`EN=0` 锁死冻结、MUX 切全 0 清空）的理解非常准确，但在**「上游 vs 下游」的方向总结上有一个很关键的反了**，必须立刻掰正：\n\n**铁律：无论 Stall 还是 Flush，永远只动「出问题点及更上游（更年轻）」的指令，绝对不能伤害「更下游（更年长）」的指令。**\n\n- **怎么定义「出问题点」（Hazard / Event Point）**：就是**当前检测到卡顿或错误的那一个阶段**（比如 `ID` 检测到 Load-Use 数据冒险、`EX` 发现分支猜错、`MEM` 发生 Cache/TLB Miss 或 Page Fault）。流水线从左往右流动，所以**左（上游）= 更年轻**，**右（下游）= 更年长**。\n- **Stall（暂停）修正**：你第一段口误写成了「锁死下游」，第三段写对了——其实是**冻结上游（拉低上游寄存器写使能 `EN=0`）**，让**更下游的年长指令照常流完退休**。之所以让你误以为「NOP 在下游」，是因为在出问题点**正右侧的唯一切口**（如 `MEM/WB`）需要做一次 **Bubble Injection（插入气泡）**：只往这一个切口塞 1 个 NOP，防止没干完活的当前指令溜进下一级写脏状态，但再往右的老指令绝不动。\n- **Flush（冲刷）修正**：你总结成「Flush 发生在当前或更下游」，这正好反了！**Flush 杀掉的永远是当前（若它自己出异常）以及更上游（更年轻）的误取指令**。比如 `EX` 发现分支猜错，它右边已经在 `MEM`、`WB` 里的指令是分支**之前**就合法执行的年长指令，必须让它们平安退休；真正要清零杀掉的，是左边 `IF/ID`、`ID/EX` 里猜错后误取进来的年轻指令。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "方向铁律：Stall 冻上游并在切口插气泡，Flush 杀上游，更下游的老指令永远安全",
+      "alt": "上下两行五级流水线对比图：上半部分展示 MEM 阶段发生 Stall 时，上游 PC 到 EX/MEM 全部拉低 EN=0 冻结，唯一切口 MEM/WB 塞入 1 个 NOP 气泡隔离未完成指令，更下游 WB 里的老指令照常退休；下半部分展示 EX 阶段发现分支预测错误触发 Flush 时，PC 改取新地址，上游 IF/ID 与 ID/EX 经 Flush MUX 清零杀掉误取的年轻指令，更下游 EX/MEM、MEM、MEM/WB、WB 里的合法老指令绝对不杀、照常完成。",
+      "svg": "<svg viewBox=\"0 0 720 420\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink-3)\"/></marker></defs><text x=\"18\" y=\"24\" font-size=\"14\" style=\"fill:var(--ink-2)\">← 更上游 / 更年轻的指令（后进流水线）</text><text x=\"702\" y=\"24\" text-anchor=\"end\" font-size=\"14\" style=\"fill:var(--ink-2)\">更下游 / 更年长的指令（先进流水线）→</text><rect x=\"10\" y=\"36\" width=\"700\" height=\"180\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"22\" y=\"60\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">情况一：Stall（暂停）—— 出问题点在 MEM（例如 TLB 或 Cache 未命中，需多等几拍）</text><rect x=\"14\" y=\"72\" width=\"443\" height=\"72\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2;stroke-dasharray:5 3\"/><rect x=\"18\" y=\"82\" width=\"42\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"39\" y=\"104\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC</text><text x=\"39\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">EN=0</text><rect x=\"66\" y=\"82\" width=\"62\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"97\" y=\"104\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">IF</text><text x=\"97\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">取指</text><rect x=\"134\" y=\"82\" width=\"50\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"159\" y=\"104\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">IF/ID</text><text x=\"159\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">EN=0</text><rect x=\"190\" y=\"82\" width=\"62\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"221\" y=\"104\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID</text><text x=\"221\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">译码</text><rect x=\"258\" y=\"82\" width=\"50\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"283\" y=\"104\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID/EX</text><text x=\"283\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">EN=0</text><rect x=\"314\" y=\"82\" width=\"72\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"350\" y=\"104\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">EX</text><text x=\"350\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">执行</text><rect x=\"392\" y=\"82\" width=\"62\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"423\" y=\"104\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">EX/MEM</text><text x=\"423\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">EN=0</text><rect x=\"460\" y=\"82\" width=\"74\" height=\"52\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:2\"/><text x=\"497\" y=\"104\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">MEM</text><text x=\"497\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">卡住等待</text><rect x=\"540\" y=\"82\" width=\"64\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:2\"/><text x=\"572\" y=\"104\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">MEM/WB</text><text x=\"572\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">插NOP</text><rect x=\"610\" y=\"82\" width=\"86\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:2\"/><text x=\"653\" y=\"104\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">WB</text><text x=\"653\" y=\"124\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">照常退休</text><text x=\"22\" y=\"172\" font-size=\"14\" style=\"fill:var(--accent)\">上游 PC 到 EX/MEM 全部拉低写使能（EN=0），锁死旧值原地冻结，指令一条不丢</text><text x=\"22\" y=\"198\" font-size=\"14\" style=\"fill:var(--ink)\">只在切口 MEM/WB 插入 1 个 NOP 气泡防写脏；更下游 WB 里的年长指令照常退休</text><rect x=\"10\" y=\"228\" width=\"700\" height=\"182\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"22\" y=\"252\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">情况二：Flush（冲刷）—— 出问题点在 EX（例如分支预测猜错，误取指令必须作废）</text><rect x=\"129\" y=\"264\" width=\"184\" height=\"72\" rx=\"8\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.4;stroke-dasharray:5 3\"/><rect x=\"388\" y=\"264\" width=\"314\" height=\"72\" rx=\"8\" style=\"fill:none;stroke:var(--ok);stroke-width:1.4;stroke-dasharray:5 3\"/><rect x=\"18\" y=\"274\" width=\"42\" height=\"52\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"39\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC</text><text x=\"39\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">改址</text><rect x=\"66\" y=\"274\" width=\"62\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"97\" y=\"296\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">IF</text><text x=\"97\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">取指</text><rect x=\"134\" y=\"274\" width=\"50\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"159\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">IF/ID</text><text x=\"159\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">清零</text><rect x=\"190\" y=\"274\" width=\"62\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"221\" y=\"296\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID</text><text x=\"221\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">译码</text><rect x=\"258\" y=\"274\" width=\"50\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"283\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID/EX</text><text x=\"283\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">清零</text><rect x=\"314\" y=\"274\" width=\"72\" height=\"52\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:2\"/><text x=\"350\" y=\"296\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">EX</text><text x=\"350\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">发现猜错</text><rect x=\"392\" y=\"274\" width=\"62\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"423\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">EX/MEM</text><text x=\"423\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">正常</text><rect x=\"460\" y=\"274\" width=\"74\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.6\"/><text x=\"497\" y=\"296\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">MEM</text><text x=\"497\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">照常访存</text><rect x=\"540\" y=\"274\" width=\"64\" height=\"52\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"572\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">MEM/WB</text><text x=\"572\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">正常</text><rect x=\"610\" y=\"274\" width=\"86\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.6\"/><text x=\"653\" y=\"296\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">WB</text><text x=\"653\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">照常退休</text><text x=\"22\" y=\"364\" font-size=\"14\" style=\"fill:var(--r-contrast)\">上游 IF/ID 与 ID/EX 经 Flush MUX 清零成 NOP，杀掉猜错后误取进来的年轻指令</text><text x=\"22\" y=\"390\" font-size=\"14\" style=\"fill:var(--ok)\">更下游 EX/MEM 到 WB 是分支之前的合法老指令，绝对不能 Flush，照常执行退休</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "至于你最后问的「阶段（Stage）和流水线寄存器（Pipeline Register）的关系」，你已经摸到最本质的硬件结构了：\n\n- **Stage（阶段）= 纯组合逻辑车间**（比如 ALU、译码器、Cache/MMU，没有记忆，信号流过就算出结果）。\n- **Pipeline Register（流水线寄存器）= 车间之间的同步传送带（D 触发器阵列）**，只在时钟上升沿锁存数据。\n- **一对一归属法则**：每个阶段当前在干什么活，完全由它**正左侧（输入口）**的那个寄存器决定——`PC` 喂给 `IF`，`IF/ID` 喂给 `ID`，`ID/EX` 喂给 `EX`，`EX/MEM` 喂给 `MEM`，`MEM/WB` 喂给 `WB`。所以说「冻结 `ID`」，硬件上就是把 `IF/ID` 的 `EN` 拉低；说「给 `EX` 塞气泡」，硬件上就是把 `ID/EX` 清零。\n\n下面这张表把四组流水线寄存器里具体存的线（数据 + 控制信号 + 元数据）一次列齐："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "IF/ID（喂给 ID）"
+        },
+        {
+          "name": "ID/EX（喂给 EX）"
+        },
+        {
+          "name": "EX/MEM（喂给 MEM）"
+        },
+        {
+          "name": "MEM/WB（喂给 WB）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "核心数据（Datapath）",
+          "values": [
+            "刚取出的 32 位机器码、当前指令 PC、PC+4",
+            "读出的 rs1 与 rs2 数值、符号扩展后的立即数 Imm、PC、PC+4",
+            "ALU 运算结果（或访存地址）、待写入内存的 rs2 数值、跳转目标地址、PC+4",
+            "从内存读出的数据 MemData、ALU 结果（直通绕过内存）、PC+4"
+          ]
+        },
+        {
+          "aspect": "控制信号（Control）",
+          "values": [
+            "无（译码器在 ID 阶段，还没生成控制位）",
+            "EX + MEM + WB 三组全带（如 ALUSrc、ALUOp、MemRead/Write、RegWrite、MemToReg）",
+            "用完 EX 组后丢弃，只剩 MEM + WB 两组控制位",
+            "用完 MEM 组后丢弃，只剩 WB 组（RegWrite、MemToReg）"
+          ]
+        },
+        {
+          "aspect": "随身元数据（Metadata）",
+          "values": [
+            "IF 阶段异常标记（如取指缺页）",
+            "目标寄存器号 rd、源寄存器号 rs1/rs2（给 Forwarding 前递比对用）、异常标记",
+            "目标寄存器号 rd、分支判断结果 Zero/Taken、异常标记",
+            "目标寄存器号 rd（决定写回哪个寄存器）、最终汇总的异常标记"
+          ]
+        }
+      ],
+      "bottom": "规律：控制信号都在 ID 阶段一次性译码生成，随后像接力棒一样往右传，每个阶段消费完自己的那一组就扔掉，所以越往右的流水线寄存器越「瘦」。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：Flush 还有哪些触发场景？& Load-Use 冒险怎么同时触发 Stall + 气泡（点击展开）",
+      "md": "### 1. 除了分支预测错误和异常，还有哪些场景会触发 Flush？\n1. **Branch Misprediction / Jump（控制流改变）**：条件分支猜错，或者无条件跳转 `jal` / `jalr` 在 ID/EX 才算出目标地址，必须冲掉已经跟在后面取进来的年轻指令。\n2. **Synchronous Exception & Asynchronous Interrupt（同步异常与外部中断）**：例如 Page Fault、非法指令、`ecall`，或者网卡/时钟发来外部中断。通常冲刷掉出事指令自己及所有更年轻指令，把 `PC` 切到 `stvec`。\n3. **Pipeline Serialization（流水线序列化 / 副作用同步）**：当程序修改了影响「取指或地址翻译」的底层状态时——例如执行 **`fence.i`**（指令缓存同步，用于自修改代码/JIT 编译器）或改写 **`satp`**（切换进程页表）——后面已经按旧指令或旧页表预取进来的年轻指令全部不可信，硬件必须 Flush 它们并从下一条重新取指。\n4. **乱序核心（OoO）里的 Memory Ordering Violation（访存顺序推测失败）**：在支持乱序执行的 CPU 中，如果一条年轻的 `load` 提前抢跑读了内存，随后更年长的 `store` 才算出它俩地址相同，说明 `load` 读到了旧脏数据，必须 Flush 这条 `load` 及之后所有更年轻的指令重跑。\n\n---\n\n### 2. 另一个经典 Stall 例子：Load-Use Data Hazard（加载-使用数据冒险）\nStall 不只发生在 MEM 阶段多周期访存，也会发生在 **ID 阶段**：\n```assembly\nlw   x1, 0(x2)    # 此时正处于 EX 阶段，数据要等下一拍 MEM 结束才能从 Cache 读出来\nadd  x3, x1, x4   # 此时正处于 ID 阶段，马上进 EX 就需要 x1，但前递（Forwarding）也来不及！\n```\n- **出问题点**：`ID` 阶段的 Hazard Detection Unit（冒险检测单元）。\n- **动作完全遵守方向铁律**：\n  1. **冻上游**：把 `PC` 和 `IF/ID` 拉低 `EN=0` 冻结 1 拍（让 `add` 留在 `ID` 原地再等一拍）。\n  2. **切口插气泡**：把 `ID/EX`（`ID` 正右侧的切口）清零塞入 1 个 NOP 气泡。\n  3. **放行下游**：`lw` 照常从 `EX` 流进 `MEM` 拿到数据，下一拍再通过 **Forwarding（前递旁路）** 把 `x1` 直接喂给刚进 `EX` 的 `add`。\n\n从性能指标看，无论是 Stall 插入的气泡，还是 Flush 杀掉的指令，都会在流水线里留下一拍「没有有效指令退休」的空洞，直接拉高 **CPI**、拉低 **IPC**。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 82,
+      "end": 143,
+      "text": "无论 Stall 还是 Flush，永远只动「出问题点及更上游（更年轻）」的指令，绝对不能伤害「更下游（更年长）」的指令。"
+    },
+    {
+      "start": 180,
+      "end": 301,
+      "text": "当前检测到卡顿或错误的那一个阶段（比如 ID 检测到 Load-Use 数据冒险、EX 发现分支猜错、MEM 发生 Cache/TLB Miss 或 Page Fault）。流水线从左往右流动，所以左（上游）= 更年轻，右（下游）= 更年长。"
+    },
+    {
+      "start": 543,
+      "end": 582,
+      "text": "Flush 杀掉的永远是当前（若它自己出异常）以及更上游（更年轻）的误取指令。"
+    },
+    {
+      "start": 1364,
+      "end": 1400,
+      "text": "每个阶段当前在干什么活，完全由它**正左侧（输入口）**的那个寄存器决定"
+    },
+    {
+      "start": 1462,
+      "end": 1522,
+      "text": "所以说「冻结 ID」，硬件上就是把 IF/ID 的 EN 拉低；说「给 EX 塞气泡」，硬件上就是把 ID/EX 清零。"
+    },
+    {
+      "start": 2873,
+      "end": 2969,
+      "text": "Branch Misprediction / Jump（控制流改变）：条件分支猜错，或者无条件跳转 jal / jalr 在 ID/EX 才算出目标地址，必须冲掉已经跟在后面取进来的年轻指令。"
+    },
+    {
+      "start": 3072,
+      "end": 3078,
+      "text": "出事指令自己"
+    },
+    {
+      "start": 3087,
+      "end": 3100,
+      "text": "把 PC 切到 stvec"
+    }
+  ]
+}

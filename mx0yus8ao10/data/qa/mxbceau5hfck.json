@@ -1,0 +1,45 @@
+{
+  "id": "mxbceau5hfck",
+  "at": "2026-12-06T04:29:37.757Z",
+  "q": "根据当前 PC 算出目标所在的「大楼地址」（高 20 位）-> 怎么算？？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "算起来其实就一步普通加法：**`rd = PC + (imm20 << 12)`**。硬件把 `AUIPC` 指令里存的 20 位立即数**左移 12 位**（在末尾直接补 12 个二进制 0，写成十六进制就是末尾补 3 个 `0`，每加 1 跨过 $2^{12} = 4096$ 字节，就像按「大楼」跳），然后和当前完整的 32 位 `PC` 相加，结果存进 `rd`（如 `t0`）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "AUIPC 的精确计算过程：先切两半，再左移 12 位与 PC 做竖式加法",
+      "alt": "左右两部分：左侧展示编译链接时用目标地址 0x00005124 减去当前 PC 0x00001004 得到总偏移 0x00004120，并切成高 20 位 0x00004 和低 12 位 0x120；右侧用高低列对齐的竖式加法展示硬件将 0x00004 左移 12 位补三个零变成 0x00004000，加上当前 PC 0x00001004 得到粗略地址 t0 = 0x00005004，再由下条指令加上低 12 位 0x120 精准命中 0x00005124。",
+      "svg": "<svg viewBox=\"0 0 720 320\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"16\" y=\"16\" width=\"264\" height=\"288\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"30\" y=\"42\" font-size=\"15\" font-weight=\"bold\">1. 编译时：把总偏移切两半</text><text x=\"30\" y=\"68\" font-size=\"14\" style=\"fill:var(--ink-2)\">目标地址  0x00005124</text><text x=\"30\" y=\"90\" font-size=\"14\" style=\"fill:var(--ink-2)\">当前地址  0x00001004</text><line x1=\"30\" y1=\"100\" x2=\"240\" y2=\"100\" style=\"stroke:var(--ink-3)\"/><text x=\"30\" y=\"121\" font-size=\"14\" font-weight=\"bold\">总偏移量  0x00004120</text><rect x=\"30\" y=\"140\" width=\"124\" height=\"52\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"92\" y=\"163\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">0x00004</text><text x=\"92\" y=\"182\" text-anchor=\"middle\" font-size=\"13\">高 20 位</text><rect x=\"162\" y=\"140\" width=\"104\" height=\"52\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"214\" y=\"163\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">0x120</text><text x=\"214\" y=\"182\" text-anchor=\"middle\" font-size=\"13\">低 12 位</text><text x=\"30\" y=\"222\" font-size=\"14\" style=\"fill:var(--accent)\">0x00004 写进 AUIPC</text><text x=\"30\" y=\"246\" font-size=\"14\" style=\"fill:var(--ok)\">0x120 写进下条 LW/ADDI</text><text x=\"30\" y=\"280\" font-size=\"13\" style=\"fill:var(--ink-2)\">（1 个十六进制位 = 4 个二进制位）</text><line x1=\"280\" y1=\"166\" x2=\"300\" y2=\"166\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><rect x=\"306\" y=\"16\" width=\"398\" height=\"288\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"322\" y=\"42\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">2. 运行时：硬件怎么算（竖式加法）</text><text x=\"494\" y=\"68\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">高 20 位</text><text x=\"590\" y=\"68\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">低 12 位</text><line x1=\"548\" y1=\"56\" x2=\"548\" y2=\"278\" style=\"stroke:var(--rule);stroke-dasharray:4 4\"/><text x=\"322\" y=\"96\" font-size=\"14\">当前 PC</text><rect x=\"446\" y=\"76\" width=\"96\" height=\"28\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"494\" y=\"96\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">0x00001</text><rect x=\"554\" y=\"76\" width=\"72\" height=\"28\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"590\" y=\"96\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">004</text><text x=\"322\" y=\"134\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">+ 左移 12 位</text><rect x=\"446\" y=\"114\" width=\"96\" height=\"28\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"494\" y=\"134\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">0x00004</text><rect x=\"554\" y=\"114\" width=\"72\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2\"/><text x=\"590\" y=\"134\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">000</text><text x=\"634\" y=\"133\" font-size=\"13\" style=\"fill:var(--r-causes)\">补12个0</text><line x1=\"322\" y1=\"152\" x2=\"690\" y2=\"152\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"322\" y=\"180\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">AUIPC 算出 t0</text><text x=\"494\" y=\"180\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">0x00005</text><text x=\"590\" y=\"180\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">004</text><text x=\"634\" y=\"180\" font-size=\"13\" style=\"fill:var(--ink-2)\">粗略地址</text><text x=\"322\" y=\"218\" font-size=\"14\" style=\"fill:var(--ok)\">+ 下条低 12 位</text><text x=\"494\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink-3)\">0x00000</text><rect x=\"554\" y=\"198\" width=\"72\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"590\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">120</text><line x1=\"322\" y1=\"236\" x2=\"690\" y2=\"236\" style=\"stroke:var(--ok);stroke-width:1.5\"/><text x=\"322\" y=\"266\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">最终目标地址</text><text x=\"494\" y=\"266\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ok)\">0x00005</text><text x=\"590\" y=\"266\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ok)\">124</text><text x=\"634\" y=\"266\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">精准命中</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "注意一个小细节：`AUIPC` **不会把 `PC` 的低 12 位清零**（图里的 `004` 原样保留在 `t0` 里），所以再加上下条指令的低 12 位 `0x120`，正好还原出 `0x00005124`；而且如果低 12 位最高位是 1（落在 `0x800`–`0xFFF`，符号扩展会多减 1），链接器同样会按你刚才学过的规则提前给 `imm20` 加 1 来抵消。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 13,
+      "end": 36,
+      "text": "rd = PC + (imm20 << 12)"
+    },
+    {
+      "start": 39,
+      "end": 67,
+      "text": "把 AUIPC 指令里存的 20 位立即数左移 12 位"
+    },
+    {
+      "start": 154,
+      "end": 173,
+      "text": "然后和当前完整的 32 位 PC 相加"
+    },
+    {
+      "start": 508,
+      "end": 530,
+      "text": "AUIPC 不会把 PC 的低 12 位清零"
+    }
+  ]
+}

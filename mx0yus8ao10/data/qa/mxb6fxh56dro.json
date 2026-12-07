@@ -1,0 +1,43 @@
+{
+  "id": "mxb6fxh56dro",
+  "at": "2026-12-06T01:42:56.057Z",
+  "q": "sumSquare:\n addi sp,sp,-8 # space on stack\n sw ra, 4(sp) # save ret addr\n sw a1, 0(sp) # save y\n mv a1,a0 # mult(x,x)\n jal mult # call mult\n lw a1, 0(sp) # restore y\n add a0,a0,a1 # mult()+y\n lw ra, 4(sp) # get ret addr\n addi sp,sp,8 # restore stack\n jr ra\n\nint sumSquare(int x, int y) {\n return mult(x,x)+ y;\n}\n\n为什么需要  mv a1,a0 # mult(x,x)\n\n不是说 caller 需要 save a0-a7 + ra + t 寄存器，为什么这里 a0 和 a1 在 sumsquare 里面明明被用来 store x 和 y 但是没 save a0 只 save 了 a1?",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "两个问题的答案都来自 **Calling Convention（调用约定，函数间传参和保现场的统一规则）**：第一，因为约定 `a0` 和 `a1` 分别是第 1、第 2 个参数，进门时 `a0=x, a1=y`，要调用 `mult(x, x)` 就必须用 `mv a1, a0` 把 `x` 抄一份塞进 `a1`；第二，**Caller-saved（调用者保存）**并不是「把所有 `a/t/ra` 无脑全存一遍」，而是**只保存那些 Live across the call（跨调用存活，即子函数返回后自己还要继续用到）的值**。下面一步步看 `sumSquare` 里哪些值还活着、哪些已经用完："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "sumSquare 调用 mult(x, x) 时，为什么只存 ra 和 a1 而不存 a0",
+      "alt": "分四步演示 sumSquare 执行过程中寄存器 a0、a1、ra 与栈空间的变化：先判断跨调用存活的值，再只把 ra 和 a1(y) 压栈，接着用 mv a1, a0 凑齐 mult(x, x) 参数并调用，最后弹栈恢复 y 和 ra 完成加法并返回。",
+      "steps": [
+        {
+          "say": "刚进入 sumSquare：a0=x，a1=y。调完 mult 后还要用 y 和 ra，但 x 再也用不到了。"
+        },
+        {
+          "say": "只把跨调用还要用的 ra 和 a1(y) 压进栈；a0(x) 之后不用了，所以根本不需要保存 a0。"
+        },
+        {
+          "say": "mv a1, a0 把 x 抄给第 2 参数，凑齐 mult(x, x)；jal mult 返回后把结果 x*x 放进 a0。"
+        },
+        {
+          "say": "从栈里取回 y 算出 x*x + y，再取回原来的 ra 并恢复 sp，jr ra 返回调用者。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 382\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><text x=\"150\" y=\"28\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">寄存器状态（Registers）</text><rect x=\"18\" y=\"44\" width=\"264\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"30\" y=\"70\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">a0</text><g data-step=\"1-2\"><text x=\"64\" y=\"70\" font-size=\"14\" style=\"fill:var(--ink)\">x</text><text x=\"272\" y=\"70\" text-anchor=\"end\" font-size=\"13\" style=\"fill:var(--ink-2)\">调完 mult 后不用</text></g><g data-step=\"3-3\"><rect x=\"16\" y=\"42\" width=\"268\" height=\"46\" rx=\"7\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><text x=\"64\" y=\"70\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">x → 返回后变成 x*x</text></g><g data-step=\"4\"><rect x=\"16\" y=\"42\" width=\"268\" height=\"46\" rx=\"7\" data-step=\"4-4\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><text x=\"64\" y=\"70\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">x*x + y（最终返回值）</text></g><rect x=\"18\" y=\"96\" width=\"264\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"30\" y=\"122\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">a1</text><g data-step=\"1-2\"><text x=\"64\" y=\"122\" font-size=\"14\" style=\"fill:var(--ink)\">y</text><text x=\"272\" y=\"122\" text-anchor=\"end\" font-size=\"13\" style=\"fill:var(--r-causes)\">返回后还要 + y</text></g><g data-step=\"3-3\"><rect x=\"16\" y=\"94\" width=\"268\" height=\"46\" rx=\"7\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><text x=\"64\" y=\"122\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">x（被 mv a1,a0 覆盖）</text></g><g data-step=\"4\"><text x=\"64\" y=\"122\" font-size=\"14\" style=\"fill:var(--ink)\">y（从 0(sp) 恢复）</text></g><rect x=\"18\" y=\"148\" width=\"264\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"30\" y=\"174\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">ra</text><g data-step=\"1-2\"><text x=\"64\" y=\"174\" font-size=\"14\" style=\"fill:var(--ink)\">原返回地址</text><text x=\"272\" y=\"174\" text-anchor=\"end\" font-size=\"13\" style=\"fill:var(--r-causes)\">最后 jr ra 要用</text></g><g data-step=\"3-3\"><text x=\"64\" y=\"174\" font-size=\"14\" style=\"fill:var(--ink-2)\">被 jal mult 改写</text></g><g data-step=\"4\"><text x=\"64\" y=\"174\" font-size=\"14\" style=\"fill:var(--ink)\">原返回地址（从 4(sp) 恢复）</text></g><text x=\"150\" y=\"222\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">内存栈（Stack，向下生长）</text><line x1=\"78\" y1=\"236\" x2=\"78\" y2=\"364\" style=\"stroke:var(--ink-3);stroke-width:2\"/><line x1=\"276\" y1=\"236\" x2=\"276\" y2=\"364\" style=\"stroke:var(--ink-3);stroke-width:2\"/><line x1=\"78\" y1=\"248\" x2=\"276\" y2=\"248\" style=\"stroke:var(--ink-3);stroke-width:1.5\"/><g data-step=\"1-1\"><text x=\"24\" y=\"253\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">sp</text><line x1=\"46\" y1=\"248\" x2=\"72\" y2=\"248\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr)\"/><text x=\"177\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">尚未压栈</text></g><g data-step=\"2-3\"><rect x=\"80\" y=\"250\" width=\"194\" height=\"42\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"177\" y=\"276\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">4(sp)：保存的 ra</text><rect x=\"80\" y=\"292\" width=\"194\" height=\"42\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"177\" y=\"318\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">0(sp)：保存的 a1 (y)</text><rect x=\"78\" y=\"248\" width=\"198\" height=\"88\" data-step=\"2-2\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><text x=\"24\" y=\"339\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">sp</text><line x1=\"46\" y1=\"334\" x2=\"72\" y2=\"334\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr)\"/><text x=\"177\" y=\"356\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">sp 减 8，只存了 2 个值</text></g><g data-step=\"4\"><rect x=\"80\" y=\"250\" width=\"194\" height=\"42\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-dasharray:4 3\"/><text x=\"177\" y=\"276\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">4(sp)：已弹出恢复 ra</text><rect x=\"80\" y=\"292\" width=\"194\" height=\"42\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-dasharray:4 3\"/><text x=\"177\" y=\"318\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">0(sp)：已弹出恢复 y</text><text x=\"24\" y=\"253\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">sp</text><line x1=\"46\" y1=\"248\" x2=\"72\" y2=\"248\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr)\"/><text x=\"177\" y=\"356\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ok)\">sp 加 8，栈帧已释放</text></g><g data-say=\"1\"><text x=\"304\" y=\"62\" font-size=\"15.5\" style=\"fill:var(--ink)\">刚进入 sumSquare：a0=x，a1=y。</text><text x=\"304\" y=\"84\" font-size=\"15.5\" style=\"fill:var(--ink)\">调完 mult 后还要用 y 和 ra，</text><text x=\"304\" y=\"106\" font-size=\"15.5\" style=\"fill:var(--ink)\">但 x 再也用不到了。</text></g><g data-say=\"2\"><text x=\"304\" y=\"144\" font-size=\"15.5\" style=\"fill:var(--ink)\">只把<tspan font-weight=\"bold\">跨调用存活</tspan>的 ra 和 a1(y)</text><text x=\"304\" y=\"166\" font-size=\"15.5\" style=\"fill:var(--ink)\">压进栈；a0(x) 之后不用了，</text><text x=\"304\" y=\"188\" font-size=\"15.5\" style=\"fill:var(--ink)\">所以根本不需要保存 a0。</text></g><g data-say=\"3\"><text x=\"304\" y=\"226\" font-size=\"15.5\" style=\"fill:var(--ink)\">mv a1, a0 把 x 抄给第 2 参数，</text><text x=\"304\" y=\"248\" font-size=\"15.5\" style=\"fill:var(--ink)\">凑齐 mult(x, x)；jal mult 返回</text><text x=\"304\" y=\"270\" font-size=\"15.5\" style=\"fill:var(--ink)\">后把结果 x*x 放进 a0。</text></g><g data-say=\"4\"><text x=\"304\" y=\"308\" font-size=\"15.5\" style=\"fill:var(--ink)\">从栈里取回 y 算出 x*x + y，</text><text x=\"304\" y=\"330\" font-size=\"15.5\" style=\"fill:var(--ink)\">再取回原来的 ra 并恢复 sp，</text><text x=\"304\" y=\"352\" font-size=\"15.5\" style=\"fill:var(--ink)\">jr ra 返回调用者。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果把函数改成 `return mult(x, x) + x + y;`（调用完 `mult` 之后**还要再用到 `x`**），那 `a0` 就变成跨调用存活的值了——此时你就必须把栈多开 4 字节，把 `a0` 也压栈保存，或者先把它挪进一个 **Callee-saved（被调用者保存）** 寄存器如 `s0` 里。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 143,
+      "end": 239,
+      "text": "Caller-saved（调用者保存）并不是「把所有 a/t/ra 无脑全存一遍」，而是只保存那些 Live across the call（跨调用存活，即子函数返回后自己还要继续用到）的值。"
+    }
+  ]
+}

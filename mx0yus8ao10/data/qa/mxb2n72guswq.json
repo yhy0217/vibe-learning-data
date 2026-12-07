@@ -1,0 +1,47 @@
+{
+  "id": "mxb2n72guswq",
+  "at": "2026-12-05T23:56:36.616Z",
+  "q": "这个怎么理解呀，什么叫做各级页表项的物理地址？",
+  "quotes": [
+    "按固定规则拼出各级页表项的物理地址，"
+  ],
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "因为现代 CPU 的页表不是一整张铺平的巨表（那样每个进程光存空页表就要吃掉几个 GB 内存），而是像查字典那样拆成了**「总目录 → 分目录 → 具体那一页」**的 **Multi-Level Page Table（多级页表）**。每一级目录本身都是存在主存里的一个数组，所谓**「各级页表项的物理地址」**，就是**把「这一级目录在内存里的起点」和「虚拟地址里切出来的索引号」合起来，算出你要翻的那一行在 DRAM 里的门牌号**："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "以两级页表（RISC-V Sv32）为例：硬件如何逐级拼出物理地址",
+      "alt": "左侧顶部展示一个被硬件按位切成三段的虚拟地址（一级索引 3、二级索引 5、页内偏移 0x12），下方依次画出 DRAM 里的一级页表（起始 0x1000）、二级页表（起始 0x4000）和目标物理页（起始 0x9000）；右侧分四步演示 Page Table Walker 如何先用 satp 起点 0x1000 拼上索引 3 读 0x100C 拿到二级表地址 0x4000，再拼上索引 5 读 0x4014 拿到数据页地址 0x9000，最后拼上偏移 0x12 得到最终数据物理地址 0x9012。",
+      "steps": [
+        {
+          "say": "页表不是一整张巨表，而是像书的「总目录再找分目录」一样拆成多级。Virtual Address 先被硬件按位硬切成三段数字。"
+        },
+        {
+          "say": "查一级页表：从 satp 拿到表起点 0x1000，拼上索引 3（每条 4 字节）得到物理地址 0x100C，去内存读出二级表在 0x4000。"
+        },
+        {
+          "say": "查二级页表：拿刚读到的起点 0x4000，拼上索引 5 得到物理地址 0x4014，去内存读出最终数据页在 0x9000（拿到目标 PTE）。"
+        },
+        {
+          "say": "拼出最终地址：拿 0x9000 加上页内偏移 0x12，得到 0x9012！同时硬件把这条翻译结果回填进 TLB，下次就不用再逐级查了。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 404\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ab\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"ao\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"ag\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"330\" height=\"66\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"24\" y=\"31\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Virtual Address（硬件按位切成三段）</text><rect x=\"22\" y=\"39\" width=\"96\" height=\"30\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"70\" y=\"59\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">一级索引 3</text><rect x=\"126\" y=\"39\" width=\"96\" height=\"30\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.4\"/><text x=\"174\" y=\"59\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">二级索引 5</text><rect x=\"230\" y=\"39\" width=\"104\" height=\"30\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.4\"/><text x=\"282\" y=\"59\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">页内偏移 0x12</text><rect data-step=\"1-1\" x=\"9\" y=\"9\" width=\"336\" height=\"72\" rx=\"11\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><g data-step=\"2\"><line x1=\"70\" y1=\"69\" x2=\"70\" y2=\"102\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#ab)\"/><rect x=\"12\" y=\"106\" width=\"330\" height=\"74\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"24\" y=\"126\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">一级页表（satp 告知起始地址 0x1000）</text><rect x=\"22\" y=\"135\" width=\"310\" height=\"34\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"177\" y=\"157\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">第 3 项地址 0x100C：指向二级表 0x4000</text><rect data-step=\"2-2\" x=\"9\" y=\"103\" width=\"336\" height=\"80\" rx=\"11\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"3\"><line x1=\"174\" y1=\"180\" x2=\"174\" y2=\"204\" style=\"stroke:var(--r-causes);stroke-width:2.2\" marker-end=\"url(#ao)\"/><text x=\"184\" y=\"197\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">带入起点 0x4000 和索引 5</text><rect x=\"12\" y=\"208\" width=\"330\" height=\"74\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"24\" y=\"228\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">二级页表（上一级告知起始地址 0x4000）</text><rect x=\"22\" y=\"237\" width=\"310\" height=\"34\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.2\"/><text x=\"177\" y=\"259\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">第 5 项地址 0x4014：指向数据页 0x9000</text><rect data-step=\"3-3\" x=\"9\" y=\"205\" width=\"336\" height=\"80\" rx=\"11\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"4\"><line x1=\"174\" y1=\"282\" x2=\"174\" y2=\"306\" style=\"stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#ag)\"/><text x=\"184\" y=\"299\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">带入起点 0x9000 和偏移 0x12</text><rect x=\"12\" y=\"310\" width=\"330\" height=\"74\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"24\" y=\"330\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">目标物理内存页（起始地址 0x9000）</text><rect x=\"22\" y=\"339\" width=\"310\" height=\"34\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.2\"/><text x=\"177\" y=\"361\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">加上偏移 0x12：最终数据物理地址 0x9012</text><rect data-step=\"4-4\" x=\"9\" y=\"307\" width=\"336\" height=\"80\" rx=\"11\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"1\"><text x=\"358\" y=\"28\" font-size=\"14.5\" style=\"fill:var(--ink)\">页表不是一整张巨表，而是像</text><text x=\"358\" y=\"48\" font-size=\"14.5\" style=\"fill:var(--ink)\">书的「总目录再找分目录」一样</text><text x=\"358\" y=\"68\" font-size=\"14.5\" style=\"fill:var(--ink)\">拆成多级。<tspan font-weight=\"bold\">Virtual Address</tspan> 先</text><text x=\"358\" y=\"88\" font-size=\"14.5\" style=\"fill:var(--ink)\">被硬件按位硬切成三段数字。</text></g><g data-say=\"2\"><text x=\"358\" y=\"122\" font-size=\"14.5\" style=\"fill:var(--ink)\">查<tspan font-weight=\"bold\">一级页表</tspan>：从 satp 拿到表</text><text x=\"358\" y=\"142\" font-size=\"14.5\" style=\"fill:var(--ink)\">起点 0x1000，拼上索引 3（每</text><text x=\"358\" y=\"162\" font-size=\"14.5\" style=\"fill:var(--ink)\">条 4 字节）得 0x100C，去内存</text><text x=\"358\" y=\"182\" font-size=\"14.5\" style=\"fill:var(--ink)\">读出二级表在 0x4000。</text></g><g data-say=\"3\"><text x=\"358\" y=\"220\" font-size=\"14.5\" style=\"fill:var(--ink)\">查<tspan font-weight=\"bold\">二级页表</tspan>：拿刚读到的起点</text><text x=\"358\" y=\"240\" font-size=\"14.5\" style=\"fill:var(--ink)\">0x4000，拼上索引 5 得到物理</text><text x=\"358\" y=\"260\" font-size=\"14.5\" style=\"fill:var(--ink)\">地址 0x4014，去内存读出最终</text><text x=\"358\" y=\"280\" font-size=\"14.5\" style=\"fill:var(--ink)\">数据页在 0x9000（拿到 PTE）。</text></g><g data-say=\"4\"><text x=\"358\" y=\"318\" font-size=\"14.5\" style=\"fill:var(--ink)\">拼出最终地址：拿 0x9000 加上</text><text x=\"358\" y=\"338\" font-size=\"14.5\" style=\"fill:var(--ink)\">页内偏移 0x12，得 0x9012！</text><text x=\"358\" y=\"358\" font-size=\"14.5\" style=\"fill:var(--ink)\">同时硬件把这条翻译回填进</text><text x=\"358\" y=\"378\" font-size=\"14.5\" style=\"fill:var(--ink)\">TLB，下次直接 1 拍命中。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "而且之所以特意说**「拼出」**而不是「算出」，是因为硬件电路里真的连加法器都省了——每张页表的起始物理地址都按 4 KB 对齐（二进制低 12 位全是 `0`），硬件直接把「表起始高位 + 索引位 + 末尾两个 `0`（代表 ×4）」这几根导线**并排拼接（Bit Concatenation）**在一起，瞬间就得到了这一级页表项的物理地址！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 111,
+      "end": 131,
+      "text": "每一级目录本身都是存在主存里的一个数组，"
+    }
+  ]
+}

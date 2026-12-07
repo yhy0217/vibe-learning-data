@@ -1,0 +1,79 @@
+{
+  "id": "mxbj8qjpfd0t",
+  "at": "2026-12-06T07:41:15.493Z",
+  "q": "为什么 slides 说 \n\nUses same immediates as arithmetic and loads\n• no multiplication by 2 bytes",
+  "quotes": [
+    "为什么 jalr 的目标是 (rs1 + imm) & ~1（把最低位强行清零）？"
+  ],
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这两件事其实**不矛盾**——slide 说的是**立即数 `imm` 本身不左移（不 $\\times 2$）**，而 `& ~1` 是**加法做完之后把结果的最低位强制清零**。`jalr` 之所以特意不把立即数 $\\times 2$，有两个核心原因：\n\n1. **直接复用 I-type 的 Immediate Generator（立即数生成器）**：`jalr` 和算术指令 `addi`、访存指令 `lw` 同属 **I-format**。如果 `jalr` 的 12 位立即数原样按 1 字节算（不 $\\times 2$），硬件连多路选择器都不用改，直接复用 `addi`/`lw` 现成的 12 位符号扩展和加法通路。\n2. **与 `AUIPC` / `LUI` 无缝拼接「高 20 位 + 低 12 位」**：`AUIPC` 已经负责了 `bits 31..12`，正好留下 `bits 11..0` 这 12 位交给下一条指令补齐。因为 `jalr` 的立即数不 $\\times 2$，它才能像 `addi`、`lw` 一样严丝合缝地接上 `AUIPC`；要是左移了 1 位，反而会和第 12 位撞车。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "jal / B-type（PC 相对跳转）"
+        },
+        {
+          "name": "jalr（I-format 寄存器跳转）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "立即数的单位",
+          "values": [
+            "以 2 字节为单位，硬件隐含 × 2（左移 1 位）",
+            "以 1 字节为单位，和 addi、lw 完全一样（不 × 2）"
+          ]
+        },
+        {
+          "aspect": "核心设计动机",
+          "values": [
+            "单条指令独立跳转，靠省掉末尾 0 白赚 1 位跳得更远",
+            "复用 I-type 硬件译码电路，并无缝衔接 AUIPC 的高 20 位"
+          ]
+        },
+        {
+          "aspect": "如何保证 2 字节对齐",
+          "values": [
+            "imm × 2 后必为偶数，加到当前 PC 上天然是偶数",
+            "rs1 或 imm 都可能是奇数，所以加法后直接把结果 bit 0 清零（& ~1）"
+          ]
+        },
+        {
+          "aspect": "硬件额外代价",
+          "values": [
+            "需要专门的 J-type / B-type 立即数拼接与左移布线",
+            "几乎为零：复用 I-type 电路，输出端把最低位直接接地（置 0）"
+          ]
+        }
+      ],
+      "bottom": "「不 × 2」是为了让 jalr 和 addi、lw 共用同一套 I-type 立即数硬件；「& ~1」则是用一根接地线的成本，替不保证偶数的 rs1 + imm 兜底对齐。"
+    },
+    {
+      "t": "text",
+      "md": "所以，举个数字就能一眼分清：**`jal` 是翻倍**（机器码里存 `2`，实际跳 `4` 字节）；而 **`jalr` 是原样加完再抹掉奇偶位**（机器码里存 `4` 就加 `4`，如果 `rs1 + 4` 凑巧算出奇数 `1005`，硬件只把最低位抹成 `0` 落到 `1004`，绝不会把 `4` 翻倍成 `8`）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 11,
+      "end": 104,
+      "text": "slide 说的是立即数 imm 本身不左移（不 ×2\\times 2×2），而 & ~1 是加法做完之后把结果的最低位强制清零。jalr 之所以特意不把立即数 ×2\\times 2×2"
+    },
+    {
+      "start": 115,
+      "end": 157,
+      "text": "直接复用 I-type 的 Immediate Generator（立即数生成器）："
+    },
+    {
+      "start": 281,
+      "end": 316,
+      "text": "与 AUIPC / LUI 无缝拼接「高 20 位 + 低 12 位」"
+    }
+  ]
+}

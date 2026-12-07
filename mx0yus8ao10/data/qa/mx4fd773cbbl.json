@@ -1,0 +1,128 @@
+{
+  "id": "mx4fd773cbbl",
+  "at": "2026-12-01T08:18:21.999Z",
+  "q": "banking 和 replication 和 spliting 的区别是什么？",
+  "thread": "mx3xo80exa51",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这三种都是为了避免做出一块「又大又慢的单体多端口寄存器堆」，核心区别在于**怎么切数据、省了哪种端口、拿什么代价去换**：\n- **Banking（分体）**：按寄存器编号把数据**横着切**成几块，每份数据只存一次，读写端口都减半，但可能撞车排队。\n- **Replication（复制）**：把同一份数据**完整拷多份**，只分摊读端口，读操作永远不撞车，但每次写都要同步广播。\n- **Splitting（切分）**：按**功能用途**（如整数 vs. 浮点）或**位宽**（如高 32 位 vs. 低 32 位）把数组拆成彼此独立的模块，各自紧贴对应的执行单元，各管各的。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "同一个寄存器堆的三种拆法：Banking、Replication 与 Splitting",
+      "alt": "三栏结构对比图：左侧 Banking 把 r0-r3 按奇偶编号横切成两个互不重叠的 Bank，读写端口都减半但可能体冲突；中间 Replication 把 r0-r3 全量复制两份，只分摊读端口且零读冲突，但写入需广播；右侧 Splitting 把阵列按用途（整数/浮点）或位宽（低32位/高32位）竖着拆成独立模块，各自连接对应的执行单元。",
+      "svg": "<svg viewBox=\"0 0 720 340\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"360\" y=\"28\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">化解多端口瓶颈的三种拆法（以 4 个寄存器 r0–r3 为例）</text><rect x=\"12\" y=\"46\" width=\"224\" height=\"282\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5\"/><text x=\"124\" y=\"70\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Banking（分体）</text><text x=\"124\" y=\"91\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">按编号横切，数据不重复</text><rect x=\"24\" y=\"104\" width=\"200\" height=\"52\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"124\" y=\"126\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 0：存偶数 r0, r2</text><text x=\"124\" y=\"146\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">读写端口都减半</text><rect x=\"24\" y=\"166\" width=\"200\" height=\"52\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"124\" y=\"188\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 1：存奇数 r1, r3</text><text x=\"124\" y=\"208\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">读写端口都减半</text><text x=\"124\" y=\"248\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">优点：最省面积和端口</text><text x=\"124\" y=\"274\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-contrast)\">隐患：同拍撞进同一块</text><text x=\"124\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-contrast)\">会触发体冲突并停顿</text><rect x=\"248\" y=\"46\" width=\"224\" height=\"282\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"360\" y=\"70\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">Replication（复制）</text><text x=\"360\" y=\"91\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">全量拷两份，分摊读口</text><rect x=\"260\" y=\"104\" width=\"200\" height=\"52\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.5\"/><text x=\"360\" y=\"126\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">副本 1：全存 r0–r3</text><text x=\"360\" y=\"146\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">一半读口 + 全部写口</text><rect x=\"260\" y=\"166\" width=\"200\" height=\"52\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.5\"/><text x=\"360\" y=\"188\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">副本 2：全存 r0–r3</text><text x=\"360\" y=\"208\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">一半读口 + 全部写口</text><text x=\"360\" y=\"248\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">优点：任意读都零冲突</text><text x=\"360\" y=\"274\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-causes)\">代价：单元数直接翻倍</text><text x=\"360\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-causes)\">每次写必须同步广播</text><rect x=\"484\" y=\"46\" width=\"224\" height=\"282\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"596\" y=\"70\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Splitting（切分）</text><text x=\"596\" y=\"91\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">按用途或位宽独立拆开</text><rect x=\"496\" y=\"104\" width=\"96\" height=\"114\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"544\" y=\"134\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">整数 RF</text><text x=\"544\" y=\"160\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">或低 32 位</text><text x=\"544\" y=\"192\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">连整数部件</text><rect x=\"600\" y=\"104\" width=\"96\" height=\"114\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"648\" y=\"134\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">浮点 RF</text><text x=\"648\" y=\"160\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">或高 32 位</text><text x=\"648\" y=\"192\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">连浮点部件</text><text x=\"596\" y=\"248\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">优点：各管各的走线短</text><text x=\"596\" y=\"274\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-causes)\">代价：跨区共享不灵活</text><text x=\"596\" y=\"296\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-causes)\">需要专门搬运或通信</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Banking（分体）"
+        },
+        {
+          "name": "Replication（复制）"
+        },
+        {
+          "name": "Splitting（切分）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "数据存几份",
+          "values": [
+            "1 份（按编号分散到各 Bank）",
+            "N 份（每个副本都存全量数据）",
+            "1 份（按用途或位宽物理拆开）"
+          ]
+        },
+        {
+          "aspect": "减少了什么端口",
+          "values": [
+            "读端口 R 和写端口 W 同时减少",
+            "只减少读端口 R，写端口 W 不变",
+            "按用途拆时各自只需服务本域的 R 和 W；按位宽拆时端口数不变但字线减半"
+          ]
+        },
+        {
+          "aspect": "会不会冲突停顿",
+          "values": [
+            "会！同拍访问同一 Bank 触发 Bank Conflict",
+            "不会，任何寄存器组合都能零冲突并发读",
+            "域内各自独立，基本无冲突"
+          ]
+        },
+        {
+          "aspect": "核心代价",
+          "values": [
+            "仲裁逻辑、交叉开关（Crossbar）与冲突停顿",
+            "存储单元翻倍 + 每次写入必须同步广播（Write Broadcast）",
+            "跨区传数据慢（如整数与浮点互传需专门搬运指令或跨簇通信）"
+          ]
+        },
+        {
+          "aspect": "真实芯片例子",
+          "values": [
+            "多体 L1 D-Cache、GPU 大容量寄存器堆（如 NVIDIA 4-Bank RF）",
+            "Alpha 21264 双份整数寄存器堆（2× 4R4W）",
+            "整数 RF 与浮点/向量 RF 分离；L1 I-Cache 与 D-Cache 分离；64-bit 位切片"
+          ]
+        }
+      ],
+      "bottom": "选哪一种取决于你能忍受什么代价：怕写广播和面积翻倍选 Banking，怕冲突停顿且读远多于写选 Replication，天然能按功能或位宽解耦就先 Splitting。"
+    },
+    {
+      "t": "text",
+      "md": "所以，现代高性能 CPU 往往不是三选一，而是**三招叠着用**：最外层先做 **Splitting**（把整数寄存器堆和浮点/向量寄存器堆彻底分开，就像 L1 拆成 I-Cache 和 D-Cache），然后在宽发射整数核心内部再视情况做 **Replication**（保零冲突高频读）或 **Banking**（GPU 上万个线程寄存器堆的标配，靠线程调度器避开 Bank Conflict）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 87,
+      "end": 96,
+      "text": "每份数据只存一次，"
+    },
+    {
+      "start": 129,
+      "end": 140,
+      "text": "把同一份数据完整拷多份"
+    },
+    {
+      "start": 184,
+      "end": 235,
+      "text": "功能用途（如整数 vs. 浮点）或位宽（如高 32 位 vs. 低 32 位）把数组拆成彼此独立的模块"
+    },
+    {
+      "start": 661,
+      "end": 678,
+      "text": "1 份（按编号分散到各 Bank）"
+    },
+    {
+      "start": 741,
+      "end": 749,
+      "text": "写端口 W 不变"
+    },
+    {
+      "start": 794,
+      "end": 822,
+      "text": "同拍访问同一 Bank 触发 Bank Conflict"
+    },
+    {
+      "start": 825,
+      "end": 840,
+      "text": "任何寄存器组合都能零冲突并发读"
+    },
+    {
+      "start": 856,
+      "end": 880,
+      "text": "仲裁逻辑、交叉开关（Crossbar）与冲突停顿"
+    },
+    {
+      "start": 895,
+      "end": 916,
+      "text": "同步广播（Write Broadcast）"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "id": "mxbcupj8b0df",
+  "at": "2026-12-06T04:42:23.300Z",
+  "q": "但是你在编译的时候你怎么知道这里需要 auipc 来找超远程的函数或者什么的（怎么知道这是一个需要 auipc 的场景呢）",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "问到点子上了——**编译时其实根本不知道目标最终有多远**！RISC-V 工具链采用的是「**编译时先按最远保守写，链接时能省就删**」的两段式策略：只要遇到跨文件函数调用或全局变量，编译器默认按 **Code Model（代码模型，默认覆盖 $\\pm 2\\text{ GB}$）** 一律先保守生成 `AUIPC` 两条指令；等到 **Linker（链接器）** 排完版、量出真实距离后，如果发现其实很近，就会通过 **Linker Relaxation（链接器松弛优化）** 把多余的 `AUIPC` 直接删掉、压回一条指令。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "编译时不知道远近怎么办：先保守生成 AUIPC，链接时按真实距离决定留或删",
+      "alt": "左中右分支流程图：左侧编译阶段遇到外部函数 foo() 时不知道最终距离，先按最远 ±2 GB 保守生成 auipc + jalr 两条指令；中间 Linker 排版量出真实距离后分两条路：右上若超出 ±1 MB 则保留两条指令并填实偏移；右下若在 ±1 MB 以内则触发 Linker Relaxation 松弛优化，删掉 auipc 并压缩成单条 jal 指令。",
+      "svg": "<svg viewBox=\"0 0 720 300\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr-g\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"16\" y=\"42\" width=\"218\" height=\"216\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"28\" y=\"70\" font-size=\"15\" font-weight=\"bold\">编译阶段（Compiler）</text><text x=\"28\" y=\"94\" font-size=\"14\" style=\"fill:var(--ink-2)\">遇到外部函数 foo()</text><rect x=\"28\" y=\"108\" width=\"194\" height=\"52\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:1.5\"/><text x=\"36\" y=\"129\" font-size=\"13\">不知道 foo 最终有多远，</text><text x=\"36\" y=\"148\" font-size=\"13\">先按最远 ±2 GB 保守写！</text><rect x=\"28\" y=\"174\" width=\"194\" height=\"66\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"38\" y=\"198\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">auipc ra, [ ? ]</text><text x=\"38\" y=\"222\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">jalr  ra, [ ? ](ra)</text><line x1=\"234\" y1=\"150\" x2=\"266\" y2=\"150\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><rect x=\"270\" y=\"98\" width=\"132\" height=\"104\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"336\" y=\"130\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Linker</text><text x=\"336\" y=\"153\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">排版量距离</text><text x=\"336\" y=\"177\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">算出真实偏移</text><path d=\"M 402 132 L 424 82 L 448 82\" style=\"fill:none;stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr-o)\"/><path d=\"M 402 168 L 424 218 L 448 218\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr-g)\"/><rect x=\"452\" y=\"24\" width=\"252\" height=\"116\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"466\" y=\"50\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">真的很远（超出 ±1 MB）</text><text x=\"466\" y=\"76\" font-size=\"14\" font-weight=\"bold\">auipc ra, 高20位</text><text x=\"466\" y=\"98\" font-size=\"14\" font-weight=\"bold\">jalr  ra, 低12位(ra)</text><text x=\"466\" y=\"124\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">保留两条，直接填实偏移量</text><rect x=\"452\" y=\"160\" width=\"252\" height=\"120\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"466\" y=\"186\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">其实很近（在 ±1 MB 以内）</text><text x=\"466\" y=\"212\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">Linker Relaxation（松弛优化）</text><text x=\"466\" y=\"240\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">删掉 auipc，压成 jal ra, 偏移</text><text x=\"466\" y=\"265\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">省掉一条指令，体积更小更快</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，只有同一个函数内部的 `if`/`for` 这种编译时就铁定很近的跳转，编译器会直接给单条分支指令；凡是跨文件、摸不准距离的目标，编译器都先用 `AUIPC` 兜底，最后交给链接器按实际距离「能省就省」。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 41,
+      "end": 59,
+      "text": "编译时先按最远保守写，链接时能省就删"
+    },
+    {
+      "start": 84,
+      "end": 249,
+      "text": "编译器默认按 Code Model（代码模型，默认覆盖 ±2 GB\\pm 2\\text{ GB}±2 GB） 一律先保守生成 AUIPC 两条指令；等到 Linker（链接器） 排完版、量出真实距离后，如果发现其实很近，就会通过 Linker Relaxation（链接器松弛优化） 把多余的 AUIPC 直接删掉、压回一条指令。"
+    }
+  ]
+}

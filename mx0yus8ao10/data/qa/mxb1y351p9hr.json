@@ -1,0 +1,59 @@
+{
+  "id": "mxb1y351p9hr",
+  "at": "2026-12-05T23:37:05.125Z",
+  "q": "为什么你要 specify L1 TLB, 你不是说 TLB 不分存储层次的吗",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "好敏锐的追问！这里有两个容易撞名的概念需要拆开：\n- 前面说的是：**MMU/TLB 不关心「目标数据」此刻停留在哪一层 Cache（L1/L2/L3 还是 DRAM）**。\n- 但 **TLB 自己内部也是个缓存，所以它自己也分了多级（L1 TLB 和 L2 TLB）**！因为 **L1 TLB**（分 iTLB / dTLB）为了 1 拍出结果只能做几十条，大程序一跑就装不下；如果一 Miss 就立刻启动 Page Table Walker 去翻内存里的页表，开销太大，所以现代 CPU 会在**核内 MMU 里**再垫一层更大的 **L2 TLB（也叫 STLB，统一不拆指令和数据，通常能存 1024～2048 条，耗时约 7 拍）** 做缓冲。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "TLB 层级（L1 TLB / L2 TLB）"
+        },
+        {
+          "name": "Cache 层级（L1 / L2 / L3 Cache）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "里面存的是什么",
+          "values": [
+            "地址翻译小纸条（虚拟页号 → 物理页号）",
+            "物理地址对应的真正指令与数据"
+          ]
+        },
+        {
+          "aspect": "物理位置在哪里",
+          "values": [
+            "全都在每个 Core 内部的 MMU 里（都是核内私有）",
+            "L1 / L2 在 Core 内私有，L3 在片上多核共享"
+          ]
+        },
+        {
+          "aspect": "为什么都要分 L1 / L2",
+          "values": [
+            "L1 TLB 仅几十条但 1 拍极速；L2 TLB 存上千条（约 7 拍），挡住昂贵的页表遍历",
+            "L1 仅几十 KB 但约 4 拍极速；L2 / L3 更大，挡住昂贵的片外 DRAM 访问"
+          ]
+        },
+        {
+          "aspect": "全部 Miss 之后找谁",
+          "values": [
+            "启动 Hardware Page Table Walker 查页表",
+            "通过 Memory Controller 去片外 DRAM 读数据"
+          ]
+        }
+      ],
+      "bottom": "一句话记法：L1/L2 TLB 和 L1/L2/L3 Cache 是两条完全平行的多级缓存体系——前者缓存「翻译规则」，后者缓存「真正数据」。"
+    },
+    {
+      "t": "text",
+      "md": "所以，前面之所以特意说 **L1 TLB**，是因为只有 **L1 TLB** 像 L1 Cache 一样被拆成了 **iTLB（取指专用）** 和 **dTLB（数据专用）**；往下到了 **L2 TLB**，就和 **L2 Cache** 一样合并成统一（Unified）的了。"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "id": "mxb9v937hb2t",
+  "at": "2026-12-06T03:18:49.795Z",
+  "q": "现代程序经常被操作系统随机加载到不同的内存基址（如动态链接库、地址空间随机化 ASLR）。AUIPC 配合 ADDI/LW/JALR 可以构造出 Position-Independent Code（位置无关代码）：无论程序被搬到内存哪里，都能相对于当前 PC 精确定位全局变量或跳转目标。\n\n这个怎么理解呀",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "核心规律就一句话：**不记死地址，改记「离我现在站的地方有多远」**。因为操作系统出于安全（**ASLR，地址空间随机化**，每次运行把程序随机丢进内存不同位置）或共享动态库，会把整个程序整体搬家，所以写死绝对地址会找错人；而 **`AUIPC`（Add Upper Immediate to PC，把高 20 位偏移量加到当前程序计数器 `PC` 上）** 配合 `ADDI`/`LW`/`JALR` 算的是相对当前 `PC` 的距离，只要程序和它的全局变量一起搬家，两者的相对距离永远不变，这就叫 **Position-Independent Code（位置无关代码）**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么相对 PC 寻址能做到「程序随便搬家都不迷路」",
+      "alt": "上下对比两次运行：上方程序加载在 0x1000，当前指令通过固定偏移加 0x4000 找到 0x5000 的全局变量；下方 ASLR 把整个程序整体搬到 0x7000，同样加上 0x4000 刚好落在新地址 0xB000，而左侧红框标出写死旧地址 0x5000 会扑空。",
+      "svg": "<svg viewBox=\"0 0 720 354\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arrR\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 0 L 10 5 L 0 10 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"24\" y=\"28\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第一次运行：操作系统把程序加载在 0x1000</text><rect x=\"20\" y=\"38\" width=\"680\" height=\"96\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect x=\"36\" y=\"44\" width=\"430\" height=\"84\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><rect x=\"48\" y=\"76\" width=\"136\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"116\" y=\"96\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">当前指令 (PC)</text><text x=\"116\" y=\"114\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">地址在 0x1000</text><rect x=\"176\" y=\"48\" width=\"152\" height=\"24\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"252\" y=\"65\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">偏移固定加 0x4000</text><line x1=\"186\" y1=\"99\" x2=\"316\" y2=\"99\" style=\"stroke:var(--r-causes);stroke-width:2.5\" marker-end=\"url(#arrR)\"/><rect x=\"320\" y=\"76\" width=\"134\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"387\" y=\"96\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">全局变量</text><text x=\"387\" y=\"114\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">地址在 0x5000</text><text x=\"24\" y=\"166\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第二次运行：ASLR 把整个程序随机搬到 0x7000</text><rect x=\"20\" y=\"176\" width=\"680\" height=\"96\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect x=\"40\" y=\"214\" width=\"184\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:5,4\"/><text x=\"132\" y=\"234\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">若写死旧地址 0x5000</text><text x=\"132\" y=\"252\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-contrast)\">搬家后这里已经没东西</text><rect x=\"254\" y=\"182\" width=\"430\" height=\"84\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><rect x=\"266\" y=\"214\" width=\"136\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"334\" y=\"234\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">当前指令 (PC)</text><text x=\"334\" y=\"252\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">地址在 0x7000</text><rect x=\"394\" y=\"186\" width=\"152\" height=\"24\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"470\" y=\"203\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">偏移固定加 0x4000</text><line x1=\"404\" y1=\"237\" x2=\"534\" y2=\"237\" style=\"stroke:var(--r-causes);stroke-width:2.5\" marker-end=\"url(#arrR)\"/><rect x=\"538\" y=\"214\" width=\"134\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"605\" y=\"234\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">全局变量</text><text x=\"605\" y=\"252\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">地址在 0xB000</text><rect x=\"20\" y=\"288\" width=\"680\" height=\"54\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"360\" y=\"310\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">AUIPC 把高 20 位偏移加到当前 PC 上，再由 ADDI、LW 或 JALR 补上低 12 位偏移</text><text x=\"360\" y=\"332\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">无论程序被搬到内存哪里，算出的地址都会跟着 PC 一起平移，机器码一字不用改。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，你可以把 `AUIPC` 看成「加了当前 `PC` 的 `LUI`」：两条指令拼出完整的 32 位相对偏移（覆盖前后 ±2 GB 范围），而且只要把动态库里的同一份机器码加载到不同进程的不同内存位置，不需要重新修改代码就能直接运行。"
+    },
+    {
+      "t": "fold",
+      "title": "三种常见搭配写法与细节（点击展开）",
+      "md": "因为单条 32 位指令塞不下完整的 32 位偏移量，RISC-V 用 **`AUIPC` 负责高 20 位 + 下一条指令负责低 12 位** 的两步组合：\n\n1. **算全局变量地址（`AUIPC` + `ADDI`）**\n   ```asm\n   auipc t0, hi20     # t0 = 当前 PC + (hi20 << 12)\n   addi  t0, t0, lo12 # t0 = 当前 PC + 完整的 32 位偏移\n   ```\n2. **直接读全局变量（`AUIPC` + `LW`）**\n   ```asm\n   auipc t0, hi20     # 先算出大致页地址\n   lw    a0, lo12(t0) # 直接在访存时加上低 12 位偏移，省一条 addi\n   ```\n3. **超远距离函数调用（`AUIPC` + `JALR`，即 `call` 伪指令）**\n   ```asm\n   auipc ra, hi20     # ra = 当前 PC + 高 20 位偏移\n   jalr  ra, lo12(ra) # 跳到 PC + 32 位偏移处，并把返回地址存进 ra\n   ```\n   （普通 `JAL` 只能跳 ±1 MB，而 `AUIPC + JALR` 能跳前后 ±2 GB。）\n\n> **注意**：和刚才讲的 `LUI + ADDI` 一样，因为第二条指令的 12 位偏移也会做 **Sign Extension（符号扩展）**，如果 `lo12` 的最高位是 1（负数），汇编器同样会自动把 `AUIPC` 里的 `hi20` 提前加 1 来抵消。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 42,
+      "end": 72,
+      "text": "ASLR，地址空间随机化，每次运行把程序随机丢进内存不同位置"
+    },
+    {
+      "start": 91,
+      "end": 103,
+      "text": "所以写死绝对地址会找错人"
+    },
+    {
+      "start": 227,
+      "end": 261,
+      "text": "Position-Independent Code（位置无关代码）。"
+    },
+    {
+      "start": 676,
+      "end": 699,
+      "text": "单条 32 位指令塞不下完整的 32 位偏移量"
+    },
+    {
+      "start": 707,
+      "end": 739,
+      "text": "用 AUIPC 负责高 20 位 + 下一条指令负责低 12 位"
+    }
+  ]
+}

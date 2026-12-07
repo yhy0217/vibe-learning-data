@@ -1,0 +1,66 @@
+{
+  "schema": 2,
+  "slug": "mx0yus8ao10",
+  "title": "Unit 0-3: Course Overview & RISC-V Overview",
+  "scope": "弄懂 CPU 分别靠哪些架构手段降低延迟、提高吞吐，以及用什么指标衡量这两类性能提升。",
+  "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
+  "sources": [
+    {
+      "url": "https://en.wikipedia.org/wiki/Computer_performance",
+      "note": "概述计算机性能指标、延迟与吞吐的定义及处理器性能铁律。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/Instruction-level_parallelism",
+      "note": "介绍流水线、超标量、乱序执行、分支预测等指令级并行技术。"
+    },
+    {
+      "url": "https://www.brendangregg.com/perf.html",
+      "note": "Linux perf 性能分析工具指南，包含 IPC、缓存命中与延迟/吞吐观测方法。"
+    },
+    {
+      "url": "https://agner.org/optimize/",
+      "note": "经典 x86 微架构优化手册与指令表，详细列出各指令的延迟（Latency）与倒数吞吐（Reciprocal Throughput）。"
+    }
+  ],
+  "brief": "一、核心概念：CPU 性能优化分为两个核心维度——延迟（Latency，单个任务从开始到结束的耗时）与吞吐量（Throughput，单位时间内完成的任务或指令总数）。两者既有关联，又经常存在权衡（Trade-off）。性能分析的基础是处理器性能铁律（Iron Law）：执行时间 = 指令数（IC）× 每指令周期数（CPI）× 时钟周期时间（1/主频）。\n\n二、降低延迟（Latency）的主要手段：\n1. 提高主频与睿频（Frequency / Turbo Boost）：缩短单个时钟周期，但受功耗墙（动态功耗与电压平方、频率成正比）和散热限制，现代 CPU 主要在单核轻载时靠睿频冲高以压低单线程延迟。\n2. 缩短关键路径与减少指令数：通过编译器优化、指令融合（Macro-op Fusion）等减少完成同一任务所需的指令数。\n3. 降低访存延迟：构建多级缓存（L1 约 3~5 周期 / ~1ns，L2 约 10~15 周期，L3 约 30~50 周期，主存 DRAM 约 200~300 周期 / 60~100ns）、硬件预取（Hardware Prefetcher，提前把可能用到的数据拉进缓存）以及 TLB（地址转换旁路缓冲，加速虚拟地址到物理地址的翻译）。\n4. 隐藏分支延迟：分支预测（Branch Prediction，现代准确率常超过 95%~99%）与推测执行（Speculative Execution），猜对就省掉等待判断的时间，猜错则清空流水线重来。\n5. 乱序执行（Out-of-Order Execution, OoO）与寄存器重命名（Register Renaming）：绕过正在等待数据的指令，先执行后面互不依赖的指令，缩短单线程程序的实际等待时间。\n\n三、提高吞吐量（Throughput）的主要手段：\n1. 流水线（Pipelining）：把一条指令拆成取指、译码、执行、访存、写回等阶段像工厂流水线一样重叠执行，大幅提升单位时间完成的指令数。\n2. 超标量（Superscalar）：每个时钟周期同时发射并执行多条指令（现代高性能核心通常 4~8 发射）。\n3. 数据级并行（DLP / SIMD）：单指令多数据（如 x86 的 AVX2/AVX-512、ARM 的 NEON/SVE），一条指令同时对一组数据做相同运算，极大提升计算吞吐。\n4. 线程级并行（TLP）：同步多线程（SMT，如 Intel 超线程，一个物理核同时维护两套线程状态，趁一个线程等内存时把执行单元让给另一个线程）与多核/众核（Multi-core），通过并发处理多个任务提升总吞吐。\n5. 内存级并行（MLP）：非阻塞缓存（Non-blocking Cache），允许同时在途多个缓存未命中请求，提高整体访存吞吐。\n\n四、量化指标：\n1. 衡量延迟：总执行时间（Wall-clock Time / CPU Time）、单指令延迟（Instruction Latency，单位周期 cycles）、访存延迟（ns）、系统级响应时间与尾延迟（Tail Latency，如 P95/P99/P99.9，反映最慢那一批请求的耗时）。\n2. 衡量吞吐：IPC（Instructions Per Cycle，每时钟周期完成的指令数，越高吞吐越好）及其倒数 CPI；单指令倒数吞吐（Reciprocal Throughput，单位 cycles/指令，表示连续发射同种指令的平均间隔，例如 0.25 表示一拍能并行吞 4 条）；算力与业务指标如 GFLOPS（每秒十亿次浮点运算）、QPS/RPS/OPS（每秒查询/请求/操作数）、内存带宽（GB/s）。\n3. 经典模型与方法：利特尔法则（Little's Law，并发数 = 吞吐 × 延迟）；阿姆达尔定律（Amdahl's Law，程序中无法并行的串行部分决定了多核加速的上限）；屋顶线模型（Roofline Model，判断程序受限于算力还是内存带宽）；Top-Down 微架构分析（TMA，将瓶颈拆分为前端取指译码、后端执行/访存、错误推测和有效退休四类）。\n\n五、真术语与大白话：\n- Latency（延迟）：干完一件事从头到尾花了多久。\n- Throughput（吞吐量）：一秒钟里总共能干完多少件事。\n- IPC / CPI：每一拍时钟能干完几条指令 / 干完一条指令平均要花几拍。\n- Pipelining（流水线）：把做菜分成切菜、炒菜、装盘，几道菜错开同时做。\n- Superscalar（超标量）：多开几个灶台，一拍同时下锅好几条指令。\n- Out-of-Order Execution（乱序执行）：哪道菜材料齐了先炒哪道，不等缺料的那道，最后按点单顺序上菜。\n- Branch Prediction（分支预测）：碰到 if 判断先猜一边提前干，猜对了赚时间，猜错了推倒重来。\n- SIMD（单指令多数据）：挥一铲子同时翻炒一整排菜。\n- SMT（同步多线程/超线程）：一个厨师同时看两口锅，这口锅在烧水时就去切另一口锅的菜。\n- Tail Latency（尾延迟）：不看平均速度，专看最倒霉、最慢的那 1% 请求等了多久。\n\n六、常见误解：\n1. 误解「流水线能让单条指令跑得更快」：流水线因为级间锁存器和阶段对齐开销，单条指令的延迟反而可能略增，它提升的是吞吐。\n2. 误解「核数越多程序就越快」：多核只提升可并行任务的吞吐；单线程任务受阿姆达尔定律限制，加核不能降低延迟。\n3. 误解「吞吐高就等于延迟低」：批处理（Batching）、深流水线或超线程往往是用略微增加单任务延迟的代价，换取更高的总吞吐；且系统满载排队时延迟会急剧恶化。\n4. 误解「IPC 高就一定代表程序快」：如果在死循环里空转等锁（spinlock），IPC 也会很高，但没有做有效业务，必须结合总耗时和有效产出一起看。\n\n七、动手验证方法：\n1. Linux 下运行 perf stat ./your_program，直接观察总耗时（Latency）、cycles、instructions、IPC（insn per cycle）、branch-misses 和 cache-misses。\n2. macOS 下可用命令行 time 测总耗时，或用 Xcode Instruments（Time Profiler / CPU Counters）查看硬件性能计数器。\n3. 写一个遍历大数组的测试程序，对比「顺序遍历」与「随机跳跃遍历」的耗时，直观感受缓存命中率对延迟的影响；再对比编译选项 -O0 与 -O3（含自动向量化 SIMD）以及单线程与多线程的耗时变化。\n4. 查阅 uops.info 或 Agner Fog 指令表，对照看同一条 CPU 指令的 Latency 与 Reciprocal Throughput 数值差异。",
+  "starters": [
+    "为什么流水线不能缩短单条指令的延迟，却能提高整体吞吐？",
+    "写代码的时候，怎么判断程序现在卡在延迟上还是卡在吞吐上？",
+    "超线程（SMT）和多核在提吞吐的时候，为什么反而可能把单任务延迟拉高？"
+  ],
+  "createdAt": "2026-11-28T22:12:50.411Z",
+  "threadSessions": {
+    "mx2680e8a5ks": {
+      "id": "5833d7a0-729a-41e8-b6ba-ce3aac8a20b0",
+      "syncedAt": 1796083326675
+    },
+    "__root__": {
+      "id": "561addc3-3d43-45d3-b1c0-58c56b227751",
+      "syncedAt": 1796521376055
+    },
+    "mx2hk8uk4qjw": {
+      "id": "2febc752-27cf-4d48-87a3-768af5ab8a63",
+      "syncedAt": 1795997992440
+    },
+    "mx2ivdy9x6c8": {
+      "id": "453b354f-6e0c-44c5-828f-fd985472a1ff",
+      "syncedAt": 1796082887815
+    },
+    "mx3xo80exa51": {
+      "id": "72792e38-ff66-48ce-b8f0-5061c886b139",
+      "syncedAt": 1796152355698
+    },
+    "mx57abouuvo6": {
+      "id": "435263f2-0ba5-4fe0-ae53-d69fc747fdca",
+      "syncedAt": 1796517915044
+    },
+    "mxb53jc7o4ig": {
+      "id": "9f5bfc22-cefa-4406-a458-3edb4b6c4318",
+      "syncedAt": 1796519232549
+    },
+    "mxb82y1qqczf": {
+      "id": "cfc5589b-2d7b-43ac-b8c1-19ad823c4486",
+      "syncedAt": 1796630238116
+    }
+  }
+}

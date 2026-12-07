@@ -1,0 +1,60 @@
+{
+  "id": "mx9ojzspm802",
+  "at": "2026-12-05T00:34:26.425Z",
+  "q": "为什么 s 组和 sp 是特别的呢，明明他们都是全局共享寄存器，但是你说他们属于“客人原样区”说明他们属于 “客人”，怎么界定这个概念呢\n如果由 caller 自己去 save 所有的包括 s 组和 sp 的寄存器，或者就直接由 callee save 所有的寄存器，会有什么不同呢，为什么要这样设计？我可以理解 callee save 所有可能不行因为理论上 callee 并不会有 caller 内部需要保存什么的状态（或者可以有因为反正都是 cpu 执行，但是违反了软件级程序边界的问题）？但是 caller 为什么不保存自己当时的 saved registers 而是选择交给 callee 来处理？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你问到了整套 **Calling Convention（调用约定）** 最核心的设计动机——先拆掉一个错觉，再看背后的性能账：\n\n### 1. 硬件上 `s` 组、`t` 组和 `sp` 没有任何区别\n- 在 CPU 物理电路里，`x1` 到 `x31` 全都是一模一样的 32 位高速寄存器，**硬件根本不知道谁是 `t`、谁是 `s`，也没有什么「谁属于谁」的物理归属权**（唯一有硬件特权的是硬连线恒为 0 的 `x0`）。\n- 所谓「客人原样区（**Callee-saved / Saved Registers**）」，纯粹是 **ABI（Application Binary Interface，应用程序二进制接口）** 写死的一条**软契约**：就像合租厨房里贴条子约定「A 柜的锅谁用完谁洗净放回原位，B 柜的碗默认是公用草稿」，锅和碗材质完全一样，区别只在规矩。\n\n### 2. 为什么不「全由 Caller 存」也不「全由 Callee 存」？\n核心原因有两个：**Separate Compilation（独立编译，函数 A 和函数 B 常常分开编译，互不知道对方的内部细节）**，加上**访存很慢、要尽量把无意义的压栈/弹栈（Stack Spill/Reload）降到 0**：\n- **为什么不能全由 Callee 存？** 正如你直觉猜到的——信息不对称。Callee 不知道 Caller 寄存器里哪些值「已经用完作废了（**Dead**）」，只能保守地把自己要用的每个寄存器都压栈再弹栈。对于大量只算几步就返回的 **Leaf Function（叶子函数，内部不再调别人的小函数）**，这会制造海量白白浪费的栈读写。\n- **为什么 Caller 不自己保存所有寄存器（包括 `s` 组），偏要交给 Callee 负责？** 同样是因为信息不对称，但方向反过来了：**Caller 不知道 Callee 内部到底会不会碰到那个寄存器！** 如果 Caller 里有一个长寿命变量（比如 `for` 循环的计数器 `i`）要跨过 1000 次函数调用，全由 Caller 保存的话，Caller 每次调用前都被迫把 `i` 压栈、返回后再读回——哪怕被调函数极其简单、压根没用到那么多寄存器。而把 `s` 组的保存责任交给「真正动手改它的人（Callee）」，只要 Callee 靠 `t` 组就够用了、没碰 `s` 组，**两边就都是 0 次压栈！**"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "三种分工方案对比：如何把无意义的栈读写降到零",
+      "alt": "三行场景对比图：在同一场景（Caller有跨调用活变量i，小函数foo只借2个寄存器）下，对比全由Caller存、全由Callee存、以及RISC-V拆成t组草稿区与s组原样区三种方案的栈读写开销，突出拆分方案实现两边0次压栈",
+      "svg": "<svg viewBox=\"0 0 720 460\"><defs><marker id=\"arr-g\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-a\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"20\" y=\"28\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">三种分工方案对比：如何让无意义的栈访问降到零</text><rect x=\"20\" y=\"42\" width=\"680\" height=\"36\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"34\" y=\"65\" font-size=\"14\" style=\"fill:var(--ink)\">场景：Caller 有长命变量 i 要跨调用保留；被调用的小函数 foo 只借用 2 个临时寄存器</text><rect x=\"20\" y=\"92\" width=\"136\" height=\"106\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"32\" y=\"126\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">全由 Caller 存</text><text x=\"32\" y=\"150\" font-size=\"14\" style=\"fill:var(--ink-2)\">所有寄存器</text><text x=\"32\" y=\"172\" font-size=\"14\" style=\"fill:var(--ink-2)\">都是草稿区</text><rect x=\"172\" y=\"98\" width=\"234\" height=\"94\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"184\" y=\"122\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Caller（看不到 foo 内部）</text><text x=\"184\" y=\"148\" font-size=\"14\" style=\"fill:var(--r-contrast)\">每次调用前被迫把 i 压栈</text><text x=\"184\" y=\"172\" font-size=\"14\" style=\"fill:var(--r-contrast)\">返回后再从栈把 i 读回来</text><line x1=\"406\" y1=\"145\" x2=\"454\" y2=\"145\" marker-end=\"url(#arr-g)\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"430\" y=\"136\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">调用</text><rect x=\"458\" y=\"98\" width=\"242\" height=\"94\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"470\" y=\"122\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Callee（小函数 foo）</text><text x=\"470\" y=\"148\" font-size=\"14\" style=\"fill:var(--ink)\">只用了 2 个寄存器就结束</text><text x=\"470\" y=\"172\" font-size=\"14\" style=\"fill:var(--r-contrast)\">根本没碰 i，白白读写了栈</text><rect x=\"20\" y=\"212\" width=\"136\" height=\"106\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"32\" y=\"246\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">全由 Callee 存</text><text x=\"32\" y=\"270\" font-size=\"14\" style=\"fill:var(--ink-2)\">所有寄存器</text><text x=\"32\" y=\"292\" font-size=\"14\" style=\"fill:var(--ink-2)\">都要原样还</text><rect x=\"172\" y=\"218\" width=\"234\" height=\"94\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"184\" y=\"242\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Caller（省事但有废值）</text><text x=\"184\" y=\"268\" font-size=\"14\" style=\"fill:var(--ink)\">完全不用存 i，直接调用</text><text x=\"184\" y=\"292\" font-size=\"14\" style=\"fill:var(--ink-2)\">但手里旧临时值早就不用了</text><line x1=\"406\" y1=\"265\" x2=\"454\" y2=\"265\" marker-end=\"url(#arr-g)\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"430\" y=\"256\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">调用</text><rect x=\"458\" y=\"218\" width=\"242\" height=\"94\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"470\" y=\"242\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Callee（不知哪些值已废）</text><text x=\"470\" y=\"268\" font-size=\"14\" style=\"fill:var(--r-contrast)\">进门被迫把 2 个寄存器压栈</text><text x=\"470\" y=\"292\" font-size=\"14\" style=\"fill:var(--r-contrast)\">出门再弹栈，白白读写了栈</text><rect x=\"20\" y=\"332\" width=\"136\" height=\"114\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--accent);stroke-width:2\"/><text x=\"32\" y=\"366\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">拆成两半</text><text x=\"32\" y=\"390\" font-size=\"14\" style=\"fill:var(--ink)\">t 组：草稿区</text><text x=\"32\" y=\"414\" font-size=\"14\" style=\"fill:var(--ink)\">s 组：原样区</text><rect x=\"172\" y=\"338\" width=\"234\" height=\"102\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"184\" y=\"362\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Caller（按寿命挑寄存器）</text><text x=\"184\" y=\"388\" font-size=\"14\" style=\"fill:var(--ink)\">把长命变量 i 放进 s0</text><text x=\"184\" y=\"414\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">信任约定，调用前 0 次压栈</text><line x1=\"406\" y1=\"389\" x2=\"454\" y2=\"389\" marker-end=\"url(#arr-a)\" style=\"stroke:var(--accent);stroke-width:2\"/><text x=\"430\" y=\"380\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">调用</text><rect x=\"458\" y=\"338\" width=\"242\" height=\"102\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"470\" y=\"362\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Callee（优先用 t 组草稿）</text><text x=\"470\" y=\"388\" font-size=\"14\" style=\"fill:var(--ink)\">只用 t0 和 t1 算完，不碰 s0</text><text x=\"470\" y=\"414\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">没动 s 组，进出门 0 次压栈</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，拆成两半的本质是一场**双向懒惰优化（Lazy Saving）**：\n- **短命变量（不跨调用）**塞进 `t` 组 → Caller 调完不要了，不用存；Callee 当草稿随便覆写，也不用存。\n- **长命变量（跨调用）**塞进 `s` 组 → Caller 放心不存；Callee 只要够用就不碰 `s` 组，**只有真需要动 `s` 组时才按需买单**。\n- 至于 **`sp`（Stack Pointer，栈指针）** 为什么必须是 Callee-saved：一方面如果让 Caller 自己把 `sp` 存进栈里，返回后连栈顶在哪都不知道，根本读不回来（鸡生蛋死循环）；另一方面 Callee 自己最清楚进门减了多少字节，出门直接 `addi sp, sp, +N` 一条加法指令就能 **0 访存还原**，代价几乎为零。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：编译器 Register Allocation 如何选 t/s，以及什么时候可以打破这条约定？",
+      "md": "### 1. 编译器怎么决定一个变量放 `t` 还是 `s`？\n编译器后端做 **Register Allocation（寄存器分配）** 时，会计算每个变量的 **Live Range（活跃区间，从赋值到最后一次被读取的跨度）**：\n- 如果某个变量的活跃区间**没有跨越任何 `jal` 函数调用**，优先分配给 `t0–t6`（不用在函数入口/出口生成任何保存指令）。\n- 如果某个变量的活跃区间**跨越了至少一次 `jal` 调用**（尤其是循环内反复调用别人），优先分配给 `s0–s11`，这样在循环体里调用别人 **0 次压栈**，只把保存/恢复 `s` 寄存器的开销挪到外层函数进门和出门各做 1 次。\n\n### 2. Leaf Function Optimization（叶子函数优化）\n程序里很大一部分函数都是短小的 **Leaf Function（叶子函数）**。因为有 `t0–t6`（7 个）和 `a0–a7`（8 个，共 15 个 Caller-saved 寄存器）随便用，绝大多数叶子函数：\n- 不用碰 `s` 组 → 0 次保存 `s` 寄存器；\n- 不再调用别人 → `ra` 不会被覆盖，0 次保存 `ra`；\n- 局部变量全放进寄存器 → 甚至**连栈帧都不用开（不用动 `sp`）**，整个函数调用零内存访问！\n\n### 3. 既然信息不对称是因为「独立编译」，打破独立编译就能打破 ABI 吗？\n**完全可以！** 你刚才想到「反正都是 CPU 执行，只是违反了软件边界」非常敏锐。现代编译器在以下两种情况下确实会打破这套 ABI 边界：\n- **Function Inlining（函数内联）**：把小函数直接展开贴进 Caller 代码里，调用本身消失了，寄存器全局统一分配。\n- **LTO / IPA-RA（Link-Time Optimization / Interprocedural Register Allocation，跨过程寄存器分配）**：当编译器能同时看到 Caller 和 Callee 的源码且该函数不对外暴露（如 C 的 `static` 函数）时，编译器可以精准知道「`foo` 实际只改了 `t0`，没碰 `t1`」，于是 Caller 就可以放心把活变量留在 `t1` 里不压栈——此时就不再受标准 ABI 约束。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 186,
+      "end": 284,
+      "text": "所谓「客人原样区（Callee-saved / Saved Registers）」，纯粹是 ABI（Application Binary Interface，应用程序二进制接口） 写死的一条软契约"
+    },
+    {
+      "start": 392,
+      "end": 494,
+      "text": "Separate Compilation（独立编译，函数 A 和函数 B 常常分开编译，互不知道对方的内部细节），加上访存很慢、要尽量把无意义的压栈/弹栈（Stack Spill/Reload）降到 0："
+    },
+    {
+      "start": 530,
+      "end": 594,
+      "text": "Callee 不知道 Caller 寄存器里哪些值「已经用完作废了（Dead）」，只能保守地把自己要用的每个寄存器都压栈再弹栈。"
+    },
+    {
+      "start": 1376,
+      "end": 1395,
+      "text": "双向懒惰优化（Lazy Saving）"
+    },
+    {
+      "start": 1578,
+      "end": 1629,
+      "text": "如果让 Caller 自己把 sp 存进栈里，返回后连栈顶在哪都不知道，根本读不回来（鸡生蛋死循环）；"
+    },
+    {
+      "start": 1778,
+      "end": 1855,
+      "text": "编译器后端做 Register Allocation（寄存器分配） 时，会计算每个变量的 Live Range（活跃区间，从赋值到最后一次被读取的跨度）："
+    }
+  ]
+}

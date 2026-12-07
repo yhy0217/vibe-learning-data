@@ -1,0 +1,64 @@
+{
+  "id": "mx5cnak2on2v",
+  "at": "2026-12-01T23:50:00.242Z",
+  "q": "请你给我解释不同寄存器的不同用途。还有 saver - caller, callee 的概念",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "CPU 只有一套 32 个寄存器，所有函数共享同一张「工作台」。为了既不互相覆盖数据、又不用每次调用都把 32 个寄存器全倒腾进内存，**ABI** 把寄存器按**功能用途**分成了五类，并把通用寄存器劈成 **Caller-saved（调用者保存）** 和 **Callee-saved（被调用者保存）** 两个责任阵营。\n\n### 一、32 个寄存器的五大用途\n- **常数 0（`zero` / `x0`）**：硬件焊死为 0，写入无效，用来清零、凑伪指令或扔掉不需要的结果。\n- **控制与指针（`ra`、`sp`、`gp`、`tp`）**：`ra`（**Return Address**）记函数回家地址，`sp`（**Stack Pointer**）指着当前栈顶，`gp` / `tp` 分别指向全局数据区和当前线程私有数据区。\n- **参数与返回值（`a0`–`a7`）**：**Arguments**，用来给被调用函数递参数；算完后把返回值放回 `a0`–`a1`。\n- **临时草稿（`t0`–`t6`）**：**Temporaries**，算中间结果用的草稿纸，跨函数调用不保值。\n- **长期保存（`s0`–`s11`）**：**Saved registers**，存跨函数调用还必须保留的局部变量（其中 `s0` 也常兼作 `fp` **Frame Pointer**，指向当前栈帧底部）。\n\n### 二、Caller-saved vs. Callee-saved 的分工逻辑"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Caller-saved（调用者保存）"
+        },
+        {
+          "name": "Callee-saved（被调用者保存）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "包含哪些寄存器",
+          "values": [
+            "t0–t6（临时）、a0–a7（参数）、ra（返回地址）",
+            "s0–s11（保存寄存器）、sp（栈指针）"
+          ]
+        },
+        {
+          "aspect": "谁负责存栈复原",
+          "values": [
+            "Caller（调用方）：跳走前自己存，回来后再取",
+            "Callee（被调方）：若要借用先存栈，退出前原样还回"
+          ]
+        },
+        {
+          "aspect": "不冲突时的好处",
+          "values": [
+            "被调函数可以随便覆盖，不用费劲备份",
+            "被调函数只要不借用它，就完全不用碰栈"
+          ]
+        },
+        {
+          "aspect": "最适合存什么",
+          "values": [
+            "算完就扔的临时值、刚要传出去的参数",
+            "调用别的函数回来后，还要接着用的局部变量"
+          ]
+        }
+      ],
+      "bottom": "分工的本质是「按需保存」：只做简单计算的叶子函数（不再调别的函数）全用 t 寄存器，连栈都不用读写。"
+    },
+    {
+      "t": "text",
+      "md": "所以，写函数时如果一个变量**跨越了另一次函数调用**（调完别人回来还要用），编译器会把它放进 **`s` 寄存器**（由被调方保证不弄坏）；如果只是**两句代码之间的临时算式**，就放 **`t` 寄存器**（用完即弃，零备份开销）。"
+    },
+    {
+      "t": "fold",
+      "title": "展开看：RV32I 全部 32 个寄存器速查表",
+      "md": "| 硬件编号 | ABI 符号名 | 用途 | 谁负责保存（Saver） |\n| :--- | :--- | :--- | :--- |\n| `x0` | `zero` | 硬连线恒为 0 | 不可改写 |\n| `x1` | `ra` | **Return Address**（返回地址） | Caller-saved |\n| `x2` | `sp` | **Stack Pointer**（栈指针） | Callee-saved |\n| `x3` | `gp` | **Global Pointer**（全局数据指针） | 全局固定 |\n| `x4` | `tp` | **Thread Pointer**（线程指针） | 线程固定 |\n| `x5`–`x7` | `t0`–`t2` | **Temporaries**（临时寄存器） | Caller-saved |\n| `x8` | `s0` / `fp` | **Saved register / Frame Pointer**（保存/帧指针） | Callee-saved |\n| `x9` | `s1` | **Saved register**（保存寄存器） | Callee-saved |\n| `x10`–`x11` | `a0`–`a1` | **Arguments / Return values**（参数兼返回值） | Caller-saved |\n| `x12`–`x17` | `a2`–`a7` | **Arguments**（第 3–8 个参数） | Caller-saved |\n| `x18`–`x27` | `s2`–`s11` | **Saved registers**（保存寄存器） | Callee-saved |\n| `x28`–`x31` | `t3`–`t6` | **Temporaries**（临时寄存器） | Caller-saved |"
+    }
+  ]
+}

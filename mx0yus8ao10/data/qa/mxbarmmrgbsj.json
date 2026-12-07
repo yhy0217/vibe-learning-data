@@ -1,0 +1,60 @@
+{
+  "id": "mxbarmmrgbsj",
+  "at": "2026-12-06T03:44:00.339Z",
+  "q": "所以就是每次移动 pc 都要先 auipc + addi 来移动？我还是没看懂\n为什么需要在 lui 的基础上加 auipc 这一个指令？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先解开一个关键误会：**`AUIPC + ADDI` 根本不是用来移动 `PC` 的**，`PC` 自己会跟着指令执行自动 `+4` 往前走，或者由操作系统加载程序时设好起点；`AUIPC` 只是**「读一眼当前 `PC`」**，把算出的目标地址写进普通寄存器（比如 `t0`），用来找全局变量或远处函数。至于为什么不能只用 **`LUI`（Load Upper Immediate，把高 20 位立即数放进寄存器）** 而必须多加 **`AUIPC`（Add Upper Immediate to PC，把高 20 位偏移加到当前 PC 上）**，原因很直接：在 RISC-V 里，`PC` 不在 32 个通用寄存器（`x0`–`x31`）里，普通加法指令根本读不到 `PC`，只有 `AUIPC` 能以当前 `PC` 为起点做加法。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么不能只用 LUI，必须多加一个 AUIPC（以及 PC 怎么动）",
+      "alt": "左右对比 LUI 与 AUIPC 的硬件数据流：左侧 LUI 从 0 出发加高 20 位写进普通寄存器 t0，完全不知道当前 PC 在哪；右侧 AUIPC 从当前 PC 出发加高 20 位写进 t0，只读 PC 不改 PC；下方橙框补充说明 PC 平时由硬件自动加 4 移动，与 AUIPC 无关。",
+      "svg": "<svg viewBox=\"0 0 720 340\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-k\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"16\" y=\"16\" width=\"332\" height=\"208\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"32\" y=\"42\" font-size=\"16\" font-weight=\"bold\">LUI（Load Upper Immediate）</text><text x=\"32\" y=\"63\" font-size=\"14\" style=\"fill:var(--ink-2)\">从 0 开始拼：只适合写死的常数或绝对地址</text><rect x=\"32\" y=\"84\" width=\"72\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"68\" y=\"110\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">0</text><text x=\"116\" y=\"110\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\">+</text><rect x=\"128\" y=\"84\" width=\"92\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"174\" y=\"110\" text-anchor=\"middle\" font-size=\"14\">高 20 位</text><line x1=\"224\" y1=\"105\" x2=\"246\" y2=\"105\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"252\" y=\"84\" width=\"80\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><text x=\"292\" y=\"110\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">寄存器 t0</text><text x=\"32\" y=\"154\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">完全不知道当前 PC 在哪</text><text x=\"32\" y=\"177\" font-size=\"14\" style=\"fill:var(--ink-2)\">程序被操作系统搬家后，拼出的地址不会变</text><text x=\"32\" y=\"200\" font-size=\"14\" style=\"fill:var(--ink-2)\">（RISC-V 的 ADD 也不能直接读 PC 当操作数）</text><rect x=\"372\" y=\"16\" width=\"332\" height=\"208\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"388\" y=\"42\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">AUIPC（Add Upper Immediate to PC）</text><text x=\"388\" y=\"63\" font-size=\"14\">从当前 PC 开始拼：专门算相对位置</text><rect x=\"388\" y=\"84\" width=\"82\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.5\"/><text x=\"429\" y=\"110\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">当前 PC</text><text x=\"481\" y=\"110\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\">+</text><rect x=\"492\" y=\"84\" width=\"88\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"536\" y=\"110\" text-anchor=\"middle\" font-size=\"14\">高 20 位</text><line x1=\"584\" y1=\"105\" x2=\"604\" y2=\"105\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><rect x=\"610\" y=\"84\" width=\"80\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"650\" y=\"110\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">寄存器 t0</text><text x=\"388\" y=\"154\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">只「读」一眼 PC，绝不修改 PC 本身</text><text x=\"388\" y=\"177\" font-size=\"14\">结果写进普通寄存器 t0，供下条指令找目标</text><text x=\"388\" y=\"200\" font-size=\"14\">程序搬家时 PC 自动变，t0 也就跟着平移</text><rect x=\"16\" y=\"240\" width=\"688\" height=\"84\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"32\" y=\"266\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">那 PC 自己是怎么移动的？（不需要 AUIPC！）</text><text x=\"32\" y=\"290\" font-size=\"14\">平时每执行一条指令，硬件自动把 PC 加 4；遇到分支或跳转指令（JAL、JALR）时才改道。</text><text x=\"32\" y=\"312\" font-size=\"14\" style=\"fill:var(--ink-2)\">AUIPC 配合 ADDI 只在「查找全局变量或远处函数地址」时才用，绝不是用来移动 PC 的。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以 `LUI` 和 `AUIPC` 其实是分工明确的「双胞胎」：**要拼一个和内存位置无关的纯数值**（比如常数 `0xDEADBEEF`）就用 `LUI`；**要找程序里某个跟着程序一起搬家的变量或函数**，就必须用 `AUIPC` 把当前的 `PC` 拉进来当起点。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：如果没有 AUIPC，CPU 想读当前 PC 会多麻烦？（点击展开）",
+      "md": "### 1. 为什么不能让 `AUIPC` 干脆取代 `LUI`？\n因为写代码时经常需要把一个**纯 32 位常数**（比如颜色值 `0xDEADBEEF`、掩码 `0x12345678`）放进寄存器，它不需要加上 `PC`。如果只有 `AUIPC` 没有 `LUI`，算出来永远多带着一个当前 `PC`，反而没法直接造常数。\n\n### 2. 早期没有 `AUIPC`（或类似指令）的架构是怎么凑合的？\n在老式 **x86-32** 或 **MIPS** 里，因为不能直接读 `PC`，为了写 **Position-Independent Code（位置无关代码）**，编译器被迫用一种很绕的土办法：\n1. 故意执行一次「跳到下一条指令」的函数调用（例如 `call next_line`），利用函数调用会自动把返回地址（也就是当前 `PC`）压栈或存进链接寄存器的副作用，把 `PC` 偷出来；\n2. 再把偷出来的 `PC` 加上偏移量。\n\n这种做法不仅多占指令，还会弄乱现代 CPU 的 **Return Address Stack（返回地址预测栈）**，导致分支预测误判、拖慢性能。RISC-V 在设计之初就把 **`AUIPC`** 做成原生指令，一条指令同时干完「读 `PC` + 加高 20 位偏移」两件事，干净利落。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 76,
+      "end": 134,
+      "text": "AUIPC 只是**「读一眼当前 PC」**，把算出的目标地址写进普通寄存器（比如 t0），用来找全局变量或远处函数"
+    },
+    {
+      "start": 262,
+      "end": 326,
+      "text": "PC 不在 32 个通用寄存器（x0–x31）里，普通加法指令根本读不到 PC，只有 AUIPC 能以当前 PC 为起点做加法。"
+    },
+    {
+      "start": 703,
+      "end": 718,
+      "text": "「查找全局变量或远处函数地址」"
+    },
+    {
+      "start": 764,
+      "end": 851,
+      "text": "要拼一个和内存位置无关的纯数值（比如常数 0xDEADBEEF）就用 LUI；要找程序里某个跟着程序一起搬家的变量或函数，就必须用 AUIPC 把当前的 PC 拉进来当起点。"
+    },
+    {
+      "start": 1146,
+      "end": 1234,
+      "text": "故意执行一次「跳到下一条指令」的函数调用（例如 call next_line），利用函数调用会自动把返回地址（也就是当前 PC）压栈或存进链接寄存器的副作用，把 PC 偷出来；"
+    },
+    {
+      "start": 1235,
+      "end": 1251,
+      "text": "再把偷出来的 PC 加上偏移量。"
+    }
+  ]
+}

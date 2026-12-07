@@ -1,0 +1,37 @@
+{
+  "id": "mx57cgxran9e",
+  "at": "2026-12-01T21:21:37.215Z",
+  "q": "我想知道汇编器在程序到硬件运行中的整个流程中处于哪个部分\n还有就是为什么需要传参寄存器，怎么理解函数调用的整个流程\n还有就是堆和栈在硬件中的实际表现形式是怎样的",
+  "thread": "mx57abouuvo6",
+  "anchor": {
+    "qa": "mx26t7zwdgnf",
+    "start": 1323,
+    "end": 1824,
+    "text": "ABI Symbolic Names（符号寄存器名）与 Pseudo-instructions（伪指令）：硬件只认 x0–x31，但汇编器提供可读别名（如 a0–a7 传参、ra 存返回地址、sp 指栈顶）以及伪指令简写（如 mv rd, rs 展开为 addi rd, rs, 0；li rd, 13 展开为 addi rd, x0, 13；j label 展开为 jal x0, label）。\n函数调用六步与专用指令：① 放参数到 a0–a7 → ② 交出控制权 → ③ 在栈上申请局部空间 → ④ 执行函数体 → ⑤ 结果放 a0–a1 并恢复现场 → ⑥ 返回调用点。每条指令占 4 字节存放在内存中：\n调用用 jal FunctionLabel（Jump and Link，跳转并链接）：一条指令同时完成「把下一条指令地址 PC+4 存入 ra」和「跳去函数」，这是 Make the common case fast（常见情况优先） 并缩小代码体积的典型设计。\n返回用 jr ra（Jump Register，跳往寄存器地址） 而不是 j：因为同一个函数可能被多处调用，返回地址不能写死。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "1. **Assembler（汇编器）的位置**：处于「人类可读的汇编代码」到「CPU 能跑的二进制机器码」的翻译关口。完整链路是：高级语言经 **Compiler（编译器）** 变成汇编，再经 **Assembler（汇编器）** 展开伪指令与符号名并译成机器码，最后经 **Linker（链接器）** 拼装、**Loader（加载器）** 载入内存给 CPU 执行。\n2. **为什么需要传参寄存器与函数调用流程**：寄存器就在 CPU 内部，比读写内存快几十倍；同时 **ABI（应用程序二进制接口，软硬件之间的调用约定）** 规定好把参数放进 `a0`–`a7`、返回地址放 `ra`，互不相识的调用方和函数才能对上暗号。调用本质是一次「带书签的临时交接」：放好参数后用 `jal` 记下回家地址并跳过去，函数在栈上借一块临时地盘算完，把结果放回 `a0`、退还地盘，最后按 `ra` 跳回原处。\n3. **Stack（栈）和 Heap（堆）在硬件里的样子**：硬件上**没有**两块分开的物理芯片，它们都在同一片主存（DRAM）里，只是软件按不同规则划出的两段地址。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "堆和栈都在同一片主存里，区别在管理方式",
+      "alt": "用一张内存纵向剖面图展示同一片物理主存 DRAM 里的三个区域：高地址向下生长的 Stack（栈，靠 sp 寄存器管理）、低地址向上生长的 Heap（堆，靠软件库动态管理）以及底部存放机器码的 Code（代码区）。",
+      "svg": "<svg viewBox=\"0 0 300 302\"><defs><marker id=\"ad\" viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"au\" viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 Z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"12\" y=\"8\" width=\"276\" height=\"286\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"150\" y=\"30\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">同一片主存 DRAM（硬件不分堆和栈）</text><rect x=\"24\" y=\"42\" width=\"252\" height=\"72\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"36\" y=\"62\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Stack（栈）· 高地址往下长</text><text x=\"36\" y=\"82\" font-size=\"13\" style=\"fill:var(--ink-2)\">只靠 sp 寄存器指着栈顶，</text><text x=\"36\" y=\"100\" font-size=\"13\" style=\"fill:var(--ink-2)\">进出函数加减 sp 就能划地盘。</text><line x1=\"40\" y1=\"116\" x2=\"40\" y2=\"134\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#ad)\"/><line x1=\"56\" y1=\"150\" x2=\"56\" y2=\"132\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#au)\"/><text x=\"72\" y=\"138\" font-size=\"13\" style=\"fill:var(--ink-3)\">中间是空闲内存，两头相向生长</text><rect x=\"24\" y=\"152\" width=\"252\" height=\"72\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"36\" y=\"172\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Heap（堆）· 低地址往上长</text><text x=\"36\" y=\"192\" font-size=\"13\" style=\"fill:var(--ink-2)\">由软件库按需申请和归还，</text><text x=\"36\" y=\"210\" font-size=\"13\" style=\"fill:var(--ink-2)\">灵活管理，适合大小不定的数据。</text><rect x=\"24\" y=\"234\" width=\"252\" height=\"50\" rx=\"8\" style=\"fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"36\" y=\"254\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Code（代码区）· 低地址</text><text x=\"36\" y=\"273\" font-size=\"13\" style=\"fill:var(--ink-2)\">存放汇编器翻译好的机器码指令。</text></svg>"
+    },
+    {
+      "t": "fold",
+      "title": "展开看：函数调用的 6 步接力细节",
+      "md": "- **① 传参**：调用方（**Caller**）把参数放进 `a0`–`a7`（超出 8 个才溢出到栈里）。\n- **② 跳转并留书签**：执行 `jal`，硬件同时把下一条指令地址 `PC+4` 存入 `ra`（**Return Address**），并跳到函数入口。\n- **③ 划栈帧**：被调用函数（**Callee**）把 `sp` 往下减，腾出一段 **Stack Frame（栈帧）** 存局部变量和需要保护的旧寄存器值。\n- **④ 执行函数体**：用寄存器与栈帧完成计算。\n- **⑤ 交结果并复原**：把返回值放进 `a0`–`a1`，恢复之前保护的寄存器，再把 `sp` 加回原位（归还栈帧）。\n- **⑥ 按书签回家**：执行 `jr ra`，把 `ra` 里的地址装回 `PC`，继续执行调用点之后的代码。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 383,
+      "end": 431,
+      "text": "硬件上没有两块分开的物理芯片，它们都在同一片主存（DRAM）里，只是软件按不同规则划出的两段地址"
+    }
+  ]
+}

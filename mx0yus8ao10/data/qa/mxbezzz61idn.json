@@ -1,0 +1,49 @@
+{
+  "id": "mxbezzz61idn",
+  "at": "2026-12-06T05:42:29.346Z",
+  "q": "这个是不是更精准应该理解为 操作系统为了安全（ASLR）和省内存（共享库） → 要求同一份只读机器码能被放进任意内存地址运行 → 所以需要 Position-Independent Code（位置无关代码） → 所以使用 PC-relative addressing (这个是什么 level 的概念， os level 吗？) → 硬件层面才专门设计了以当前 PC 为起点的 AUIPC 指令?\n\nPosition-Independent Code（位置无关代码）是编译的时候就采取 pc 到对应目标的 distance 来写 immediate 是吗？",
+  "quotes": [
+    "操作系统为了安全（ASLR）和省内存（共享库） → 要求同一份只读机器码能被放进任意内存地址运行 → 所以需要 Position-Independent Code（位置无关代码） → 所以硬件层面才专门设计了以当前 PC 为起点的 AUIPC 指令。"
+  ],
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你补的这一环**非常精准**！把 **PC-relative Addressing（PC 相对寻址）** 放进链条中间后，整条因果链正好横跨了计算机系统的四层抽象：\n\n1. **`PC-relative Addressing` 属于哪一层？** 它**不是 OS 层，而是 ISA（Instruction Set Architecture，指令集架构）层**的概念——属于指令集规定的 **Addressing Mode（寻址模式，即指令怎么表达目标地址）**。OS 只管提需求，编译器负责照着生成 PIC，而 ISA 层提供「以当前 `PC` 为起点加偏移」的寻址规则，最后硬件电路把 `PC` 接到加法器上实现 `AUIPC`。\n2. **PIC 是编译时就把 `PC` 到目标的距离写进 immediate 吗？** 对同一个可执行文件或同一个 `.so` 库**内部**来说，**基本没错，只是分工在「编译选指令、链接填距离」**：编译器先生成 `AUIPC` 这类 PC 相对指令（跨文件时先留空），等 **Linker（链接器）**把本模块所有 `.o` 拼成一块后，内部代码段和数据段的相对距离就彻底锁死了（以后整块搬到哪里，内部距离都不变），于是链接器把 `目标地址 - PC` 的固定距离填进立即数。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "从 OS 需求到 AUIPC 硬件实现：横跨四层抽象的因果链",
+      "alt": "自上而下四层架构图：第一层 OS Level 提出 ASLR 与共享库需求；第二层 Compiler & Linker 层生成位置无关代码并在链接时填好相对距离；第三层用黄色高亮 ISA Level，指出 PC-relative Addressing 属于这一层的寻址规则并定义了 AUIPC 等指令；第四层 Hardware Level 在电路里将 PC 连进加法器执行计算。",
+      "svg": "<svg viewBox=\"0 0 720 388\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"20\" y=\"16\" width=\"680\" height=\"72\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><rect x=\"28\" y=\"24\" width=\"172\" height=\"56\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"114\" y=\"48\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">OS Level</text><text x=\"114\" y=\"69\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">操作系统层</text><text x=\"216\" y=\"46\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">需求：ASLR（安全随机搬家）与 Shared Library（共享代码）</text><text x=\"216\" y=\"70\" font-size=\"14\" style=\"fill:var(--ink-2)\">要求：同一份只读机器码必须能在任意虚拟地址正确运行</text><line x1=\"360\" y1=\"88\" x2=\"360\" y2=\"106\" style=\"stroke:var(--ink-3);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"20\" y=\"108\" width=\"680\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><rect x=\"28\" y=\"116\" width=\"172\" height=\"60\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"114\" y=\"141\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Compiler &amp; Linker</text><text x=\"114\" y=\"163\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">编译与链接层</text><text x=\"216\" y=\"139\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">方案：生成 Position-Independent Code（位置无关代码）</text><text x=\"216\" y=\"165\" font-size=\"14\" style=\"fill:var(--ink-2)\">编译时选用相对寻址指令；链接时算好目标与 PC 的距离填进立即数</text><line x1=\"360\" y1=\"184\" x2=\"360\" y2=\"202\" style=\"stroke:var(--ink-3);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"20\" y=\"204\" width=\"680\" height=\"76\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.22;stroke:var(--accent);stroke-width:2\"/><rect x=\"28\" y=\"212\" width=\"172\" height=\"60\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"114\" y=\"237\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">ISA Level</text><text x=\"114\" y=\"259\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">指令集架构层</text><text x=\"216\" y=\"235\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">寻址规则：PC-relative Addressing（PC 相对寻址）</text><text x=\"216\" y=\"261\" font-size=\"14\" style=\"fill:var(--ink)\">在软硬件契约里定义 AUIPC、JAL 等指令，规定以当前 PC 为起点</text><line x1=\"360\" y1=\"280\" x2=\"360\" y2=\"298\" style=\"stroke:var(--ink-3);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"20\" y=\"300\" width=\"680\" height=\"72\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><rect x=\"28\" y=\"308\" width=\"172\" height=\"56\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--rule)\"/><text x=\"114\" y=\"332\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Hardware Level</text><text x=\"114\" y=\"353\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">硬件微架构层</text><text x=\"216\" y=\"330\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">电路实现：把 PC 寄存器直接连进算术加法器</text><text x=\"216\" y=\"354\" font-size=\"14\" style=\"fill:var(--ink-2)\">执行 AUIPC 时，硬件把当前 PC 与左移 12 位的立即数相加</text></svg>"
+    },
+    {
+      "t": "fold",
+      "title": "延伸细节：如果目标在另一个共享库里（连距离都不固定），PIC 怎么处理？",
+      "md": "当你的程序要调用外部共享库（如 `libc` 里的 `printf`）时，因为 ASLR 会把主程序和 `libc` **各自独立随机搬家**，连它们之间的相对距离在链接时也不知道。\n\n这时 PIC 会多走一步「间接查表」：\n1. 链接器在本模块的数据段里放一张可写的小表，叫 **GOT（Global Offset Table，全局偏移表）**——这张表属于本模块自己，所以它到当前 `PC` 的距离是**固定不变**的；\n2. 机器码里依然用 `AUIPC + LW`（PC 相对寻址）去读 **GOT** 里对应的那一格；\n3. 等程序启动时，**Dynamic Linker（动态链接器）**查清今天 `libc` 搬到了哪里，把 `printf` 的真实地址填进 GOT。\n\n这样一来，**代码段本身依然一个字节都不用改（保持纯只读，方便多进程共享）**，只改了每个进程私有的一小块数据表。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 76,
+      "end": 161,
+      "text": "PC-relative Addressing 属于哪一层？ 它不是 OS 层，而是 ISA（Instruction Set Architecture，指令集架构）层的概念"
+    },
+    {
+      "start": 172,
+      "end": 205,
+      "text": "Addressing Mode（寻址模式，即指令怎么表达目标地址）"
+    },
+    {
+      "start": 215,
+      "end": 228,
+      "text": "编译器负责照着生成 PIC"
+    },
+    {
+      "start": 672,
+      "end": 704,
+      "text": "编译时选用相对寻址指令；链接时算好目标与 PC 的距离填进立即数"
+    }
+  ]
+}

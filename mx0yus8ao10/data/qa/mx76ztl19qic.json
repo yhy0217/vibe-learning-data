@@ -1,0 +1,86 @@
+{
+  "id": "mx76ztl19qic",
+  "at": "2026-12-03T06:47:19.429Z",
+  "q": "什么是栈帧？为什么需要专门的 fp？跨函数保存的这些变量在高级语言中（比如 python）是怎么表示的？怎么理解  link register，为什么需要 link，怎么理解 link？\n\n怎么理解 caller 需要存的东西和 callee 存的东西有什么不同，我应该怎么判断哪些东西应该由 caller 存哪些东西应该由 callee 存？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "CPU 只有一套**所有函数共享的 Register File（寄存器堆，32 个寄存器）**。函数 A 调用函数 B 时，既要防止 B 把 A 的数据盖掉，又要记住 B 干完活回到哪儿——你问的这五个概念，正是围绕这一矛盾搭起来的一整套**函数调用机制（Calling Convention）**：\n\n### 1. 什么是 Stack Frame（栈帧）？为什么还需要专门的 `fp`？\n- **Stack Frame（栈帧 / Activation Record）**：每次调用一个函数，都会在 **Call Stack（调用栈，向低地址生长）** 上划出一块专属的「临时工位」，用来存放**返回地址（Saved `ra`）**、**上一层的帧指针（Saved `fp`）**、**需要腾地方保存的寄存器**以及**局部变量**；函数返回时整块回收。即使同一个函数递归调用自己 3 次，栈上也会压出 3 个互不干扰的栈帧。\n- **有了 `sp`（Stack Pointer，栈顶指针），为什么还要 `fp`（Frame Pointer，帧指针，RISC-V 里是 `s0`）？**\n  1. **给局部变量一个不动的「锚点」**：`sp` 在函数执行中途可能随时移动（比如动态在栈上开变长数组 `alloca`、或中途压栈传参），一旦 `sp` 动了，所有局部变量相对 `sp` 的偏移量都会变；而 **`fp` 钉死在当前栈帧底部纹丝不动**，访问变量永远是固定偏移（如 `lw t0, -16(fp)`）。\n  2. **串起调用链（Stack Unwinding / Backtrace）**：每个栈帧里都存着上一个函数的 `fp`（`Saved fp`），像链表一样把整条调用链串起来——这就是调试器（GDB）和程序报错时打印调用栈的底层依据。（注：如果函数栈大小固定，编译器开 `-O2` 优化时常会省掉 `fp`，把 `s0` 腾出来当普通寄存器用。）\n\n### 2. 跨函数保存的变量，在高级语言（如 Python）里怎么表示？\n- 写高级语言时你感觉不到「保存/恢复」，因为**编译器或解释器替你把变量放进了调用者的栈帧里**：比如函数 A 定义了局部变量 `x = 10`，接着调用函数 B；在 C 里，编译器把 `x` 放进 A 的栈帧或 `s` 寄存器里；等 B 返回，A 依然直接用 `x`。\n- 在 **Python（CPython 虚拟机）** 里，栈帧直接被做成了堆上的真实对象 **`PyFrameObject`**，甚至能用 `inspect.currentframe()` 直接读出来：\n  - `f.f_locals`：当前函数的局部变量表（对应硬件栈帧里的局部变量区）；\n  - `f.f_back`：指向调用者的栈帧对象（**就是 Python 版的 `Saved fp` 链表**，报错时的 `Traceback` 就是顺着 `f_back` 一路爬上去打的）；\n  - `f.f_lasti`：记录当前执行到哪条字节码（对应保存的 **PC / `ra`**）。\n\n### 3. 怎么理解 Link Register（链接寄存器，`ra`）？为什么叫 \"Link\"？\n- 英文 **Link（链接）** 的直觉是「**拴一根回家的绳子**」：普通跳转 `j` 是一去不回的；而 **`jal`（Jump and Link，跳转并链接）** 在跳去子函数的同时，顺手把**回家的地址（`PC + 4`，下一条指令地址）**存进 **`ra`（Return Address / Link Register）**，用这根绳子把子函数和调用点「拴」在一起。\n- **为什么硬件专门给个寄存器，而不每次直接压栈？** 为了快！大量小函数是 **Leaf Function（叶子函数，内部不再调别的函数）**，返回地址留在 `ra` 里，进出函数**零次访存**，末尾一条 `jr ra` 直接回家；只有 **Non-leaf Function（非叶子函数，内部还要再调别人）** 才需要先把旧 `ra` 存进自己的栈帧，防止下一条 `jal` 把它覆盖掉。\n\n### 4. Caller-saved vs Callee-saved：区别与判断法则\n- 它们的本质是一份**「按需保存，尽量少访存」的寄存器分工契约**（见下方对比表）。\n- **一句话判断法则——看这个变量的生命周期有没有「跨越函数调用（Live across a call）」**：\n  1. **不跨调用的短命临时值**（比如算完 `(a + b) * c` 马上用掉，或只在叶子函数里用）→ 放 **Caller-saved（`t0–t6`）**：Caller 不用存，Callee 也不用存，**双方零访存**。\n  2. **跨越多次函数调用的长命变量**（比如 `for` 循环的计数器 `i`，循环体里每次都要调子函数）→ 放 **Callee-saved（`s0–s11`）**：只在自己函数进出时存/取 1 次，循环调 1000 次子函数都不用反复存/取。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "函数 A 调用函数 B 时的寄存器、栈帧与 Saved fp 回溯链",
+      "alt": "左中右三栏结构图：左侧展示 CPU 共享寄存器堆中的 ra（存返回地址 PC+4）、fp（指向 B 栈帧底部）、sp（指向 B 栈帧底部边缘/栈顶）与 t/s 寄存器组；中间展示向低地址生长的 Call Stack，上方是函数 A 的栈帧，下方是当前函数 B 的栈帧（内含 Saved ra、Saved fp、Saved s 寄存器与局部变量）；右侧展示函数 A 的代码返回点 PC+4，以及从 B 的 Saved fp 向上指回 A 栈帧底部的回溯链表（对应 Python 的 f_back）。",
+      "svg": "<svg viewBox=\"0 0 720 404\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-g\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"720\" height=\"404\" rx=\"10\" style=\"fill:var(--sheet)\"/><text x=\"360\" y=\"26\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">函数 A 调用函数 B 时的寄存器、Stack Frame 与回溯链</text><rect x=\"14\" y=\"44\" width=\"206\" height=\"344\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"117\" y=\"66\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">CPU 寄存器堆（全员共享）</text><rect x=\"26\" y=\"78\" width=\"182\" height=\"64\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--marker);stroke-width:2\"/><text x=\"117\" y=\"104\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">ra（Link Register）</text><text x=\"117\" y=\"128\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">拴住回 A 的路标 PC+4</text><rect x=\"26\" y=\"154\" width=\"182\" height=\"64\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"117\" y=\"180\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">fp（Frame Pointer）</text><text x=\"117\" y=\"204\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">钉死在 B 栈帧底部不动</text><rect x=\"26\" y=\"230\" width=\"182\" height=\"64\" rx=\"6\" style=\"fill:var(--ok);fill-opacity:0.14;stroke:var(--ok);stroke-width:2\"/><text x=\"117\" y=\"256\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">sp（Stack Pointer）</text><text x=\"117\" y=\"280\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">指向栈顶，随时伸缩</text><rect x=\"26\" y=\"306\" width=\"182\" height=\"68\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"117\" y=\"332\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">t0–t6（Caller-saved）</text><text x=\"117\" y=\"356\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">s0–s11（Callee-saved）</text><text x=\"398\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">高地址（先调用的在上面）</text><rect x=\"274\" y=\"66\" width=\"248\" height=\"104\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"398\" y=\"88\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">函数 A 的 Stack Frame</text><rect x=\"286\" y=\"98\" width=\"224\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"398\" y=\"117\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">A 的 Saved ra 与 Saved fp</text><rect x=\"286\" y=\"132\" width=\"224\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"398\" y=\"151\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">A 的局部变量与保存现场</text><rect x=\"274\" y=\"182\" width=\"248\" height=\"178\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"398\" y=\"204\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">函数 B 的 Stack Frame（当前）</text><rect x=\"286\" y=\"214\" width=\"224\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"398\" y=\"233\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">Saved ra（B 再调别人才存）</text><rect x=\"286\" y=\"248\" width=\"224\" height=\"28\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"398\" y=\"267\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Saved fp（指回 A 的帧底）</text><rect x=\"286\" y=\"282\" width=\"224\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"398\" y=\"301\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">Saved s 寄存器（B 用到才存）</text><rect x=\"286\" y=\"316\" width=\"224\" height=\"32\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"398\" y=\"337\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">B 的局部变量（靠 fp 偏移找）</text><text x=\"398\" y=\"384\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">低地址（新调用往下压）</text><path d=\"M208,186 L270,186\" fill=\"none\" marker-end=\"url(#arr-b)\" style=\"stroke:var(--accent);stroke-width:2.5\"/><path d=\"M208,262 C244,262 238,358 270,358\" fill=\"none\" marker-end=\"url(#arr-g)\" style=\"stroke:var(--ok);stroke-width:2.5\"/><path d=\"M510,262 L538,262 L538,72 L526,72\" fill=\"none\" marker-end=\"url(#arr-o)\" style=\"stroke:var(--r-causes);stroke-width:2.5\"/><rect x=\"556\" y=\"66\" width=\"150\" height=\"104\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2\"/><text x=\"631\" y=\"92\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">函数 A 的代码区</text><text x=\"631\" y=\"118\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">jal B（跳并写 ra）</text><text x=\"631\" y=\"146\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">PC+4（jr ra 返回点）</text><rect x=\"556\" y=\"192\" width=\"150\" height=\"134\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"631\" y=\"218\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Saved fp 回溯链</text><text x=\"631\" y=\"246\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">串联整条调用栈</text><text x=\"631\" y=\"272\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">支撑报错 Traceback</text><text x=\"631\" y=\"298\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Python 中即 f_back</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Caller-saved（调用者保存）"
+        },
+        {
+          "name": "Callee-saved（被调用者保存）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "RISC-V 代表寄存器",
+          "values": [
+            "t0–t6（临时）、a0–a7（参数）、ra（返回地址）",
+            "s0–s11（保存寄存器，含 s0/fp）、sp（栈指针）"
+          ]
+        },
+        {
+          "aspect": "被调用者（Callee）的权限",
+          "values": [
+            "可以随便覆盖，返回时不用恢复原样",
+            "返回时必须恢复成进来前的一模一样"
+          ]
+        },
+        {
+          "aspect": "谁负责压栈保存？",
+          "values": [
+            "Caller 如果在调用后还要用它，调用前自己存",
+            "Callee 只要自己想用它，进函数先存、出函数恢复"
+          ]
+        },
+        {
+          "aspect": "什么情况能做到 0 次访存？",
+          "values": [
+            "变量在调用结束后不再需要（短命临时值）",
+            "Callee 压根用不到那么多寄存器，根本不碰它"
+          ]
+        },
+        {
+          "aspect": "最适合放哪类变量？",
+          "values": [
+            "不跨函数调用的临时计算结果、叶子函数变量",
+            "跨越多次函数调用的长命变量（如循环计数器 i）"
+          ]
+        }
+      ],
+      "bottom": "判断口诀：不跨调用放 t 组（两头都不存）；跨多次调用放 s 组（只存一次，反复调用零开销）。"
+    },
+    {
+      "t": "fold",
+      "title": "动手对照：Python 里的栈帧对象（inspect）与 RISC-V 汇编进出栈帧",
+      "md": "### 1. 在 Python 里直接「看到」栈帧与 `Saved fp` 链\n```python\nimport inspect\n\ndef callee():\n    frame = inspect.currentframe()      # 拿到当前函数 B 的栈帧对象\n    print(\"B 的局部变量:\", frame.f_locals)\n    print(\"沿着 f_back 找 A:\", frame.f_back.f_code.co_name)\n    print(\"A 里跨调用保存的 x:\", frame.f_back.f_locals[\"x\"])  # 读到 42！\n\ndef caller():\n    x = 42          # 跨调用存活，一直留在 caller 的 PyFrameObject.f_locals 里\n    callee()\n    return x + 1    # callee 返回后，x 完好无损\n```\n- **补充（闭包逃逸）**：如果 Python 里一个内层函数引用了外层函数的局部变量，且外层函数返回后内层函数还要用它（生命周期超过了栈帧），Python 会把这个变量装进堆上的 **Cell Object**，避免栈帧销毁后变量跟着消失。\n\n### 2. RISC-V 汇编里一个 Non-leaf 函数的 Prologue / Epilogue\n```asm\n# Prologue（进门建栈帧）：\naddi sp, sp, -32     # 1. 栈顶下移，划出 32 字节工位\nsw   ra, 28(sp)      # 2. 保存旧 ra（因为自己还要调别人）\nsw   s0, 24(sp)      # 3. 保存调用者的 fp（s0），串起回溯链\nsw   s1, 20(sp)      # 4. 自己要用 s1，按 Callee-saved 契约先存旧值\naddi s0, sp, 32      # 5. 把新 fp（s0）钉死在自己栈帧底部\n\n# ... 函数体（用 -20(s0) 等固定偏移访问局部变量，随便用 t0-t6）...\n\n# Epilogue（出门拆栈帧）：\nlw   s1, 20(sp)      # 1. 恢复调用者的 s1\nlw   s0, 24(sp)      # 2. 恢复调用者的 fp\nlw   ra, 28(sp)      # 3. 拿回回家的路标 ra\naddi sp, sp, 32      # 4. 回收栈帧\njr   ra              # 5. 顺着 Link 跳回调用者\n```"
+    }
+  ],
+  "marks": [
+    {
+      "start": 217,
+      "end": 369,
+      "text": "每次调用一个函数，都会在 Call Stack（调用栈，向低地址生长） 上划出一块专属的「临时工位」，用来存放返回地址（Saved ra）、上一层的帧指针（Saved fp）、需要腾地方保存的寄存器以及局部变量；函数返回时整块回收。即使同一个函数递归调用自己 3 次，栈上也会压出 3 个互不干扰的栈帧。"
+    },
+    {
+      "start": 613,
+      "end": 640,
+      "text": "每个栈帧里都存着上一个函数的 fp（Saved fp）"
+    }
+  ]
+}

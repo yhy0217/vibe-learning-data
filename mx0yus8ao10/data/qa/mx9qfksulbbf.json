@@ -1,0 +1,40 @@
+{
+  "id": "mx9qfksulbbf",
+  "at": "2026-12-05T01:26:59.598Z",
+  "q": "诶但是我们之前不是只说了子函数需要存父函数的 fp 吗，还需要存 sp 吗\n所以我之前就觉得很奇怪为什么需要存 fp 而不是 sp，因为你存 fp 跳回到父函数的栈底有什么用？什么叫做 “如果让 Caller 自己把 sp 存进栈里，返回后连栈顶在哪都不知道，根本读不回来（鸡生蛋死循环）；”？",
+  "thread": "mx57abouuvo6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你敏锐地抓住了「**需要还原**」和「**必须存进栈内存**」这两个被混在一起的概念——直接拆开回答你三个问题：\n\n1. **子函数需要把 `sp` 存进栈吗？不需要！**\n   - `sp` 在 **Callee-saved（被调用者负责恢复）** 名单里，意思只是「子函数出门时，必须保证 `sp` 回到进门前的原值」，**并不是说要把 `sp` 写进内存栈里**。\n   - 正常情况下，子函数自己清清楚楚进门时给 `sp` 减了多少字节（比如 `addi sp, sp, -32`），出门直接 `addi sp, sp, 32` **靠算术加回来**就行，0 次访存。\n\n2. **为什么必须存 `fp` 而不是 `sp`？恢复父函数的 `fp`（栈底）有什么用？**\n   - **有什么用**：父函数自己的机器码里，往往把 **`fp`（Frame Pointer，帧指针）** 当成固定锚点来找自己的局部变量（比如 `lw t0, -12(fp)` 意为「去离我栈底 12 字节处拿变量 `x`」）。子函数借走了全 CPU 唯一的一根 `fp` 寄存器，如果不把父函数原来的 `fp` 还回去，父函数一恢复运行就会去读错误地址，直接崩溃。\n   - **为什么 `fp` 必须存进内存**：子函数只知道**自己**的栈帧有多高（32 字节），所以 `sp + 32` 刚好能算回**父函数的栈顶（旧 `sp`）**；但子函数**不知道父函数的栈帧有多高**（可能是 16 字节，也可能是 240 字节），算不出父函数的栈底在哪，因此只能在覆盖 `fp` 之前把它抄进 `Saved fp`。\n\n3. **什么叫「Caller 把 `sp` 存进栈里的鸡生蛋死循环」？**\n   - 从内存读数据（`lw`）必须给出地址。Caller 原本就是靠 `sp` 来定位自己栈帧的；如果 ABI 允许子函数把 `sp` 改乱不还原，Caller 返回后想把事先存进栈的旧 `sp` 读回来，却先得知道栈在哪——**把钥匙锁进了箱子里，开箱子要钥匙，拿钥匙又得先开箱子**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 sp 靠加减还原，fp 却必须存进栈？",
+      "alt": "左右两栏对照图：左侧画父函数A与子函数B相连的栈帧，展示B因知道自身高度32字节可直接加回32还原A的栈顶sp，但因不知A的栈帧高度算不出A的栈底fp，所以必须从Saved fp读回；右侧画三步流程图解释若由Caller把旧sp存进栈且Callee不还原，返回时会陷入找不到栈就读不回sp的鸡生蛋死循环",
+      "svg": "<svg viewBox=\"0 0 720 420\"><defs><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arr-r\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker></defs><text x=\"20\" y=\"28\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">为什么 sp 靠加减还原，fp 却必须存进栈？</text><rect x=\"20\" y=\"46\" width=\"392\" height=\"358\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"34\" y=\"72\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">一、B 返回时：sp 算得出，fp 算不出</text><rect x=\"36\" y=\"94\" width=\"148\" height=\"116\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"46\" y=\"118\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">父函数 A 栈帧</text><text x=\"46\" y=\"140\" font-size=\"14\" style=\"fill:var(--r-contrast)\">高度对 B 未知</text><text x=\"46\" y=\"166\" font-size=\"14\" style=\"fill:var(--ink)\">局部变量 x</text><text x=\"46\" y=\"188\" font-size=\"14\" style=\"fill:var(--ink-2)\">靠 A 的 fp 定位</text><rect x=\"36\" y=\"210\" width=\"148\" height=\"116\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"46\" y=\"234\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">子函数 B 栈帧</text><text x=\"46\" y=\"256\" font-size=\"14\" style=\"fill:var(--ok)\">高度已知 32 字节</text><rect x=\"44\" y=\"268\" width=\"132\" height=\"48\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--accent);stroke-width:1\"/><text x=\"52\" y=\"288\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Saved fp</text><text x=\"52\" y=\"308\" font-size=\"14\" style=\"fill:var(--ink)\">存着 A 的栈底</text><line x1=\"184\" y1=\"94\" x2=\"204\" y2=\"94\" style=\"stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"208\" y=\"99\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">A 的栈底（旧 fp）</text><text x=\"208\" y=\"124\" font-size=\"14\" style=\"fill:var(--r-contrast)\">B 算不出这在哪，</text><text x=\"208\" y=\"146\" font-size=\"14\" style=\"fill:var(--r-contrast)\">必须读 Saved fp</text><text x=\"208\" y=\"168\" font-size=\"14\" style=\"fill:var(--ink-2)\">否则 A 找错变量 x</text><line x1=\"184\" y1=\"210\" x2=\"204\" y2=\"210\" style=\"stroke:var(--ok);stroke-width:1.5\"/><text x=\"208\" y=\"215\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">A 的栈顶（旧 sp）</text><line x1=\"212\" y1=\"324\" x2=\"212\" y2=\"222\" marker-end=\"url(#arr-ok)\" style=\"stroke:var(--ok);stroke-width:2\"/><text x=\"226\" y=\"254\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">B 知道自己减了 32</text><text x=\"226\" y=\"276\" font-size=\"14\" style=\"fill:var(--ok)\">出门直接加回 32</text><text x=\"226\" y=\"298\" font-size=\"14\" style=\"fill:var(--ink-2)\">0 次访存还原 sp</text><text x=\"36\" y=\"348\" font-size=\"14\" style=\"fill:var(--ink-2)\">当前 sp 指在 B 栈顶（低地址）</text><text x=\"36\" y=\"384\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">结论：sp 靠加减还原，不用存进栈</text><rect x=\"424\" y=\"46\" width=\"276\" height=\"358\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"438\" y=\"72\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">二、为何不能让 Caller 存 sp？</text><rect x=\"438\" y=\"94\" width=\"248\" height=\"74\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"450\" y=\"118\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. 调用前（假想）</text><text x=\"450\" y=\"140\" font-size=\"14\" style=\"fill:var(--ink)\">Caller 把旧 sp 写进栈里</text><text x=\"450\" y=\"160\" font-size=\"14\" style=\"fill:var(--ink-2)\">相当于把钥匙放进箱子</text><line x1=\"562\" y1=\"168\" x2=\"562\" y2=\"192\" marker-end=\"url(#arr-r)\" style=\"stroke:var(--r-contrast);stroke-width:1.5\"/><rect x=\"438\" y=\"196\" width=\"248\" height=\"74\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"450\" y=\"220\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. Callee 改乱 sp 后返回</text><text x=\"450\" y=\"242\" font-size=\"14\" style=\"fill:var(--ink)\">如果 Callee 不负责还原，</text><text x=\"450\" y=\"262\" font-size=\"14\" style=\"fill:var(--r-contrast)\">返回时 sp 指向未知地址</text><line x1=\"562\" y1=\"270\" x2=\"562\" y2=\"294\" marker-end=\"url(#arr-r)\" style=\"stroke:var(--r-contrast);stroke-width:1.5\"/><rect x=\"438\" y=\"298\" width=\"248\" height=\"92\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"450\" y=\"322\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">3. 鸡生蛋死循环！</text><text x=\"450\" y=\"344\" font-size=\"14\" style=\"fill:var(--ink)\">想从栈里读回旧 sp，得先</text><text x=\"450\" y=\"364\" font-size=\"14\" style=\"fill:var(--ink)\">知道栈在哪；可找栈本来</text><text x=\"450\" y=\"382\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">就要靠 sp 自己！</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，你可以把 `sp` 和 `fp` 的还原方式记成一句顺口溜：**`sp` 靠算（`+N`），`fp` 靠存（`Saved fp`）**。哪怕遇到 C 语言变长数组（VLA / `alloca()`）导致子函数自己都不确定把 `sp` 减了多少字节，出门也只需要直接 `mv sp, fp` 一键把 `sp` 拷回自己的栈底（也就是父函数的栈顶），然后再从栈里读回 `Saved fp`——依然不需要把 `sp` 存进内存！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 107,
+      "end": 133,
+      "text": "「子函数出门时，必须保证 sp 回到进门前的原值」，"
+    },
+    {
+      "start": 157,
+      "end": 238,
+      "text": "子函数自己清清楚楚进门时给 sp 减了多少字节（比如 addi sp, sp, -32），出门直接 addi sp, sp, 32 靠算术加回来就行，0 次访存。"
+    },
+    {
+      "start": 283,
+      "end": 376,
+      "text": "父函数自己的机器码里，往往把 fp（Frame Pointer，帧指针） 当成固定锚点来找自己的局部变量（比如 lw t0, -12(fp) 意为「去离我栈底 12 字节处拿变量 x」）"
+    }
+  ]
+}

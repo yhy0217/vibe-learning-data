@@ -1,0 +1,78 @@
+{
+  "id": "mxcy7usyfov9",
+  "at": "2026-12-07T07:28:14.770Z",
+  "q": "怎么理解 non-blocking cache 和 MLP 的概念？\n什么叫做 Time Borrowing 和 SRAM 的两相节奏？\n怎么理解 CAM，怎么理解“寄存器表”？\n当我们说 缺 0x1000 的时候，是指什么？为什么 load x5, [0x1004] 和 load x6, [0x1008] 可以得到两条指令都缺 0x1000? \n所有槽位全满是不是说明现在没有 in-flight 的名额，所以当前 load / store 访存指令必须 stall （即 stall 上游所有更年轻指令，给当前阶段 mem / wb 的关键寄存器清 0 -> 动态插入 bubble 以让下个 cycle 当前访存指令不会向下游移动）？",
+  "quotes": [
+    "支持 Time Borrowing（时间借用）：D-FF 是死板的时钟沿硬墙，前级 Tag 比较哪怕慢 10ps 就会违背 Setup Time（建立时间）；而 Latch 有一段透明窗口，允许慢一点的组合逻辑向下一半拍「借时间」，更容易冲高主频。\n契合 SRAM 的两相节奏：SRAM 本身常分前半拍 Precharge（预充电） 和后半拍 Write/Evaluate（写入/求值），电平敏感的 Latch 正好卡在半拍边界上。"
+  ],
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这五个追问把 Cache 微架构、电路时序和流水线控制彻底打通了，我们逐个讲透：\n\n### 1. 怎么理解 Non-blocking Cache 与 MLP？\n- **Blocking Cache（阻塞缓存）**：只要发生 1 次 L1 Miss，整个缓存就像拉下卷帘门，后面哪怕本来能 **Hit** 的指令，也全都得原地干等这 200 拍把内存数据搬回来。\n- **Non-blocking Cache（非阻塞缓存，也称 Lockup-free Cache）**：靠 **MSHR** 把缺失登记在案后，立刻开门继续接单——支持 **Hit-under-Miss（缺失下命中：前面等内存，后面命中 L1 的照常拿数据）** 和 **Miss-under-Miss（缺失下缺失：后面又缺了另一个块，再领一个 MSHR 槽位同时发给 L2）**。\n- **MLP（Memory-Level Parallelism，内存级并行）**：指同一时刻在内存系统里**并行在途（in-flight）的独立 Miss 数量**。4 次独立的内存缺失如果串行等要 `4 × 200 = 800` 拍；靠 **Non-blocking Cache + MSHR** 同时把 4 个请求发出去重叠等待，总耗时接近 `200` 拍，访存吞吐直接翻 4 倍。\n\n### 2. 什么是 Time Borrowing（时间借用）与 SRAM 的两相节奏？\n- **Time Borrowing（时间借用）**：**D-FF** 只在时钟上升沿那一瞬间采样，像一堵死墙；而 **Latch** 在时钟高电平（或低电平）期间有一整段**透明窗口（Transparent Window）**，允许偏慢的前级组合逻辑跨过时钟沿，向偏快的后级「借」走一点时间。\n- **SRAM 两相节奏（Two-Phase Timing）**：SRAM 每次读写天然分半拍——前半拍 **Precharge（预充电）** 把位线 `BL / BL_b` 统一充到 `VDD`，后半拍 **Evaluate / Write（求值/写入）** 才打开字线真正读写。电平敏感的 Latch 正好卡在半拍边界上。直接看时序对比图："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "D-FF 硬墙 vs Latch 时间借用（Time Borrowing）与 SRAM 两相节奏",
+      "alt": "四行并排的硬件时序波形图：第1行是方波时钟CLK；第2行展示D-FF在上升沿形成硬墙，Stage 1组合逻辑耗时超标15%后直接违背Setup Time报错，哪怕后面Stage 2很闲也借不到时间；第3行展示Latch在CLK=1期间打开黄色透明窗口，同样超标的Stage 1信号直接穿过窗口进入Stage 2，借用Stage 2的富余时间按时完成；第4行展示SRAM在CLK=1前半拍做Precharge预充电、在CLK=0后半拍做Evaluate/Write求值写入，天然与半拍电平触发的Latch节拍对齐。",
+      "svg": "<svg viewBox=\"0 0 880 388\" xmlns=\"http://www.w3.org/2000/svg\"><g font-family=\"system-ui, -apple-system, sans-serif\"><rect x=\"420\" y=\"10\" width=\"16\" height=\"12\" rx=\"2\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:1\"/><text x=\"442\" y=\"21\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Latch 透明窗口（可借时间）</text><rect x=\"622\" y=\"10\" width=\"16\" height=\"12\" rx=\"2\" style=\"fill:var(--r-contrast);fill-opacity:0.25;stroke:var(--r-contrast);stroke-width:1\"/><text x=\"644\" y=\"21\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">违背 Setup Time 报错区</text><line x1=\"140\" y1=\"36\" x2=\"140\" y2=\"374\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,4\"/><line x1=\"315\" y1=\"36\" x2=\"315\" y2=\"374\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,4\"/><line x1=\"490\" y1=\"36\" x2=\"490\" y2=\"374\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,4\"/><line x1=\"665\" y1=\"36\" x2=\"665\" y2=\"374\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,4\"/><line x1=\"840\" y1=\"36\" x2=\"840\" y2=\"374\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,4\"/><text x=\"20\" y=\"64\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">CLK（时钟）</text><text x=\"20\" y=\"82\" font-size=\"12\" style=\"fill:var(--ink-2)\">半拍高 / 半拍低</text><path d=\"M 140 82 V 48 H 315 V 82 H 490 V 48 H 665 V 82 H 840\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\"/><text x=\"227\" y=\"68\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">CLK = 1</text><text x=\"402\" y=\"68\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">CLK = 0</text><text x=\"577\" y=\"68\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">CLK = 1</text><text x=\"752\" y=\"68\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">CLK = 0</text><line x1=\"20\" y1=\"96\" x2=\"856\" y2=\"96\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"20\" y=\"132\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">方案 A：D-FF</text><text x=\"20\" y=\"152\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">上升沿硬墙</text><rect x=\"140\" y=\"116\" width=\"350\" height=\"32\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"315\" y=\"137\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">Stage 1 组合逻辑（如 Tag 比较，花了 1.15 拍）</text><rect x=\"490\" y=\"116\" width=\"48\" height=\"32\" rx=\"2\" style=\"fill:var(--r-contrast);fill-opacity:0.28;stroke:var(--r-contrast);stroke-width:1.6\"/><line x1=\"490\" y1=\"104\" x2=\"490\" y2=\"164\" style=\"stroke:var(--r-contrast);stroke-width:2.6\"/><text x=\"546\" y=\"136\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">← 超时撞墙！违背 Setup Time 报错</text><text x=\"490\" y=\"178\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">右边 Stage 2 明明很闲，但 D-FF 锁死在时钟沿，一皮秒都不让借</text><line x1=\"20\" y1=\"192\" x2=\"856\" y2=\"192\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"20\" y=\"232\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">方案 B：Latch</text><text x=\"20\" y=\"252\" font-size=\"12.5\" style=\"fill:var(--ok)\">Time Borrowing</text><rect x=\"490\" y=\"198\" width=\"175\" height=\"86\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.28;stroke:var(--r-causes);stroke-width:1.2;stroke-dasharray:4,3\"/><text x=\"577\" y=\"214\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Latch 透明窗口（门开着）</text><rect x=\"140\" y=\"224\" width=\"398\" height=\"32\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"339\" y=\"245\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">Stage 1（同样慢了 1.15 拍，顺着透明窗口穿过去）</text><rect x=\"538\" y=\"224\" width=\"244\" height=\"32\" rx=\"4\" style=\"fill:var(--ok);fill-opacity:0.18;stroke:var(--ok);stroke-width:1.8\"/><text x=\"660\" y=\"245\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">Stage 2 紧接着算（按时交卷！）</text><text x=\"490\" y=\"276\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ok)\">Stage 1 向 Stage 2 借走 0.15 拍，只要下一扇门关前算完就完全合法</text><line x1=\"20\" y1=\"292\" x2=\"856\" y2=\"292\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"20\" y=\"330\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">SRAM 两相节奏</text><text x=\"20\" y=\"350\" font-size=\"12\" style=\"fill:var(--ink-2)\">天然契合半拍 Latch</text><rect x=\"144\" y=\"308\" width=\"167\" height=\"54\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"227\" y=\"331\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Precharge (预充电)</text><text x=\"227\" y=\"351\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">位线 BL 统一充到 VDD</text><rect x=\"319\" y=\"308\" width=\"167\" height=\"54\" rx=\"5\" style=\"fill:var(--ok);fill-opacity:0.16;stroke:var(--ok);stroke-width:1.5\"/><text x=\"402\" y=\"331\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Evaluate / Write</text><text x=\"402\" y=\"351\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">开字线读出或写入数据</text><rect x=\"494\" y=\"308\" width=\"167\" height=\"54\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"577\" y=\"331\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Precharge (预充电)</text><text x=\"577\" y=\"351\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">为下一拍准备位线</text><rect x=\"669\" y=\"308\" width=\"167\" height=\"54\" rx=\"5\" style=\"fill:var(--ok);fill-opacity:0.16;stroke:var(--ok);stroke-width:1.5\"/><text x=\"752\" y=\"331\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Evaluate / Write</text><text x=\"752\" y=\"351\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">开字线读出或写入数据</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 3. 怎么理解 CAM 和「寄存器表」？\n- **寄存器表（Register Array）**：就是用标准触发器（Flip-Flops）拼出的一张小型多行表格（比如 16 行，每行存 `Valid`、`Block Addr`、子表等），不像大容量的 6T SRAM 一次只能按行号读出一行，触发器阵列可以把**所有行同时拉出来给组合逻辑看**。\n- **CAM（Content-Addressable Memory，内容寻址存储器）**：\n  - 普通内存（RAM）是**「给门牌号，查内容」**（给索引 `3`，吐出第 3 行存的数据）。\n  - **CAM** 正好反过来，是**「给内容，查门牌号」**：把要找的块地址 `0x1000` 同时广播给表里的全部 16 行，**每一行旁边都硬连线焊了一个 `==` 比较器（XNOR 门阵列）**，在 **1 拍之内并行比完**，哪一行存的内容正好等于 `0x1000`，哪一行的命中线就直接拉高！因为每行都要焊比较器，面积大又费电，所以只用在 MSHR、TLB 这种小而快的结构里。\n\n### 4. 为什么 `load x5, [0x1004]` 和 `load x6, [0x1008]` 都叫「缺 `0x1000`」？\n因为 Cache 和下级内存之间搬运数据的最小单位，不是 1 字节也不是 4 字节，而是**一整条 64 字节（`0x40` 字节）对齐的 Cache Line（缓存行）**：\n- 任何 32 位地址都会把最低 6 位砍掉当 **Block Offset（块内偏移，`0x00` ~ `0x3F`）**，剩下的高位就是这条缓存行的**块起始地址（Block Address）**。\n- `0x1004` = 块 `0x1000` + 偏移 `+0x04`；`0x1008` = 块 `0x1000` + 偏移 `+0x08`。\n- 它们虽然要的是不同的 4 字节，但住在**同一个 64 字节集装箱（`0x1000` ~ `0x103F`）**里。只要第一条指令把 `0x1000` 整箱从 L2 拉回来，第二条要的数据就顺带回来了——这就是 MSHR 把两条缺失**合并（Coalescing）**成 1 次 L2 请求的根本原因。\n\n### 5. MSHR 全满时是不是必须 Stall（冻结上游 + 下游插 Bubble）？\n**你的直觉完全准确！** MSHR 全满就是典型的 **Structural Hazard（结构冒险：没有在途名额了）**，当前缺失指令必须停下；不过具体怎么停，在两种 CPU 里略有区别：\n- **在经典 5 级顺序流水线（In-Order Pipeline）里**：和你描述的一模一样！Hazard Unit 会**冻结 PC 以及 `IF/ID`、`ID/EX`、`EX/MEM` 寄存器**（让当前访存指令和上游所有更年轻的指令原地不动），同时**把 `MEM/WB` 的控制信号（如 `RegWrite`）清 0**，向下游动态插入 **Bubble（气泡 / NOP）**，防止还没拿到数据的指令溜进 WB 级写坏寄存器。\n- **在现代乱序超标量 CPU（Out-of-Order, OoO）里**：不会立刻把整条流水线一刀切冻死——它只让这条没抢到 MSHR 的访存指令退回 **LSQ（Load/Store Queue，访存队列）**里稍后重试（**Replay**），后面与它无关的 ALU 指令甚至命中 L1 的访存照样可以乱序跑；只有等 **LSQ** 或 **ROB（Reorder Buffer）** 也跟着塞满时，才会反压（Backpressure）到前端停掉取指和译码。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 167,
+      "end": 285,
+      "text": "Non-blocking Cache（非阻塞缓存，也称 Lockup-free Cache）：靠 MSHR 把缺失登记在案后，立刻开门继续接单——支持 Hit-under-Miss（缺失下命中：前面等内存，后面命中 L1 的照常拿数据）"
+    },
+    {
+      "start": 288,
+      "end": 341,
+      "text": "Miss-under-Miss（缺失下缺失：后面又缺了另一个块，再领一个 MSHR 槽位同时发给 L2）。"
+    },
+    {
+      "start": 379,
+      "end": 415,
+      "text": "同一时刻在内存系统里并行在途（in-flight）的独立 Miss 数量"
+    },
+    {
+      "start": 449,
+      "end": 493,
+      "text": "靠 Non-blocking Cache + MSHR 同时把 4 个请求发出去重叠等待"
+    },
+    {
+      "start": 506,
+      "end": 510,
+      "text": "访存吞吐"
+    },
+    {
+      "start": 1382,
+      "end": 1445,
+      "text": "用标准触发器（Flip-Flops）拼出的一张小型多行表格（比如 16 行，每行存 Valid、Block Addr、子表等）"
+    },
+    {
+      "start": 1446,
+      "end": 1496,
+      "text": "不像大容量的 6T SRAM 一次只能按行号读出一行，触发器阵列可以把所有行同时拉出来给组合逻辑看。"
+    },
+    {
+      "start": 1596,
+      "end": 1606,
+      "text": "「给内容，查门牌号」"
+    },
+    {
+      "start": 1715,
+      "end": 1757,
+      "text": "因为每行都要焊比较器，面积大又费电，所以只用在 MSHR、TLB 这种小而快的结构里"
+    },
+    {
+      "start": 2248,
+      "end": 2292,
+      "text": "MSHR 全满就是典型的 Structural Hazard（结构冒险：没有在途名额了）"
+    }
+  ]
+}
