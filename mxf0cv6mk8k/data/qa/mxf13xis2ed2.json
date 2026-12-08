@@ -1,0 +1,61 @@
+{
+  "id": "mxf13xis2ed2",
+  "at": "2026-12-08T18:24:42.868Z",
+  "q": "请你帮我进一步理解 Kevin 现在在 M1.1 对应的 PR 下的 最新的 comment - 他们在 thread 中的讨论是怎么链接到这个 PR 的实现 然后 Kevin 在这个 comment （包括他之前的 comments 中）他的整个思考链路和心路历程是怎样的",
+  "thread": "mxf0y9hd00a8",
+  "anchor": {
+    "qa": "mxf0hwk8b0h2",
+    "start": 2597,
+    "end": 2722,
+    "text": "存量回填的三轮演进（M1.1 + M1.4）：复盘从「同步拉主库」→「catalogs 专属 SQS / RPC + 游标自链式扇出」→「下沉 core-events + Backfila」的每一次推翻，提炼「服务边界 vs 团队所有权」的判断尺子。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "Kevin 这一连串评论并不是反复推翻自己，而是沿着「**保护主库 → 纠正通信语义 → 守住团队所有权（Team Ownership）**」三步层层收口。他先帮方案把单点实现改正确，等看到 **PR #334345 / #335795** 拆出整套专属 SQS 管道后突然意识到：**这等于在 `catalogs` 里手搓了一个缩水版 Backfila（Faire 统一的批量回填调度平台）**，所以 12 月 7 日果断叫停，要求把通用能力沉入 `core-events` 平台层。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Kevin 在 M1.1 里的三轮思考升级",
+      "alt": "一张纵向四阶段演进图，展示从 Slack 否决同步拉主库、PR 初版照先例落地事件消费、PR 评审改为内部 RPC 与键集游标自链，到 12 月 7 日叫停并沉入 core-events 与 Backfila 平台的完整心路历程",
+      "svg": "<svg viewBox=\"0 0 300 468\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"92\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"24\" y=\"31\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Slack 讨论：挡掉同步拉主库</text><text x=\"24\" y=\"52\" font-size=\"13\" style=\"fill:var(--ink)\">同步接口会直击 catalogs 主库，只适合</text><text x=\"24\" y=\"71\" font-size=\"13\" style=\"fill:var(--ink)\">结账低延迟场景；改为读从库，再靠</text><text x=\"24\" y=\"90\" font-size=\"13\" style=\"fill:var(--ink)\">DirectEventPublisher 点对点直发。</text><line x1=\"150\" y1=\"102\" x2=\"150\" y2=\"120\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"122\" width=\"276\" height=\"92\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"24\" y=\"143\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PR 初版：照着先例落地事件消费</text><text x=\"24\" y=\"164\" font-size=\"13\" style=\"fill:var(--ink-2)\">先发广播事件通知 catalogs，消费者</text><text x=\"24\" y=\"183\" font-size=\"13\" style=\"fill:var(--ink-2)\">在单个任务里同步循环翻页读商品，</text><text x=\"24\" y=\"202\" font-size=\"13\" style=\"fill:var(--ink-2)\">再拆成每批 50 个商品的异步小任务。</text><line x1=\"150\" y1=\"214\" x2=\"150\" y2=\"232\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"234\" width=\"276\" height=\"92\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"24\" y=\"255\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">PR 评审：改 RPC 与键集游标自链</text><text x=\"24\" y=\"276\" font-size=\"13\" style=\"fill:var(--ink)\">命令对方干活改用内部 RPC，不滥用</text><text x=\"24\" y=\"295\" font-size=\"13\" style=\"fill:var(--ink)\">广播事件；大品牌翻页改用键集游标</text><text x=\"24\" y=\"314\" font-size=\"13\" style=\"fill:var(--ink)\">Keyset Cursor 逐段自链，防止重跑。</text><line x1=\"150\" y1=\"326\" x2=\"150\" y2=\"344\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"346\" width=\"276\" height=\"110\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.22;stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"24\" y=\"367\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">12 月 7 日叫停：沉入 core-events</text><text x=\"24\" y=\"388\" font-size=\"13\" style=\"fill:var(--ink)\">自建队列等于在 catalogs 重造回填器，</text><text x=\"24\" y=\"407\" font-size=\"13\" style=\"fill:var(--ink)\">长期运维债落错团队；改为由平台层</text><text x=\"24\" y=\"426\" font-size=\"13\" style=\"fill:var(--ink)\">代码拉起 Backfila 配合命名过滤器，</text><text x=\"24\" y=\"445\" font-size=\"13\" style=\"fill:var(--ink)\">直接复用按库延迟限速与界面急停。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以背后藏着一条很通用的工程尺子：**只要一个业务需求开始逼着你手写「游标分页 + 队列限流 + 断点续跑」，就要立刻停下来问——这是不是该交给平台层（这里就是 `core-events` + `Backfila`），而不是把运维债留给上游业务团队？**"
+    },
+    {
+      "t": "fold",
+      "title": "展开细看：Slack 讨论如何映射到每一版 PR 代码 + Kevin 的完整心路拆解",
+      "md": "### 1. Slack 讨论是怎么直接长成 PR #334345 初版的？\n\n在 `#service-catalogs` 对齐时，三位评审人其实各划了一条红线：\n- **Kevin** 否决了初版的 `InternalFetchEntityEventPayloadAction`（同步拉取直击主库，只适合 `carts` 结账这种超低延迟路径）；\n- **Erick** 划清**服务边界（Service Boundary）**：`catalogs` 绝不能知道什么是 FBF 或 ShipBob，入口必须只认通用的 `targetServiceName`；\n- **Emily** 给出站内现成先例 `CatalogsDeleteBrandTranslationOverridesEventConsumer`（听事件 → 读从库查品牌商品 → 扇出小任务），并和 Kevin 一起砍掉了不需要的“导入完成信号”。\n\n所以 **PR #334345 的第一版**（commit `ca3560624fbb`）就是把这段共识原样翻译成代码：\n1. 定义 `RepublishBrandCatalogEvent`（只带 `brandToken` 和 `targetServiceName`）；\n2. 在 `RepublishBrandCatalogEventConsumer` 里用 `do...while` 循环分页查从库，每 50 个商品拆成一个 `RepublishBrandCatalogChunkJob`；\n3. 每个小任务读完从库后调用 **`DirectEventPublisher`（定向事件直发器）**——底层通过 `EventBackfillAction.PostEvents` 直接 gRPC 推给 `shipping-worker`，避免把回填流量倒进全站 Kafka。\n\n---\n\n### 2. Kevin 在 PR 评论里的两次“视角抬升”\n\n很多同学看评审容易觉得“怎么聊得好好的突然叫停”，但把代码变化对照来看，Kevin 的思路其实非常连贯：\n\n**第一轮（在方案内部修 bug、纠语义）**\n- **从 Event 改成 RPC**：看到 `RepublishBrandCatalogEvent` 后，Kevin 指出「通知别人发生了什么」才叫事件，「明确让 `catalogs` 帮我重发某个品牌」是点对点命令，应该走 **Internal Async RPC（内部异步远程调用）** 而不是广播事件。\n- **从同步循环改成 Keyset Cursor Self-Chaining（键集游标自链式扇出）**：初版 consumer 在一个函数里 `do...while` 扫完整个品牌（最大品牌有 5,000+ 商品），跑一半失败就得从头再扫。于是提交 `8ab2f4b42eb7` 改成 `RepublishBrandCatalogJobHandler`：每次只按主键游标 `previousCursorProductId` 查 500 条，拆成小块后把下一页游标投递给自己，并顺手把 PR 拆成了 **PR #334345（SQS 管道）** 和 **PR #335795（`RepublishBrandCatalogAction` RPC 入口）**。\n\n**第二轮（12 月 7 日跳出局部，看清结构性重复）**\n- 当两份干净的 PR 摆上桌面，真实代价反而一目了然：`catalogs` 为了支持按品牌重发，凭空多出了一整套定制 SQS 队列、游标翻页、分块任务和参数校验逻辑。\n- Kevin 往下多想了两层：\n  1. **缺护栏**：自建 SQS 管道没有现成的**按数据库复制延迟自动限速（DB lag throttling）**，也没有出事时值班同学能一键点停的 **UI 急停开关**；\n  2. **落错所有权**：`catalogs` 团队以后得长期维护这套非核心业务的回填队列，而明天 `orders` 或 `brands` 服务也要“按条件重发事件”时，大家又得复制粘贴一套。\n- 回头看平台层，其实拼图已经齐了八成：\n  - 每个 Misk 服务都内置了 `EventBackfillAction` 和 `PublishableEntityBackfill`（走 `EventBackfillDirectEventPublisher` 读从库定向直发）；\n  - 站内已有 **`BackfilaManagementClient`** 支持从业务代码里直接拉起一个真正的 **Backfila** 任务；\n  - 唯一短板是现有的 `sqlFilter` 太裸、容易写出不走索引的慢查询。所以 Kevin 提议在源服务注册**带索引白名单的命名过滤器**（比如 `BRAND_NON_DELETED_PRODUCTS`），由 `core-events` 统一拉起 Backfila——既不让调用方乱拼 SQL，又让所有服务白嫖 Backfila 的分批、限速、观测与急停。\n\n---\n\n### 3. 一句说明与可带走的三把尺子\n\n- **语义尺子**：广播“事实发生了”用 Event；要求某服务“执行一个动作”用 RPC。\n- **平台尺子**：业务服务里一旦开始写“游标自链 + 分块限流队列”，先查平台是否已有 Backfila / 通用调度器。\n- **所有权尺子**：Slack 阶段常先对齐“接口边界”，真正写完 PR 看到代码量后，评审人才会暴露更深一层的“长期运维归谁”问题——这正是提早发小 PR、拿真实代码对齐的价值。\n\n*（注：以上分析基于本地仓库中 #334345 / #335795 的实际提交记录、`core-events` 源码、12 月 2 日交接稿与评审脉络整理；当前离线环境未直接拉取 GitHub/Slack 逐字原帖，故不作逐字引用。）*"
+    }
+  ],
+  "marks": [
+    {
+      "start": 89,
+      "end": 126,
+      "text": "看到 PR #334345 / #335795 拆出整套专属 SQS 管道"
+    },
+    {
+      "start": 872,
+      "end": 903,
+      "text": "（同步拉取直击主库，只适合 carts 结账这种超低延迟路径）"
+    },
+    {
+      "start": 1627,
+      "end": 1672,
+      "text": "「通知别人发生了什么」才叫事件，「明确让 catalogs 帮我重发某个品牌」是点对点命令"
+    },
+    {
+      "start": 1677,
+      "end": 1714,
+      "text": "Internal Async RPC（内部异步远程调用） 而不是广播事件。"
+    },
+    {
+      "start": 2087,
+      "end": 2092,
+      "text": "按品牌重发"
+    }
+  ]
+}
