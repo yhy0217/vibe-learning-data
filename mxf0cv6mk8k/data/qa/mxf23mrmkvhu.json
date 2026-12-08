@@ -1,0 +1,53 @@
+{
+  "id": "mxf23mrmkvhu",
+  "at": "2026-12-08T18:52:28.546Z",
+  "q": "所以什么是 Misk 服务？怎么理解注册带索引白名单的命名过滤器（比如 BRAND_NON_DELETED_PRODUCTS）？\n他的 PR comment 针对沉淀成 generic core-events 组件的部分是怎么说的，他提出的需求有哪些？怎么理解你的任务 break down - \"写命名过滤器注册表（Guice MapBinder）、支持命名过滤器的实体事件 Backfill、通用的触发 RPC（扩展 event_backfill_service.proto 或新建 RPC）并用 BackfilaManagementClient 拉起 Backfila、加上鉴权/参数校验与组件测试\" 分别应该怎么进行理解？\n你应该默认我 “完全不了解 codebase\"。",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "零基础走一遍：这 5 块开发任务是怎么连成一条完整链路的",
+      "alt": "一张五步渐进图，按时间顺序展示 Guice MapBinder 启动登记命名过滤器、通过扩展 proto 定义通用触发 RPC、入口鉴权与参数校验、用 BackfilaManagementClient 代码拉起 Backfila，以及实体事件 Backfill 按批读从库定向直发给下游的完整闭环",
+      "steps": [
+        {
+          "say": "启动时用 Guice MapBinder 建一张「菜谱登记本」，由源服务提前把安全、走索引的过滤器代号和查库函数登记进去。"
+        },
+        {
+          "say": "在全站共用的 .proto 合同里加通用触发 RPC；下游只传代号和参数，不自己拼任何 SQL。"
+        },
+        {
+          "say": "入口先做鉴权和参数校验：确认调用方是合法内部服务，且点的代号确实在白名单登记本里。"
+        },
+        {
+          "say": "调 BackfilaManagementClient 用代码替人“点开始按钮”，拉起真实 Backfila 任务并立刻返回，不阻塞调用方。"
+        },
+        {
+          "say": "Backfila 按批调通用 Backfill：去登记本拿安全条件读从库，把商品转成事件定向直发下游，全程自带限速、监控和急停。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 452\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"16\" y=\"12\" width=\"308\" height=\"66\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:5,3\"/><text x=\"170\" y=\"34\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">启动期：命名过滤器注册表（Guice MapBinder）</text><text x=\"170\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">代号 BRAND_NON_DELETED_PRODUCTS</text><text x=\"170\" y=\"71\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">绑定 catalogs 写好的走索引查询函数</text><rect x=\"12\" y=\"8\" width=\"316\" height=\"74\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"1-1\"/><g data-say=\"1\"><text x=\"340\" y=\"26\" font-size=\"15.5\" style=\"fill:var(--ink)\">启动时用 <tspan font-weight=\"bold\">Guice MapBinder</tspan></text><text x=\"340\" y=\"47\" font-size=\"15.5\" style=\"fill:var(--ink)\">建一张「菜谱登记本」，由源服务</text><text x=\"340\" y=\"68\" font-size=\"15.5\" style=\"fill:var(--ink)\">提前把安全、走索引的过滤器代号</text><text x=\"340\" y=\"89\" font-size=\"15.5\" style=\"fill:var(--ink)\">和查库函数登记进去。</text></g><g data-step=\"2\"><line x1=\"16\" y1=\"94\" x2=\"324\" y2=\"94\" style=\"stroke:var(--rule);stroke-width:1;stroke-dasharray:3,3\"/><rect x=\"16\" y=\"106\" width=\"308\" height=\"60\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"170\" y=\"130\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">通用触发 RPC（扩展 event_backfill_service.proto）</text><text x=\"170\" y=\"151\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">shipping 只传：过滤器代号、品牌号、目标服务名</text></g><rect x=\"12\" y=\"102\" width=\"316\" height=\"68\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"2-2\"/><g data-say=\"2\"><text x=\"340\" y=\"118\" font-size=\"15.5\" style=\"fill:var(--ink)\">在全站共用的 <tspan font-weight=\"bold\">.proto</tspan> 合同里加</text><text x=\"340\" y=\"139\" font-size=\"15.5\" style=\"fill:var(--ink)\">通用触发 <tspan font-weight=\"bold\">RPC</tspan>；下游只传代号和</text><text x=\"340\" y=\"160\" font-size=\"15.5\" style=\"fill:var(--ink)\">参数，不自己拼任何 SQL。</text></g><g data-step=\"3\"><line x1=\"170\" y1=\"166\" x2=\"170\" y2=\"185\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr-b)\"/><rect x=\"16\" y=\"188\" width=\"308\" height=\"60\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"170\" y=\"212\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">入口安检：鉴权与参数校验</text><text x=\"170\" y=\"233\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">验明内部服务身份，核对代号在注册表内</text></g><rect x=\"12\" y=\"184\" width=\"316\" height=\"68\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"3-3\"/><g data-say=\"3\"><text x=\"340\" y=\"194\" font-size=\"15.5\" style=\"fill:var(--ink)\">入口先做<tspan font-weight=\"bold\">鉴权</tspan>和<tspan font-weight=\"bold\">参数校验</tspan>：确认</text><text x=\"340\" y=\"215\" font-size=\"15.5\" style=\"fill:var(--ink)\">调用方是合法内部服务，且点的</text><text x=\"340\" y=\"236\" font-size=\"15.5\" style=\"fill:var(--ink)\">代号确实在白名单登记本里。</text></g><g data-step=\"4\"><line x1=\"170\" y1=\"248\" x2=\"170\" y2=\"267\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr-b)\"/><rect x=\"16\" y=\"270\" width=\"308\" height=\"60\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"170\" y=\"294\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">BackfilaManagementClient 代码下单</text><text x=\"170\" y=\"315\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">创建真实 Backfila 任务，立刻返回给 shipping</text></g><rect x=\"12\" y=\"266\" width=\"316\" height=\"68\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"4-4\"/><g data-say=\"4\"><text x=\"340\" y=\"276\" font-size=\"15.5\" style=\"fill:var(--ink)\">调 <tspan font-weight=\"bold\">BackfilaManagementClient</tspan></text><text x=\"340\" y=\"297\" font-size=\"15.5\" style=\"fill:var(--ink)\">用代码替人“点开始按钮”，拉起</text><text x=\"340\" y=\"318\" font-size=\"15.5\" style=\"fill:var(--ink)\">真实 Backfila 任务并立刻返回，</text><text x=\"340\" y=\"339\" font-size=\"15.5\" style=\"fill:var(--ink)\">不阻塞调用方。</text></g><g data-step=\"5\"><line x1=\"170\" y1=\"330\" x2=\"170\" y2=\"349\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-o)\"/><rect x=\"16\" y=\"352\" width=\"308\" height=\"82\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"170\" y=\"374\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">支持命名过滤器的实体事件 Backfill</text><text x=\"170\" y=\"395\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">按主键分批查注册表读从库，转成事件</text><text x=\"170\" y=\"416\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">用 DirectEventPublisher 定向直发给 shipping</text></g><rect x=\"12\" y=\"348\" width=\"316\" height=\"90\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"5-5\"/><g data-say=\"5\"><text x=\"340\" y=\"366\" font-size=\"15.5\" style=\"fill:var(--ink)\">Backfila 按批调通用 <tspan font-weight=\"bold\">Backfill</tspan>：</text><text x=\"340\" y=\"387\" font-size=\"15.5\" style=\"fill:var(--ink)\">去登记本拿安全条件读从库，把</text><text x=\"340\" y=\"408\" font-size=\"15.5\" style=\"fill:var(--ink)\">商品转成事件定向直发下游，</text><text x=\"340\" y=\"429\" font-size=\"15.5\" style=\"fill:var(--ink)\">全程自带限速、监控和急停。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "图里走完了前 4 块运行时拼图，再把拆解里最后两个最容易让人发懵的名词翻译成人话：\n\n- **为什么提到 `Guice MapBinder`？** **Guice** 是 Faire 后端用来在程序启动时“自动把各个类拼装在一起”的依赖注入大管家。因为 `core-events`（平台层）不可能提前知道 `catalogs`、`orders` 这些业务服务各自有哪些过滤器，所以平台先用 **`MapBinder`** 开一本“空白登记本”（本质是一张 `Map<过滤器名字, 查询逻辑>`）。每个业务服务启动时往这本登记本里填自己那几页，平台代码运行起来直接按名字查表就行——这就是**解耦的插件机制**。\n- **什么是组件测试（Component Test）？** 写测试分三档：**单元测试（Unit Test）**把数据库、框架全替换成假对象（Mock），跑得快但测不出 Guice 接线和真 SQL 对不对；**集成测试（Integration Test）**要把整个庞大服务全拉起来，太慢太重；**组件测试（Component Test）**刚好折中——用 Faire 的 `FaireTestRule` + `FakeFaireBackfilaModule` 启动一个**轻量但真实的 Guice 容器、真实测试数据库和嵌入式 Backfila 引擎**，几秒钟内真刀真枪把“登记 → 调 RPC → 跑 Backfila 查真库 → 发事件”走完一遍。\n\n一句话收尾：这 5 块拆解合起来，就是给全公司所有 Misk 服务装上一台**「安全自助点单回填机」**——源服务只负责往菜单登记安全菜谱，平台负责收单、安检、交给 Backfila 限速执行并定向发货。"
+    },
+    {
+      "t": "fold",
+      "title": "零基础速查表：每个术语的大白话 + 在代码库里的真实门牌号",
+      "md": "如果明天你打开 IDE 想亲眼看一眼这些东西长什么样，照着这张表找就行：\n\n| 术语 / 类名 | 一句话大白话 | 代码库里的真实门牌号 |\n| --- | --- | --- |\n| **Misk 出厂标准件** (`FaireMiskServiceModule`) | 每个独立微服务开机自动装的标配包，里面装好了回填入口和 Backfila 插座 | `misk-core/src/main/kotlin/com/faire/misk/FaireMiskServiceModule.kt` |\n| **`.proto` 合同文件** (`event_backfill_service.proto`) | 规定服务之间发请求、收响应长什么样的数据格式合同，编译后自动生成客户端和服务端骨架代码 | `protos/src/main/proto/faire/event/event_backfill_service.proto` |\n| **回填收件口** (`EventBackfillAction`) | 所有 Misk 服务天生自带的 gRPC 服务端点，目前用来接收 `PostEvents` 定向事件，也很自然可以扩出触发回填的端点 | `misk-core/src/main/kotlin/com/faire/misk/event/EventBackfillAction.kt` |\n| **现有通用实体回填** (`PublishableEntityBackfill`) | 平台已有的 Backfill 类，目前只认裸 `sqlFilter` 字符串；新方案就是要让它（或新兄弟类）改认白名单命名过滤器 | `core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfill.kt` |\n| **代码下单客户端** (`BackfilaManagementClient`) | 让业务代码代替人工去网页点按钮、直接创建并启动一个 Backfila 任务的客户端（参考先例见右列） | `ads-server/ads-management/src/main/kotlin/com/faire/ads_server/advertiser/blocks/NewBrandUngatingBackfillTask.kt` |\n| **组件测试标杆** (`PublishableEntityBackfillTest`) | 用真实测试 DB + 嵌入式 Backfila 跑全链路验证的标准测试写法，新 PR 的测试可以直接照这个架子写 | `core/core-events/src/componentTest/kotlin/com/faire/core/event/PublishableEntityBackfillTest.kt` |"
+    }
+  ],
+  "marks": [
+    {
+      "start": 695,
+      "end": 904,
+      "text": "Guice 是 Faire 后端用来在程序启动时“自动把各个类拼装在一起”的依赖注入大管家。因为 core-events（平台层）不可能提前知道 catalogs、orders 这些业务服务各自有哪些过滤器，所以平台先用 MapBinder 开一本“空白登记本”（本质是一张 Map<过滤器名字, 查询逻辑>）。每个业务服务启动时往这本登记本里填自己那几页，平台代码运行起来直接按名字查表就行——这就是解耦的插件机制。"
+    },
+    {
+      "start": 1456,
+      "end": 1495,
+      "text": "每个独立微服务开机自动装的标配包，里面装好了回填入口和 Backfila 插座"
+    }
+  ]
+}
