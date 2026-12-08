@@ -1,0 +1,76 @@
+{
+  "id": "mxf7zqzfagea",
+  "at": "2026-12-08T21:37:25.083Z",
+  "q": "你认为以上回填链路可以作为给 Kevin 提供的 design sketch 吗？站在他的角度，他对于 design sketch 可能想要什么样的信息？是否还有需要补充的细节？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**结论：骨架完全够用，可以直接拿去和 Kevin 对齐大方向；但作为一份能让 Staff 工程师点头的 Design Sketch（设计草图），还差 5 块他大概率会当场追问的「契约与护栏细节」。**\n\n你前面画的「3 层边界 + 6 个 PR 推进」已经把 **Architecture（架构分层）** 和 **Ownership（团队所有权）** 讲透了——这正是他上次叫停 PR #334345 的核心原因。接下来他看 Design Sketch 时，关注点会从「放哪一层」立刻切到**「这东西放进平台后，会不会把库扫挂、被人误用，或者出事没人知道」**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "你草图里已经立住的（可直接用）"
+        },
+        {
+          "name": "Kevin 评审时大概率会追问的（建议补齐）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "边界与归属",
+          "values": [
+            "平台管通用触发与执行，catalogs 只注册安全查询，shipping 只管下单",
+            "控制面 RPC 的 Caller Identity（调用方身份）鉴权，防止 A 服务冒充 B 服务把回填流量砸给别人"
+          ]
+        },
+        {
+          "aspect": "数据与查询",
+          "values": [
+            "用命名过滤器（Named Filter）替代裸 sqlFilter，避免下游耦合表结构",
+            "3.21 亿行大表按单品牌回填时的 Index Plan（索引扫描计划），会不会退化成全表扫描"
+          ]
+        },
+        {
+          "aspect": "并发与限流",
+          "values": [
+            "复用 Backfila 获得分批、DB 延迟限速和 UI 急停能力",
+            "240 个 FBF 品牌同时播种 = 720 个并发任务：怎么做 Deduplication（去重）与并发上限控制"
+          ]
+        },
+        {
+          "aspect": "一致性边界",
+          "values": [
+            "3 条事件流独立直发，走 Hop 1 既有消费链路落盘",
+            "3 条流无跨流顺序保证，子表（如选项/偏好）先于父表（商品）到达时是否安全"
+          ]
+        },
+        {
+          "aspect": "运维与取舍",
+          "values": [
+            "明确了分 PR 落地顺序与 Fire-and-Forget（发完不管）语义",
+            "失败后谁来告警/怎么重跑，以及 3 行写清为什么放弃前两版方案（Alternatives Considered）"
+          ]
+        }
+      ],
+      "bottom": "好的 Design Sketch 不用写满代码细节，只要把「契约、物理代价、防爆护栏、失败兜底」这四道题先答在前面，Kevin 就能放心给你开绿灯。"
+    },
+    {
+      "t": "text",
+      "md": "具体要补的 **5 块细节**，按 Kevin 最可能先问的顺序排给你：\n\n1. **RPC 契约与权限防线（Contract & AuthZ）**：草图里目前只说了「传过滤器名」，建议直接贴出几行伪 Proto，交代 4 件事：① 参数怎么传（比如通用 `map<string, string>` 还是带类型校验的参数包）；② 一次 RPC 触发「一条事件流」还是「一组流」；③ 返回值带不带 `backfillRunId`（方便日志追踪）；④ **`targetServiceName` 不要完全信任调用方手填**，最好直接从 mTLS / Service Session 里的 **Caller Identity（调用方真实服务名）** 推导，防止 **Confused Deputy（代理人越权）**——某个服务误填参数把全站数据砸向别的无辜服务。\n2. **大表按单品牌扫描的物理代价（Index & Scan Plan）**：这是平台化里最硬的一颗雷。`PublishableEntityBackfill` 底层走的是按主键 `id` 范围分页扫从库（`UnshardedPartitionProvider`）。`product_options` 有 ~3.21 亿行，而一个 FBF 品牌中位数才 124 个选项。**必须提前确认**：加了 `brand_token` 过滤后，数据库是不是真的走了复合索引（比如 `(brand_id, id)`），还是会把 3.21 亿行从头扫到尾只为捞出 124 行？如果没走索引，单品牌入驻触发一次就会白烧大量从库 I/O，草图里要写清索引现状和默认限速参数（`batch_size`、`scan_size`、`num_threads`）。\n3. **并发风暴与去重护栏（Concurrency & Deduplication）**：新品牌入驻（M1.1）一次只触发 1 个品牌（3 个 Backfila Run），但存量 ~240 个 FBF 品牌播种（M1.4）如果不限流，瞬间就是 **720 个并发 Backfila Run**。草图里需要定两条规矩：① 同一 `(entity, filterName, params, targetService)` 正在跑时重复调用，是直接返回已有的 Run ID 还是拒绝（**Idempotency / 幂等去重**）；② 平台侧设全局/单服务并发上限，M1.4 种子任务按小批量串行/限速触发，并配好 **Kill Switch（急停开关）**。\n4. **3 条流的乱序容忍度（Cross-Stream Ordering）**：`Product`、`ProductOption`、`ProductOptionFulfillmentPreferences` 是 3 个独立回填任务，**彼此没有先后保证**。用两句话在草图里写死：Hop 1 副本表设计是否允许「选项先到、商品后到」（无硬外键阻塞 + `sourceVersion` 单调校验幂等），以及 M2 推送前会不会把不完整的半成品误推给 ShipBob。\n5. **无回调下的失败兜底 + 决策历史（Operability & Alternatives）**：既然是 **Fire-and-Forget（发完不管）**，就要交代「跑一半失败了怎么办」——返回 `backfillRunId` 打日志、依赖 Backfila 自带失败告警、最后靠 M1.5 的三桶对账回填做最终兜底。顺手用 3 行补一个 **Alternatives Considered（已否决的备选方案）**，说明为什么不直查主库、为什么不在 `catalogs` 建专属 SQS 队列，帮评审人快速对齐上下文。"
+    },
+    {
+      "t": "fold",
+      "title": "可直接套用的 1 页 Design Sketch 骨架（发给 Kevin 前照着填）",
+      "md": "发给 Staff 工程师的 Design Sketch 控制在 **1~2 屏（5 分钟读完）** 最容易拿到高质量反馈，建议按下面 6 节写：\n\n1. **Problem & Goal（1 段）**：`shipping` 需要为新入驻和存量 FBF 品牌播种 `catalogs` 存量数据；目标是在 `core-events / misk-core` 提供通用的「命名过滤器 + 按需触发 Backfila」能力，保持 `catalogs` 对 FBF 无感知且零定制队列维护。\n2. **High-Level Flow（贴你上一轮那张 3 边界全景图）**：标清控制面 Sync RPC、Backfila 调度、数据面 gRPC `PostEvents` 三条线的方向与服务边界。\n3. **Proposed API & Extension Points（伪 Proto + 伪接口，15 行以内）**：\n   - 白名单登记接口（源服务如何注册 `filterName -> Yawn 查询构造器`）；\n   - 控制面 Trigger RPC 的 Request / Response（写清 `targetService` 如何从 Caller Identity 校验、是否返回 `backfillRunId`）。\n4. **DB Scan, Scale & Guardrails（最关键的一节）**：\n   - 3 张源表量级（57.9M / 321M）与单品牌量级（中位 124 选项、最大 30.9K）；\n   - 3 个命名过滤器分别命中的索引（附 `EXPLAIN` 结论或待确认项）；\n   - Backfila 默认限速参数、重复触发去重策略、M1.4 240 品牌的分批触发节奏与 Kill Switch。\n5. **Consistency & Failure Modes（4 条 bullet）**：3 条流乱序到达时的表现、单批失败重试、Backfila 失败告警归属、M1.5 对账兜底。\n6. **Alternatives Considered & Rollout Plan（简表）**：3 行对比「同步拉主库 vs `catalogs` 专属 SQS vs 本方案」，附你整理好的 PR 拆分顺序（明确 PR 拆分是为了小步合入，真正通电在最后一步）。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么 Staff 工程师看 Design Sketch 总先盯这几块",
+      "md": "- **他在担心什么**：Kevin 之前把方案从 `catalogs` 推回 `core-events`，本质是在保护「通用平台抽象的纯洁性」——一旦做成平台能力，未来不只 `shipping`，全公司几十个服务都会来调它。所以他最怕的不是你这次 FBF 跑不通，而是**这个平台口子一开，留下全表扫描、越权轰炸下游或并发打爆 Backfila 的永久隐患**。\n- **这次卡在哪一维**：落在**「底层原理 / 引擎特性（Backfila 主键范围扫描在大表上的真实索引代价）」**和**「事前自问方法论（从写给自己看的『实现步骤图』切换成写给评审人的『契约与防爆说明书』）」**。\n- **下次提前自问**：写完任何平台级或跨服务 Design Sketch 后，先用三句话反向拷问自己——**「如果调用方乱传参数或连点十次会怎样？底层数据库在 3 亿行上实际会怎么扫？跑一半断了谁第一个发现？」**"
+    }
+  ]
+}

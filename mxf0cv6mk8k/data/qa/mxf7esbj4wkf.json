@@ -12,18 +12,73 @@
   "blocks": [
     {
       "t": "text",
-      "md": "这三样东西分别处在**生产层、逻辑契约层、数据接收层**，是一条链上的上下游，不是同一层的并列概念：**`PublishableEntityBackfill`**（`core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfill.kt:L84-L116`）跑在源服务（`catalogs`），负责按批读从库把实体转成事件发出去；**`EventStream`**（事件流，即 `eventStreamName`）只是贴在事件上的逻辑分类标签，用来路由到对应消费者；**`EventBackfillAction`**（`misk-core/src/main/kotlin/com/faire/misk/event/EventBackfillAction.kt:L21-L30`）跑在目标服务（`shipping`），通过 `PostEvents` RPC（`protos/src/main/proto/faire/event/event_backfill_service.proto:L11-L31`）绕过 Kafka 直接收货并交给本地消费者。"
+      "md": "这三个东西根本不在同一层，而且你之前对 `EventBackfillAction` 的方向猜反了：**Event Stream（事件流）**是贴在数据上的**「频道契约」**，**`PublishableEntityBackfill`** 是跑在上游 `catalogs` 里的**「批处理备货机」**，而 **`EventBackfillAction`** 是跑在下游 `shipping` 里的**「侧门收货口（数据面）」**——它负责收货，而不是负责帮你启动回填。"
     },
     {
       "t": "view",
       "kind": "draw",
-      "title": "三层建模关系：源端生产、逻辑分类、目标端收货",
-      "alt": "用三层垂直数据流展示 PublishableEntityBackfill 生产事件、EventStream 标明类别路由、EventBackfillAction 在目标服务定向收货的分工",
-      "svg": "<svg viewBox=\"0 0 300 288\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"276\" height=\"72\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"24\" y=\"33\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PublishableEntityBackfill</text><text x=\"24\" y=\"53\" font-size=\"13\" style=\"fill:var(--ink-2)\">跑在源服务（catalogs）的生产层</text><text x=\"24\" y=\"72\" font-size=\"13\" style=\"fill:var(--ink-2)\">分批读从库，把表记录转成事件发出</text><line x1=\"150\" y1=\"84\" x2=\"150\" y2=\"108\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"110\" width=\"276\" height=\"66\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"130\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">EventStream（逻辑事件流）</text><text x=\"24\" y=\"149\" font-size=\"13\" style=\"fill:var(--ink)\">贴在事件上的类别标签，约定数据结构</text><text x=\"24\" y=\"167\" font-size=\"13\" style=\"fill:var(--ink)\">不负责搬运，只决定下游路由给谁</text><line x1=\"150\" y1=\"176\" x2=\"150\" y2=\"200\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"202\" width=\"276\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"24\" y=\"223\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">EventBackfillAction</text><text x=\"24\" y=\"243\" font-size=\"13\" style=\"fill:var(--ink-2)\">跑在目标服务（shipping）的数据面收口</text><text x=\"24\" y=\"262\" font-size=\"13\" style=\"fill:var(--ink-2)\">收定向事件，绕过 Kafka 直交本地消费者</text></svg>"
+      "title": "三层建模关系与控制面、数据面的反向流动",
+      "alt": "左右两个虚线框分别代表下游 shipping 服务和上游 catalogs 服务：上方黄色实线箭头从左指向右，表示控制面下单触发回填；下方橙色虚线箭头从右指向左，表示 PublishableEntityBackfill 读从库打包成带 Event Stream 标签的事件，经数据面 PostEvents 侧门送进 shipping 的 EventBackfillAction，再交给本地消费者。",
+      "svg": "<svg viewBox=\"0 0 880 460\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-ctrl\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--marker)\"/></marker><marker id=\"arr-data\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arr-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><text x=\"440\" y=\"28\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">谁在下单（控制面）、谁在备货（执行层）、谁在收货（数据面）</text><rect x=\"20\" y=\"48\" width=\"330\" height=\"394\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"36\" y=\"74\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 服务（下游 · 要数据的人）</text><rect x=\"34\" y=\"90\" width=\"302\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"185\" y=\"116\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ShipbobOnboardingService</text><text x=\"185\" y=\"140\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">新品牌入驻时，向上游发出回填指令</text><rect x=\"34\" y=\"212\" width=\"302\" height=\"86\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"185\" y=\"236\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">EventBackfillAction（侧门收货口）</text><text x=\"185\" y=\"260\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">暴露 PostEvents RPC，专收上游直发包</text><text x=\"185\" y=\"282\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">按频道名交给 EventConsumerRouter</text><line x1=\"185\" y1=\"298\" x2=\"185\" y2=\"332\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr-ok)\"/><text x=\"196\" y=\"320\" font-size=\"13.5\" style=\"fill:var(--ok)\">按 Event Stream 频道名分发</text><rect x=\"34\" y=\"338\" width=\"302\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"185\" y=\"362\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">Shipping 本地 Consumer（消费者）</text><text x=\"185\" y=\"386\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">按频道名订阅事件，写入本地 6 张副本表</text><text x=\"185\" y=\"408\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">不管走 Kafka 正门还是侧门，逻辑完全一致</text><rect x=\"530\" y=\"48\" width=\"330\" height=\"394\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"546\" y=\"74\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 服务（上游 · 管商品主库）</text><rect x=\"544\" y=\"90\" width=\"302\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.5\"/><text x=\"695\" y=\"114\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">待建：通用触发 RPC（控制面下单口）</text><text x=\"695\" y=\"136\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">校验下游选中的安全命名过滤器</text><text x=\"695\" y=\"156\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">调 BackfilaManagementClient 启动任务</text><line x1=\"695\" y1=\"166\" x2=\"695\" y2=\"200\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#arr-data)\"/><text x=\"706\" y=\"188\" font-size=\"13.5\" style=\"fill:var(--r-causes)\">Backfila 按批驱动</text><rect x=\"544\" y=\"206\" width=\"302\" height=\"96\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"695\" y=\"230\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">PublishableEntityBackfill</text><text x=\"695\" y=\"252\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">执行层：分批查从库，把商品行打包成事件</text><text x=\"695\" y=\"272\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">给每批事件贴上 Event Stream 频道标签</text><text x=\"695\" y=\"292\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">交给 DirectEventPublisher 定向直发</text><line x1=\"695\" y1=\"336\" x2=\"695\" y2=\"306\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#arr-ink)\"/><text x=\"706\" y=\"326\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">按主键批次读存量</text><rect x=\"544\" y=\"340\" width=\"302\" height=\"84\" rx=\"16\" style=\"fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"695\" y=\"370\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs Read Replica（只读从库）</text><text x=\"695\" y=\"396\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">存全站商品，只走带索引的命名过滤器查询</text><line x1=\"338\" y1=\"124\" x2=\"538\" y2=\"124\" style=\"stroke:var(--marker);stroke-width:2.8\" marker-end=\"url(#arr-ctrl)\"/><text x=\"440\" y=\"96\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">控制面（Control Plane）</text><text x=\"440\" y=\"114\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">下单：请帮我回填这个品牌</text><text x=\"440\" y=\"144\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只传命令，不传商品数据</text><line x1=\"542\" y1=\"256\" x2=\"342\" y2=\"256\" style=\"stroke:var(--r-causes);stroke-width:2.8;stroke-dasharray:6,4\" marker-end=\"url(#arr-data)\"/><rect x=\"362\" y=\"194\" width=\"156\" height=\"46\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"440\" y=\"214\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Event Stream 契约</text><text x=\"440\" y=\"233\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">贴上如 ProductEvent</text><text x=\"440\" y=\"278\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">数据面（Data Plane）</text><text x=\"440\" y=\"298\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">送货：PostEvents 定向直发</text><text x=\"440\" y=\"318\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">绕开 Kafka，绝不打扰别家</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Event Stream（事件流）"
+        },
+        {
+          "name": "PublishableEntityBackfill"
+        },
+        {
+          "name": "EventBackfillAction"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "建模层级",
+          "values": [
+            "逻辑契约层（频道名，如 ProductEvent）",
+            "上游批处理执行层（数据生产者）",
+            "下游数据面入口层（侧门收货口）"
+          ]
+        },
+        {
+          "aspect": "跑在哪一边",
+          "values": [
+            "跨服务共享的公共标签，两边都认它",
+            "跑在上游源服务（catalogs）里",
+            "跑在下游目标服务（shipping）里"
+          ]
+        },
+        {
+          "aspect": "谁来驱动它",
+          "values": [
+            "本身不干活，只负责给事件和消费者做配对",
+            "由 Backfila 平台按主键分批调度",
+            "由上游的 DirectEventPublisher 调 RPC 敲门"
+          ]
+        },
+        {
+          "aspect": "解决什么问题",
+          "values": [
+            "让平时 Kafka 广播和回填直发共用同一套下游消费者",
+            "把从库里没动过的老数据分批捞出来、打包成事件",
+            "绕开全局 Kafka，把回填包裹直接塞进指定服务本地"
+          ]
+        }
+      ],
+      "bottom": "一句话串联：PublishableEntityBackfill 在上游按批造出贴着 Event Stream 标签的事件，通过 RPC 塞进下游的 EventBackfillAction，再按同一个 Event Stream 标签交给下游消费者。"
     },
     {
       "t": "text",
-      "md": "所以，现有的 `EventBackfillAction` 只负责**数据面（Data Plane）**里「`catalogs` 把事件推给 `shipping`」；而你要加的触发 RPC 是反向的**控制面（Control Plane）**指令（「`shipping` 请 `catalogs` 启动一个 `PublishableEntityBackfill` 任务」），两者方向和职责完全不同，不该混在同一个方法里。"
+      "md": "把这三层立住以后，你前面关于 PR 3 的疑惑就迎刃而解了：\n\n1. **为什么之前会觉得 `EventBackfillAction` 像“控制面”？**\n   因为名字里带着 `EventBackfill`，容易让人误以为它是“接收回填申请”的入口。实际上 `event_backfill_service.proto` 里现有的 `PostEvents` RPC 是纯**数据面（Data Plane，真正搬运一批批商品事件载荷的通道）**，方向是 **`catalogs` → `shipping`**，而且它已经自带了 `eventStreamName` 和 `events` 这两个典型的数据面字段。\n2. **那新加的「触发回填 RPC」应该放哪？**\n   触发回填属于**控制面（Control Plane，只发一条“谁要按哪个过滤器回填”的轻量指令）**，方向正好反过来，是 **`shipping` → `catalogs`**。两者语义和流量特征完全不同（一个传几千条事件正文，一个只传一条触发命令），所以**不能复用 `PostEvents` 接口**，必须是一个独立的 RPC 方法（或者独立的控制面 service proto），挂在 `core-events` 平台层，让每个服务都能被安全地“下单”拉起自己的 Backfila 任务。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么区分「控制面」和「数据面」能一眼看清接口边界",
+      "md": "- **他在担心什么**：如果把“发触发命令”和“搬运事件数据”混在一个概念或一个接口里，很快就会搞混接口该部署在源服务还是目标服务、鉴权该放行谁、以及限流超时该怎么配。\n- **这次卡在哪一维**：**心智模型缺口**——把 `EventBackfillAction` 当成了“接收回填申请的入口”，从而把**控制面（下单：下游 → 上游）**和**数据面（送货：上游 → 下游）**的方向看反了。\n- **下次提前自问**：看到一个跨服务 RPC 或异步管道时，先画两条线问自己：**“谁向谁下命令（Control Plane）？谁向谁搬数据（Data Plane）？这两条线的方向、频次和包体大小是不是同一件事？”**"
     }
   ],
   "marks": [
