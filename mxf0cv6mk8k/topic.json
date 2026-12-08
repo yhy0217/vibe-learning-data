@@ -1,0 +1,36 @@
+{
+  "schema": 2,
+  "slug": "mxf0cv6mk8k",
+  "title": "Faire商品跨服复制架构",
+  "scope": "系统掌握 Faire 商品数据从 catalogs 选择性复制到 shipping 并异步推送至 ShipBob 的两跳架构、底层事件复制与回填框架原理，以及各轮 PR 评审背后的工程权衡与通用方法论。",
+  "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
+  "sources": [
+    {
+      "path": "/Users/hanyu.yao/Codes/local/backend",
+      "note": "Faire/backend 本地代码库，包含 shipping 复制表注册、core-events 批量事件复制与直发回填框架及 ShipBob 请求构造源码。"
+    },
+    {
+      "path": "/Users/hanyu.yao/Codes/product-replication-to-shipping-handoff.md",
+      "note": "12 月 2 日设计交接稿，汇总前期架构决策、Snowflake 量级测算、代码先例与 M1 工单拆分（部分已被后续 PR 讨论更新）。"
+    },
+    {
+      "url": "https://app.notion.com/p/41b2efb5c25a80488abde1cd324b012c",
+      "note": "Product Replication to Shipping 工程设计文档，覆盖两跳架构、FBF 与全量复制成本对比、desired-state 哈希同步与 M1-M3 灰度方案。"
+    },
+    {
+      "url": "https://github.com/Faire/backend/pull/334339",
+      "note": "已合并的 M1.2 CRDB 建表 PR，记录最终定稿的 6 张副本表及关于主键索引、去 JSONB、拆子表和移除 case_measurements 的评审脉络。"
+    },
+    {
+      "url": "https://github.com/Faire/backend/pull/334345",
+      "note": "已暂停的 M1.1 catalogs 异步重发 PR，记录从事件改为 RPC、游标自链式扇出再到建议沉入 core-events 与 Backfila 的核心架构讨论。"
+    }
+  ],
+  "brief": "【项目定位与痛点】Faire 的 fulfillment 同步模块（位于 shipping 服务）目前不保存商品本地副本，每次商品或选项变动都要临时调 catalogs.listProducts 与 getProductOptionFulfillmentPreferences 拼数据并直接推送给第三方履约商 ShipBob。这带来两大痛点：一是未过滤的无关改动（如图片、零售价）持续消耗 ShipBob 共享限流（150 req/min/brand，与订单推送、库存同步、入库单共享）；二是旧任务携带事件快照，ShipBob 故障后重试可能用旧值覆盖新值，且 catalogs 故障会直接阻塞 shipping。本项目通过「两跳解耦架构」彻底解决上述问题。\n\n【整体架构与 M1 -> M2 -> M3 演进】\n1. Hop 1（catalogs → shipping 本地 CRDB 副本，对应 M1）：shipping 监听 catalogs 的 3 条事件流（ProductEvent、ProductOptionEvent、ProductOptionFulfillmentPreferencesEvent），用纯拷贝形态落到 shipping 自己的 CockroachDB 副本表，只在代码层做厂商无关的 FulfillmentProduct/FulfillmentItem 领域映射。两道门控挡掉绝大部分无效写入：Gate 1（preFilter/shouldConsume + FbfBrandReplicationCache，10 分钟 Redis 缓存查 fulfillment_credentials 是否有 ShipBob 凭证，不区分过期与否）在内存丢弃约 99% 非 FBF 品牌事件；Gate 2（createOrUpdateExistingIfRelevant + hasRelevantChanges）仅在关心的列真有变化时才写库，跳过无关字段和空版本号递增。消费者由默认关闭的开关 ENABLE_SHIPPING_PRODUCT_REPLICATION_261202 保护。\n2. 初始导入与回填（M1.1 + M1.4，历经三轮演进）：未编辑过的存量商品不会发 Kafka 事件，新入驻 FBF 品牌与现有 ~240 个 FBF 品牌需要触发一次性播种。最新状态：① 初版用 InternalFetchEntityEventPayloadAction 同步拉取被 Kevin Brightwell 否决（直击 catalogs 主库，仅适合 carts 结账低延迟场景）；② 11 月底在 #service-catalogs 对齐为「不感知 FBF 的通用异步重发 + 读 catalogs 从库 + DirectEventPublisher 直发 targetServiceName + fire-and-forget 无完成信号」，对应 PR #334345/#335795，但评审中 Kevin 先指出“动作请求应是 RPC 而非广播事件”且翻页应采用游标自链式扇出而非在单个 consumer 里同步循环；③ 12 月 7 日 Kevin 进一步叫停 catalogs 专属 SQS 管道方案，建议下沉到 core-events 平台层：复用 Misk 服务自带的 EventBackfillAction/EventBackfillClientFactory，通过 BackfilaManagementClient 代码触发真正的 Backfila 任务，并在源服务注册带索引的命名过滤器（如 BRAND_NON_DELETED_PRODUCTS）替代裸 sqlFilter，使 catalogs 无需自建和维护重发队列，且直接获得 Backfila 的分批、DB 延迟限速和 UI 急停能力。因此 #334345/#335795 已暂停。\n3. 当前 M1 真实进度（Linear P-FBF-4377，工单 FBF-345536~345540）：M1.2 建表 PR #334339 已于 12 月 7 日合并，最终定稿为 6 张 CRDB-only 关系型表（products、product_options、product_option_variations、product_option_fulfillment_preferences、product_option_fulfillment_barcodes、product_option_prices），原第 7 张表 product_option_case_measurements 经 Chinmaya Nathany 质疑与调研后已先移除。M1.3 消费者 PR #334352 仍为 Draft，代码里还带着旧的 7 表逻辑，待按最新 6 表重构并拆小。M1.5 退出门槛为副本 vs listProducts 三桶对比回填（副本落后、同版本数据不一致、选项名规则差异）。\n4. Hop 2（shipping 副本 → ShipBob，对应 M2）：当 Hop 1 发生实质变更时，不写同步状态表，而是发 TriggerBrandProductSyncJob(brandToken) 进入 15 分钟窗口的按品牌 DebouncerJobHandler。触发后由 SyncBrandProductsJob 在每品牌锁下分页读本地副本、在内存构建规范化期望状态并计算带版本前缀的 SHA-256 desired_hash，与独立表 fulfillment_product_vendor_sync_states（主键 vendor+product，精简保留 last_synced_hash、last_sync_started_at、last_attempt_at、failure_count、last_failed_hash）比对；只推哈希变化的商品，按 last_attempt_at ASC NULLS FIRST 排序防 5xx 队头阻塞，单轮限额 K 并用 delayedPublish 续跑。遇 429 立即中止本轮，5xx 重试不计失败，4xx 累次停放（park）并在商家修改使 desired_hash != last_failed_hash 时自动解除。每日本地扫描重算哈希纠偏（0 外部调用）。灰度通过影子模式 → 按品牌切换 → 14 天排空后删除 4 个旧推送/停用任务（FulfillmentCreateOrUpdateProductJob 等）。AI 报关描述摘要器暂不纳入 v1 哈希。\n5. M3（切读与清理）：把库存同步、组合包库存同步、订单推送品牌查询、入库提交校验等切到本地副本并淘汰旧 listProducts 读取；箱规回写任务 FulfillmentSyncCaseMeasurementsTask 后续如何去掉 listProducts 待重新评估（若直接无条件调 catalogs.updateProduct 会触发主库事务、完整校验和下游事件/搜索索引扇出）。\n\n【关键量级与核心参数】FBF 有凭证品牌 ~240 个（活跃 ~237，解绑/过期 ~3），约 79K 商品、174K 选项、41K 偏好行；单品牌中位 124 选项，最大品牌 5,171 商品 / ~30.9K 选项。仅复制 FBF 品牌存储 <1GB、写入 ~20K/天（~0.2 写/秒，占 shipping CRDB 负载 <1%）；若复制全量 ~260K 品牌（~57.9M 商品、~321M 选项），存储增 ~300–450GB、写入翻倍至 130–240/秒，年算力成本增 $33K–$93K。ShipBob 限流 150 req/min/brand、HTTP 超时 20s，而 GlobalLock 租约仅 10s，因此不能靠分布式锁覆盖跨 HTTP 事务，而依赖全量幂等推送与条件更新/哈希收敛。\n\n【核心术语与大白话】\n- Two-Hop Decoupling（两跳解耦）：先把上游数据存本地，再按自己的节奏推给第三方，防止第三方变慢拖垮 Kafka 消费。\n- Selective Replication（选择性复制）：只同步 FBF 这 ~0.1% 品牌的数据，而不是把全站商品全拷过来。\n- sourceVersion 单调校验：框架内置 BatchReplicatedEntityEventConsumer 只接受版本号不低于本地记录的事件，天然防消息乱序和旧事件回滚。\n- ReplicatedEntityWriteEnforcer（复制实体写入守卫）：Hibernate 层安全门卫，禁止业务代码直接改副本表，强制只能由复制消费者写入，避免多写源污染。\n- DirectEventPublisher（@ForBackfillOnly 定向直发）：不走全局 Kafka 广播，而是把事件直接发给指定目标服务，避免回填流量轰炸其他订阅方。\n- Leading + Trailing Debouncer（前沿+后沿去抖）：第一次变更立刻触发一次保证低延迟，窗口内后续大量变更合并成窗口结束后再跑一次；必须按品牌去抖而非按商品，否则批量改 CSV 仍会瞬间并发几千任务打爆限流。\n- Desired-State Hash（期望状态哈希）：把“此刻应该发给 ShipBob 的完整规范内容”算成指纹，与上次成功推送的指纹比对，不同才推，天然解决配置变更和无事件漂移。\n- Keyset Cursor Self-Chaining（键集游标自链式扇出）：每个异步任务只查一小段主键范围，处理完再把下一段游标投递给自己，避免单个任务遍历大品牌中途失败导致从头重跑。\n- 4xx Parking（业务错误停放）：对重复变体名等不可自动恢复的 4xx 错误达阈值后暂停重试并告警，直到商品数据被修改导致新哈希变化才自动解冻。\n\n【PR 评审暴露的典型误解与业务红线】\n- 误解：用 Hibernate 自动维护的 updated_at 判断脏数据。Rohit 与 Ben Cassell 指出写回同步结果也会刷新 updated_at 导致死循环，Benjamin Klassen 强调 updated_at 属于数据库实现细节，绝不能承载业务逻辑。\n- 误解：把变体/条码/价格存成 JSONB 更简单。Ben Cassell 与 Chinmaya 反对在无先例的 shipping 库引入 JSONB，指出长期 schema 演进维护成本高且偏离纯拷贝，最终拆成关系型子表。\n- 误解：CRDB 二级索引里需要手动拼主键并加 UNIQUE。Ben Cassell 指出 CRDB 会自动把主键追加到所有二级索引末尾，主键已唯一时组合 UNIQUE 属于多余开销。\n- 误解：下游缺什么就在上游加专属同步逻辑。Erick 划清服务边界（catalogs 不懂 FBF），Kevin 划清团队所有权（catalogs 不维护定制回填队列，通用能力应进 core-events/Backfila）。\n- 测试误区（Ben Cassell 与 AI review 在 #334345 指出）：对强依赖 DB/框架的 handler 写一堆纯 mock 单测既重复又测不到真实行为，且要警惕测试造数根本没走到被测分支（如孤儿偏好分支）。\n- 两条业务红线：① 查询 fulfillment_product_vendor_matches 必须带 prepack_recipe IS NULL，否则会误伤 ShipBob Prepacks 行；② 计算 ShipBob 报关批发价时 wholesalePrice * unitMultiplier 必须保留 tester（试用装）例外，试用装按单件价不乘箱规。\n\n【动手验证方式】\n1. 在本地仓库用只读搜索核对框架源码：`rg -n \"createOrUpdateExistingIfRelevant|allowReplicatedEntityWrites\" core/core-events/src/main/kotlin`、`rg -n \"ShippingReplicatedTable\" shipping/src/main/kotlin`，以及阅读 `ShipbobProductRequestFactory.kt` 与 `PublishableEntityBackfill.kt`。\n2. 对比 PR #334339 的 6 个 `.sqm` 建表迁移文件，验证 CRDB 主键、二级索引自动拼 PK 及 `VARCHAR(128)` 宽度对齐。\n3. 待 M1.3 按 6 表重构后，运行组件测试（如 `ShippingProductReplicaConsumersComponentTest`）验证开关关闭、缓存失效、无关字段跳过、乱序版本拦截与子表增删改同步。",
+  "starters": [
+    "M1.3 里 `BatchReplicatedEntityEventConsumer` 是怎么靠 `preFilter`、`hasRelevantChanges` 和 `sourceVersion` 实现低开销又防乱序的？本地代码里的 `ReplicatedEntityWriteEnforcer` 具体在防什么？",
+    "能带我复盘一下 M1.2 从 3 表变 7 表又砍掉 `case_measurements` 成 6 表，以及 M1.1 为什么被 Kevin 从事件、RPC+SQS 一路推到 `core-events` + Backfila 吗？背后有哪些通用的架构与所有权判断原则？",
+    "M2 的按品牌 `DebouncerJobHandler` 加 `desired_hash` 是怎么同时避开 `updated_at` 死循环和 10 秒锁撞上 20 秒超时的？能不能顺便帮我沉淀一套以后做跨服务复制和三方同步都通用的设计检查清单？"
+  ],
+  "createdAt": "2026-12-08T18:03:40.127Z"
+}

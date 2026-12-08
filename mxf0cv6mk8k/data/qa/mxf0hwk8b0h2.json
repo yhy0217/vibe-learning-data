@@ -1,0 +1,12 @@
+{
+  "id": "mxf0hwk8b0h2",
+  "at": "2026-12-08T18:07:35.192Z",
+  "q": "我想系统理解我正在做的 Faire 后端项目「Product Replication to Shipping」。我的学习目标是：请你帮我把端到端架构、底层框架原理、以及这几轮 PR Review 里涉及的，尤其是其他工程师提出的工程判断思路全串起来，然后帮助我沉淀出 generic 通用方法论 / 理解 / 心智模型等\n\n【权威资料坐标（全部只读，不要做任何外部写入）】\n- 本地代码库：/Users/hanyu.yao/Codes/local/backend（注意本地可能不包含我 PR 分支的最新改动）\n- 本地设计交接稿（注意：部分内容已被下面最新 PR 讨论覆盖）：/Users/hanyu.yao/Codes/product-replication-to-shipping-handoff.md\n- Notion Design Doc：https://app.notion.com/p/41b2efb5c25a80488abde1cd324b012c\n- Linear 项目：P-FBF-4377（M1 tickets: FBF-345536 ~ FBF-345540）\n- Slack 对齐线程：\n  1. #service-catalogs：C045GHN7CSV，thread_ts=1796064851.592079\n  2. #eng-shipbob-integration：C09MLEHLERH，thread_ts=1795099202.745339\n  3. #eng-shipbob-integration: https://faire-wholesale.slack.com/archives/C09MLEHLERH/p1796659297575519\n- 相关 GitHub PR（Faire/backend）：\n  - M1.2 建表（已 Merged）：#334339\n  - M1.1 旧版 catalogs SQS/RPC 方案（因 Kevin 新意见已暂停）：#334345、#335795\n  - M1.3 shipping 消费者（Draft，待按 M1.2 最新 6 表重构并拆小）：#334352\n\n当前真实最新状态以 PR 具体实现 / slack thread 讨论 / 为准。\n\n【这次学习的起点问题】\n先帮我用直观易懂的方式讲清楚整个项目。你认为我需要了解的有哪些，比如 M1 -> M2 -> M3 的数据流和整个系统设计，涉及到的服务边界，以及各个模块之间是怎样交互的？",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "整个 **Product Replication to Shipping** 项目可以用一条核心规律概括：**在 `shipping` 里建一个只存约 240 个 FBF 品牌的「本地蓄水池」，把「接上游变更」和「推外部 ShipBob」彻底拆成两跳（Two-Hop Decoupling，两跳解耦）**。\n\n以前 `shipping` 本地没有商品数据，每来一条商品事件或跑一次定时任务，都要跨服务同步调用 `catalogs` 的 `listProducts` RPC，再直接发任务推给 ShipBob——这让 `catalogs` 承受大量查询压力，也让 ShipBob 的外部限流（每品牌每分钟共享 150 次请求）和慢响应直接反噬事件消费。重构后，系统按 **Service Boundary（服务边界）** 划成四块职责：\n- **`catalogs`（商品数据的 Source of Truth，唯一权威源）**：只管商品本身与发布标准事件，**完全不感知 FBF 或 ShipBob**，也不替下游维护定制的回填队列。\n- **`core-events` / `Backfila`（平台级传输与回填层）**：日常增量靠 **Kafka** 实时广播；新品牌入驻或存量初始化时，通过 `@ForBackfillOnly DirectEventPublisher`（定向 gRPC 单播）只发给 `shipping`，不轰炸全站 Kafka（最新正按 Kevin 意见往 `core-events` 通用按命名过滤的 Backfila 演进）。\n- **`shipping`（履约领域与本地副本拥有者）**：自己决定只复制哪约 240 个 FBF 品牌（**Selective Replication，选择性复制**），用 **Hop 1** 接事件落 6 张本地 CRDB 纯拷贝表，再用 **Hop 2** 独立按品牌防抖、算 **Desired-State Hash（期望状态哈希）** 并限速推送。\n- **ShipBob（外部 3PL 履约商）**：只接收真正发生变化的商品请求，彻底和上游 `catalogs` 的高频改动隔离。"
+    }
+  ],
+  "interrupted": true
+}
