@@ -1,0 +1,55 @@
+{
+  "id": "mxe3m7h8rrkr",
+  "at": "2026-12-08T02:47:08.636Z",
+  "q": "instruction fetch buffer 和 line fill buffer 是一个东西吗？",
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**不是同一个东西！** 它们位于流水线完全不同的两端，解决的是两件不同的事——而且 **Line Fill Buffer (LFB)** 其实就是我们前面刚讲过的 **MSHR** 在真实 CPU（尤其是 Intel 架构）里的工程落地形态：\n\n- **Instruction Fetch Buffer（IFB / Fetch Queue，取指缓冲区）**：夹在 **L1 I-Cache 和 Decode（译码器）之间**，本质是一个 **FIFO 队列**。I-Cache 每拍一次吐出一大块指令（如 16~32 字节），先存进 IFB 排好队，再稳稳地喂给译码器——用来**平滑“前端取指”与“后端译码/执行”之间的速率波动**（比如后端堵车时前端还能继续多取几条攒着）。\n- **Line Fill Buffer（LFB，缓存行填充缓冲区）**：夹在 **L1 Cache 和 L2 Cache 之间**，本质是 **MSHR（记账谁在等） + 64 字节数据暂存槽**。L1 发生 Miss 时，由 LFB 向 L2 发请求、合并同一块的二次缺失、接住 L2 返回的 64 字节整行（边到边把核心最急需的字先转发出去），最后再整行回填进 L1 SRAM。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Instruction Fetch Buffer (IFB)"
+        },
+        {
+          "name": "Line Fill Buffer (LFB)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "物理位置",
+          "values": [
+            "L1 I-Cache → Decode 之间（CPU 前端）",
+            "L1 Cache ↔ L2 Cache 之间（访存子系统）"
+          ]
+        },
+        {
+          "aspect": "核心硬件形态",
+          "values": [
+            "FIFO 队列（先进先出缓冲）",
+            "带 CAM 比较器的寄存器表 + 64B 数据槽（MSHR 实体）"
+          ]
+        },
+        {
+          "aspect": "解决什么问题",
+          "values": [
+            "解耦取指与译码的速率抖动、切齐变长/跨行指令",
+            "支撑 Non-blocking Cache、二次缺失合并、接收 L2 回填与 Write-Combining"
+          ]
+        },
+        {
+          "aspect": "塞满时会怎样",
+          "values": [
+            "前端暂停从 I-Cache 取指（后端照常消化）",
+            "触发 Structural Hazard，后续新的 L1 Miss 只能等待槽位释放"
+          ]
+        }
+      ],
+      "bottom": "一句话区分：IFB 是“已经从 I-Cache 拿出来的指令排队等译码”；LFB 是“L1 里还没拿到的 64B 数据块在路上等 L2 搬回来”。"
+    }
+  ]
+}
