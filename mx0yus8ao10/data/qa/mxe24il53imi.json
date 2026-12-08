@@ -1,0 +1,25 @@
+{
+  "id": "mxe24il53imi",
+  "at": "2026-12-08T02:05:23.609Z",
+  "q": "为什么 +16 加法器啊？怎么理解 EX 猜错纠错？BTB / BPU 的结构是什么样的？",
+  "thread": "mxe20flz3viq",
+  "anchor": {
+    "qa": "mxcpss7gcqxv",
+    "start": 518,
+    "end": 562,
+    "text": "图 1：IF 阶段前半段电路（PC 生成、VIPT 缓存命中与 MSHR 缺失回填通路）"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这三个问题其实都在讲同一件事——**PC MUX 每拍怎么决定下一拍的取指地址**：\n\n- **为什么是 `+16` Adder**：图 1 是 **Superscalar（超标量）** 前端，**L1 I-Cache** 一拍直接取回 **16B Fetch Block（16 字节取指块 = 4 条 32 位 RISC-V 指令）**，所以顺序执行时 PC 直接跳 `+16`，而不是单发射的 `+4`。\n- **EX 猜错纠错（Misprediction Recovery）**：IF 阶段只是先猜着跑（**Speculative Execution，推测执行**）；等几拍后 **EX（执行）** 阶段算出真结果，若发现猜错，立刻做两件事：**Flush（冲刷）**掉流水线和 Fetch Buffer 里的错路指令，同时以最高优先级接管 **PC MUX**，把 PC 强行切回真实地址。\n- **BTB / BPU 的结构**：两者都是紧挨 PC 的小型高速 **SRAM 查找表**，与 I-Cache 并行查询——**BPU（方向预测器）** 存饱和计数器/历史表，回答**「跳不跳」**；**BTB（Branch Target Buffer，分支目标缓冲）** 结构像微型 Cache，存 `(Tag=PC高位, Target PC=目标地址)`，命中就当拍给出**「跳去哪」**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "PC 下一拍地址怎么选：+16、BTB/BPU 与 EX 纠错",
+      "alt": "迷你微架构电路图：PC Register 输出同时送入 +16 Adder 和 BTB+BPU 查表，两者的结果与最高优先级的 EX 猜错纠错地址一起汇入梯形 PC MUX，再回绕写回 PC Register。",
+      "svg": "<svg viewBox=\"0 0 300 286\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink)\"/></marker><marker id=\"ar\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"ab\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"18\" y=\"16\" width=\"112\" height=\"48\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><polygon points=\"24,64 30,55 36,64\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"74\" y=\"36\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC Register</text><text x=\"74\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">存当前取指地址</text><rect x=\"162\" y=\"16\" width=\"122\" height=\"48\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"223\" y=\"36\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">+16 Adder</text><text x=\"223\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">一拍取 4 条指令</text><path d=\"M 130,40 H 160\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a)\"/><circle cx=\"146\" cy=\"40\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 146,40 V 86\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a)\"/><rect x=\"24\" y=\"88\" width=\"244\" height=\"54\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"146\" y=\"109\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">BTB + BPU（前端查找表）</text><text x=\"146\" y=\"130\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">BPU 猜跳不跳，BTB 查跳去哪</text><path d=\"M 284,40 H 292 V 182 H 204 V 196\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a)\"/><path d=\"M 150,142 V 196\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a)\"/><path d=\"M 248,142 V 221 H 230\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:4,3\" marker-end=\"url(#ab)\"/><text x=\"18\" y=\"166\" text-anchor=\"start\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">EX 猜错纠错（优先）</text><path d=\"M 20,174 H 96 V 196\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2.2\" marker-end=\"url(#ar)\"/><circle cx=\"56\" cy=\"174\" r=\"3\" style=\"fill:var(--r-contrast)\"/><path d=\"M 56,174 V 221 H 70\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6;stroke-dasharray:4,3\" marker-end=\"url(#ar)\"/><polygon points=\"62,198 238,198 218,244 82,244\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--ink);stroke-width:1.8\"/><text x=\"96\" y=\"214\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">2</text><text x=\"150\" y=\"214\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">1</text><text x=\"204\" y=\"214\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">0</text><text x=\"150\" y=\"235\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC MUX</text><path d=\"M 150,244 V 260 H 8 V 40 H 16\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a)\"/><text x=\"154\" y=\"279\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">下一拍写回 PC，猜错时同步冲刷流水线</text></svg>"
+    }
+  ]
+}
