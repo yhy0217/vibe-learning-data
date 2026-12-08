@@ -1,0 +1,19 @@
+{
+  "id": "mxe3efuozjni",
+  "at": "2026-12-08T02:41:06.240Z",
+  "q": "从 L1 MISS 然后传到 L2 / 主存的是 PPN 还是 PPN + index + offset 呀？",
+  "thread": "mxe20flz3viq",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "问得太准了——刚才图里写 PPN 是简写，真正发给 L2 / 主存的是拼接后的 **物理块地址 `{PPN, Index}`（即 `PA[31:6]`）**：\n\n- **为什么必须带 `PPN + Index`**：**PPN（物理页号）** 只定位到 4KB 物理页，必须拼上页内偏移的高位（即 **L1 Index**），L2 才知道你要这一页里的哪一条 **64B Cache Line（缓存行）**。\n- **`Block Offset`（行内偏移 `[5:0]`）传不传**：由于 L2/主存按整条 64B 回填，通常低 6 位直接**清零对齐**；若支持 **Critical-Word-First（关键字节优先返回）**，MSHR 才会顺带传 `Offset`，让 L2 先把 CPU 急等的那 16B 送回来。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "L1 Miss 时 MSHR 发往 L2 的物理地址拼接",
+      "alt": "位域拼接图：32 位物理地址拆成 PPN（31 到 12 位，定位哪一页）、Index（11 到 6 位，定位页内哪一行）和 Offset（5 到 0 位，行内字节偏移）；前两段合并为 PA[31:6] 发给 L2 搬回整条 64B，最后一段清零对齐或用于标记急需字节。",
+      "svg": "<svg viewBox=\"0 0 300 162\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ab\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"ag\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink-3)\"/></marker></defs><text x=\"64\" y=\"16\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">[31:12]</text><text x=\"163\" y=\"16\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">[11:6]</text><text x=\"249\" y=\"16\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">[5:0]</text><rect x=\"10\" y=\"24\" width=\"108\" height=\"40\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"64\" y=\"42\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PPN</text><text x=\"64\" y=\"58\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">哪一页</text><rect x=\"118\" y=\"24\" width=\"90\" height=\"40\" style=\"fill:var(--marker);fill-opacity:0.28;stroke:var(--ink);stroke-width:1.6\"/><text x=\"163\" y=\"42\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Index</text><text x=\"163\" y=\"58\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">页内哪行</text><rect x=\"208\" y=\"24\" width=\"82\" height=\"40\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"249\" y=\"42\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Offset</text><text x=\"249\" y=\"58\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">行内字节</text><path d=\"M 12,72 V 82 H 206 V 72\" style=\"fill:none;stroke:var(--accent);stroke-width:2\"/><path d=\"M 109,82 V 106\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#ab)\"/><text x=\"109\" y=\"124\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">发给 L2 / 主存的块地址</text><text x=\"109\" y=\"144\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">拼出 PA[31:6] 搬回 64B</text><path d=\"M 249,72 V 106\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:4,3\" marker-end=\"url(#ag)\"/><text x=\"249\" y=\"124\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">对齐补 0</text><text x=\"249\" y=\"144\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">或标急需词</text></svg>"
+    }
+  ]
+}
