@@ -67,5 +67,12 @@
       "title": "对照真实源码看看那个先例里的“历史妥协”细节",
       "md": "我刚直接翻了本地仓库里 Emily 提到的两个核心文件，对比一下就能明白为什么它**只适合留在那儿、不适合拿来做新平台模板**：\n\n1. **`CatalogsDeleteBrandTranslationOverridesEventConsumer.kt` 其实连分页都没做**\n   - 它直接调了 `ProductQueries.findProductTokensByBrandTokenForBrand(session, brandToken)`——里面就是一句 `.list()` 把该品牌所有未删除商品的 token **一次性全拉进内存**，然后直接 `map` 成每商品 1 个 SQS 任务，`jobPublisher.publishInBatch(jobs)` 一股脑全发出去。\n   - 对“偶尔一个品牌关掉法语”来说，这样写简单够用；但如果搬到 M1.1 面对 5,000+ 商品的大品牌再叠加 240 个品牌播种，一次性全拉 + 同步大循环显然扛不住——这也是为什么你在 PR #334345 里一开始就自己加了分页，后来又被 Kevin 推着改成 Keyset Cursor 自链。\n\n2. **`DeleteBrandTranslationOverridesEvent` 的名字本身就是历史遗留**\n   - 它是由 `backend-brands`（单体）里的 `RealBrandCatalogLocaleService` 在更新 `BrandCatalogLocale` 的事务里发出的——本质是为了把“品牌停用了某个语种”同步给拆出去的 `catalogs` 服务，只是当年起名直接写成了祈使句 `Delete...Event`。\n   - 而在新代码评审里，平台工程师普遍会守住 **Event（过去时事实，如 `BrandCatalogLocaleDeactivated`）vs Command/RPC（祈使句动作，如 `RepublishBrandCatalog`）** 的边界，不再继续放大历史坏味道。"
     }
+  ],
+  "marks": [
+    {
+      "start": 55,
+      "end": 149,
+      "text": "Emily 举的先例干的是「业务域内部的数据修改（Domain Mutation）」，而 M1.1 干的是「跨服务的通用数据搬运（Infrastructure Replication）」。"
+    }
   ]
 }

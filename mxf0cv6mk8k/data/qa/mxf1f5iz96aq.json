@@ -81,5 +81,17 @@
       "title": "动手前必查：我在源码里挖到的 3 个隐藏坑点（直接影响工期）",
       "md": "动笔写代码前，强烈建议先和 Kevin 对齐下面这 3 个实打实的源码细节——提前想清楚，能少返工好几天：\n\n1. **主键类型坑：`DbCatalogProductOptionFulfillmentPreferences` 不是数字 `id` 主键！**\n   - 我刚核对源码 `DbCatalogProductOptionFulfillmentPreferences.kt`，它虽然有 `brand_token` 列，但它的 `@javax.persistence.Id` 标在 **`product_option_token`（`Token<PRODUCT_OPTION>` 字符串主键）** 上，而不是常规的自增 `id`。\n   - 而现有的 `PublishableEntityBackfill` 继承的是 `ConfigurableEntityBackfill`，默认按数字 `Id<DbEntity>` 分片；针对 Token 主键的实体，平台层要确认是兼容 `ExposedPublishableEntityBackfill` / `Token` 分片，还是统一走新接口。这个点如果动工前没看出来，写到 PR 2 会卡一下。\n\n2. **小品牌 + 多实体时的 Backfila 任务爆炸问题**\n   - 一个品牌有 3 种实体（Product、Option、Preferences）。中位 FBF 品牌总共只有 ~124 个选项，但 M1.4 一次性播种有 ~240 个现有品牌：\n   - 如果「1 个品牌 × 3 张表 = 拉起 3 个独立 Backfila 任务」，那一次播种会在 Backfila 控制台瞬间刷出 **720 个微小型 Backfila Run**！而且 Backfila 本身有并发任务上限和调度冷启动开销。\n   - *提前和 Kevin 确认*：单品牌入驻是调 3 次触发小 Run，还是老品牌播种时支持传 `brandToken IN (...)` 批量过滤器合并成少数几个大 Run？\n\n3. **改 `core-events` / `misk-core` 的评审策略**\n   - 别一口气把 PR 1 写成 1,000 行大 PR。先把 **proto 接口 + 命名过滤器 Kotlin 接口签名（50～100 行骨架）** 写成 Draft 或贴到评论区让 Kevin 拍板，确认「长这样对不对」，再补全实现和测试，能把 3～5 天压缩到接近 3 天。"
     }
+  ],
+  "marks": [
+    {
+      "start": 10,
+      "end": 53,
+      "text": "SQS（Amazon Simple Queue Service） 是云上的异步消息队列"
+    },
+    {
+      "start": 138,
+      "end": 147,
+      "text": "为了按品牌重发数据"
+    }
   ]
 }
