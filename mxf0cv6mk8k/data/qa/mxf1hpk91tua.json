@@ -1,0 +1,71 @@
+{
+  "id": "mxf1hpk91tua",
+  "at": "2026-12-08T18:35:25.737Z",
+  "q": "那么为什么之前 emily 提出的参考文件不是也是走同样的 1. 发事件，2. 同步循环，3. 单独建 SQS 吗？为什么对于那个例子就可以呢？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这是一个特别到点子上的追问！两个方案表面上长得很像，但在架构眼里根本不是同一类东西——最核心的区别只有一句话：**Emily 举的先例干的是「业务域内部的数据修改（Domain Mutation）」，而 M1.1 干的是「跨服务的通用数据搬运（Infrastructure Replication）」**。\n\n具体拆开看，有三个决定性的差异：\n1. **目的不同（最根本）**：翻看源码就会发现，`DeleteProductTranslationOverridesForProductAndLocaleJobHandler` 干的是**写 `catalogs` 主库**（`transactor.callPrimary`）——把商家停用语种后的法语人工覆盖翻译删掉。这是 `catalogs` 自己独有的业务逻辑，Backfila 不可能替你写，所以留在 `catalogs` 建专属 SQS 任务天经地义。而 M1.1 根本不改 `catalogs` 任何数据，只是把表里的实体原样序列化成事件直发给下游，这是纯平台级基础设施活。\n2. **触发方式与体量不同**：商家手动停用某个多语言目录是个**极低频的偶发动作**，且发自 `RealBrandCatalogLocaleService` 的数据库事务里，属于品牌端与商品端拆服务时的状态联动；而 M1.1 一上来就要给 **~240 个 FBF 品牌批量播种**（单品牌高达 5,171 商品），未来还要开放给 `shop-integration` 等其它下游复用，参数里全是 `targetServiceName`、`entityTypes` 这种调度指令。\n3. **历史先例（Existing Precedent）≠ 新基建标准（Golden Path）**：Emily 当时在 Slack 里贴这个文件，其实是借它来说明「**不要同步打主库，应该异步读从库再拆小任务**」的大方向；但老代码本身其实有不少历史妥协（甚至连分页都没写，名字也带了命令动词），在小范围低频业务里凑合能跑，一旦拿来当通用跨服务基建模板，就会被评审严格按高标准拦下来。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么翻译清理可以留在 catalogs，而数据重发必须沉入平台层",
+      "alt": "左右对比的系统边界架构图：左侧展示 backend-brands 发出异步事件后，catalogs 通过专属 SQS 任务写自己主库删除翻译覆盖，属于业务写操作；右侧展示 shipping 及其他下游通过内部 Sync RPC 触发 core-events 与 Backfila 平台层，只读 catalogs 从库并定向直发事件，属于通用基础设施",
+      "svg": "<svg viewBox=\"0 0 840 348\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-g\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--ink-3)\"/></marker><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"16\" y=\"16\" width=\"392\" height=\"316\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:6,4\"/><text x=\"32\" y=\"42\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Emily 的先例：留在 catalogs 合理</text><rect x=\"32\" y=\"56\" width=\"360\" height=\"48\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.3\"/><text x=\"212\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">backend-brands（品牌端，偶发低频）</text><text x=\"212\" y=\"95\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">商家手动关掉法语目录，事务里发出领域变更</text><line x1=\"212\" y1=\"104\" x2=\"212\" y2=\"131\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-o)\"/><text x=\"222\" y=\"122\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">异步事件（状态变了）</text><rect x=\"32\" y=\"134\" width=\"360\" height=\"124\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3;stroke-dasharray:5,3\"/><text x=\"46\" y=\"155\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 业务服务内部（专属逻辑）</text><rect x=\"46\" y=\"166\" width=\"150\" height=\"76\" rx=\"7\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"121\" y=\"189\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">消费事件加专属 SQS</text><text x=\"121\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">按商品拆出清理任务</text><text x=\"121\" y=\"227\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">只改自己域内数据</text><line x1=\"196\" y1=\"204\" x2=\"219\" y2=\"204\" style=\"stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr-g)\"/><rect x=\"222\" y=\"166\" width=\"156\" height=\"76\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"300\" y=\"189\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">写 catalogs 主库</text><text x=\"300\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">删除该商品的法语</text><text x=\"300\" y=\"227\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">人工覆盖翻译字段</text><rect x=\"32\" y=\"272\" width=\"360\" height=\"46\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"212\" y=\"291\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">本质是业务写操作（Domain Mutation）</text><text x=\"212\" y=\"310\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">平台层不可能替你删翻译，必须留在业务服务</text><rect x=\"432\" y=\"16\" width=\"392\" height=\"316\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"448\" y=\"42\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">M1.1 需求：应该沉入平台层</text><rect x=\"448\" y=\"56\" width=\"360\" height=\"48\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.3\"/><text x=\"628\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 及未来任意下游服务（批量高频）</text><text x=\"628\" y=\"95\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">传入目标服务名与过滤器名，命令重发数据</text><line x1=\"628\" y1=\"104\" x2=\"628\" y2=\"131\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><text x=\"638\" y=\"122\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">内部 Sync RPC（命令）</text><rect x=\"448\" y=\"134\" width=\"360\" height=\"124\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"462\" y=\"155\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">core-events 与 Backfila 平台层</text><rect x=\"462\" y=\"166\" width=\"152\" height=\"76\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.3\"/><text x=\"538\" y=\"189\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Backfila 统一调度</text><text x=\"538\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">按白名单读 catalogs</text><text x=\"538\" y=\"227\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">从库，自带限速急停</text><line x1=\"614\" y1=\"204\" x2=\"637\" y2=\"204\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-o)\"/><rect x=\"640\" y=\"166\" width=\"154\" height=\"76\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.3\"/><text x=\"717\" y=\"189\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">只读搬运，不改主库</text><text x=\"717\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">原样序列化成事件</text><text x=\"717\" y=\"227\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">定向直发给下游服务</text><rect x=\"448\" y=\"272\" width=\"360\" height=\"46\" rx=\"7\" style=\"fill:var(--marker);fill-opacity:0.22;stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"628\" y=\"291\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">本质是通用数据搬运（Infrastructure）</text><text x=\"628\" y=\"310\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">放进 catalogs 就是在业务服务里重造 Backfila</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "DeleteBrandTranslationOverrides（Emily 先例）"
+        },
+        {
+          "name": "RepublishBrandCatalog（M1.1 需求）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "最后到底在干嘛",
+          "values": [
+            "写 catalogs 主库，删掉该商品的法语人工翻译覆盖",
+            "只读 catalogs 从库，把实体原样转成 Event 推给下游"
+          ]
+        },
+        {
+          "aspect": "能否抽象成全站通用能力",
+          "values": [
+            "不能，纯属翻译业务的专属清理逻辑",
+            "完全可以，任何服务做选择性复制都要按条件重发事件"
+          ]
+        },
+        {
+          "aspect": "触发频次与风险面",
+          "values": [
+            "商家偶发停用语种，单品牌、极低频",
+            "240 个品牌批量播种 + 未来多服务复用，打爆风险高"
+          ]
+        },
+        {
+          "aspect": "翻页实现现状",
+          "values": [
+            "老代码甚至没分页，直接 .list() 一次把全品牌 token 拉进内存",
+            "新通用入口必须安全分片、防重跑、支持限速和急停"
+          ]
+        }
+      ],
+      "bottom": "一句话：抄先例前先看它属于「专属业务副作用」还是「通用数据搬运」，以及它是不是历史妥协代码。"
+    },
+    {
+      "t": "text",
+      "md": "所以这能沉淀出一条非常值钱的实战心法：**在大仓库里参考别人给的先例（Codebase Precedent）时，先拆出它「值得借的思路」和「只是历史妥协的实现」**——Emily 当时给这个文件，是想借它证明「异步读从库 + 拆小任务」这条路走得通；但因为它干的是低频专属业务写操作，没分页、命令式事件名、自建小队列都能凑合过。等你把它搬到**跨服务通用复制基建**上，规模、复用面和长期所有权全变了，评审的尺子自然就完全不一样了。"
+    },
+    {
+      "t": "fold",
+      "title": "对照真实源码看看那个先例里的“历史妥协”细节",
+      "md": "我刚直接翻了本地仓库里 Emily 提到的两个核心文件，对比一下就能明白为什么它**只适合留在那儿、不适合拿来做新平台模板**：\n\n1. **`CatalogsDeleteBrandTranslationOverridesEventConsumer.kt` 其实连分页都没做**\n   - 它直接调了 `ProductQueries.findProductTokensByBrandTokenForBrand(session, brandToken)`——里面就是一句 `.list()` 把该品牌所有未删除商品的 token **一次性全拉进内存**，然后直接 `map` 成每商品 1 个 SQS 任务，`jobPublisher.publishInBatch(jobs)` 一股脑全发出去。\n   - 对“偶尔一个品牌关掉法语”来说，这样写简单够用；但如果搬到 M1.1 面对 5,000+ 商品的大品牌再叠加 240 个品牌播种，一次性全拉 + 同步大循环显然扛不住——这也是为什么你在 PR #334345 里一开始就自己加了分页，后来又被 Kevin 推着改成 Keyset Cursor 自链。\n\n2. **`DeleteBrandTranslationOverridesEvent` 的名字本身就是历史遗留**\n   - 它是由 `backend-brands`（单体）里的 `RealBrandCatalogLocaleService` 在更新 `BrandCatalogLocale` 的事务里发出的——本质是为了把“品牌停用了某个语种”同步给拆出去的 `catalogs` 服务，只是当年起名直接写成了祈使句 `Delete...Event`。\n   - 而在新代码评审里，平台工程师普遍会守住 **Event（过去时事实，如 `BrandCatalogLocaleDeactivated`）vs Command/RPC（祈使句动作，如 `RepublishBrandCatalog`）** 的边界，不再继续放大历史坏味道。"
+    }
+  ]
+}

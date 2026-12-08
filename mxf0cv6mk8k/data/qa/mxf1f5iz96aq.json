@@ -1,0 +1,85 @@
+{
+  "id": "mxf1f5iz96aq",
+  "at": "2026-12-08T18:33:26.459Z",
+  "q": "怎么理解你说的 “拆出拆出整套专属 SQS 管道“？什么是 SQS 管道，怎么理解这是在 catalogs 里手搓了一个缩水版 Backfila（Faire 统一的批量回填调度平台）？\n怎么理解 keyset cursor self-chaining? 什么叫做拆成小块后把下一页游标投递给自己？\n什么是 Misk 服务？怎么理解注册带索引白名单的命名过滤器（比如 BRAND_NON_DELETED_PRODUCTS）？\n你预估下来如果要做 这个 PR，大概的工作量有多少？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先把第一个问题拆开：**SQS（Amazon Simple Queue Service）** 是云上的异步消息队列——把一个大活拆成一条条小纸条扔进队列，后台 worker 慢慢排队消化。\n\n在旧版 PR #334345（`RepublishBrandCatalogModule`）里，我们为了按品牌重发数据，专门在 `catalogs` 里新建了**两条专属 SQS 队列**（`republish-brand-catalog` 和 `republish-brand-catalog-chunk`），自己配并发数（5 个消费者）、重试次数（3 次），再配两个 Handler 手写翻页、拆块、查从库、直发事件——这就是「**整套专属 SQS 管道**」。\n\n之所以说它是「**缩水版 Backfila**」，是因为 **Backfila**（Faire 统一的后台批量回填平台）干的本来就是「按主键切分大表 → 一批批读从库 → 执行动作」这件事，而且它自带**按数据库复制延迟自动限速（DB lag throttling）**、**进度面板**和**值班一键暂停/急停**。自己在 `catalogs` 里用 SQS 写一遍，干了一模一样的活，却少了这些保命护栏，还让 `catalogs` 团队平白多背两套队列的长期运维债。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "Keyset Cursor Self-Chaining（键集游标自链式扇出）怎么跑起来",
+      "alt": "一张四步渐进图，展示 RepublishBrandCatalogJobHandler 如何用主键游标分页读 catalogs 从库、把 500 个商品拆成 10 个小块丢进队列 2，并把带 cursor=500 的同款任务投回队列 1 给自己接力",
+      "steps": [
+        {
+          "say": "先用 Keyset Cursor（键集游标）查从库：不用越翻越慢的 OFFSET，而是拿上一批最后的主键 id 直接跳过去取 500 条。"
+        },
+        {
+          "say": "把这 500 条每 50 个切一刀，拆成 10 个小块任务丢进队列 2，让多台机器并行查详情、直发。"
+        },
+        {
+          "say": "查满 500 条说明后面还有货，立刻把「带 cursor=500 的同款任务」投回队列 1 给自己接力，这就是 Self-Chaining（自链）。"
+        },
+        {
+          "say": "下一棒从 501 接着跑，直到不足 500 条自然停下。哪怕大品牌跑一半挂了，也只重跑当前这一棒，绝不会从头重扫。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 416\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--ink-3)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M1,1 L9,5 L1,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"68\" y=\"16\" width=\"146\" height=\"56\" rx=\"7\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"141\" y=\"39\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">队列 1：主任务队列</text><text x=\"141\" y=\"59\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">cursor = null</text><rect x=\"224\" y=\"16\" width=\"108\" height=\"56\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"278\" y=\"39\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 从库</text><text x=\"278\" y=\"59\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">id 1～500</text><line x1=\"141\" y1=\"72\" x2=\"141\" y2=\"105\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr)\"/><line x1=\"278\" y1=\"72\" x2=\"278\" y2=\"105\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"68\" y=\"108\" width=\"264\" height=\"60\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"200\" y=\"132\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">RepublishBrandCatalogJobHandler</text><text x=\"200\" y=\"153\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">按主键查 500 条：id &gt; cursor</text><rect x=\"64\" y=\"104\" width=\"272\" height=\"68\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"1-1\"/><g data-say=\"1\"><text x=\"348\" y=\"34\" font-size=\"15.5\" style=\"fill:var(--ink)\">先用 <tspan font-weight=\"bold\">Keyset Cursor</tspan>（键集</text><text x=\"348\" y=\"56\" font-size=\"15.5\" style=\"fill:var(--ink)\">游标）查从库：不用越翻越慢的</text><text x=\"348\" y=\"78\" font-size=\"15.5\" style=\"fill:var(--ink)\">OFFSET，而是拿上一批最后</text><text x=\"348\" y=\"100\" font-size=\"15.5\" style=\"fill:var(--ink)\">的主键 id 直接跳过去取 500 条。</text></g><g data-step=\"2\"><line x1=\"200\" y1=\"168\" x2=\"200\" y2=\"207\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-o)\"/><rect x=\"68\" y=\"210\" width=\"264\" height=\"68\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"200\" y=\"236\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">队列 2：小块执行队列（每块 50 条）</text><text x=\"200\" y=\"259\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">10 个小块并行查详情并直发 shipping</text></g><rect x=\"64\" y=\"206\" width=\"272\" height=\"76\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"2-2\"/><g data-say=\"2\"><text x=\"348\" y=\"138\" font-size=\"15.5\" style=\"fill:var(--ink)\">把这 500 条每 50 个切一刀，</text><text x=\"348\" y=\"160\" font-size=\"15.5\" style=\"fill:var(--ink)\">拆成 10 个小块任务丢进队列 2，</text><text x=\"348\" y=\"182\" font-size=\"15.5\" style=\"fill:var(--ink)\">让多台机器并行查详情、直发。</text></g><g data-step=\"3\"><path d=\"M 68 138 L 24 138 L 24 44 L 65 44\" style=\"fill:none;stroke:var(--r-causes);stroke-width:2.2;stroke-dasharray:6,4\" marker-end=\"url(#arr-o)\"/><rect x=\"6\" y=\"78\" width=\"94\" height=\"24\" rx=\"12\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.4\"/><text x=\"53\" y=\"95\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">cursor = 500</text></g><rect x=\"2\" y=\"74\" width=\"102\" height=\"32\" rx=\"14\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"3-3\"/><g data-say=\"3\"><text x=\"348\" y=\"222\" font-size=\"15.5\" style=\"fill:var(--ink)\">查满 500 条说明后面还有货，</text><text x=\"348\" y=\"244\" font-size=\"15.5\" style=\"fill:var(--ink)\">立刻把「带 cursor=500 的同款</text><text x=\"348\" y=\"266\" font-size=\"15.5\" style=\"fill:var(--ink)\">任务」投回队列 1 给自己接力，</text><text x=\"348\" y=\"288\" font-size=\"15.5\" style=\"fill:var(--ink)\">这就是 <tspan font-weight=\"bold\">Self-Chaining</tspan>（自链）。</text></g><g data-step=\"4\"><rect x=\"68\" y=\"310\" width=\"264\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"200\" y=\"334\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">下一棒拿到 cursor = 500 继续跑</text><text x=\"200\" y=\"357\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">接着查 501 到 1000，不足 500 条收工</text><text x=\"200\" y=\"380\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">中途机器重启只重跑这一棒，不从头来</text></g><rect x=\"64\" y=\"306\" width=\"272\" height=\"94\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"4-4\"/><g data-say=\"4\"><text x=\"348\" y=\"328\" font-size=\"15.5\" style=\"fill:var(--ink)\">下一棒从 501 接着跑，直到</text><text x=\"348\" y=\"350\" font-size=\"15.5\" style=\"fill:var(--ink)\">不足 500 条自然停下。哪怕</text><text x=\"348\" y=\"372\" font-size=\"15.5\" style=\"fill:var(--ink)\">大品牌跑一半挂了，也只重跑</text><text x=\"348\" y=\"394\" font-size=\"15.5\" style=\"fill:var(--ink)\">当前这一棒，绝不会从头重扫。</text></g></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "catalogs 专属 SQS 管道（旧方案）"
+        },
+        {
+          "name": "core-events + Backfila（Kevin 新方案）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "谁背长期运维债",
+          "values": [
+            "catalogs 团队长期维护 2 条定制 SQS 队列与游标代码",
+            "core-events 平台维护通用机制，catalogs 只注册几行过滤规则"
+          ]
+        },
+        {
+          "aspect": "防打爆与急停能力",
+          "values": [
+            "仅靠写死并发数（5）与重试次数（3），无动态急停",
+            "原生继承 Backfila：按 DB 延迟自动限速、UI 进度与一键暂停"
+          ]
+        },
+        {
+          "aspect": "查询安全性",
+          "values": [
+            "硬编码在 catalogs 专属 Handler 里，别人复用不了",
+            "白名单命名过滤器：编译期类型安全 + 强制走索引"
+          ]
+        },
+        {
+          "aspect": "下个服务想复用",
+          "values": [
+            "orders/brands 等服务几乎要原样复制一套管道",
+            "只注册自己的命名过滤器，零队列代码直接复用"
+          ]
+        }
+      ],
+      "bottom": "一句话：旧方案是在业务服务里重造调度轮子，新方案是补齐平台最后一块拼图（安全命名过滤 + 代码触发）。"
+    },
+    {
+      "t": "text",
+      "md": "### 3. 预估这个新方案 PR 的真实工作量\n\n核对完本地 `core-events`、`misk-core` 和 `catalogs` 源码后，好消息是**底盘八成已经现成**（`EventBackfillAction`、`PublishableEntityBackfill`、`EventBackfillDirectEventPublisher` 和 `BackfilaManagementClient` 代码拉起先例全都在）。真正要新写的部分，建议拆成 **3 个小 PR（stacked PRs）**，**总净工期大约 1～1.5 周（5～7 个工作日，含评审与 CI 迭代）**：\n\n1. **PR 1（核心大头，3～5 天）— `core-events` + `misk-core` 平台抽象与触发能力**：\n   - 写命名过滤器注册表（Guice `MapBinder`）、支持命名过滤器的实体事件 Backfill、通用的触发 RPC（扩展 `event_backfill_service.proto` 或新建 RPC）并用 `BackfilaManagementClient` 拉起 Backfila、加上鉴权/参数校验与组件测试。\n   - *为什么耗时占大头*：`core-events` / `misk-core` 被全站所有 Misk 服务依赖，接口一旦定下来很难反悔，**设计评审和 Bazel 影响面测试**会比纯业务 PR 严格得多。\n2. **PR 2（轻量，0.5～1.5 天）— `catalogs` 注册命名过滤器**：\n   - 为 `Product`、`ProductOption`、`ProductOptionFulfillmentPreferences` 注册按 `brandToken` 且过滤已删除的命名过滤器，补组件测试。\n3. **PR 3（原 M1.4 范围，约 1 天）— `shipping` 接入调用**：\n   - 在 `ShipbobOnboardingService` 入驻回调里调新 RPC，并写 ~240 个老品牌的限速播种任务。"
+    },
+    {
+      "t": "fold",
+      "title": "动手前必查：我在源码里挖到的 3 个隐藏坑点（直接影响工期）",
+      "md": "动笔写代码前，强烈建议先和 Kevin 对齐下面这 3 个实打实的源码细节——提前想清楚，能少返工好几天：\n\n1. **主键类型坑：`DbCatalogProductOptionFulfillmentPreferences` 不是数字 `id` 主键！**\n   - 我刚核对源码 `DbCatalogProductOptionFulfillmentPreferences.kt`，它虽然有 `brand_token` 列，但它的 `@javax.persistence.Id` 标在 **`product_option_token`（`Token<PRODUCT_OPTION>` 字符串主键）** 上，而不是常规的自增 `id`。\n   - 而现有的 `PublishableEntityBackfill` 继承的是 `ConfigurableEntityBackfill`，默认按数字 `Id<DbEntity>` 分片；针对 Token 主键的实体，平台层要确认是兼容 `ExposedPublishableEntityBackfill` / `Token` 分片，还是统一走新接口。这个点如果动工前没看出来，写到 PR 2 会卡一下。\n\n2. **小品牌 + 多实体时的 Backfila 任务爆炸问题**\n   - 一个品牌有 3 种实体（Product、Option、Preferences）。中位 FBF 品牌总共只有 ~124 个选项，但 M1.4 一次性播种有 ~240 个现有品牌：\n   - 如果「1 个品牌 × 3 张表 = 拉起 3 个独立 Backfila 任务」，那一次播种会在 Backfila 控制台瞬间刷出 **720 个微小型 Backfila Run**！而且 Backfila 本身有并发任务上限和调度冷启动开销。\n   - *提前和 Kevin 确认*：单品牌入驻是调 3 次触发小 Run，还是老品牌播种时支持传 `brandToken IN (...)` 批量过滤器合并成少数几个大 Run？\n\n3. **改 `core-events` / `misk-core` 的评审策略**\n   - 别一口气把 PR 1 写成 1,000 行大 PR。先把 **proto 接口 + 命名过滤器 Kotlin 接口签名（50～100 行骨架）** 写成 Draft 或贴到评论区让 Kevin 拍板，确认「长这样对不对」，再补全实现和测试，能把 3～5 天压缩到接近 3 天。"
+    }
+  ]
+}
