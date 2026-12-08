@@ -1,0 +1,74 @@
+{
+  "id": "mxf7h2xhaza0",
+  "at": "2026-12-08T21:22:54.101Z",
+  "q": "那对于 把带索引的 WHERE 过滤条件前移到划区间、切批次的阶段 这个部分在当前 codebase 中是否有可以参考的实现？",
+  "thread": "mxf73y3s7jt8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "分两层给你直接结论：\n\n1. **在 Hibernate Backfill 这一层（`PartitionProvider` / `BoundingRangeStrategy`）**：**目前没有现成实现**。全仓所有继承 `Backfill` 的 Hibernate 任务（哪怕像 `BrandProductSearchIndexBackfill` 这种支持传 `brandTokens` 的）都还是走的默认全表 `UnshardedPartitionProvider`。\n2. **但在更底层的 Cash Backfila SPI 这一层（直接实现 `BackfillOperator`）**：**有！而且就在 `catalogs` 自己目录下藏着一个教科书级的标杆实现——`PostTransactionWorkReEnqueueBackfillOperator`**（`catalogs/src/main/kotlin/com/faire/catalogs/post_transaction_work/backfill/PostTransactionWorkReEnqueueBackfillOperator.kt`），把「带索引的 `WHERE` 条件前移到划区间和切批次」这件事写得非常干净。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "默认 Hibernate BackfillOperator"
+        },
+        {
+          "name": "PostTransactionWorkReEnqueueBackfillOperator（现成标杆）"
+        },
+        {
+          "name": "改造 PartitionProvider + BoundingRangeStrategy（平台升级）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "划大区间 (prepareBackfill)",
+          "values": [
+            "无 WHERE 查全表 MIN(id)..MAX(id)",
+            "带 WHERE queue_name = ? 走复合索引查该队列的 min..max",
+            "把已注册的带索引过滤器下推到 MIN(id)..MAX(id)"
+          ]
+        },
+        {
+          "aspect": "切批次 (getNextBatchRange)",
+          "values": [
+            "先无 WHERE 按 scanSize 步进，再进小窗套 WHERE",
+            "直接带 WHERE 走索引键集分页 (Keyset Pagination) 一次捞满 batch_size",
+            "在 BoundingRangeStrategy 里带索引条件切窗或直接按批取 ID"
+          ]
+        },
+        {
+          "aspect": "扫描效率 (稀疏过滤场景)",
+          "values": [
+            "极差（几千个空窗口全表空转）",
+            "100% 命中（scanned == matching，零无效扫描）",
+            "高命中（只扫索引匹配区间，不碰无关品牌）"
+          ]
+        },
+        {
+          "aspect": "DB 延迟限速 (BackfillBatchCheckIn)",
+          "values": [
+            "框架自带",
+            "原生 SPI 不自带，需手动接入",
+            "框架自带（所有 Hibernate Backfill 直接受益）"
+          ]
+        },
+        {
+          "aspect": "适用定位",
+          "values": [
+            "全表迁移、ES 全量重建",
+            "单表/特定模型、非 Hibernate 或复合游标场景",
+            "推广到 PublishableEntityBackfill 等通用事件回填"
+          ]
+        }
+      ],
+      "bottom": "仓库里现成能照抄思路的是 PostTransactionWorkReEnqueueBackfillOperator；如果想让 PublishableEntityBackfill 通用受益且白嫖 DB 延迟限速，则要把这套思路沉淀进 backfila/client 或 core-events。"
+    },
+    {
+      "t": "text",
+      "md": "### 拆开看 `PostTransactionWorkReEnqueueBackfillOperator` 是怎么做的\n\n你可以直接点开下面这几段源码对照着看，它每一步都踩在点子上：\n\n1. **划区间时就带索引过滤（`prepareBackfill`）**：看 `catalogs/src/main/kotlin/com/faire/catalogs/post_transaction_work/backfill/PostTransactionWorkReEnqueueBackfillOperator.kt:L52-L79`。它不扫全表，而是按允许的白名单 `registeredQueueNames`（对应 Kevin 说的「源服务注册白名单，不接受任意裸 SQL」），逐个调 `reEnqueuer.bounds(queue)` 走队列前缀索引拿到该队列的最小、最大键，连 `estimated_record_count` 也只统计匹配行。\n2. **切批次时直接用 Keyset Pagination（键集游标分页），零空转（`getNextBatchRange`）**：看同一文件的 `L81-L121`。它彻底省掉了默认 Hibernate 版那个「无 `WHERE` 的 `scanSize` 空跑阶段」，直接调 `reEnqueuer.scanKeysFrom` / `scanKeysAfter`（带着 `queueName` 过滤条件，从上次游标 `after` 往后按索引 `LIMIT batch_size` 捞一页匹配键），然后把 `[page.first(), page.last()]` 打包成一个 `Batch`。注意 `L114-L115`：`scanned_record_count` 和 `matching_record_count` 都是 `pageSize`，代表**扫多少行就命中多少行，没有一行白扫**。\n3. **接入 Backfila 的方式（`BackfillBackend`）**：看 `catalogs/src/main/kotlin/com/faire/catalogs/post_transaction_work/backfill/PostTransactionWorkReEnqueueBackfillBackend.kt:L23-L66`。只要实现 `app.cash.backfila.client.spi.BackfillBackend` 并通过 `bindSet<BackfillBackend>` 注册进 Guice，Backfila 启动时就会自动发现它，UI、进度条、并发分批和一键暂停全部开箱即用。\n\n---\n\n### 如果你要动手落地，有两个实操提醒\n\n- **别漏掉 DB 延迟限速（DB Lag Throttling）**：如果你参考 `PostTransactionWorkReEnqueueBackfillOperator` 直接写原生 SPI 的 `BackfillOperator`，注意它**默认没有接 `BackfillBatchCheckIn`**（这是 Hibernate 版 `BackfillOperator` 在 `backfila/client/src/main/kotlin/com/faire/backfila/client/internal/BackfillOperator.kt:L54` 里自带的）。面向 `products` 这种大表跑回填，要么把优化直接做进 `Hibernate` 的 `PartitionProvider` + `BoundingRangeStrategy` 白嫖限速，要么在自定义 `BackfillOperator.runBatch` 里手动把 `BackfillBatchCheckIn` 接上。\n- **顺带一提，仓库里还有个现成的旁路轮子**：如果是给现有 ~240 个 FBF 品牌做**一次性存量播种（M1.4）**，核心事件层早就有 `S3SourcedPublishableEntityBackfill`（`core/core-events/src/main/kotlin/com/faire/core/event/S3SourcedPublishableEntityBackfill.kt:L44-L111`）——离线把要同步的商品/选项 token 导出成 S3 CSV，它直接按 `WHERE token IN (chunk)` 每次 50 条定向直发，完全不扫全表（只是它不适合新品牌入驻时自动触发）。"
+    }
+  ]
+}

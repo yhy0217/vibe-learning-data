@@ -1,7 +1,7 @@
 {
   "id": "mxf783a7p1mn",
   "at": "2026-12-08T21:15:54.655Z",
-  "q": "这个是什么意思呢，是说原来的  PartitionProvider 性能很差但是实际上有优化手段？通过代码，你是否可以帮助我进行验证，ElasticsearchIndexRebuildStateMachine 是否是按照他这样描述的进行实现的？",
+  "q": "这个是什么意思呢，是说原来的  PartitionProvider 性能很差但是实际上有优化手段？通过代码，你是否可以帮助我进行验证，ElasticsearchIndexRebuildStateMachine 是否是按照他这样描述的进行实现的？用大白话进行解释。",
   "thread": "mxf73y3s7jt8",
   "anchor": {
     "qa": "mxf5skaw64as",
@@ -12,11 +12,49 @@
   "blocks": [
     {
       "t": "text",
-      "md": "**第一个问题：对，确实是默认策略不带过滤条件，且有明确优化手段。** 默认的 **PartitionProvider**（分区范围提供器）在 `backfila/client/src/main/kotlin/com/faire/backfila/client/PartitionProvider.kt:L43-L63` 直接查整张表的 `MIN(id)..MAX(id)`；随后的 **BoundingRangeStrategy**（批次边界计算策略）在 `backfila/client/src/main/kotlin/com/faire/backfila/client/internal/UnshardedHibernateBoundingRangeStrategy.kt:L64-L70` 也只按纯主键切窗口，完全没带业务 `WHERE` 条件，所以要查单个品牌也会扫遍全表主键。优化方式就是自定义策略，把带索引的过滤条件（如 `brand_id = ?`）下推到算边界和切批的查询里，只沿着二级索引取匹配行的 ID。"
+      "md": "先给你两个直接结论：\n\n1. **原来的 `PartitionProvider` 不是写烂了，而是它默认按「全表扫描」设计的**——全表回填没问题，但对「5,790 万行商品表里只捞 1 个品牌的 100 行」这种**稀疏过滤（Sparse Filter）**会空转扫完整张主键树；而且**确实有清晰的优化手段**：把带索引的 `WHERE` 过滤条件前移到划区间、切批次的阶段。\n2. **代码核验结果：`ElasticsearchIndexRebuildStateMachine` 并没有实现这套索引优化！** 它底下的 Backfill 照样用着默认的全表 `UnshardedPartitionProvider`（重建搜索引擎索引本来就要扫全表）。Kevin 提它，是为了证明另一件事——**业务代码可以直接调 `BackfilaManagementClient.createAndStart(...)` 自动拉起 Backfila 任务**，不需要人工去点网页。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么默认 PartitionProvider 会在稀疏过滤时扫全表，以及怎么优化",
+      "alt": "上下对比图：上方展示默认 UnshardedPartitionProvider 与 BoundingRangeStrategy 不带 WHERE 条件按全表主键步进导致空转，下方展示把带索引的过滤条件前移到划批阶段后只碰目标品牌数据并保留 Backfila 护栏。",
+      "svg": "<svg viewBox=\"0 0 840 430\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"20\" y=\"16\" width=\"800\" height=\"190\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"38\" y=\"42\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">现状：默认 UnshardedPartitionProvider（按全表扫描设计，只捞单品牌时会全程空转）</text><rect x=\"38\" y=\"56\" width=\"230\" height=\"134\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1\"/><text x=\"50\" y=\"78\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. prepareBackfill</text><text x=\"50\" y=\"98\" font-size=\"13\" style=\"fill:var(--ink-2)\">PartitionProvider（划大区间）</text><text x=\"50\" y=\"122\" font-size=\"14\" style=\"fill:var(--ink)\">查整张表 MIN(id) 到 MAX(id)</text><text x=\"50\" y=\"144\" font-size=\"14\" style=\"fill:var(--ink)\">完全不带业务 WHERE 条件</text><text x=\"50\" y=\"168\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">直接圈住全部 5,790 万行</text><line x1=\"268\" y1=\"123\" x2=\"294\" y2=\"123\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-red)\"/><rect x=\"298\" y=\"56\" width=\"244\" height=\"134\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1\"/><text x=\"310\" y=\"78\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. computeBoundingRangeMax</text><text x=\"310\" y=\"98\" font-size=\"13\" style=\"fill:var(--ink-2)\">BoundingRangeStrategy（切扫描窗）</text><text x=\"310\" y=\"122\" font-size=\"14\" style=\"fill:var(--ink)\">按 scanSize 逐步硬挪主键窗口</text><text x=\"310\" y=\"144\" font-size=\"14\" style=\"fill:var(--ink)\">原生 SQL 依然没有 WHERE</text><text x=\"310\" y=\"168\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">几千个空窗口逐个扫库空跑</text><line x1=\"542\" y1=\"123\" x2=\"568\" y2=\"123\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-red)\"/><rect x=\"572\" y=\"56\" width=\"230\" height=\"134\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1\"/><text x=\"584\" y=\"78\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. backfillCriteria</text><text x=\"584\" y=\"98\" font-size=\"13\" style=\"fill:var(--ink-2)\">BackfillOperator（窗口内过滤）</text><text x=\"584\" y=\"122\" font-size=\"14\" style=\"fill:var(--ink)\">进小窗口后才套 WHERE 条件</text><text x=\"584\" y=\"144\" font-size=\"14\" style=\"fill:var(--ink)\">筛出 brand_token 匹配的行</text><text x=\"584\" y=\"168\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">扫完整棵主键树才凑出 100 行</text><rect x=\"20\" y=\"224\" width=\"800\" height=\"186\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.5\"/><text x=\"38\" y=\"250\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">优化方向：把带索引的命名过滤器前移到「划区间与切批次」阶段（尚待补进平台层）</text><rect x=\"38\" y=\"264\" width=\"324\" height=\"130\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"50\" y=\"288\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">走二级索引直接按批捞主键</text><text x=\"50\" y=\"314\" font-size=\"14\" style=\"fill:var(--ink-2)\">WHERE brand_token = ? AND id &gt; :prev</text><text x=\"50\" y=\"336\" font-size=\"14\" style=\"fill:var(--ink-2)\">ORDER BY id LIMIT :batchSize</text><text x=\"50\" y=\"364\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">只碰目标品牌的 100 行，跳过 99.99% 无关行</text><line x1=\"362\" y1=\"329\" x2=\"392\" y2=\"329\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr-ok)\"/><rect x=\"396\" y=\"264\" width=\"406\" height=\"130\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"408\" y=\"288\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">照样白嫖 Backfila 平台自带的全部护栏</text><text x=\"408\" y=\"314\" font-size=\"14\" style=\"fill:var(--ink)\">1. 自动分批、并发调度与失败重试（RunBatch）</text><text x=\"408\" y=\"336\" font-size=\"14\" style=\"fill:var(--ink)\">2. 数据库主从延迟自动限速（DB Lag Throttling）</text><text x=\"408\" y=\"358\" font-size=\"14\" style=\"fill:var(--ink)\">3. Backfila 网页一键暂停急停（Kill Switch）</text><text x=\"408\" y=\"380\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">catalogs 无需自己维护专属重发队列</text></svg>"
     },
     {
       "t": "text",
-      "md": "**第二个问题：不是，`ElasticsearchIndexRebuildStateMachine` 并没有做这个优化。** 它在 Kevin 方案里当的是**另一半先例**——演示怎么在代码里用 **BackfilaManagementClient**（Backfila 管理客户端）程序化启动、轮询和急停任务（见 `core/core-search/core-search-indexing/src/main/kotlin/com/faire/search/elasticsearch/indexmanagement/ElasticsearchIndexRebuildStateMachine.kt:L484-L503` 和 `L597-L621`）。它触发的 `ElasticsearchIndexingBackfill` 本来就要重建全量索引，父类 `core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/ParameterizedEntityBackfill.kt:L43-L45` 直接写死了默认的 `UnshardedPartitionProvider`。"
+      "md": "### 一、用真实源码核对「默认 `PartitionProvider` 为什么会扫全表」\n\n我顺着本地仓库把 Backfila 的执行链路翻了一遍，**3 步全都能对上**：\n\n1. **第 1 步划大区间（`prepareBackfill`）**：`UnshardedPartitionProvider.createForBackfill`（`backfila/client/src/main/kotlin/com/faire/backfila/client/UnshardedPartitionProvider.kt:L30-L45`）调用了 `PartitionProvider.simpleBoundedPartition`（`backfila/client/src/main/kotlin/com/faire/backfila/client/PartitionProvider.kt:L29-L63`）。里面直接对整张表跑 `Projections.min(id)` 和 `Projections.max(id)`，**没有任何 `WHERE` 条件**。只要表里有 5,790 万行，区间就直接定成整张表的头到尾。\n2. **第 2 步切扫描窗口（`computeBoundingRangeMax`）**：真正开跑时，`UnshardedHibernateBoundingRangeStrategy.selectMaxBound`（`backfila/client/src/main/kotlin/com/faire/backfila/client/internal/UnshardedHibernateBoundingRangeStrategy.kt:L45-L70`）拼了一段原生 SQL：`SELECT MAX(s.id) FROM (SELECT DISTINCT id FROM table WHERE id > :range_start AND id <= :range_end ORDER BY id LIMIT $scanSize) s`。**这里依然没有任何业务过滤条件**，等于按 `scanSize` 在整张主键树上一步步空走。\n3. **第 3 步套过滤条件（`backfillCriteria`）**：直到 `BackfillOperator.BatchGenerator.next()`（`backfila/client/src/main/kotlin/com/faire/backfila/client/internal/BackfillOperator.kt:L237-L259`）拿到一个扫描窗口 `[previousEndKey, boundingMax]` 后，才调用 `backfill.backfillCriteria(session, config)` 把你的 `WHERE brand_token = ?` 套上去。\n\n所以 **Kevin 说的优化手段**，本质就是改造第 1、2 步：在切分主键区间和每一批 ID 范围时，就把有索引支撑的 `WHERE` 条件带进去，直接沿二级索引（如 `(brand_token, id)`）取下一批主键，不再去整张主键树上空转。\n\n---\n\n### 二、代码核验：`ElasticsearchIndexRebuildStateMachine` 是这么做的吗？\n\n**不是。你敏锐地抓到了一个很容易看混的地方：**\n\n- **`ElasticsearchIndexRebuildStateMachine` 真正示范的是「用代码触发并管控 Backfila」**：看 `core/core-search/core-search-indexing/src/main/kotlin/com/faire/search/elasticsearch/indexmanagement/ElasticsearchIndexRebuildStateMachine.kt:L484-L503`，它的 `startBackfillForIndexType()` 调用了 `backfilaManagementClient.createAndStart(...)` 自动创建并启动 Backfila 任务；并在 `L257-L271` 和 `L597-L621` 里用 `getBackfillStatus` 轮询进度、超时自动 `backfillPauser.pauseBackfill(...)`。\n- **它底下的 Backfill 并没有优化 `PartitionProvider`**：它启动的 `ElasticsearchIndexingBackfill`（`core/core-search/core-search-indexing/src/main/kotlin/com/faire/search/ElasticsearchIndexingBackfill.kt:L37`）继承链是 `YawnParameterizedBackfill` → `ParameterizedEntityBackfill`（`core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/ParameterizedEntityBackfill.kt:L43-L44`），用的依然是默认的 `UnshardedPartitionProvider(transactor, useReplica)`。因为重建 ES 索引本来就要把全表商品重灌一遍（见 `catalogs/catalogs-products/src/main/kotlin/com/faire/catalogs/products/search/indexing/CatalogsElasticsearchProductsBackfill.kt:L40-L48`），全表主键步进对它反而是最合适的。\n- **甚至连支持按品牌过滤的 `BrandOrderIndexBackfill` 也没改**：`backend/backend-orders/src/main/kotlin/com/faire/orders/elasticsearch/backfill/BrandOrderIndexBackfill.kt:L49-L65` 虽然接收了 `brandToken` 参数，也只是在 `criteria()` 里加了条件，没有自定义 `PartitionProvider`。\n- **全仓核对结果**：`simpleBoundedPartition` 和 `computeBoundingRangeMax` 在整个 `Faire/backend` 仓库里目前各只有上面那 **1 套**默认实现。也就是说：**「代码触发 Backfila」有现成标杆（`ElasticsearchIndexRebuildStateMachine`），但「支持索引过滤的 `PartitionProvider` / `BoundingRangeStrategy`」目前仓库里还没有，是需要在平台层补齐的新能力。**"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么核对完代码会发现「两件事本来就不在一起」",
+      "md": "- **他在担心什么**：Kevin 其实是把你的需求拆成了两个独立问题——①「怎么不靠人工点网页自动跑 Backfila」（答：仓库里已有 `ElasticsearchIndexRebuildStateMachine` 调 `BackfilaManagementClient` 的现成标杆）；②「为什么大家以前不敢拿 Backfila 做单品牌回填」（答：不是 Backfila 本身不行，而是默认 `PartitionProvider` 只适配全表扫描，把过滤条件前移到划批阶段就能治本）。\n- **这次卡在哪一维**：属于**底层原理 / 引擎特性**（分清框架默认的「全表主键步进」与「二级索引稀疏查找」的物理代价差异）叠加**局部语境核验**（避免把评论里提到的先例误当成已经解决了所有问题）。\n- **下次提前自问**：看到框架或同事说「某组件会扫全表 / 性能不行」时，先追问一句：**它是架构天生如此，还是默认策略按另一种 Access Pattern（全表 vs 稀疏点查）写的？** 引用先例前，顺手点进源码确认它到底覆写了哪一层。"
+    },
+    {
+      "t": "text",
+      "md": "全仓后台检索已跑完，结果完全一致：`simpleBoundedPartition` 与 `computeBoundingRangeMax` 在整个仓库里确实只有上面那 1 套默认实现，没有其他隐藏子类。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 43,
+      "end": 55,
+      "text": "默认按「全表扫描」设计的"
+    },
+    {
+      "start": 98,
+      "end": 127,
+      "text": "稀疏过滤（Sparse Filter）会空转扫完整张主键树"
+    },
+    {
+      "start": 179,
+      "end": 216,
+      "text": "ElasticsearchIndexRebuildStateMachine"
+    },
+    {
+      "start": 318,
+      "end": 389,
+      "text": "业务代码可以直接调 BackfilaManagementClient.createAndStart(...) 自动拉起 Backfila 任务"
     }
   ]
 }
