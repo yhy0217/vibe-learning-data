@@ -1,76 +1,32 @@
 {
   "id": "mxf7zqzfagea",
   "at": "2026-12-08T21:37:25.083Z",
-  "q": "你认为以上回填链路可以作为给 Kevin 提供的 design sketch 吗？站在他的角度，他对于 design sketch 可能想要什么样的信息？\n如果你来 draft 一个简短的 design sketch（可以几分钟扫完给方向）的话，你会怎么呈现？",
+  "q": "你认为 proto 和 和 Named Filter 的 Kotlin 接口需要怎么设计，为什么需要被这么设计？",
   "thread": "mxf0y9hd00a8",
   "blocks": [
     {
       "t": "text",
-      "md": "**结论：你现在的回填链路已经覆盖了大约 80% 的核心骨架，完全可以作为底座发给 Kevin；但直接发还缺 20% 他最看重的「契约与护栏（Contract & Guardrails）」信息。**\n\n你上一轮画清楚的是 **Happy Path（正常流程怎么串起来）**，而站在 Kevin（平台/资深评审视角）看一份 2～3 分钟能拍板的 **Design Sketch（轻量设计草图）**，他最想在几分钟内确认的不是每个类的实现细节，而是这 4 件事：\n1. **边界有没有守死**：`catalogs` 是不是彻底零感知 FBF、零自建队列？\n2. **对外契约干不干净**：下游调用 RPC 时，有没有泄漏内部 `DbEntity` 类名或裸 SQL？\n3. **失控时炸不炸（Blast Radius & Safety）**：上线当天 240 个品牌 × 3 张表同时触发、或者某品牌被重复触发时，会不会把 Backfila 或 `catalogs` 从库打爆？\n4. **开放问题有哪些**：哪些小决策需要他帮你拍板（而不是把一个看起来“已经定死”的文档甩给他）？"
+      "md": "这两份设计其实受同一条底层规律支配——**Information Hiding（信息隐藏）**：**Proto（跨服务合同）只允许表达「业务意图」，而 Named Filter（命名过滤器）的 Kotlin 接口负责在源服务门内，把这份意图翻译成「先校验、再走索引的强类型数据库查询」**。只要把「想查什么业务范围」和「底层怎么查哪张表」沿着服务边界切开，两个接口长什么样就能顺理成章推出来。"
     },
     {
       "t": "view",
-      "kind": "compare",
-      "items": [
-        {
-          "name": "你现有的回填链路"
-        },
-        {
-          "name": "给 Kevin 的 Design Sketch 必补项"
-        }
-      ],
-      "rows": [
-        {
-          "aspect": "架构边界与数据流",
-          "values": [
-            "已齐备：控制面 RPC、Backfila 调度、旁路直发、三层边界很清晰",
-            "直接复用，压成一张 5 步流向图（10 秒看懂）"
-          ]
-        },
-        {
-          "aspect": "RPC 契约与安全边界",
-          "values": [
-            "只提了“开新 RPC + 传过滤器名”，未写请求字段与防伪造",
-            "必须明确：下游只传 filterName + 参数，不传 DbEntity 类名；targetServiceName 从调用方身份推导或校验（防帮凶攻击）"
-          ]
-        },
-        {
-          "aspect": "并发、限速与幂等",
-          "values": [
-            "未写：重复触发或 240 品牌批量播种时如何控并发",
-            "必须明确：Backfila 默认 batchSize/并发上限由源服务或平台掌控；触发接口明确 fire-and-forget + 返回 backfillRunId"
-          ]
-        },
-        {
-          "aspect": "失败处理与兜底",
-          "values": [
-            "只写了 Backfila 自带重试，未说明失败后下游怎么办",
-            "必须明确：不承诺完成回调；失败靠 Backfila UI 告警/重跑 + M1.5 对比回填兜底"
-          ]
-        },
-        {
-          "aspect": "Non-Goals 与待拍板项",
-          "values": [
-            "未显式列出“不做什么”",
-            "必须单列 3 条 Non-Goals 和 2～3 个 Open Questions，帮他 2 分钟抓重点"
-          ]
-        }
-      ],
-      "bottom": "好用的 Design Sketch = 1 张边界流向图 + 1 段伪契约 + 1 张安全护栏表 + 3 条明确待拍板问题，切忌写成冗长的逐类实现说明书。"
+      "kind": "draw",
+      "title": "Proto 与 Named Filter 如何把「业务意图」安全翻译成「数据库查询」",
+      "alt": "三列跨服务契约架构图：左侧 shipping 调用方只表达业务意图，中间 Control Plane Proto 作为信息隔离墙只收通用字段并挡住裸 SQL 与并发参数，右侧 catalogs 进程内的 Named Filter 插件契约分同步校验与 Backfila 异步构造 Yawn 查询两道关。",
+      "svg": "<svg viewBox=\"0 0 840 410\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-blue\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-orange\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"20\" y=\"32\" font-size=\"18\" font-weight=\"bold\" style=\"fill:var(--ink)\">两层契约：Proto 挡住内部细节，Named Filter 门内翻译查询</text><rect x=\"20\" y=\"52\" width=\"205\" height=\"338\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"34\" y=\"78\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping（调用方）</text><rect x=\"34\" y=\"100\" width=\"177\" height=\"124\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"46\" y=\"124\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">只表达业务意图</text><text x=\"46\" y=\"150\" font-size=\"14\" style=\"fill:var(--ink)\">过滤器名：品牌未删商品</text><text x=\"46\" y=\"174\" font-size=\"14\" style=\"fill:var(--ink)\">业务参数：某个品牌编号</text><text x=\"46\" y=\"198\" font-size=\"14\" style=\"fill:var(--ink-2)\">不传类名、列名和 SQL</text><text x=\"36\" y=\"258\" font-size=\"14\" style=\"fill:var(--ink-2)\">完全不需要知道 catalogs</text><text x=\"36\" y=\"280\" font-size=\"14\" style=\"fill:var(--ink-2)\">底层有几张表，也不知道</text><text x=\"36\" y=\"302\" font-size=\"14\" style=\"fill:var(--ink-2)\">主键是自增数字还是 Token</text><rect x=\"255\" y=\"52\" width=\"210\" height=\"338\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"271\" y=\"78\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">Control Plane Proto</text><text x=\"271\" y=\"97\" font-size=\"13\" style=\"fill:var(--ink-2)\">跨服务合同（信息隔离墙）</text><rect x=\"269\" y=\"114\" width=\"182\" height=\"122\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.2\"/><text x=\"281\" y=\"138\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">只放行 4 样通用字段</text><text x=\"281\" y=\"162\" font-size=\"14\" style=\"fill:var(--ink)\">filterName 白名单名字</text><text x=\"281\" y=\"186\" font-size=\"14\" style=\"fill:var(--ink)\">filterParameters 键值表</text><text x=\"281\" y=\"210\" font-size=\"14\" style=\"fill:var(--ink)\">targetService 与幂等键</text><rect x=\"269\" y=\"252\" width=\"182\" height=\"120\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2\"/><text x=\"281\" y=\"276\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">刻意挡在门外的东西</text><text x=\"281\" y=\"302\" font-size=\"14\" style=\"fill:var(--r-contrast)\">不收裸 SQL 和实体类名</text><text x=\"281\" y=\"326\" font-size=\"14\" style=\"fill:var(--r-contrast)\">不让下游传并发线程数</text><text x=\"281\" y=\"350\" font-size=\"14\" style=\"fill:var(--ink-2)\">防慢查询与打崩上游从库</text><rect x=\"495\" y=\"52\" width=\"325\" height=\"338\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"511\" y=\"78\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs（Named Filter 插件契约）</text><rect x=\"511\" y=\"100\" width=\"293\" height=\"106\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"525\" y=\"124\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">第一关：validateParameters 同步校验</text><text x=\"525\" y=\"150\" font-size=\"14\" style=\"fill:var(--ink)\">RPC 刚进门就检查必填参数和格式</text><text x=\"525\" y=\"174\" font-size=\"14\" style=\"fill:var(--ink)\">有错立刻拒单，绝不建空跑任务</text><rect x=\"511\" y=\"246\" width=\"293\" height=\"126\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"525\" y=\"270\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">第二关：buildCriteria 异步构造查询</text><text x=\"525\" y=\"296\" font-size=\"14\" style=\"fill:var(--ink)\">Backfila 分批回调时，用 Yawn 拼出</text><text x=\"525\" y=\"320\" font-size=\"14\" style=\"fill:var(--ink)\">强类型且必然走索引的 TypedCriteria</text><text x=\"525\" y=\"344\" font-size=\"14\" style=\"fill:var(--ink-2)\">并由源服务声明实体类与安全限速</text><line x1=\"225\" y1=\"162\" x2=\"252\" y2=\"162\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-blue)\"/><line x1=\"465\" y1=\"153\" x2=\"508\" y2=\"153\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-blue)\"/><line x1=\"545\" y1=\"206\" x2=\"545\" y2=\"243\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#arr-orange)\"/><text x=\"558\" y=\"230\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">校验通过后下单，Backfila 异步回调</text></svg>"
     },
     {
       "t": "text",
-      "md": "**发给 Kevin 之前，建议你把草图压成「5 段式、一屏半能扫完」的结构**：先用两句话定调目标，接着用一段 ASCII/简图亮出三层边界，再给两小段伪代码展示 **RPC 契约** 和 **`catalogs` 注册方式**，随后用一张小表交代 **安全/限速/失败护栏**，最后附上 **Non-Goals** 和 **2～3 个请他拍板的 Open Questions（开放问题）**。\n\n下面折叠块里是我按这个结构帮你写好的英文初稿，你可以直接复制到 Slack 线程或 PR 评论 / Notion 短稿里微调后发给他。"
+      "md": "### 一、Proto 怎么设计？（Control Plane 控制面合同）\n\n现有 `event_backfill_service.proto` 里的 `EventBackfill.PostEvents` 是**Data Plane（数据面收货口）**——跑在接收方（如 `shipping`），只管高频吞进一批批事件。而新接口是**Control Plane（控制面下单口）**——跑在发送方（如 `catalogs`），只管低频收指令并拉起 Backfila。**两条路的部署方向、鉴权粒度和演化节奏完全不同，所以应该独立定义一个 `service`**（可以放在同目录的新 proto 或同文件新 service 中，遵循 Faire 的 `proto2` 与 `camelCase` 规范）：\n\n```protobuf\n// 概念设计草案（非仓库现有代码）\nservice EventBackfillTrigger {\n  rpc TriggerNamedEventBackfill(TriggerNamedEventBackfillRequest)\n      returns (TriggerNamedEventBackfillResponse) {}\n}\n\nmessage TriggerNamedEventBackfillRequest {\n  // 源服务白名单里注册的过滤器名字，例如 \"BRAND_NON_DELETED_PRODUCTS\"\n  optional string filterName = 1 [(.faire.validation.notBlank) = true];\n\n  // 过滤器需要的业务参数，例如 {\"brandToken\": \"b_123\"}\n  map<string, string> filterParameters = 2 [(.faire.validation.maxSize) = 20];\n\n  // 接收回填事件的目标服务名（例如 \"shipping\"）；\n  // 若服务端能从 S2S 身份可靠推导调用方，也可设为可选并强制校验防越权\n  optional string targetServiceName = 3 [(.faire.validation.notBlank) = true];\n\n  // 可选：幂等键，防止网络超时重试给同一品牌连续拉起多个重复 Backfila 任务\n  optional string idempotencyKey = 4;\n}\n\nmessage TriggerNamedEventBackfillResponse {\n  // Backfila 创建的任务 ID，用于记日志、查状态和排障追踪\n  optional int64 backfillRunId = 1;\n}\n```\n\n**为什么必须这么设计？（4 个关键权衡）**\n1. **用 `filterName` 取代 `entityClass` + `sqlFilter`**：下游只知道「按名字点菜」，不知道菜单背后是 `DbProduct` 还是别的表、列名叫 `brand_token` 还是 `brand_id`。上游重构表结构时零破坏，也彻底杜绝下游漏写索引列扫爆从库。\n2. **用通用 `map<string, string>` 而不是写死 `brandToken`**：这份 proto 属于 `core-events` 平台层。今天 `shipping` 按品牌回填，明天别的团队可能按 `retailerToken` 或时间区间回填；写死业务字段会让平台协议和具体业务强耦合。\n3. **刻意不暴露 `batchSize` / `numThreads` / `extraSleepMs`**：并发度和限速是**源服务保护自己数据库的运维旋钮**，绝不能交给调用方控制，否则一个写错参数的下游就能把上游从库打挂。\n4. **Response 只返回 `backfillRunId`**：保持 **Fire-and-Forget（发后即忘）** 的异步语义，不让 RPC 傻等大品牌几万条商品跑完导致超时，同时把任务 ID 交回给调用方做排障线索。"
+    },
+    {
+      "t": "text",
+      "md": "### 二、Named Filter 的 Kotlin 接口怎么设计？（源服务内部插件契约）\n\n在 `Faire/backend` 里，Backfila 执行实体回填实际分两拍：下单前的 **`validate()`（同步校验）**，和后台分批扫描时的 **`backfillCriteria()`（构造查询条件）**。而且 Faire 的表分两种主键：传统自增 `Id`（对应 `PublishableEntityBackfill` + `DbEntity`）和 CRDB 常用的 `Token` 主键（对应 `ExposedPublishableEntityBackfill` + `DbExposedEntity`）。\n\n因此，放在 `core-events-api` 里的 Named Filter 接口应该长这样：\n\n```kotlin\n// 概念设计草案（非仓库现有代码）\ninterface NamedEventBackfillFilter<E : DbEntity> {\n  // 1. 白名单唯一名字（与 Proto 的 filterName 对应）\n  val name: String\n\n  // 2. 声明自己查哪张实体表（必须同时实现 PublishableEntity）\n  val entityClass: KClass<E>\n\n  // 3. 源服务自己定的安全默认限速，保护自己的从库\n  val defaultTuning: BackfillTuning get() = BackfillTuning.SAFE_DEFAULT\n\n  // 4. 第一关（同步）：RPC 刚进来就校验参数是否齐全、Token 格式是否合法\n  // 不合法直接抛 BadRequest，绝不创建废任务\n  fun validateParameters(parameters: Map<String, String>)\n\n  // 5. 第二关（异步）：Backfila 分批扫从库时，用类型安全的 Yawn 构造走索引查询\n  fun buildCriteria(\n    session: ReadSession,\n    parameters: Map<String, String>,\n  ): EntityYawnQueryBuilder<E, *>\n}\n```\n\n**为什么必须这么设计？（4 个关键权衡）**\n1. **把 `validateParameters` 和 `buildCriteria` 拆成两个方法（Fail-Fast 快速失败）**：RPC 刚收到 `shipping` 请求时，平台层先同步调 `validateParameters`——如果少传了 `brandToken` 或传了非法格式，立刻返回 `400 Bad Request`；绝不会等到把单子交给 Backfila 异步跑起来才默默失败。\n2. **返回值用 `EntityYawnQueryBuilder<E, *>` 而不是裸 SQL 字符串**：仓库里的 **Yawn**（Faire 的类型安全查询构造器，可直接通过 `.asTypedCriteria()` 交给 Backfila）能在**编译期**检查表字段名和类型。`catalogs` 只要改了实体属性名，编译器立刻报错，彻底消灭拼错字符串导致的线上事故；而且评审者一眼就能看清查询条件是否命中索引。\n3. **让 Filter 自己携带 `entityClass`**：调用方不再传全限定类名，平台层还能根据 `entityClass` 是 `DbExposedEntity`（Token 主键）还是普通 `DbEntity`（自增 ID 主键），**自动路由**到对应的 `ExposedPublishableEntityBackfill` 或 `PublishableEntityBackfill`，把底层主键差异完全藏在平台里。\n4. **用 Guice `MapBinder<String, NamedEventBackfillFilter<*>>` 登记**：`catalogs` 只需要把 3 个过滤器实现（商品、选项、履约偏好）绑进登记本，既不需要知道 `shipping` 的存在，也不需要自己写任何队列或翻页循环。"
     },
     {
       "t": "fold",
-      "title": "可直接发给 Kevin 的英文 Design Sketch 初稿（约 2 分钟扫完）",
-      "md": "```markdown\n# Design Sketch: Platform-Level Named-Filter Entity Event Backfill\n\n## 1. Goal & Motivation\nEnable a downstream service (e.g., `shipping`) to programmatically trigger a targeted, read-replica entity event backfill from an upstream service (e.g., `catalogs`) **without** building service-specific SQS queues, passing raw SQL across service boundaries, or leaking downstream concepts (like FBF) into the upstream service.\n\n## 2. High-Level Flow (Control Plane vs. Data Plane)\n- **Control Plane (new)**: Downstream calls a generic Sync RPC hosted by `misk-core` on the upstream service -> validates against an upstream-registered named filter -> calls `BackfilaManagementClient.createAndStartBackfill(...)` -> returns `backfillRunId` (fire-and-forget).\n- **Execution (reused)**: Backfila schedules batches on the upstream service's `PublishableEntityBackfill` (reading from read replica, using Backfila's built-in batching, DB-lag throttling, and UI kill-switch).\n- **Data Plane (reused)**: `PublishableEntityBackfill` resolves the registered Yawn filter -> emits events via `DirectEventPublisher` (`EventBackfill.PostEvents` gRPC) directly to the caller's existing `EventBackfillAction` -> routes into existing Hop-1 consumers.\n\n## 3. Proposed Contract & Registration\n\n### A. Control-Plane Trigger RPC (hosted by platform on source service)\n- Kept **separate** from the existing data-plane `EventBackfill.PostEvents` receiver.\n- Caller never specifies internal `DbEntity` class names, raw `sqlFilter`, or Backfila tuning knobs.\n\nRequest (conceptual):\n- `filterName`: string (e.g., `\"BRAND_NON_DELETED_PRODUCTS\"`)\n- `filterParams`: map<string, string> (e.g., `{\"brandToken\": \"b_123\"}`)\n- `targetServiceName`: derived from authenticated caller service identity (or strictly validated against it) so Service A cannot flood Service B.\n\nResponse:\n- `backfillRunId`: string (for logging / observability only; fire-and-forget)\n\n### B. Upstream Registration (e.g., `catalogs`)\nSource service binds named filters via Guice `MapBinder` per entity/stream. Each filter owns:\n1. Target `PublishableEntity` class (encapsulated inside source service)\n2. Parameter validation + indexed Yawn query predicate (rejects unindexed / malformed inputs)\n3. Safe default Backfila execution config (`batchSize`, `scanSize`, `numThreads`)\n\nFor `catalogs` (M1.1.2), we register 3 brand-scoped, non-deleted filters:\n- `BRAND_NON_DELETED_PRODUCTS`\n- `BRAND_NON_DELETED_PRODUCT_OPTIONS`\n- `BRAND_NON_DELETED_PRODUCT_OPTION_FULFILLMENT_PREFERENCES`\n\n## 4. Safety, Guardrails & Failure Handling\n| Concern | Approach |\n| --- | --- |\n| **SQL Injection / Unindexed Scans** | Only pre-registered named Yawn filters allowed via RPC; raw `sqlFilter` remains Backfila-UI-only. |\n| **Cross-Service Spoofing (Confused Deputy)** | `targetServiceName` bound to/validated against caller service auth; optional per-filter caller allowlist. |\n| **Blast Radius / Burst Seeding** | Backfila defaults owned by source/platform; initial ~240 FBF brand seeding runs through a rate-limited driver job in `shipping` (not a single burst). |\n| **Duplicate Triggers / Idempotency** | Consumers (`BatchReplicatedEntityEventConsumer`) are idempotent via monotonic `sourceVersion`; optional short-window dedup or relying on Backfila concurrency limits. |\n| **Failures & Completion** | Fire-and-forget (no completion callback). Transient errors handled by Backfila retries; ops via Backfila UI; drift caught by M1.5 comparison backfill. |\n\n## 5. Non-Goals (v1)\n- No completion webhook / callback to the caller.\n- No arbitrary caller-supplied SQL or ad-hoc filtering over RPC.\n- No FBF-specific logic or custom backfill queues in `catalogs`.\n\n## 6. Proposed PR Breakdown (Small, Stacked)\n1. `core-events`: Named filter registry (`MapBinder`) + `PublishableEntityBackfill` support for `filterName` + `filterParams`.\n2. `misk-core`: Control-plane trigger RPC + auth/validation + `BackfilaManagementClient` wiring.\n3. `catalogs`: Register the 3 brand-scoped indexed filters + component tests.\n4. `shipping`: Wire `ShipbobOnboardingService` + rate-limited initial seeding task to the new RPC.\n\n## 7. Open Questions for Review\n1. **Proto placement**: Should the new trigger RPC live in a new control-plane proto service (e.g., `EventBackfillTriggerService`) or as a separate RPC method alongside `event_backfill_service.proto`? (Leaning toward a separate service/action to keep control-plane vs. data-plane auth cleanly isolated.)\n2. **Caller identity**: Is `targetServiceName` best derived directly from Misk `ServiceSession` / caller identity, or passed explicitly and cross-checked against caller auth?\n3. **Concurrency cap**: For burst onboarding or initial ~240-brand seeding (240 × 3 runs), should we enforce a max concurrent Backfila runs guardrail on the trigger RPC, or rely solely on caller-side pacing + Backfila's own queueing?\n```"
-    },
-    {
-      "t": "fold",
-      "title": "资深视角拆解：怎么写一份让 Staff 工程师 2 分钟点头的 Design Sketch",
-      "md": "- **他在担心什么**：资深评审看早期草图时，怕的不是“代码少写了一个字段”，而是**不可逆的契约债**（比如把内部类名/裸 SQL 暴露进跨服务 RPC、把控制面和数据面揉进同一个鉴权入口）以及**无上限的爆炸半径（Blast Radius）**（一个自动触发接口被循环调 700 次把调度平台或数据库打挂）。\n- **这次卡在哪一维**：落在**「事前自问方法论」**——你已经把正向架构（Happy Path）想得很透，但在面向评审人打包成 Design Sketch 时，习惯性按“自己写代码的 PR 顺序”组织，容易漏掉评审人最先扫视的**契约边界、安全护栏和开放决策点**。\n- **下次提前自问**：发任何 Design Sketch 前先自查三句：① 如果恶意或出 Bug 的调用方连续调我这个接口 1000 次，哪里最先坏？② 如果上游改了表结构或列名，下游需不需要跟着改代码？③ 我有没有把 2～3 个真正需要对方拍板的分叉点拎到最后，方便他用 2 分钟给出明确方向？"
+      "title": "资深视角拆解：这两个接口在 PR Review 时最容易被追问的 3 个隐蔽点",
+      "md": "- **他在担心什么**：\n  1. **Confused Deputy（越权代打）**：如果 Proto 随便让调用方填 `targetServiceName`，A 服务就能恶意或误操作把大量回填流量轰向毫无防备的 B 服务；最好从 S2S 认证身份推导目标服务，或校验调用方只能发给自己。\n  2. **Backfila 参数序列化的物理限制**：Backfila 的 `Parameters` 类字段通常只支持简单标量（`String`/`Int`/`Long`/`Boolean`），直接把 `Map<String, String>` 塞进 Backfila 参数类可能无法序列化——平台层通常要把它编成规范 JSON 字符串存进 Backfila 参数，执行时再反序列化回 `Map` 喂给 `NamedEventBackfillFilter`。\n  3. **重复触发并发爆炸**：如果没有 `idempotencyKey`（或防重检查），一旦 RPC 超时重试，同一个 3 万选项的大品牌会被同时拉起多个 Backfila 任务，瞬间叠加从库和下游压力。\n- **这次卡在哪一维**：落在 **「引擎物理特性（Backfila 参数序列化）」** 和 **「安全与失败域边界（越权与超时重试）」**。\n- **下次提前自问**：设计跨服务控制面 RPC 前先问两句——「如果调用方传错参数或重试 3 次，最坏会发生什么？」以及「我设计的内存数据结构（如 `Map`），底层的调度框架（如 Backfila）真的能原生序列化吗？」"
     }
   ]
 }
