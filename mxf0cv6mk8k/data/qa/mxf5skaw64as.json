@@ -17,5 +17,22 @@
       "title": "补充对照：Kevin 在 PR #334345 前两轮的评论原话与来龙去脉",
       "md": "把最新长评放到完整时间线里看，前面还有两轮铺垫：\n\n1. **第一轮（首次提出抽进平台层 + 要求 Event 改 RPC）**  \n   - **原话**：*\"Do we know the effort it would take to have this work for specific event streams instead of 'products'? For example, if we can install an RPC as part of event-participation that installs a misk WebAction<> like RequestEventBackfill(request: BackfillRequest) that accepts: `string eventStream; string sqlFilter;` This would let this be generically useful in our service fleet rather than specifically useful for your use case. It would mean your feature needs to basically request backfills for three events rather than one request.\"*  \n   - **大白话**：他最早就在琢磨：能不能做成全站按 `eventStream` 工作的通用 RPC，而不是只给商品用？（只不过当时随手写了 `sqlFilter`，你指出裸 `sqlFilter` 不安全且会全表扫后，他在 12 月 7 日的新方案里立刻吸纳了你的观点，改成了「命名过滤器 + 带过滤的 `PartitionProvider`」！）\n\n2. **第二轮（贴 Cursor 笔记 + 提游标自链式扇出）**  \n   - **原话摘录**：*\"I'd rather we follow that pattern with this where each job publishes the next cursor job (and leaf chunks) to keep the ingress action/consumer fast\"*  \n   - **大白话**：他当时忙着切上下文，把 Cursor 调研笔记直接发出来（还手滑点错 Approve 又改成 Changes Requested 😂），并指出不要在一个任务里用 `do/while` 同步翻完几千个商品，要像 `DeleteProductAttributeValueJobHandler` 那样一页发一页的游标自链。等后来真正坐下来复盘，他才写了 12 月 7 日那条正式长评，把「为什么不该在 `catalogs` 养 SQS」和「怎么修掉 Backfila 全表扫描」一次性讲透。"
     }
+  ],
+  "marks": [
+    {
+      "start": 3604,
+      "end": 3649,
+      "text": "搜索重建索引的 ElasticsearchIndexRebuildStateMachine"
+    },
+    {
+      "start": 3656,
+      "end": 3782,
+      "text": "以前大家以为 PublishableEntityBackfill 会扫全表，其实唯一的原因是它默认的 PartitionProvider（分区范围提供器） 在还没套 WHERE 条件前，就先傻傻拿了整张表的 MIN(id)..MAX(id) 当扫描区间"
+    },
+    {
+      "start": 3783,
+      "end": 3940,
+      "text": "只要在切分每一批主键范围（picking batch ID ranges）时就带上过滤条件（让它只走索引去拿匹配行的 ID），Backfila 就会白送分批、重试、数据库延迟自动限速（DB lag throttling），以及 Backfila 网页一键急停（这是 Kevin 明确点名的刚需 must-have）"
+    }
   ]
 }

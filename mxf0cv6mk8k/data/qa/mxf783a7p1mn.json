@@ -1,0 +1,22 @@
+{
+  "id": "mxf783a7p1mn",
+  "at": "2026-12-08T21:15:54.655Z",
+  "q": "这个是什么意思呢，是说原来的  PartitionProvider 性能很差但是实际上有优化手段？通过代码，你是否可以帮助我进行验证，ElasticsearchIndexRebuildStateMachine 是否是按照他这样描述的进行实现的？",
+  "thread": "mxf73y3s7jt8",
+  "anchor": {
+    "qa": "mxf5skaw64as",
+    "start": 3656,
+    "end": 3939,
+    "text": "以前大家以为 PublishableEntityBackfill 会扫全表，其实唯一的原因是它默认的 PartitionProvider（分区范围提供器） 在还没套 WHERE 条件前，就先傻傻拿了整张表的 MIN(id)..MAX(id) 当扫描区间！只要在切分每一批主键范围（picking batch ID ranges）时就带上过滤条件（让它只走索引去拿匹配行的 ID），Backfila 就会白送分批、重试、数据库延迟自动限速（DB lag throttling），以及 Backfila 网页一键急停（这是 Kevin 明确点名的刚需 must-have"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**第一个问题：对，确实是默认策略不带过滤条件，且有明确优化手段。** 默认的 **PartitionProvider**（分区范围提供器）在 `backfila/client/src/main/kotlin/com/faire/backfila/client/PartitionProvider.kt:L43-L63` 直接查整张表的 `MIN(id)..MAX(id)`；随后的 **BoundingRangeStrategy**（批次边界计算策略）在 `backfila/client/src/main/kotlin/com/faire/backfila/client/internal/UnshardedHibernateBoundingRangeStrategy.kt:L64-L70` 也只按纯主键切窗口，完全没带业务 `WHERE` 条件，所以要查单个品牌也会扫遍全表主键。优化方式就是自定义策略，把带索引的过滤条件（如 `brand_id = ?`）下推到算边界和切批的查询里，只沿着二级索引取匹配行的 ID。"
+    },
+    {
+      "t": "text",
+      "md": "**第二个问题：不是，`ElasticsearchIndexRebuildStateMachine` 并没有做这个优化。** 它在 Kevin 方案里当的是**另一半先例**——演示怎么在代码里用 **BackfilaManagementClient**（Backfila 管理客户端）程序化启动、轮询和急停任务（见 `core/core-search/core-search-indexing/src/main/kotlin/com/faire/search/elasticsearch/indexmanagement/ElasticsearchIndexRebuildStateMachine.kt:L484-L503` 和 `L597-L621`）。它触发的 `ElasticsearchIndexingBackfill` 本来就要重建全量索引，父类 `core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/ParameterizedEntityBackfill.kt:L43-L45` 直接写死了默认的 `UnshardedPartitionProvider`。"
+    }
+  ]
+}

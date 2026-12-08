@@ -1,0 +1,33 @@
+{
+  "id": "mxf6yhojejjy",
+  "at": "2026-12-08T21:08:26.755Z",
+  "q": "你可以给我一段具体的例子（比如用伪代码）吗，我还是对过滤器名什么的比较模糊\n比如我不知道怎么理解“把查询收回到 catalogs 内部”，不是还是由 shipping 在自己代码里面写 ”如何查询 catalogs“ 吗？你的意思是说不支持 shipping 侧乱写 sql，而是 catalogs 有一个已经注册好的 + catalogs 那边审核过的带参数的 sql list，shipping 那边只能选择这里面的 sql + 传参？",
+  "thread": "mxf5wgam9mot",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**对！你最后那句话已经完全抓住了本质。** 把它想成去餐厅点菜：`catalogs` 是后厨，提前把审核过、保证走索引的查询写进一张**「菜单」（Named Filter Registry，命名过滤器登记本）**；`shipping` 是顾客，只能**按菜单名点菜 + 填参数**，绝对不能自己冲进后厨写 SQL。\n\n唯一要微调的小细节是：`catalogs` 登记的不是一串裸 SQL 字符串，而是一段**用 Yawn（Faire 的类型安全查询封装）写的 Kotlin 代码**——这样 `catalogs` 自己改表字段时，编译器会直接报错拦住。\n\n下面用三段精简的 Kotlin 伪代码，把三方各写什么直接摊开看："
+    },
+    {
+      "t": "text",
+      "md": "### 1. 平台层（`core-events`）：定好“登记本”格式\n平台不懂商品，也不懂 FBF，只规定「每个命名过滤器怎么接入 Backfila 的查询条件」：\n```kotlin\n// 平台定义的接口：接收调用方传来的参数，往 Backfila 的查询里加条件\ninterface NamedBackfillFilter<T : DbEntity> {\n  val name: String // 菜单上的菜名，例如 \"BRAND_NON_DELETED_PRODUCTS\"\n  fun apply(criteria: YawnCriteria<T>, params: Map<String, String>)\n}\n```\n\n### 2. 源服务（`catalogs`）：把「怎么查」收回到自己代码里\n由 `catalogs` 自己写查询逻辑并注册到平台登记本里（`catalogs` 团队做 PR Review 时一眼就能核对它走了索引）：\n```kotlin\n// 代码住在 catalogs 仓库里，shipping 完全看不见也不依赖它\nclass BrandNonDeletedProductsFilter : NamedBackfillFilter<DbCatalogProduct> {\n  override val name = \"BRAND_NON_DELETED_PRODUCTS\"\n\n  override fun apply(criteria: YawnCriteria<DbCatalogProduct>, params: Map<String, String>) {\n    val brandToken = params.requireToken<BRAND>(\"brandToken\")\n    // 用 Yawn 强类型字段引用：若以后改了 brandToken 或 states，编译立刻报错！\n    criteria\n      .addEq(DbCatalogProductTable.brandToken, brandToken)       // 确认走 brand_token 索引\n      .addNotEq(DbCatalogProductTable.states.lifecycleState, DELETED)\n  }\n}\n```\n\n### 3. 下游服务（`shipping`）：只写「要什么」，不写「怎么查」\n对比一下老做法（直传 `sqlFilter`）和新做法（命名过滤器）：\n```kotlin\n// ❌ 老做法：shipping 被迫写死 catalogs 内部类名和字段路径（耦合 + 易扫全表）\neventBackfillClient.trigger(\n  entityClass = \"com.faire.catalogs.persistence.DbCatalogProduct\",\n  sqlFilter = \"brandToken=b_123 AND states.lifecycleState!=DELETED\",\n  targetService = \"shipping\",\n)\n\n// ✅ 新做法：shipping 只管按菜单名点菜 + 传业务参数，完全不知道 catalogs 怎么建表\neventBackfillClient.trigger(\n  eventStream = \"ProductEvent\",\n  filterName = \"BRAND_NON_DELETED_PRODUCTS\",\n  filterParams = mapOf(\"brandToken\" to \"b_123\"),\n  targetService = \"shipping\",\n)\n```\n\n这样看就清楚了：**`shipping` 代码里从头到尾没有写“怎么查 catalogs 的表”**，它只表达了业务意图（“把 `b_123` 这个品牌的未删除商品事件发给我”）；至于这个意图翻译成哪张表、哪几个列、走哪个索引，全部被收回到 `catalogs` 的边界里面去了。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：跨服务接口里怎么一眼分清 What 和 How",
+      "md": "- **他在担心什么**：Kevin 反对把裸 `sqlFilter` 放进跨服务 RPC，本质上是在防 **Leaky Abstraction（泄漏抽象）**——一旦下游代码里出现上游的列名或实体类名，上游就失去了独立改表、重构和保护数据库性能的自由。\n- **这次卡在哪一维**：落在**心智模型（What vs How 切分）**。直觉上容易觉得“反正是 `shipping` 要数据，条件当然由 `shipping` 写”，但跨服务时，调用方只该决定 **What（要哪批业务数据 + 参数）**，数据拥有方必须牢牢握住 **How（怎么查库、走什么索引）**。\n- **下次提前自问**：设计跨服务 RPC 或回填参数前先问一句——*“如果对方下个月把数据库表拆了、字段改名了，我传进去的这个参数会跟着失效吗？”* 会，就说明把内部的 How 泄漏到边界外面了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 42,
+      "end": 146,
+      "text": "提前把审核过、保证走索引的查询写进一张**「菜单」（Named Filter Registry，命名过滤器登记本）；shipping 是顾客，只能按菜单名点菜 + 填参数**，绝对不能自己冲进后厨写 SQL。"
+    },
+    {
+      "start": 1984,
+      "end": 2086,
+      "text": "反对把裸 sqlFilter 放进跨服务 RPC，本质上是在防 Leaky Abstraction（泄漏抽象）——一旦下游代码里出现上游的列名或实体类名，上游就失去了独立改表、重构和保护数据库性能的自由。"
+    }
+  ]
+}
