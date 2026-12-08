@@ -1,0 +1,119 @@
+{
+  "id": "mxf5pq8gsj75",
+  "at": "2026-12-08T20:33:38.320Z",
+  "q": "所以是不是这样：\n1. 对于 M1.1.1: core-events + misk-core 平台抽象与触发能力，我们的主要任务是拓展平台侧能力以支持自动化接收 backfill 请求并且发送数据给请求方。具体任务再拆分（为了满足 PR 粒度应该尽量小的需求，以下 PR 之间的顺序和 dependency 尚且没有考虑，我单纯想到哪里写哪里）：\n- PR 1: 在 core-events 平台侧提供”登记本“供其他服务注册自己所有”可能会需要请求 backfill 来做的事情“ （可以理解为服务接收到 backfill 请求要回调的函数吗？），比如在这个 case 就是要找出对应 brand 的所有未删除商品？\n- PR 2: 支持命名过滤器的实体事件 Backfill - 即对 “做一次 backfill“ 这个行为进行建模？所以需要支持 “哪些数据不需要被 backfill （sqlFilter）” 这样的参数？比如 PublishableEntityBackfill 就是一个例子。只不过 PublishableEntityBackfill 只支持创建 sqlFilter 而它的问题在于如果我们在 core-events 平台用这个类进行一次 backfill 行为建模，就说明是 catalogs 要 fill 这个 sqlFilter，属于“服务边界模糊”？？但是如果是这样的话，为什么不直接把 sqlFilter 也作为 “登记册 - 回调函数“ 的一部分？（还有就是 EventBackfillAction 和 PublishableEntityBackfill 在建模层级上有什么不同？）\n- PR 3：通用的触发 RPC（扩展 event_backfill_service.proto 或新建 RPC）- 我的理解就是在平台这边允许别的服务建立通道以和平台进行通信，来给 平台发送 backfill 请求？至于具体是应该扩展 event_backfill_service.proto 还是新建 RPC，我不太清楚具体的考量应该是什么, 是不是应该考虑这个通道是属于控制面还是数据面？现在有的这个属于数据面通道？但是我好像也没有看到数据面通道要有的特有字段，还是说他们可以共用通道？（怎么理解 eventstream 和 EventBackfillAction 对应的建模层级 和 PublishableEntityBackfill 对应的建模层级之间的关系？）\n- PR 4: 用 BackfilaManagementClient 拉起 Backfila - 这个主要就是属于在平台调用 BackfilaManagementClient 使用 Backfila API 作为回调完成自动化？但是回调不是由 服务自己注册的嘛？\n- 鉴权/参数校验与组件测试：这个应该是融入在这几个 PR 里面的？\n\n2. M1.1.2: catalogs 注册命名过滤器\n- PR 1: 平台侧已经能够支持相关能力，catalogs 现在可以使用 “登记表” 给 Product、ProductOption、ProductOptionFulfillmentPreferences 事件流（？所为什么是事件流级别而不是服务级别还是我搞错了）注册按 brandToken 且过滤已删除的命名过滤器（和 sqlFilter 是一样的？）+ 补组件测试\n\n3. M1.1.3: shipping 接入调用\n- PR 1: 在 ShipbobOnboardingService 入驻回调里调新 RPC（怎么理解“调” RPC？这个是一个通用概念理解问题），并写筛选 FBF 品牌 + 他们对应商品？限速播种任务 (这个是属于原来 M1.1 的规划范围吗）？\n\n我以上的描述和 Kevin 在 PR 里的 comments 是否 intention 一致？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "大方向和 Kevin 在 PR 里的意图**完全一致**——你已经把「平台管通用调度、`catalogs` 只管安全查库、`shipping` 只管发触发指令」这三层边界切得很干净了。不过你括号里追问的 **5 个关键细节**正好踩在几个容易混淆的概念上，我逐个帮你校直：\n\n### 1. 登记本里放的不是「任意业务回调」，而是「安全查询条件构造器」（解 PR 1 & PR 2）\n- 先纠一个小细节：`PublishableEntityBackfill` 里的 `sqlFilter` 不是「排除哪些数据」，而是**「挑出哪些数据来回填」的 WHERE 条件**（比如挑出某个品牌且未删除的商品）。\n- 为什么不能把裸 `sqlFilter` 开放给下游传？不只是服务边界问题，更有两条硬红线：① **封装与安全泄漏**（下游必须知道 `catalogs` 内部字段名才能拼字符串，改列名就会炸，还有任意查库风险）；② **打挂从库**（下游随便传一个没建索引的列，Backfila 就会全表扫描几千万行商品表）。\n- 所以登记本（**Named Filter Registry**）里存的，本质上就是**「参数化、编译期检查、经 Code Review 确认走索引的查询条件函数」**（用 Faire 的 Yawn/Criteria 写，直接取代不安全的裸 `sqlFilter` 字符串）。它**不负责**翻页、不负责发消息——只负责回答一件事：「给我一个 `brandToken`，我告诉你怎么安全地从表里筛出这些行」。\n\n### 2. 为什么是按「实体 / 事件流」注册，而不是按「服务」注册？（解 M1.1.2）\n- 因为一个服务底下有几十张表，**一张 `DbEntity`（数据库实体类）对应一条 `EventStream`（事件流）**，而且每张表的列名和索引结构都不一样！比如 `products` 表直接有 `brand_token` 列，但 `product_option_fulfillment_preferences` 表的数据结构和索引路径可能完全不同。你不可能给整个 `catalogs` 服务写一句通用查询去同时扫三张结构不同的表，所以必须按每个实体（每条事件流）各自登记一条安全的查询规则。\n\n### 3. `BackfilaManagementClient` 不是回调，是「替人按开始按钮」（解 PR 4）\n- 这里把**两个相反的调用方向**拆开就瞬间清楚了：\n  - **主动下单**：平台的新控制面 RPC 收到 `shipping` 请求后，**主动调用 `BackfilaManagementClient.createAndStart(...)`**——这就等于用代码替工程师去 Backfila 网页点了「Create & Start」，立刻拿到一个任务 ID 返回给 `shipping`，不阻塞等待。\n  - **后台回调**：随后 Backfila 调度中心在后台按主键范围一批批**反过来回调** `catalogs` 里的通用 Backfill 执行器——**直到这一步**，执行器才会去「登记本」里拿出 `catalogs` 提前注册好的查询函数去扫从库，再把扫出来的行转成事件、交给 `DirectEventPublisher` 直发给 `shipping` 的 `EventBackfillAction`。\n\n### 4. 「调 RPC」是什么意思？以及 M1.1.3 的范围核对\n- **什么是「调 RPC（Remote Procedure Call，远程过程调用）」**：写代码时看起来就像调用一个普通的本地 Kotlin 函数（比如 `client.StartBackfill().execute(request)`）；但底层生成的客户端框架（Wire + gRPC）悄悄帮你把参数打包成二进制（Protobuf）、按服务名找到 `catalogs-worker` 的网络地址发过去、等对方执行完 `WebAction` 后再把结果拆包还给你。对 `shipping` 的业务代码来说，就是注入一个 Client，调一下方法。\n- **M1.1 vs M1.4 的范围**：你写的 M1.1.3（在 `ShipbobOnboardingService.handleOauthCallback` 里接入新 RPC + 写一个限速 Backfila 给存量 ~240 个 FBF 品牌做一次播种）在 Linear 规划里原本属于 **M1.4（`FBF-345539`）**，不是 M1.1。另外注意：`shipping` 的这个限速播种任务**只扫 `shipping` 自己的 `fulfillment_credentials` 表拿到 ~240 个 `brandToken`**，每个品牌调一次新 RPC 就完事，**绝不去查商品**——找这个品牌底下有哪些商品是 `catalogs` + Backfila 干的活。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "四个组件的建模层级与完整调用方向（主动下单 vs 后台回调）",
+      "alt": "三层架构建模图：从上到下分为层级 1 通信入口层（RPC Action）、层级 2 批处理执行层（Backfill Engine）、层级 3 数据契约与白名单层（Entity 与 EventStream）。层级 1 中 shipping 业务代码通过 Sync RPC 调控制面新 Action，后者独立于右侧位于 shipping 的数据面收货口 EventBackfillAction；控制面新 Action 向下主动调用 BackfilaManagementClient.createAndStart 给层级 2 的 Backfila 调度中心下单；Backfila 再向右按批回调命名实体 Backfill 执行器，执行器向下查询层级 3 登记本里按三张表各自注册的走索引查询条件，最后向上通过 DirectEventPublisher 发 PostEvents 回到 shipping 的 EventBackfillAction。",
+      "svg": "<svg viewBox=\"0 0 880 486\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-blue\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-org\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"a-ink\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"a-ok\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><text x=\"440\" y=\"26\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">建模层级与完整串联：主动拉起 Backfila 与回调登记本各在哪一层</text><rect x=\"16\" y=\"44\" width=\"848\" height=\"124\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"28\" y=\"76\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">层级 1</text><text x=\"28\" y=\"98\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">通信入口层</text><text x=\"28\" y=\"120\" font-size=\"13\" style=\"fill:var(--ink-2)\">管跨服务收发</text><text x=\"28\" y=\"139\" font-size=\"13\" style=\"fill:var(--ink-2)\">与鉴权校验</text><rect x=\"156\" y=\"56\" width=\"170\" height=\"100\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"168\" y=\"80\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 业务代码</text><text x=\"168\" y=\"102\" font-size=\"13\" style=\"fill:var(--ink-2)\">调新 RPC 客户端，</text><text x=\"168\" y=\"121\" font-size=\"13\" style=\"fill:var(--ink-2)\">像调本地函数一样</text><text x=\"168\" y=\"140\" font-size=\"13\" style=\"fill:var(--ink-2)\">发出回填指令</text><line x1=\"326\" y1=\"106\" x2=\"376\" y2=\"106\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#a-blue)\"/><text x=\"351\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">Sync RPC</text><rect x=\"378\" y=\"56\" width=\"202\" height=\"100\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"390\" y=\"80\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">控制面新 Action（PR 3+4）</text><text x=\"390\" y=\"102\" font-size=\"13\" style=\"fill:var(--ink-2)\">鉴权并核对白名单存在，</text><text x=\"390\" y=\"121\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">调 BackfilaManagementClient</text><text x=\"390\" y=\"140\" font-size=\"13\" style=\"fill:var(--ink-2)\">替人按下任务开始按钮</text><rect x=\"642\" y=\"56\" width=\"210\" height=\"100\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.4\"/><text x=\"654\" y=\"80\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">EventBackfillAction（收货口）</text><text x=\"654\" y=\"102\" font-size=\"13\" style=\"fill:var(--ink-2)\">位于 shipping 的数据面入口，</text><text x=\"654\" y=\"121\" font-size=\"13\" style=\"fill:var(--ink-2)\">只收 PostEvents 事件包，</text><text x=\"654\" y=\"140\" font-size=\"13\" style=\"fill:var(--ink-2)\">原样转交本地消费者落库</text><rect x=\"16\" y=\"196\" width=\"848\" height=\"124\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"28\" y=\"228\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">层级 2</text><text x=\"28\" y=\"250\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">批处理执行层</text><text x=\"28\" y=\"272\" font-size=\"13\" style=\"fill:var(--ink-2)\">管主键分批、</text><text x=\"28\" y=\"291\" font-size=\"13\" style=\"fill:var(--ink-2)\">限速与断点续跑</text><rect x=\"156\" y=\"212\" width=\"190\" height=\"90\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.2;stroke-dasharray:5,4\"/><text x=\"168\" y=\"235\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">注意区分两个方向</text><text x=\"168\" y=\"256\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">中间是平台主动给 Backfila</text><text x=\"168\" y=\"274\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">下单；右侧才是 Backfila</text><text x=\"168\" y=\"292\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">按批回调执行器去查登记本</text><rect x=\"378\" y=\"206\" width=\"202\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"390\" y=\"230\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Backfila 调度中心</text><text x=\"390\" y=\"252\" font-size=\"13\" style=\"fill:var(--ink-2)\">独立后台调度平台，</text><text x=\"390\" y=\"271\" font-size=\"13\" style=\"fill:var(--ink-2)\">切分主键区间、限速，</text><text x=\"390\" y=\"290\" font-size=\"13\" style=\"fill:var(--ink-2)\">提供监控与一键急停</text><line x1=\"479\" y1=\"156\" x2=\"479\" y2=\"204\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#a-blue)\"/><text x=\"469\" y=\"186\" text-anchor=\"end\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">主动调 createAndStart</text><line x1=\"580\" y1=\"257\" x2=\"640\" y2=\"257\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><text x=\"610\" y=\"247\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">按批回调</text><rect x=\"642\" y=\"206\" width=\"210\" height=\"102\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"654\" y=\"230\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">命名实体 Backfill（PR 2）</text><text x=\"654\" y=\"252\" font-size=\"13\" style=\"fill:var(--ink-2)\">平台通用执行器：先查登记本</text><text x=\"654\" y=\"271\" font-size=\"13\" style=\"fill:var(--ink-2)\">拿筛选条件读从库，再把行</text><text x=\"654\" y=\"290\" font-size=\"13\" style=\"fill:var(--ink-2)\">转成事件发往下游收货口</text><line x1=\"747\" y1=\"206\" x2=\"747\" y2=\"158\" style=\"stroke:var(--r-causes);stroke-width:2.2\" marker-end=\"url(#a-org)\"/><text x=\"737\" y=\"186\" text-anchor=\"end\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">DirectEventPublisher 发 PostEvents</text><rect x=\"16\" y=\"346\" width=\"848\" height=\"128\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"28\" y=\"378\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">层级 3</text><text x=\"28\" y=\"400\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">数据契约层</text><text x=\"28\" y=\"422\" font-size=\"13\" style=\"fill:var(--ink-2)\">按实体与事件流</text><text x=\"28\" y=\"441\" font-size=\"13\" style=\"fill:var(--ink-2)\">绑定安全索引查询</text><rect x=\"156\" y=\"358\" width=\"696\" height=\"104\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"172\" y=\"382\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">命名过滤器登记本（PR 1 平台建空表，M1.1.2 由 catalogs 填安全查询条目）</text><text x=\"172\" y=\"403\" font-size=\"13\" style=\"fill:var(--ink-2)\">按单张表（Entity）和事件流分别注册，因为每张表的字段名和数据库索引路径不同：</text><rect x=\"172\" y=\"414\" width=\"214\" height=\"38\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.2\"/><text x=\"184\" y=\"430\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">DbCatalogProduct</text><text x=\"184\" y=\"446\" font-size=\"12\" style=\"fill:var(--ink-2)\">对应 ProductEvent 流</text><rect x=\"398\" y=\"414\" width=\"214\" height=\"38\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.2\"/><text x=\"410\" y=\"430\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">DbProductOption</text><text x=\"410\" y=\"446\" font-size=\"12\" style=\"fill:var(--ink-2)\">对应 ProductOptionEvent 流</text><rect x=\"624\" y=\"414\" width=\"214\" height=\"38\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.2\"/><text x=\"636\" y=\"430\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">DbFulfillmentPreferences</text><text x=\"636\" y=\"446\" font-size=\"12\" style=\"fill:var(--ink-2)\">对应 PreferencesEvent 流</text><line x1=\"747\" y1=\"308\" x2=\"747\" y2=\"356\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#a-ok)\"/><text x=\"737\" y=\"337\" text-anchor=\"end\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">执行 backfillCriteria 时查登记本拿查询条件</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "方案 A：扩展现有 event_backfill_service.proto"
+        },
+        {
+          "name": "方案 B：新建独立控制面 .proto（如 EntityBackfillTrigger）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "为什么现有 PostEvents 算数据面",
+          "values": [
+            "PostEventsRequest 里的 events 列表承载大批量事件负载，高吞吐搬运真实数据",
+            "同左；而控制面请求只带轻量指令（过滤器名、参数、目标服务），不传业务数据"
+          ]
+        },
+        {
+          "aspect": "复用客户端的省事程度",
+          "values": [
+            "最高：现成 RealEventBackfillClientFactory.createByName(\"catalogs\") 直接能调新 RPC，零新布线",
+            "需补几十行新 ClientFactory（同样包一层 S2sGrpcClientFactory 指到 <service>-worker）"
+          ]
+        },
+        {
+          "aspect": "服务端代码会混在一起吗",
+          "values": [
+            "不会！Wire 为每个 RPC 生成独立 Server 接口，服务端依然拆成全新 WebAction 类与独立鉴权",
+            "天生完全隔离：proto、客户端、服务端 Action、超时和鉴权各自独立"
+          ]
+        },
+        {
+          "aspect": "何时选它",
+          "values": [
+            "希望最小改动落地、快速复用全站已有的 EventBackfillClientFactory 路由时",
+            "希望控制面与数据面从客户端权限、超时策略到演进周期彻底解耦时"
+          ]
+        }
+      ],
+      "bottom": "无论 proto 选 A 还是选 B，服务端都必须拆成独立的控制面 WebAction，绝不把启动逻辑塞进收货的 EventBackfillAction。"
+    },
+    {
+      "t": "fold",
+      "title": "推荐的 4 个小 PR 落地顺序与依赖（含鉴权/测试落点）",
+      "md": "你原来的 PR 1~4 思路很细，但有个工程小细节：**空的 `.proto` 定义（原 PR 3）如果没有服务端实现（原 PR 4），没法写有意义的组件测试**；而且鉴权、参数校验和组件测试最好随对应 PR 一起交，别留到最后补。\n\n按依赖顺序，最顺滑、每个 PR 都小且自洽的切法是 **4 个小 PR**：\n1. **PR 1（`core-events` 核心能力）**：合并原 PR 1 + PR 2 的最小闭环——建「命名过滤器登记本」（Guice `MapBinder` 接口与模块）+「支持命名过滤器的 `PublishableEntityBackfill`（或新兄弟 Backfill 类）」+ 组件测试验证能走白名单读从库并用 `DirectEventPublisher` 发出事件。\n2. **PR 2（`protos` + `misk-core` 控制面触发）**：合并原 PR 3 + PR 4——定义通用触发 RPC、新建独立控制面 `WebAction`（做服务鉴权 + 校验过滤器代号在白名单中 + 调 `BackfilaManagementClient.createAndStart`）+ 补组件测试（测非法过滤器拒绝、正常拉起 Backfila）。\n3. **PR 3（`catalogs` 接入 · M1.1.2）**：`catalogs` 只写很少代码——在自己的 Guice Module 里给 `DbCatalogProduct`、`DbCatalogProductOption`、`DbCatalogProductOptionFulfillmentPreferences` 登记按 `brandToken` 且排除已删除的命名过滤器 + 组件测试验证真实走索引查库且排除软删除。\n4. **PR 4（`shipping` 接入 · 归属 M1.4 `FBF-345539`）**：① 在 `ShipbobOnboardingService.handleOauthCallback` 里清缓存后调新 RPC（服务未来新入驻品牌）；② 加一个 `shipping` 侧限速 Backfila，只扫 `fulfillment_credentials` 表把存量 ~240 个 FBF 品牌逐个发新 RPC 播种。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 148,
+      "end": 157,
+      "text": "安全查询条件构造器"
+    },
+    {
+      "start": 324,
+      "end": 422,
+      "text": "封装与安全泄漏（下游必须知道 catalogs 内部字段名才能拼字符串，改列名就会炸，还有任意查库风险）；② 打挂从库（下游随便传一个没建索引的列，Backfila 就会全表扫描几千万行商品表）。"
+    },
+    {
+      "start": 601,
+      "end": 612,
+      "text": "安全地从表里筛出这些行"
+    },
+    {
+      "start": 674,
+      "end": 714,
+      "text": "一张 DbEntity（数据库实体类）对应一条 EventStream（事件流）"
+    },
+    {
+      "start": 717,
+      "end": 732,
+      "text": "每张表的列名和索引结构都不一样"
+    },
+    {
+      "start": 974,
+      "end": 1127,
+      "text": "平台的新控制面 RPC 收到 shipping 请求后，主动调用 BackfilaManagementClient.createAndStart(...)——这就等于用代码替工程师去 Backfila 网页点了「Create & Start」，立刻拿到一个任务 ID 返回给 shipping，不阻塞等待。"
+    },
+    {
+      "start": 1136,
+      "end": 1149,
+      "text": "Backfila 调度中心"
+    },
+    {
+      "start": 1160,
+      "end": 1192,
+      "text": "反过来回调 catalogs 里的通用 Backfill 执行器"
+    },
+    {
+      "start": 1569,
+      "end": 1608,
+      "text": "对 shipping 的业务代码来说，就是注入一个 Client，调一下方法。"
+    },
+    {
+      "start": 1860,
+      "end": 1883,
+      "text": "每个品牌调一次新 RPC 就完事，绝不去查商品"
+    }
+  ]
+}
