@@ -1,0 +1,21 @@
+{
+  "id": "mxgjvztqm4be",
+  "at": "2026-12-09T19:58:11.486Z",
+  "q": "那你认为按照我们的需求更好的写法应该是怎样，是不是照样重写 preFIlter 但是不需要 shouldConsume 因为 shouldConsume 现在实现是和 preFilter 一致的？",
+  "thread": "mxgje51uxtc8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全正确！按你们的需求，更好的写法就是：只重写 `preFilter`，直接删掉（不重写）`shouldConsume`。**\n\n之所以这么改最干净，有 3 个源码级硬依据：\n\n1. **不存在绕过 `preFilter` 的路径**：`CollapsingBatchEventConsumer.kt:10` 把入口 `consumeBatch` 写成了 `final`，固定按「先 `preFilter(events)` → 再 `shouldConsume(event)` → 最后去重进事务」的顺序执行。把开关和 FBF 品牌校验在 `shouldConsume` 里再写一遍，除了多出一份维护成本，不会带来任何额外的“安全兜底”。\n2. **不重写 `shouldConsume` 不会丢逻辑，也没有翻译误伤**：基类默认的 `shouldConsume` 是 `!event.hasPendingTranslations()`。这 3 个商品事件（`ProductEvent`、`ProductOptionEvent`、`ProductOptionFulfillmentPreferencesEvent`）本身都没有 `Translation` 类型字段，基类默认实现会直接返回 `true`（反射结果只算一次就缓存在内存中，几乎零开销）。\n3. **严格对齐仓库标杆先例（Golden Path）**：全仓库生产代码里唯二使用 `preFilter` 的 `AdsProductBoostEventConsumer` 和 `AdsProductExclusionEventConsumer`，全都是**只重写 `preFilter`、完全不碰 `shouldConsume`**。"
+    },
+    {
+      "t": "text",
+      "md": "### 推荐的更好写法：组合委托（Composition over Inheritance）\n\n顺手还能把“3 个消费者里 `preFilter` 重复写 3 遍”的问题一起漂亮解决。因为前两个消费者继承 `BatchReplicatedExposedEntityEventConsumer`，第三个偏好表消费者继承更底层的 `BatchReplicatedEntityEventConsumer`，**Kotlin 单继承下没法塞进同一个抽象父类**；最符合 Faire 风格的做法是抽一个很薄的 `@Singleton` 过滤器（组合注入）：\n\n```kotlin\n// 1. 共享的批量过滤器：统一收口「总开关短路 + 品牌去重 + 1 次批量查缓存」\n@Singleton\ninternal class FbfReplicationEventFilter @Inject constructor(\n    private val settings: Settings,\n    private val fbfBrandReplicationCache: FbfBrandReplicationCache,\n) {\n    fun <E> filter(events: List<E>, brandTokenOf: (E) -> Token<BRAND>): List<E> {\n        if (events.isEmpty() || !settings.getBoolean(ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)) {\n            return emptyList() // 开关关闭时直接短路，连 Redis 都不碰\n        }\n        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(events.mapToSet(brandTokenOf))\n        if (fbfBrands.isEmpty()) return emptyList()\n        return events.filter { brandTokenOf(it) in fbfBrands }\n    }\n}\n\n// 2. 3 个消费者各自只写 1 行 preFilter，不重写 shouldConsume\noverride fun preFilter(events: List<ProductEvent>): List<ProductEvent> =\n    fbfReplicationEventFilter.filter(events) { it.brandToken }\n```\n\n这样写有 4 个直接好处：\n- **零重复逻辑**：开关检查、空列表短路、去重批量查 Redis 全收口在一处，3 个消费者行为永远一致；\n- **零 N+1 风险**：没有 `shouldConsume` 重写，就不会有人误在单条回调里查缓存；\n- **开关关闭零成本**：`settings` 检查放在最前面，灰度关闭期间连 1 次 Redis `getAll` 都不发；\n- **单测极好写**：`FbfReplicationEventFilter` 的所有边界（开关关、空批次、全非 FBF、混合批次）集中测一遍就行，不用在 3 个消费者测试里反复造同一套用例。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：什么时候才真的需要动 shouldConsume？（以及一个小优化）",
+      "md": "1. **什么情况才该重写 `shouldConsume`？**\n   - 只有当你**不需要**整批查外部存储、纯粹只看单条事件字段就能决定要不要丢弃时（例如 `ShippingBrandMilestoneBatchReplicatedEntityEventConsumer` 只看枚举是否在白名单里）；\n   - 或者某个事件带有 `Translation` 字段，而你**刻意不想跳过**待翻译事件（像 `BackendProductEventConsumer.kt:36` 那样显式写 `override fun shouldConsume(event: ProductEvent): Boolean = true`）。\n2. **如果将来既有“单条纯内存规则”又有“整批查 Redis”，放哪更快？**\n   - 放在 **`preFilter` 的最前面**先用纯内存规则筛掉无效事件，再拿剩下的事件去抽 `brandToken` 查 Redis——这样连那些无效事件的品牌都不用去问 Redis，比放到 `shouldConsume`（在查完 Redis 之后才筛）还要省一笔查询开销。"
+    }
+  ]
+}
