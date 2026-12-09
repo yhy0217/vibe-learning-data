@@ -1,0 +1,12 @@
+{
+  "id": "mxglwiqe4npo",
+  "at": "2026-12-09T20:54:35.222Z",
+  "q": "所以其他代码并没有做 “把「查开关 + 查缓存」包成一个独立的 @Singleton（全局只建 1 份的单例小工具）” 这样的类似实现？",
+  "thread": "mxgk028aq17y",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**对，全仓库确实没有为了把「查开关 + 查缓存」包在一起而再单独造一层 `@Singleton` 包装类。**\n\n原因其实很直白——看一眼真实代码里的分工你就明白了：\n\n1. **真正复杂的部分，本来就已经抽成独立的 `@Singleton` 了**：比如在你的方案里，`Settings`（查开关）和 `FbfBrandReplicationCache`（10 分钟 Redis 批量缓存 + 未命中回源查 CRDB 从库）**本身就已经是两个现成的 `@Singleton` 组件**，3 个消费者已经在通过 **Composition（组合）** 复用它们了。\n2. **留在每个消费者里的，只剩 5～8 行「接线胶水」**：先调 `settings` 看开关开了没，再把 `brandToken` 丢给 `fbfBrandReplicationCache` 筛一遍。全仓库类似的兄弟消费者（比如 `BackendMailchimpListReplicationEventConsumer` 和 `BackendMailchimpListMemberReplicationEventConsumer` 都查同一个迁移开关）也是直接注入 `Settings` 各自写那 3～5 行，不会再在外面套一层薄薄的 `XxxFilter` 包装类。\n3. **什么时候才值得再包一层 `@Singleton`？** 只有当这段过滤逻辑本身膨胀出额外职责（比如还要加统一的跳过指标上报、采样慢日志、或者 5 个以上消费者反复写同一套复杂多步判断）时，才值得抽一个专门的 `@Singleton` 帮手；否则保持「重能力进 `@Singleton`，5 行胶水平铺在消费者里」，正是仓库里最地道的写法。"
+    }
+  ]
+}

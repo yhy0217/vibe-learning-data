@@ -1,0 +1,58 @@
+{
+  "id": "mxglqacglqhy",
+  "at": "2026-12-09T20:49:44.416Z",
+  "q": "那其他的是选择了 overwrite shouldConsume 吗，你站在我们要实现的功能的角度，你认为 overwrite preFilter 是一个好的 practice 吗",
+  "quotes": [
+    "而且全仓库生产代码里，只有它们俩覆写了 preFilter"
+  ],
+  "thread": "mxgk028aq17y",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的直觉非常准：**全仓库绝大多数消费者（几十个）确实覆写的是 `shouldConsume`，而站在我们要做的「按 FBF 品牌过滤」功能角度，覆写 `preFilter` 不只是好实践，反而是唯一正确的做法。**\n\n原因很简单——这两个方法在平台基类 `BatchReplicatedEntityEventConsumer` 里分工完全不同，一个面向**单条内存字段**，一个面向**整批外部查询**：\n\n- **`shouldConsume(event)`（逐条回调）**：框架会对批里的每条事件逐个调它。绝大多数消费者只需要看事件自己身上的字段就能拍板（比如 `event.retailerToken != null`、`event.handlerType == ADS_CAMPAIGN`，以及父类默认自带的 `!event.hasPendingTranslations()` 过滤未翻译完的半成品），纯内存判断零开销，所以大家几乎都写在这里。\n- **`preFilter(events: List)`（整批前置过滤）**：它是专门留给「**必须查外部存储（Redis / 数据库）才能决定留谁**」的口子，执行在 `shouldConsume` 和写库事务之前。全仓库只有 2 处用到它，不是因为它冷门或不推荐，而是因为**绝大多数复制消费者只需要按事件本身字段过滤，不需要查外部库或缓存**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "preFilter 与 shouldConsume 在消费链路里的分工",
+      "alt": "从左到右展示一批 100 条 Kafka 事件先经 preFilter 整批查 1 次开关与缓存扔掉 99 条，再经 shouldConsume 逐条纯内存检查，最后进入折叠落库事务，下方标出误把查缓存放进 shouldConsume 会引发 N+1 查询",
+      "svg": "<svg viewBox=\"0 0 840 256\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"a2\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"12\" y=\"44\" width=\"124\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"74\" y=\"76\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">一批 100 条</text><text x=\"74\" y=\"98\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Kafka 事件</text><line x1=\"136\" y1=\"82\" x2=\"166\" y2=\"82\" marker-end=\"url(#a2)\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:6,4\"/><rect x=\"170\" y=\"24\" width=\"236\" height=\"112\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><rect x=\"170\" y=\"24\" width=\"236\" height=\"6\" rx=\"3\" style=\"fill:var(--marker)\"/><text x=\"288\" y=\"52\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">preFilter(events: List)</text><text x=\"288\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">整批只查 1 次总开关</text><text x=\"288\" y=\"98\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">+ 1 次批量查 Redis 或从库</text><text x=\"288\" y=\"122\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">FBF 品牌过滤放这里</text><line x1=\"288\" y1=\"136\" x2=\"288\" y2=\"174\" marker-end=\"url(#a1)\" style=\"stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:5,4\"/><rect x=\"184\" y=\"178\" width=\"208\" height=\"58\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:5,4\"/><text x=\"288\" y=\"202\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">入口直接丢弃约 99 条</text><text x=\"288\" y=\"222\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">非 FBF 品牌不进后续步骤</text><line x1=\"406\" y1=\"82\" x2=\"454\" y2=\"82\" marker-end=\"url(#a1)\" style=\"stroke:var(--ink-2);stroke-width:2\"/><text x=\"430\" y=\"70\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">约 1 条</text><rect x=\"458\" y=\"24\" width=\"192\" height=\"112\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"554\" y=\"52\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">shouldConsume(event)</text><text x=\"554\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">逐条纯内存检查</text><text x=\"554\" y=\"98\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">看单条字段与默认规则</text><text x=\"554\" y=\"122\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">不发任何网络或库查询</text><rect x=\"448\" y=\"178\" width=\"212\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"554\" y=\"202\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">若把查缓存放这里会变 N+1</text><text x=\"554\" y=\"222\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">100 条事件发 100 次查询</text><line x1=\"650\" y1=\"82\" x2=\"680\" y2=\"82\" marker-end=\"url(#a1)\" style=\"stroke:var(--ink-2);stroke-width:2\"/><rect x=\"684\" y=\"44\" width=\"144\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"756\" y=\"76\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">折叠与落库事务</text><text x=\"756\" y=\"98\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">空批直接 0 事务跳过</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以对我们的场景，把「总开关判断 + 批量查 `FbfBrandReplicationCache`」放进 `preFilter` 完全踩在点子上：\n- **避免 N+1 I/O**：一批 100 条事件先把 `brandToken` 去重，只发 **1 次**批量 Redis 查询（未命中也只查 **1 次**从库），而不是在 `shouldConsume` 里循环查 100 次。\n- **开关关闭时零开销**：总开关关着时，`preFilter` 直接返回空列表，连缓存和数据库事务的边都不沾。\n- **保留父类默认安全网**：`preFilter` 筛完后，框架依然会自动对留下的 FBF 事件跑 `shouldConsume`（默认过滤 `hasPendingTranslations()` 这种半成品事件），两者串联配合，互不冲突。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 44,
+      "end": 100,
+      "text": "而站在我们要做的「按 FBF 品牌过滤」功能角度，覆写 preFilter 不只是好实践，反而是唯一正确的做法。"
+    },
+    {
+      "start": 213,
+      "end": 228,
+      "text": "框架会对批里的每条事件逐个调它"
+    },
+    {
+      "start": 236,
+      "end": 253,
+      "text": "只需要看事件自己身上的字段就能拍板"
+    },
+    {
+      "start": 373,
+      "end": 394,
+      "text": "纯内存判断零开销，所以大家几乎都写在这里。"
+    },
+    {
+      "start": 433,
+      "end": 461,
+      "text": "「必须查外部存储（Redis / 数据库）才能决定留谁」"
+    },
+    {
+      "start": 878,
+      "end": 922,
+      "text": "一批 100 条事件先把 brandToken 去重，只发 1 次批量 Redis 查询"
+    }
+  ]
+}

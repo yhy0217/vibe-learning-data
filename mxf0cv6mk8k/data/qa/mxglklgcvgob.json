@@ -1,0 +1,59 @@
+{
+  "id": "mxglklgcvgob",
+  "at": "2026-12-09T20:45:18.876Z",
+  "q": "那我们的落盘侧有类似于你说的平台轮子 DbEntityCollectionPersistor.updateByUniqueIdentifiers 来做按 key 的增/改/删 吗？",
+  "thread": "mxgkd0b3k5w0",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**有，而且就在你们已经依赖的公共持久层库里，可以直接拿来用！**\n\n`DbEntityCollectionPersistor.updateByUniqueIdentifiers` 定义在全仓库共享的 `core-persistence-api`（和 `WriteSession`、`DbEntity` 在同一个包里），不是 `layout` 或 `carts` 独享的轮子。你们当前的 M1.3 Draft PR 里是自己写了 `ReplicatedChildReconciler.reconcile`，并没有调用它；在重构 M1.3 时，完全可以考虑直接复用它。\n\n不过决定要不要换掉之前，有 **3 个源码里的真实细节**需要先核对一下："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "直接用 DbEntityCollectionPersistor"
+        },
+        {
+          "name": "保留 ReplicatedChildReconciler.reconcile"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "类型门槛",
+          "values": [
+            "要求子表实体必须继承 DbEntity（复合主键实体如果不继承就传不进去）",
+            "纯泛型，对子表实体基类没限制"
+          ]
+        },
+        {
+          "aspect": "单行没变时的写库行为",
+          "values": [
+            "命中 key 就必定调 updateDbEntity；想省写得自己在回调里加 if (hasChanges)",
+            "天然内置单行判脏，只更新真变了的那几行"
+          ]
+        },
+        {
+          "aspect": "上游事件带重复 key 时",
+          "values": [
+            "内部有 check 校验，重复 key 会直接抛 IllegalStateException 崩掉（需调用方先去重）",
+            "可自行决定去重或覆盖策略"
+          ]
+        },
+        {
+          "aspect": "代码量与 Review 体验",
+          "values": [
+            "复用仓库 Golden Path，Reviewer 一眼认识；但仍需另写 hasChanges 做 Gate 2 快筛",
+            "50 行内把判脏 + 落盘对称收在一起；需在 PR 里说明为何没用平台轮子"
+          ]
+        }
+      ],
+      "bottom": "建议：如果 3 张子表都继承 DbEntity 且先做好去重，直接用 DbEntityCollectionPersistor（回调里补单行判脏）最符合仓库复用习惯；如果实体基类受限或想让判脏与落盘成对维护，保留 ReplicatedChildReconciler 也很合理。"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果你准备把 PR #334352 按最新 6 表重构并拆小，**先看一眼你这 3 张子表（`variations`、`prices`、`barcodes`）是不是都继承了 `DbEntity`**——如果继承了，落盘直接用 `DbEntityCollectionPersistor` 就能少维护一段自定义对账逻辑，而且能直接省掉 Reviewer “为什么重复造轮子”的追问。"
+    }
+  ]
+}
