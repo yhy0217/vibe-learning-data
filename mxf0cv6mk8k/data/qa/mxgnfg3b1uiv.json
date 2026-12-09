@@ -1,0 +1,56 @@
+{
+  "id": "mxgnfg3b1uiv",
+  "at": "2026-12-09T21:37:17.879Z",
+  "q": "这个对应的代码是怎样的？",
+  "thread": "mxgndx5dq3cr",
+  "anchor": {
+    "qa": "mxgndpi99kke",
+    "start": 230,
+    "end": 414,
+    "text": "消费者已经一次性把这批 100 个父实体 DbShippingProductOption 查到内存里了；但接着逐个调用 hasRelevantChanges 判脏时，代码没有把 100 个 productOptionToken 攒起来一次性查，而是在循环里每处理 1 个选项，就单独发 2 条 SQL（1 条查它的 prices，1 条查它的 variations）。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这段 **N+1 Query（逐条查库）** 是由两段代码串起来的：框架 `BatchReplicatedEntityUpdater`（`core/core-events/src/main/kotlin/com/faire/core/event/BatchReplicatedEntityEventConsumer.kt:184-193`）先一次查出整批 100 个父实体，再用 `for` 循环逐个调用消费者的 `createOrUpdateExistingIfRelevant`（PR `#334352` 中 `ShippingProductOptionBatchReplicatedEntityEventConsumer.kt:60`）；循环里每个选项又各自进 `DbShippingProductOption.hasRelevantChanges`（`shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt:178-187`），拿单个 `token` 现查子表，于是 100 次循环炸出 200+ 条单条 SQL。"
+    },
+    {
+      "t": "view",
+      "kind": "instance",
+      "title": "框架批查父实体后逐个循环（BatchReplicatedEntityEventConsumer.kt:184-193）",
+      "lang": "kotlin",
+      "code": "val existingEntities = getEntities(session, group.keys)\nfor ((entityKey, event) in group) {\n    val dbExistingEntity = existingEntities[entityKey]\n    val updatedEntity = createOrUpdateExistingIfRelevant(\n        session, dbExistingEntity, event\n    ) ?: continue\n}",
+      "marks": [
+        {
+          "line": 1,
+          "note": "1 条 SQL 批量把 100 个父实体读进内存"
+        },
+        {
+          "line": 2,
+          "note": "开始逐个遍历每个选项"
+        },
+        {
+          "line": 4,
+          "note": "每轮调消费者，进而触发 hasRelevantChanges"
+        }
+      ]
+    },
+    {
+      "t": "view",
+      "kind": "instance",
+      "title": "单个选项判脏时现查子表（PR #334352 · DbShippingProductOption.kt:178-187）",
+      "lang": "kotlin",
+      "code": "internal fun hasRelevantChanges(session: ReadSession, event: ProductOptionEvent): Boolean {\n    if (hasParentFieldChanges(event)) return true\n    return hasRelevantChanges(\n        event = event,\n        existingPrices = DbShippingProductOptionPrice.Factory.findByProductOptionToken(session, token),\n        existingVariations = DbShippingProductOptionVariation.Factory.findByProductOptionToken(session, token),\n        // 旧 7 表草稿此处还多查了 1 条 CaseMeasurements\n    )\n}",
+      "marks": [
+        {
+          "line": 5,
+          "note": "SQL #1：只按当前 1 个 token 查价格子表"
+        },
+        {
+          "line": 6,
+          "note": "SQL #2：只按当前 1 个 token 查变体子表"
+        }
+      ]
+    }
+  ]
+}
