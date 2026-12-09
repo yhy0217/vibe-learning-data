@@ -1,0 +1,29 @@
+{
+  "id": "mxgck0g4985t",
+  "at": "2026-12-09T16:32:55.108Z",
+  "q": "请你用简单直观的角度帮我分析 M1.3 的任务 scope 和它在整个要建立的系统中属于什么部分，加入它和没有加入它会给这个系统带来什么区别",
+  "thread": "mxgchldcyosm",
+  "anchor": {
+    "qa": "mxf0hwk8b0h2",
+    "start": 4089,
+    "end": 4198,
+    "text": "M1.3 消费者（PR #334352，Draft）：当前还带着旧 7 表代码，待按最新 6 表重构并拆小；由默认关闭的开关 ENABLE_SHIPPING_PRODUCT_REPLICATION_261202 保护。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "M1.3 是 **Hop 1（第一跳：实时复制）** 里的「实时进水管道」，负责把 `catalogs` 发出的 3 条商品事件流接进 `shipping` 本地。它的任务边界很纯粹：用 **Selective Replication（选择性复制）** 的两道门控——先靠内存缓存挡掉 99% 非 FBF 品牌，再过滤掉无关字段和乱序旧版本——把真正有用的实时改动原样写进 M1.2 建好的 6 张副本表，**不触发任何 ShipBob 推送**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "M1.3 在第一跳中的位置与职责",
+      "alt": "300像素窄图：从上到下画出 catalogs 实时事件流经过高亮的 M1.3 消费者（实时进水阀）写入 shipping 本地 6 张副本表，用蓄水池进水阀比喻说明 M1.3 的过滤与落盘作用",
+      "svg": "<svg viewBox=\"0 0 300 280\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-async\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0 1 L9 5 L0 9 Z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr-db\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0 1 L9 5 L0 9 Z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"276\" height=\"56\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"150\" y=\"34\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 实时事件流</text><text x=\"150\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">每次改商品都会发出 3 类变更事件</text><line x1=\"150\" y1=\"68\" x2=\"150\" y2=\"94\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arr-async)\"/><rect x=\"12\" y=\"98\" width=\"276\" height=\"78\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><rect x=\"12\" y=\"98\" width=\"6\" height=\"78\" rx=\"3\" style=\"fill:var(--marker)\"/><text x=\"153\" y=\"120\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">M1.3 消费者（实时进水阀）</text><text x=\"153\" y=\"141\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">内存缓存先挡掉 99% 非 FBF 品牌</text><text x=\"153\" y=\"161\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">再跳过无关字段与旧版本乱序</text><line x1=\"150\" y1=\"176\" x2=\"150\" y2=\"203\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-db)\"/><rect x=\"12\" y=\"208\" width=\"276\" height=\"60\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"150\" y=\"231\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 本地 6 张副本表</text><text x=\"150\" y=\"252\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">接通活水后，M2 和 M3 才能开工</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**没有 M1.3**，M1.2 建好的 6 张表永远是空水池（就算 M1.1 与 M1.4 灌进存量商品，商家一改数据本地也会立刻过时），后续 M2 推 ShipBob 和 M3 切本地读都无从谈起；**加入 M1.3** 后蓄水池就有了实时活水，且因受默认关闭的开关保护、只写副本不碰旧推送链路，可以零风险先在后台默默接数据并和上游对账。"
+    }
+  ]
+}
