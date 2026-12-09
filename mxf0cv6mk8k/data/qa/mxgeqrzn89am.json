@@ -28,5 +28,17 @@
       "title": "资深视角拆解：读这份 Draft PR 时最值得盯紧的 3 个工程细节",
       "md": "- **为什么 3 个消费者里偏偏第 3 个长得不一样**：前两个表有自己的独立 `token`，可以直接继承 `CrdbBatchReplicatedExposedEntityEventConsumer` 吃现成红利；但履约偏好表的主键是外键 `productOptionToken`，所以必须降级继承 `BatchReplicatedEntityEventConsumer` 并手写 `IN_CLAUSE_CHUNK_SIZE = 250` 分片查询。**下次提前自问**：复用平台基类前，先核对这张表的主键是不是框架默认假设的“独立 `token`”。\n- **为什么 Gate 2 的 `hasRelevantChanges` 要多查一次子表**：很多同学会觉得“多一次读库是不是浪费？”但在 CRDB 里，跳过一次无意义的分布式事务写入（以及连带的主/子表索引更新和行版本冲突），收益远大于一次轻量主键点查——更何况 Gate 1 已经先挡掉了 99% 的非 FBF 事件。\n- **单测 587 行 + 组件测 626 行的重叠信号**：像 `normalize` 去重、纯字段比对非常适合留作极速纯单测；但用 `mockk<WriteSession>` 去测消费者主流程（`ShippingProductReplicaConsumersTest.kt:376`）和真 CRDB 组件测高度重叠，且后续改表结构（比如这次删 `case_measurements`）要改两套测试。拆 PR 时可以把纯逻辑单测留薄、行为验证交给组件测试。"
     }
+  ],
+  "marks": [
+    {
+      "start": 201,
+      "end": 263,
+      "text": "一个默认关闭的全局开关 + 10 分钟 Redis 缓存，在碰数据库之前就在内存把约 99% 非 FBF 品牌事件直接扔掉。"
+    },
+    {
+      "start": 345,
+      "end": 386,
+      "text": "先做 sourceVersion 单调校验（防乱序旧事件回滚），再做字段级脏检查。"
+    }
   ]
 }
