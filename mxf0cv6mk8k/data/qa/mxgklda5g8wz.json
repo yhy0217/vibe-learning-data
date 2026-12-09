@@ -1,0 +1,71 @@
+{
+  "id": "mxgklda5g8wz",
+  "at": "2026-12-09T20:17:55.325Z",
+  "q": "codebase 别的 consumer 是怎么做的，比如 AdsProductExclusionEventConsumer 是否存在类似的 EventConsumer “兄弟”，他们之间是平铺复制还是有做什么抽层",
+  "thread": "mxgk028aq17y",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "直接说结论：**有亲兄弟，而且整个 Faire 代码库几乎清一色是「平台层继承 + 重逻辑组合 + 胶水代码平铺」，极少在业务层自己再抽中间父类。**\n\n就拿你问的 `AdsProductExclusionEventConsumer`（位于 `search` 服务）来说，它旁边就站着一个几乎一模一样的亲兄弟 **`AdsProductBoostEventConsumer`**——而且全仓库生产代码里，只有它们俩覆写了 `preFilter`。它们俩的写法非常典型：\n\n1. **消费胶水直接平铺，没有抽业务父类**：两边的 `preFilter`（校验品牌是否拥有该商品）、`getEntities`（分片批量查库）、甚至日志和分片大小常量，都是各自平铺写一遍的，谁也没再包一层 `BaseAdsProductEventConsumer`。\n2. **真正共用的重逻辑用 Composition（组合）注入**：两边都需要触发搜索索引刷新、查商品归属、上报跳过指标，这些不是靠继承塞进父类，而是拆成独立的 `@Singleton` 帮手（如 `AdsProductIndexRefreshPublisher`、查询对象 `ProductQueries` 和指标类 `AdsReplicationEventSkippedMetric`），两个兄弟各自注入调用。\n3. **`layout` 服务的兄弟们也一样**：`ProductEventConsumer`、`ProductOptionEventConsumer` 等 6 个商品相关副本消费者，全部直接继承平台基类 `BatchReplicatedExposedEntityEventConsumer`，连那段判断「是否新建 → 版本号是否过期 → 有无实质变更」的 10 几行 `createOrUpdateExistingIfRelevant` 都是每个文件各写各的，没有强行抽象。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "平台通用复制流程"
+        },
+        {
+          "name": "可复用的独立能力"
+        },
+        {
+          "name": "每个消费者的胶水代码"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "典型例子",
+          "values": [
+            "拉批、事务管理、按版本号防乱序",
+            "发索引刷新、查 FBF 品牌缓存、报监控指标",
+            "preFilter、getEntities、createOrUpdateExistingIfRelevant"
+          ]
+        },
+        {
+          "aspect": "仓库通用做法",
+          "values": [
+            "Inheritance（继承）",
+            "Composition（组合注入）",
+            "Flat Duplication（平铺各写各的）"
+          ]
+        },
+        {
+          "aspect": "落在哪里",
+          "values": [
+            "core-events 平台抽象基类",
+            "独立的 @Singleton 帮手类",
+            "直接留在各自 Consumer 文件里"
+          ]
+        },
+        {
+          "aspect": "为什么要这样分工",
+          "values": [
+            "全公司几百个消费者流程完全一致，稳定不变",
+            "职责单一、无继承耦合，不同基类的消费者都能用",
+            "几十行内一眼看全，且不同兄弟的边界行为容易分叉"
+          ]
+        }
+      ],
+      "bottom": "规律：只把「稳定且跨团队通用」的流程放进继承链；业务共享能力做成组合工具；少量胶水宁可平铺，绝不为了省 10 行代码硬造业务父类。"
+    },
+    {
+      "t": "text",
+      "md": "而且 `AdsProductExclusionEventConsumer` 和 `AdsProductBoostEventConsumer` 正好演活了**为什么不硬抽父类**：两边 `preFilter` 看起来 90% 一样，但在「本地副本还查不到这个商品时怎么办」这件事上分叉了——`Exclusion` 选择**直接放行**（宁可先记下排除状态），而 `Boost` 选择**直接抛异常让整批重试**（加权展示必须严格核对归属）。因为当初平铺没绑死，各自改两行就互不干扰；如果当初硬抽了公共父类，后面就得往父类里塞一堆开关参数和钩子，反而越写越绕。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么「看起来像」却故意不抽父类",
+      "md": "- **背后权衡（Wrong Abstraction Cost，错误抽象的代价）**：代码重复 2～3 次、每次十几行，改起来其实非常便宜；但一旦把两个未来可能分叉的业务硬揉进同一个父类，以后每次改一边都要小心别把另一边改坏，阅读代码还得在父子类之间来回跳。\n- **这次补齐哪一维**：**局部语境 / Codebase 既有 Pattern** + **事前自问方法论**——仓库里的 Golden Path 已经验证过「宁可平铺小段胶水，也别在业务层叠第二层继承」。\n- **下次提前自问**：看到两三处相似代码想抽层前，先问一句：**「它们是因为同一个业务规则才长得像，还是只是碰巧现在步骤一样？如果明天其中一个要改边界行为，抽出来的父类会不会立刻变别扭？」** 只要后者成立，就保持平铺，或者只把纯工具部分抽成 `@Singleton` 组合注入。"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "mxgkh8dki32n",
+  "at": "2026-12-09T20:14:42.344Z",
+  "q": "这个在 codebase 有现成的参考实现吗，有使用过的先例吗？这个部分能不能作为 主表实体 + 子表实体 + EntitiesModule 之后的 downstream PR？",
+  "thread": "mxgkd0b3k5w0",
+  "anchor": {
+    "qa": "mxgiq867kufm",
+    "start": 5985,
+    "end": 6204,
+    "text": "先查行数相等、再查 key 存在、再查字段变化，有必要吗？\n非常有必要，这是经典的 Short-Circuit Fast Path（短路快筛）：比 existing.size != desired.size 是 O(1)O(1)O(1) 瞬间得出结论；接着转成哈希表按 key 查找是 O(N)O(N)O(N)，既避免了 O(N2)O(N^2)O(N2) 嵌套循环，又能抓住“删了一条 A、加了一条 B（总数碰巧没变）”的情况，绝不漏判。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "1. **先例情况：写入对账有轮子，只读判脏是新补的。** 仓库里已有现成的 **Generic Collection Persistor**（`DbEntityCollectionPersistor.updateByUniqueIdentifiers`），比如 `carts` 的 `DbProductOption` 就用它按业务 key 做子表的增、改、删；但大多数服务直接落盘，不做写入前跳过，所以 `ReplicatedChildReconciler` 里那段无副作用的 **Short-Circuit Fast Path**（`hasChanges` 先比行数再查 key）没有现成通用工具，是为 Gate 2 省写专门补上的。\n2. **PR 拆分：完全可以，甚至不必等实体 PR。** `ReplicatedChildReconciler` 是不绑定具体表类的纯泛型工具，既可以接在实体 PR 后面做 downstream PR，也可以并行拆成独立小 PR（配好单测即可）；如果不想主干里暂时出现「还没被生产代码调用的工具类」，直接和后面的消费管道 PR 合在一起也很干净。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "ReplicatedChildReconciler 的 PR 依赖位置",
+      "alt": "300像素宽的依赖关系图：Entities PR 与泛型的 Reconciler PR 彼此独立可并行或先后合并，两者共同被下游 Consumers PR 依赖。",
+      "svg": "<svg viewBox=\"0 0 300 212\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"10\" y=\"12\" width=\"132\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"76\" y=\"34\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Entities PR</text><text x=\"76\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">主表、子表实体</text><text x=\"76\" y=\"72\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">与模块注册</text><rect x=\"158\" y=\"12\" width=\"132\" height=\"76\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"224\" y=\"34\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Reconciler PR</text><text x=\"224\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">纯泛型对账工具</text><text x=\"224\" y=\"72\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">可并行或紧跟</text><line x1=\"76\" y1=\"88\" x2=\"116\" y2=\"120\" style=\"stroke:var(--ink-2);stroke-width:1.4\" marker-end=\"url(#arr)\"/><line x1=\"224\" y1=\"88\" x2=\"184\" y2=\"120\" style=\"stroke:var(--ink-2);stroke-width:1.4\" marker-end=\"url(#arr)\"/><rect x=\"20\" y=\"124\" width=\"260\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"150\" y=\"146\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Consumers PR</text><text x=\"150\" y=\"166\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">消费管道同时依赖上面两块</text><text x=\"150\" y=\"184\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">不想留未调用代码也可合进此 PR</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 6,
+      "end": 22,
+      "text": "写入对账有轮子，只读判脏是新补的"
+    }
+  ]
+}

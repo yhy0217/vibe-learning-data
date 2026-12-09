@@ -1,0 +1,81 @@
+{
+  "id": "mxgkttob30st",
+  "at": "2026-12-09T20:24:29.819Z",
+  "q": "是不是他们的跳过一般不在 ORM 层啊...? 因为 ReplicatedChildReconciler 相当于是在 ORM 层做当前 field 是否有变动的 check 吧，感觉这个需求应该很常有，现有的 codebase 应该有做过类似需求，但是如果你没有找到类似实现说明他们可能不是按照这样实现的，请你帮我搜索一下现有的 codebase",
+  "quotes": [
+    "大多数服务直接落盘，不做写入前跳过，"
+  ],
+  "thread": "mxgkd0b3k5w0",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你敏锐地抓住了关键，而且我刚才重新深搜了整个代码库，要纠正上一条里的一处不严谨：**仓库里其实有非常强的直接先例，而且它们恰恰全都是在 ORM 实体层做字段和子表变更检查的！**\n\n最典型的标杆就在 `layout` 服务（`ProductOptionEventConsumer`、`ProductEventConsumer` 以及对应的 `DbProductOption`、`DbProduct`，还有 `catalogs` 的 `DbCatalogImage`）：它们都是在覆写 `createOrUpdateExistingIfRelevant()` 时，先调用实体上的 **`hasRelevantChanges(event)`**（主表字段 + 3 张子表逐一判脏），没变化就直接 `return null` 跳过写库。真正没有现成轮子的，只是 `shipping` 把 `layout` 里重复写了好几遍的子表判脏/对账样板，抽成了一个通用小工具 `ReplicatedChildReconciler`。\n\n之所以必须卡在 **ORM 实体层**、而不能往前推给消息层或往后甩给 **Hibernate Dirty Checking（脏检查）**，是因为只有这一层同时满足「看得见数据库旧值」且「还没被框架把 `sourceVersion` 改脏」："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么跳过无效写入必须卡在 ORM 实体层",
+      "alt": "三阶段流向图：左侧 Kafka 事件层看不到数据库旧值，中间 ORM 实体层在修改 sourceVersion 前拿到旧实体做 hasRelevantChanges 对比并可短路返回零写库，右侧 Hibernate 脏检查层因为框架先更新了 sourceVersion 会把整行标脏导致挡不住空写。",
+      "svg": "<svg viewBox=\"0 0 840 346\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arrow-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arrow-async\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"16\" y=\"36\" width=\"224\" height=\"214\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"128\" y=\"64\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Kafka 事件层</text><text x=\"128\" y=\"84\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">preFilter（消费前过滤）</text><line x1=\"32\" y1=\"96\" x2=\"224\" y2=\"96\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"128\" y=\"122\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">手里只有上游发来的新快照</text><text x=\"128\" y=\"146\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">看不见数据库里存的旧值</text><text x=\"128\" y=\"170\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">只能按品牌白名单整条过滤</text><rect x=\"28\" y=\"196\" width=\"200\" height=\"38\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"128\" y=\"220\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">无法判断具体字段有没有变</text><line x1=\"240\" y1=\"140\" x2=\"278\" y2=\"140\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arrow-async)\"/><rect x=\"280\" y=\"20\" width=\"276\" height=\"238\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2.2\"/><rect x=\"352\" y=\"8\" width=\"132\" height=\"24\" rx=\"12\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1\"/><text x=\"418\" y=\"24\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">唯一精准拦截点</text><text x=\"418\" y=\"56\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">2. ORM 实体层</text><text x=\"418\" y=\"76\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">createOrUpdateExistingIfRelevant</text><line x1=\"298\" y1=\"88\" x2=\"538\" y2=\"88\" style=\"stroke:var(--accent);stroke-opacity:0.35;stroke-width:1\"/><text x=\"418\" y=\"114\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">已从数据库查出旧实体</text><text x=\"418\" y=\"138\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">且还没改写 sourceVersion</text><text x=\"418\" y=\"164\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">调 hasRelevantChanges() 对比</text><text x=\"418\" y=\"188\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">主表关心字段 + 子表 key 与内容</text><text x=\"418\" y=\"236\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">layout 与 shipping 都在这一层拦截</text><line x1=\"418\" y1=\"258\" x2=\"418\" y2=\"288\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arrow-ok)\"/><rect x=\"280\" y=\"292\" width=\"276\" height=\"40\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"418\" y=\"317\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">没变化就 return null，彻底零写库</text><line x1=\"556\" y1=\"140\" x2=\"594\" y2=\"140\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#arrow)\"/><text x=\"575\" y=\"128\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">有变</text><rect x=\"596\" y=\"36\" width=\"228\" height=\"214\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"710\" y=\"64\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. Hibernate 脏检查层</text><text x=\"710\" y=\"84\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">doCreateOrUpdateEntity</text><line x1=\"612\" y1=\"96\" x2=\"808\" y2=\"96\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"710\" y=\"122\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">框架第一行先改 sourceVersion</text><text x=\"710\" y=\"146\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">上游改无关列也会让版本号加一</text><text x=\"710\" y=\"170\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Hibernate 必然判定整行变脏</text><rect x=\"608\" y=\"196\" width=\"204\" height=\"38\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"710\" y=\"220\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">仍会发 UPDATE，挡不住空写</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "carts 服务（全同步派）"
+        },
+        {
+          "name": "layout 服务（ORM 手写判脏先例）"
+        },
+        {
+          "name": "shipping 服务（ORM 抽工具版）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "消费前是否跳过无关字段",
+          "values": [
+            "不跳过，版本号不落后就落盘",
+            "跳过，覆写 createOrUpdateExistingIfRelevant 调 hasRelevantChanges",
+            "跳过，完全沿用 layout 的入口模式"
+          ]
+        },
+        {
+          "aspect": "子表变更如何检查",
+          "values": [
+            "不单独预检，直接进入同步",
+            "在 DbProductOption 里为 prices / images / variations 各自手写一遍 has*Changes",
+            "把同一套“先比数量/key、再比字段”抽成泛型 ReplicatedChildReconciler"
+          ]
+        },
+        {
+          "aspect": "子表落盘如何做增改删",
+          "values": [
+            "调用平台工具 DbEntityCollectionPersistor.updateByUniqueIdentifiers",
+            "各子表手写 associateBy 差量更新与删除",
+            "由 ReplicatedChildReconciler.reconcile 统一完成增改删"
+          ]
+        }
+      ],
+      "bottom": "结论：在 ORM 实体层做 hasRelevantChanges 是仓库里已验证的成熟模式（layout 就是直接先例）；shipping 只是把重复的子表比对逻辑提炼成了可复用工具。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸核对：layout 里的真实写法和一处容易踩的坑",
+      "md": "- **直接先例**：`layout` 的 `DbProductOption` 里分别写了 `hasPriceChanges`、`hasImageChanges`、`hasVariationChanges`，步骤都是「先把现有子表和事件子表的 key 集合拿出来比（抓增删）→ 再把现有子表转成 `Map` 按 key 逐行调子表的 `hasRelevantChanges()`」。\n- **同步维护红线**：`layout` 在 `DbProductOption.hasRelevantChanges` 的注释里特意立了警示——**以后给 `sync()` 或 `syncChildEntities()` 新加同步字段时，必须同步加进 `hasRelevantChanges()`**，否则只改了新字段的事件会被误判成“没变化”而跳过，导致本地副本静默过期。这也是为什么这种模式虽然省库，但一定要配好覆盖每个字段的测试。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 64,
+      "end": 83,
+      "text": "在 ORM 实体层做字段和子表变更检查"
+    },
+    {
+      "start": 336,
+      "end": 423,
+      "text": "真正没有现成轮子的，只是 shipping 把 layout 里重复写了好几遍的子表判脏/对账样板，抽成了一个通用小工具 ReplicatedChildReconciler。"
+    }
+  ]
+}
