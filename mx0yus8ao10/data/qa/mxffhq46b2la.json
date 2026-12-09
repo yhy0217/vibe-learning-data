@@ -1,0 +1,52 @@
+{
+  "id": "mxffhq46b2la",
+  "at": "2026-12-09T01:07:21.078Z",
+  "q": "这个就是 pipeline register 中的 pred_info 吗，这里的 idx 相当于就是 pc 低 k 位和 GHR xor 之后的结果呗\n所以 PHT 的地址有 k 位？你说不存 Tag 的直接映射 SRAM 数组是说相当于直接把输入进来的 k 位当 read 地址对吗",
+  "quotes": [
+    "BPU 更新：指令在 IF 记下当时查表用的 idx 一路带到 EX"
+  ],
+  "thread": "mxb82y1qqczf",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全正确，两句都精准命中真实芯片的 RTL 实现！**\n\n### 1. 是的，这就是流水线寄存器里的 `pred_info`！\n你在前面图里看到的 `pred_info`（业界常叫 **Branch Metadata**），本质上就是每条指令随身携带的**「IF 阶段预测档案袋」**，里面通常装着这几样东西：\n- **`pht_idx`（$k$ bit）**：正是当时在 IF 算出来的 `PC 低 k 位 ⊕ GHR`。**为什么必须一路带到 EX？** 因为等这条分支流到 EX 时，前端早就又取了好几条新分支，把全局 **GHR** 移位改面目全非了——不提前把当时的 `pht_idx` 存下来，EX 根本找不回当年查的是哪一格！\n- **`old_cnt`（2 bit，顺手带上的小技巧）**：把 IF 当时读出来的旧计数值也一起打包带去 EX。这样 EX 更新时直接算 `old_cnt ± 1`，**省掉了 EX 回头再读一次 PHT 的读端口**。\n- **`pred_taken`（1 bit）与 `pred_target`（32 bit）**：用来在 EX 和真实结果比对，判断“当年到底猜对了还是猜错了”。\n- **`ghr_snapshot`（$k$ bit）**：如果前端做了推测性更新 GHR，猜错时就靠这份快照把 GHR 恢复原状。\n\n### 2. 是的，PHT 就是直接拿这 $k$ 位当 SRAM 读/写地址！\n如果 `idx` 有 $k$ 位（比如 $k = 12$），PHT 在硬件里就是一块极纯粹的 **$2^k \\times 2\\text{-bit}$ 1R1W SRAM 数组**（比如 $4096$ 行、每行 2 bit）：\n- **IF 阶段读**：直接把 $k$ 位 `idx` 接进 PHT 的 **`rd_addr`（读地址口）**，译码器拉高对应那一行，直接吐出 2 bit 计数器——**没有 Tag 阵列、没有比较器、也没有 Hit/Miss 的概念**（每次查表都必定读出 2 bit）。\n- **EX 阶段写**：直接把 `pred_info.pht_idx` 接进 PHT 的 **`wr_addr`（写地址口）**，把饱和加减后的 2 bit 新值写回同一格。"
+    },
+    {
+      "t": "fold",
+      "title": "工程补充：真实高性能 CPU 会把这么胖的 pred_info 塞进每一级流水线寄存器吗？",
+      "md": "你如果顺着往下想，会发现一个很实际的面积问题：`pred_target`（32/64 bit）+ `ghr_snapshot` + `pht_idx` 加起来几十上百 bit，如果每一条普通 `add` 指令在 `IF/ID`、`ID/EX` 里都背着这么大一个包，触发器面积太浪费了。\n\n所以现代高性能乱序 CPU 通常会做一个**间接层**——**FTQ（Fetch Target Queue，取指目标队列）**：\n- 把每个取指块的 `pred_info` 集中存进 **FTQ** 这张专门的小表里；\n- 流水线寄存器里每条指令只带一个很短的 **`FTQ_ID`（比如 4~6 bit 编号）**；\n- 只有分支指令走到 EX 需要核对或更新时，才拿 `FTQ_ID` 去 FTQ 里查出当年完整的 `pred_info`。逻辑上和你现在理解的“打包放在 `pred_info` 里一路带下去”完全等价，只是把物理存储搬到了旁边的共享表里省触发器。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 114,
+      "end": 124,
+      "text": "IF 阶段预测档案袋"
+    },
+    {
+      "start": 142,
+      "end": 187,
+      "text": "pht_idx（kkk bit）：正是当时在 IF 算出来的 PC 低 k 位 ⊕ GHR"
+    },
+    {
+      "start": 287,
+      "end": 385,
+      "text": "old_cnt（2 bit，顺手带上的小技巧）：把 IF 当时读出来的旧计数值也一起打包带去 EX。这样 EX 更新时直接算 old_cnt ± 1，省掉了 EX 回头再读一次 PHT 的读端口。"
+    },
+    {
+      "start": 386,
+      "end": 439,
+      "text": "pred_taken（1 bit）与 pred_target（32 bit）：用来在 EX 和真实结果比对"
+    },
+    {
+      "start": 458,
+      "end": 516,
+      "text": "ghr_snapshot（kkk bit）：如果前端做了推测性更新 GHR，猜错时就靠这份快照把 GHR 恢复原状。"
+    },
+    {
+      "start": 775,
+      "end": 791,
+      "text": "也没有 Hit/Miss 的概念"
+    }
+  ]
+}
