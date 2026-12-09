@@ -1,0 +1,77 @@
+{
+  "id": "mxgj0kywvflj",
+  "at": "2026-12-09T19:33:45.896Z",
+  "q": "brandTokens.associateWith { it in linkedBrandTokens } 这个地方是写缓存，然后 value 根据 it in linkedBrandTokens 记录是 true 还是 false 吗",
+  "thread": "mxgis1ukqnr5",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**大方向对，但差一层分工**：`brandTokens.associateWith { it in linkedBrandTokens }` 这行代码**本身并不直接写 Redis**，它只是在内存里把这批查过的品牌**全部填成 `true` 或 `false`**，拼出一张完整的 `Map` 交回给外层的 **`LoadingCache`（加载型缓存框架）**，再由框架替你异步写进 Redis。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "batchLoad 与 LoadingCache 怎么配合写入 true / false",
+      "alt": "左侧是 preFilter、LoadingCache、Redis、batchLoad 与 CRDB 从库的流转图，右侧分五步解释 associateWith 在内存补全 true 和 false 后由框架异步回写 Redis 形成负缓存的过程",
+      "steps": [
+        {
+          "say": "消费者查 100 个品牌，LoadingCache 先用 mget 查 Redis，发现 3 个未命中。"
+        },
+        {
+          "say": "框架只把未命中的 3 个交给 batchLoad，查 CRDB 从库只捞出 1 个有凭证的 b1。"
+        },
+        {
+          "say": "associateWith 只在内存填表：b1 配 true，没查到的 b2、b3 也显式配 false，这一行本身还没写 Redis。"
+        },
+        {
+          "say": "框架拿到完整的 Map 后，自己调 setAsync 异步写进 Redis，并把结果还给消费者。"
+        },
+        {
+          "say": "下次 b2、b3 再来直接命中 false——这就是 Negative Caching（负缓存）防打库。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 475\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><line x1=\"338\" y1=\"14\" x2=\"338\" y2=\"462\" style=\"stroke:var(--rule);stroke-width:1;stroke-dasharray:4,4\"/><g data-step=\"1\"><rect x=\"28\" y=\"14\" width=\"158\" height=\"46\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"107\" y=\"34\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">preFilter（消费门控）</text><text x=\"107\" y=\"52\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">批量查 100 个品牌</text><line x1=\"107\" y1=\"60\" x2=\"107\" y2=\"96\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"115\" y=\"83\" font-size=\"12\" style=\"fill:var(--ink-2)\">getAll(100 个)</text><rect x=\"28\" y=\"100\" width=\"158\" height=\"64\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"107\" y=\"122\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">LoadingCache</text><text x=\"107\" y=\"140\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">框架托管查缓存与回写</text><text x=\"107\" y=\"156\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-3)\">（业务不用手写 Redis）</text><rect x=\"226\" y=\"96\" width=\"98\" height=\"72\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"275\" y=\"122\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Redis 缓存</text><text x=\"275\" y=\"140\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">TTL 10 分钟</text><text x=\"275\" y=\"157\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">存 Brand→Bool</text><line x1=\"186\" y1=\"118\" x2=\"222\" y2=\"118\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"204\" y=\"111\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">mget</text><text x=\"204\" y=\"138\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">3 个未命中</text></g><g data-step=\"1-1\"><rect x=\"24\" y=\"96\" width=\"166\" height=\"72\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"1\"><text x=\"350\" y=\"34\" font-size=\"15\" style=\"fill:var(--ink)\">消费者查 100 个品牌，</text><text x=\"350\" y=\"55\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">LoadingCache</tspan> 先用 mget</text><text x=\"350\" y=\"76\" font-size=\"15\" style=\"fill:var(--ink)\">查 Redis，发现 3 个未命中。</text></g><g data-step=\"2\"><line x1=\"116\" y1=\"164\" x2=\"116\" y2=\"218\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"123\" y=\"196\" font-size=\"12\" style=\"fill:var(--ink-2)\">只传 3 个未命中</text><rect x=\"28\" y=\"222\" width=\"158\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"107\" y=\"245\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">batchLoad</text><text x=\"107\" y=\"265\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">你的回源函数（查库）</text><rect x=\"226\" y=\"220\" width=\"98\" height=\"62\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"275\" y=\"244\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">CRDB 从库</text><text x=\"275\" y=\"264\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">只捞出有凭证的</text><line x1=\"186\" y1=\"242\" x2=\"222\" y2=\"242\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"204\" y=\"236\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">IN 查</text><line x1=\"224\" y1=\"262\" x2=\"189\" y2=\"262\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"206\" y=\"276\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ok)\">只回 b1</text></g><g data-step=\"2-2\"><rect x=\"24\" y=\"218\" width=\"166\" height=\"66\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"2\"><text x=\"350\" y=\"124\" font-size=\"15\" style=\"fill:var(--ink)\">框架只把未命中的 3 个交给</text><text x=\"350\" y=\"145\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">batchLoad</tspan>，查 CRDB 从库</text><text x=\"350\" y=\"166\" font-size=\"15\" style=\"fill:var(--ink)\">只捞出 1 个有凭证的 b1。</text></g><g data-step=\"3\"><line x1=\"107\" y1=\"280\" x2=\"107\" y2=\"312\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.4\"/><rect x=\"28\" y=\"316\" width=\"296\" height=\"78\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"176\" y=\"338\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">brandTokens.associateWith { it in linked }</text><text x=\"176\" y=\"358\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">在内存拼出完整 Map（还没写 Redis）：</text><text x=\"78\" y=\"380\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">b1 → true</text><text x=\"176\" y=\"380\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">b2 → false</text><text x=\"272\" y=\"380\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">b3 → false</text></g><g data-step=\"3-3\"><rect x=\"24\" y=\"312\" width=\"304\" height=\"86\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"3\"><text x=\"350\" y=\"214\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">associateWith</tspan> 只在内存填</text><text x=\"350\" y=\"235\" font-size=\"15\" style=\"fill:var(--ink)\">表：b1 配 true，没查到的</text><text x=\"350\" y=\"256\" font-size=\"15\" style=\"fill:var(--ink)\">b2、b3 也显式配 false，这</text><text x=\"350\" y=\"277\" font-size=\"15\" style=\"fill:var(--ink)\">一行本身还没写 Redis。</text></g><g data-step=\"4\"><path d=\"M 28 355 L 12 355 L 12 142 L 24 142\" fill=\"none\" marker-end=\"url(#arr-b)\" style=\"stroke:var(--accent);stroke-width:1.6\"/><text x=\"18\" y=\"196\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">交回 Map</text><line x1=\"186\" y1=\"154\" x2=\"222\" y2=\"154\" marker-end=\"url(#arr-o)\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"204\" y=\"171\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">setAsync</text></g><g data-step=\"4-4\"><rect x=\"222\" y=\"92\" width=\"106\" height=\"80\" rx=\"14\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"4\"><text x=\"350\" y=\"322\" font-size=\"15\" style=\"fill:var(--ink)\">框架拿到完整的 Map 后，自</text><text x=\"350\" y=\"343\" font-size=\"15\" style=\"fill:var(--ink)\">己调 <tspan font-weight=\"bold\">setAsync</tspan> 异步写进</text><text x=\"350\" y=\"364\" font-size=\"15\" style=\"fill:var(--ink)\">Redis，并把结果还给消费者。</text></g><g data-step=\"5\"><rect x=\"28\" y=\"414\" width=\"296\" height=\"46\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.6\"/><text x=\"176\" y=\"434\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">下次 b2、b3 再来：Redis 直接命中 false</text><text x=\"176\" y=\"451\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">Negative Caching 挡在门外，不再查 CRDB</text></g><g data-step=\"5-5\"><rect x=\"24\" y=\"410\" width=\"304\" height=\"54\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"5\"><text x=\"350\" y=\"408\" font-size=\"15\" style=\"fill:var(--ink)\">下次 b2、b3 再来直接命中</text><text x=\"350\" y=\"429\" font-size=\"15\" style=\"fill:var(--ink)\">false——这就是 <tspan font-weight=\"bold\">Negative</tspan></text><text x=\"350\" y=\"450\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Caching（负缓存）</tspan>防打库。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 把这行代码和背后两条硬约束拆透\n\n1. **`associateWith` 到底在干嘛？**\n   它是 Kotlin 标准库里的集合转换函数：遍历左边集合里的每一个元素 `it`（也就是这次缓存未命中的全部 `brandTokens`），把 `it` 当作 **Key**，把大括号里算出来的布尔值 `it in linkedBrandTokens` 当作 **Value**，拼成一张 `Map<Token<BRAND>, Boolean>`。数据库 `IN (...)` 查询只会返回“表里真的有记录”的品牌（`linkedBrandTokens`），所以用 `associateWith` 正好能把**没查出来的品牌也补齐成 `false`**。\n2. **为什么绝不能偷懒，只返回 `true` 的品牌？**（漏填 `false` 会直接踩两个大坑）\n   - **坑一：Cache Penetration（缓存穿透，99% 流量直接打爆数据库）**。`LoadingCache.getAll` 只会把你返回 `Map` 里实际存在的键值对写回 Redis。如果非 FBF 品牌没填 `false`，它们在 Redis 里永远是空的；而全站 **99% 都是非 FBF 品牌**，于是每次事件过来都会缓存未命中、直接打到 CRDB 从库，这层缓存等于白建。把 `false` 明确写进缓存，就是 **Negative Caching（负缓存，把“不存在”也当成一条合法结论缓存起来）**。\n   - **坑二：单条查询 `cache.get(key)` 直接抛异常**。底层 `LoadingCache.get(key)` 在回调 `loader(setOf(key))` 后，紧接着调的是 `.getValue(key)`；如果你返回的 `Map` 里漏了这个 key，会当场抛出 `NoSuchElementException`。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：负缓存的 10 分钟延迟怎么兜底，以及为什么用 setAsync 异步写回",
+      "md": "- **负缓存的代价与兜底**：如果一个非 FBF 品牌刚入驻签约、写进了 ShipBob 凭证，但它在 Redis 里刚被记成 `false`，那么最多 **10 分钟（TTL）** 内它的实时商品事件会被 Gate 1 丢掉。系统靠两件事兜底：① 业务在写入凭证时可以顺手调 `cache.invalidate(brandToken)` 提前清掉旧 `false`；② 新品牌入驻本身就会跑一次存量播种回填（M1.1 / M1.4），会把已有商品完整同步一遍。把 TTL 定在 10 分钟而不是 24 小时，就是在「保护数据库」和「新品牌生效延迟」之间的折中。\n- **为什么框架用 `setAsync` 异步写回 Redis？**：当 `batchLoad` 从数据库查完返回时，业务线程已经拿到正确结果了，没必要干等一次 Redis 写网络往返（降低尾延迟）。万一某次异步写回因网络抖动失败，最坏也只是下个请求多查一次从库，不会导致业务算错。\n- **源码核对锚点**：`LoadingCache.get` / `getAllInternal` 里调用 `loader(...)` 与 `cache.setAsync(...)` 的完整实现在 `core/core-cache/src/main/kotlin/com/faire/core/cache/LoadingCache.kt:22-33` 与 `109-131`。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 87,
+      "end": 175,
+      "text": "在内存里把这批查过的品牌全部填成 true 或 false，拼出一张完整的 Map 交回给外层的 LoadingCache（加载型缓存框架），再由框架替你异步写进 Redis。"
+    },
+    {
+      "start": 436,
+      "end": 459,
+      "text": "框架只把未命中的 3 个交给batchLoad"
+    },
+    {
+      "start": 790,
+      "end": 813,
+      "text": "NegativeCaching（负缓存）防打库"
+    },
+    {
+      "start": 1634,
+      "end": 1693,
+      "text": "但它在 Redis 里刚被记成 false，那么最多 10 分钟（TTL） 内它的实时商品事件会被 Gate 1 丢掉"
+    },
+    {
+      "start": 1705,
+      "end": 1759,
+      "text": "业务在写入凭证时可以顺手调 cache.invalidate(brandToken) 提前清掉旧 false"
+    },
+    {
+      "start": 1762,
+      "end": 1806,
+      "text": "新品牌入驻本身就会跑一次存量播种回填（M1.1 / M1.4），会把已有商品完整同步一遍"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "id": "mxgj62d0woo1",
+  "at": "2026-12-09T19:38:01.716Z",
+  "q": "那这个 file 他的 10 分钟 TTL 也是写在文件头部写死吗，这个是一个 codebase 常见的 practice 吗，如果是那这是一个好的 practice 吗，为什么不写在一个集中的 configuration layer / file 中",
+  "thread": "mxgis1ukqnr5",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**是就地写死的，这是 Faire 后端压倒性的主流写法，而且在绝大多数场景下是更好的工程实践。** 在 `BrandActiveShopifyIntegrationCache.kt:23` 里，10 分钟甚至连顶部常量都没抽，直接写成 `expireAfter = Duration.ofMinutes(10)`；翻遍全仓几十个 Redis 缓存，几乎清一色都把 `expireAfter` 和 `cacheName` 留在各自的类文件里，而不是塞进一个“集中配置大文件”。"
+    },
+    {
+      "t": "text",
+      "md": "### 为什么不抽进「集中配置文件」？（4 个真实工程代价）\n\n很多人刚进大厂代码库时，容易把「别写看不懂的魔法数字」误解成「所有参数都要集中放到一个全局 `Config.kt` 里」。但把每个缓存各自的 TTL 搬去集中静态文件，反而会凭空制造 4 个麻烦：\n\n1. **破坏 Locality of Behavior（行为局部性，相关的东西该放一起）**：看 `FbfBrandReplicationCache` 时，你一眼就得知道它缓存多久——这直接决定了新品牌入驻的最大延迟。把 TTL 挪到别的文件，读代码和 PR Review 都要来回跳，反而更容易漏看「10 分钟 vs 24 小时」这种业务风险。\n2. **既没换来“免发版热改”，又增加了 False Coupling（虚假耦合）**：如果只是搬进另一个静态 `.kt` 文件，以后改 TTL 照样要提 PR、过 CI、重新发版，**运维收益为零**；但所有毫不相干的业务缓存却被硬绑在了同一个文件里。\n3. **放大 Merge Contention（合并冲突）与 Bazel 构建爆炸半径**：在 Faire 这种大 monorepo（单体仓库）里，多个团队频繁改同一个集中配置文件，既容易撞冲突，在 Bazel 依赖图里还会让所有依赖这个文件的模块全部重新编译、重跑测试。\n4. **容易沦为“死配置坟场”**：半年后业务下线删掉了某个 `*Cache.kt`，放在远处集中文件里的常量极易忘删；就地写在文件里，删类就顺手清干净了。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "就地写死（Local Constant / Inline）"
+        },
+        {
+          "name": "集中静态常量（Shared Static Config）"
+        },
+        {
+          "name": "动态配置（Setting / ConfigVar）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "适用前提",
+          "values": [
+            "只给当前这 1 个类用，改的频率极低",
+            "多个类必须严格共享同一个值，改一处不能漏另一处",
+            "需要不发版线上秒级开关、灰度或应急止血"
+          ]
+        },
+        {
+          "aspect": "改一次要发版吗",
+          "values": [
+            "要（改代码提 PR 发版）",
+            "要（改代码提 PR 发版）",
+            "不用（后台热更新，几秒生效）"
+          ]
+        },
+        {
+          "aspect": "维护与耦合代价",
+          "values": [
+            "最低：高内聚，删类即删配置",
+            "中等：引入跨模块共享依赖",
+            "最高：要管配置生命周期、灰度与清理（如 setting cleanup）"
+          ]
+        },
+        {
+          "aspect": "本仓库真实例子",
+          "values": [
+            "10 分钟 TTL、IN_CLAUSE_CHUNK_SIZE=250、batchSize=100",
+            "跨模块共享的协议常量或统一错误码",
+            "总开关 ENABLE_SHIPPING_PRODUCT_REPLICATION_261202、全站缓存压缩阈值 StandardCacheConfigProvider"
+          ]
+        }
+      ],
+      "bottom": "判断口诀：单类专用且不急着线上热改 -> 就地写死；多处必须联动 -> 抽共享常量；线上可能需要秒级止血或调参 -> 上动态 Setting / ConfigVar。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：Faire 缓存框架里，哪些配置才是真正“集中管”的？",
+      "md": "你如果翻 `core/core-cache/src/main/kotlin/com/faire/core/cache/StandardCacheConfigProvider.kt:8-16`，会看到 Faire 确实有一个集中配置层，但它管的**不是**某个业务缓存过期几分钟，而是**跨全站所有缓存的平台级统一策略**，比如：\n- `STANDARD_CACHE_AUTOMATIC_COMPRESSION_MIN_SIZE_BYTES`：缓存值超过多少字节就自动压缩；\n- `STANDARD_CACHE_FAIL_ON_REDIS_DECODE_ERRORS`：Redis 反序列化失败时，全站是否立刻抛错还是降级回源。\n\n另外，如果你看到极少数缓存把 `expireAfter` 写成 `if (env.isStagingOrPrerelease) Duration.ofSeconds(10) else Duration.ofHours(1)`，那也是因为 **Staging 测试环境不想苦等 1 小时**，依然是就地写在那个缓存类里，而不是搬进全局大表。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么别急着建“集中配置层”",
+      "md": "- **隐藏的系统权衡**：把参数集中放一起看起来“整齐”，但在大仓库里会同时引入跨模块耦合、Bazel 缓存失效（重编译放大）和阅读跳转成本——遵循 **YAGNI（别为没发生的变化提前买单）**，没有“多处共享”或“线上热改”这两个硬需求，就地定义反而是最干净的架构。\n- **这次卡在哪一维**：**心智模型缺口 + 事前自问方法论**（把“消除魔法数字”和“集中放进全局配置层”画了等号）。\n- **下次提前自问**：准备把一个数字抽出去之前，先问自己两句：① *除了当前这一个类，还有谁必须和它保持一模一样？* ② *线上出事故时，我需不需要不发版在 1 分钟内改掉它？* 两题都答“否”，就放心地写成同文件私有常量或内联值。"
+    }
+  ]
+}
