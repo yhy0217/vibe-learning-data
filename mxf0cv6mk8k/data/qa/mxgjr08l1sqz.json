@@ -1,0 +1,73 @@
+{
+  "id": "mxgjr08l1sqz",
+  "at": "2026-12-09T19:54:18.741Z",
+  "q": "那你这个意思不是说现有的 codebase 中没有同时重写 preFilter + shouldConsume 的吗",
+  "quotes": [
+    "search/src/main/kotlin/com/faire/search/ads/AdsProductBoostEventConsumer.kt:38-58 与同目录的 AdsProductExclusionEventConsumer.kt:38——两者都是只重写 preFilter 做整批查从库校验，shouldConsume 直接沿用基类默认实现。"
+  ],
+  "thread": "mxgje51uxtc8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**对，你抓得非常准——在目前整个 `Faire/backend` 的生产代码（`src/main`）里，确实没有任何一个消费者同时重写了 `preFilter` 和 `shouldConsume`。**\n\n我刚在本地仓库全量核对了一遍，真实分布是这样的：\n- **只重写 `preFilter`（不碰 `shouldConsume`）**：全仓库生产代码一共 2 个，就是 `AdsProductBoostEventConsumer` 和 `AdsProductExclusionEventConsumer`（整批查一次从库校验归属）。\n- **只重写 `shouldConsume`（不碰 `preFilter`）**：全仓库有几十个，比如同在 `shipping` 里的 `ShippingBrandMilestoneBatchReplicatedEntityEventConsumer`（`shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingBrandMilestoneBatchReplicatedEntityEventConsumer.kt:40-42`），因为它只需要纯内存判断 `event.brandMilestone` 在不在白名单集合里，不涉及 Redis 或数据库查询。\n- **同时重写 `preFilter` + `shouldConsume`**：全仓库只有 1 处，而且不是生产代码，是框架自己的组件测试桩（`core/core-events/src/componentTest/kotlin/com/faire/core/event/BatchReplicatedEntityEventConsumerFixtures.kt:37-46`），专门用来验证框架按「先 `preFilter`、后 `shouldConsume`」的顺序串联执行。"
+    },
+    {
+      "t": "text",
+      "md": "### 这对你的 M1.3 消费者意味着什么？（顺手纠正一个关键事实）\n\n翻看 `CollapsingBatchEventConsumer.kt:10` 和 `BatchReplicatedEntityEventConsumer.kt:55-62` 的真实源码，会发现 `consumeBatch` 是 `final` 的：**只要继承了 `BatchReplicatedEntityEventConsumer`，每一批事件都必然先过 `preFilter(events)`，再过 `shouldConsume(event)`**——并不存在“绕过 `preFilter` 直接走单条消费”的隐藏路径（单条消费是另一套独立基类 `ReplicatedEntityEventConsumer`）。\n\n所以，如果你在 M1.3 里**已经把总开关和 FBF 品牌校验放在 `preFilter` 里了**：\n1. **没有必要为了“防漏”再去重写 `shouldConsume` 写一遍同样的开关或品牌判断**——那纯属重复逻辑；\n2. **直接不重写 `shouldConsume`**：基类的默认实现 `!event.hasPendingTranslations()` 会自动在 `preFilter` 之后生效，帮你过滤掉待翻译事件；\n3. **唯一需要同时重写 `shouldConsume` 的场景**：除了 `preFilter` 的整批 I/O 筛选外，你还有**额外的单条纯内存规则**（例如只消费某种状态，或者刻意 `return true` 放行待翻译事件）。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "只重写 preFilter"
+        },
+        {
+          "name": "只重写 shouldConsume"
+        },
+        {
+          "name": "两者同时重写"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "适用场景",
+          "values": [
+            "需要整批合并做 1 次外部 I/O（如查 Redis、查从库）或整批开关短路",
+            "只需要看单条事件自身字段做纯内存判断（如枚举白名单、非空检查）",
+            "既有整批 I/O 筛选，又有额外的单条纯内存过滤规则（或要覆盖默认的待翻译过滤）"
+          ]
+        },
+        {
+          "aspect": "基类默认规则",
+          "values": [
+            "自动生效（!hasPendingTranslations）",
+            "重写时需显式写 && super.shouldConsume(event) 才会保留",
+            "同左，需注意是否保留 super.shouldConsume(event)"
+          ]
+        },
+        {
+          "aspect": "仓库真实先例",
+          "values": [
+            "AdsProductBoostEventConsumer（生产 2 处）",
+            "ShippingBrandMilestoneBatchReplicatedEntityEventConsumer 等（生产几十处）",
+            "仅框架测试桩 BatchReplicatedEntityEventConsumerFixtures（生产 0 处）"
+          ]
+        }
+      ],
+      "bottom": "选哪个钩子只看一件事：要不要攒批省 I/O？要就用 preFilter，不要就用 shouldConsume，不要把同一份判断在两个钩子里写两遍。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么不该在两个钩子里“顺手双写保险”",
+      "md": "- **背后在权衡什么**：在基类生命周期里把同一道门控（比如开关或白名单）同时写进 `preFilter` 和 `shouldConsume`，看起来像“双保险”，实际上制造了**两处维护点**（下次改条件漏改一处就会行为分裂），还可能不小心在 `shouldConsume` 里重新引入 N+1 查询，把 `preFilter` 省下来的性能全吐回去。\n- **这次抓住了哪一维**：**局部语境 / Codebase 既有 Pattern**——直接去翻父类 `CollapsingBatchEventConsumer.kt` 的 `final override fun consumeBatch` 入口，就能用事实确认执行路径，而不用靠猜“有没有绕过路径”。\n- **下次提前自问**：重写框架的多个生命周期钩子（Hook）前，先花 30 秒看一眼父类怎么串起这些钩子——**如果入口是 `final` 且顺序固定，前一道门已经挡住的事，后一道门就别重复写。**"
+    }
+  ],
+  "marks": [
+    {
+      "start": 2288,
+      "end": 2350,
+      "text": "要不要攒批省 I/O？要就用 preFilter，不要就用 shouldConsume，不要把同一份判断在两个钩子里写两遍。"
+    }
+  ]
+}

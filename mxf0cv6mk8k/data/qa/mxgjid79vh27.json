@@ -1,0 +1,46 @@
+{
+  "id": "mxgjid79vh27",
+  "at": "2026-12-09T19:47:35.638Z",
+  "q": "相当于 preFilter 是粗筛（针对整 batch 是否需要被处理），shouldConsume 是细筛（针对单个事件看是否需要处理），但是那这样的话为什么需要粗筛和细筛，为什么不直接把 shouldConsume 的逻辑放在 preFilter 里？\n这个粗细筛的实现是有 existing pattern 的吗，有 reference 文件吗",
+  "thread": "mxgje51uxtc8",
+  "anchor": {
+    "qa": "mxgiq867kufm",
+    "start": 3238,
+    "end": 3468,
+    "text": "框架先调 preFilter(events)——拿到整批 100 条事件，调一次 filterFbfBrands（一次 Redis getAll 批量查完），如果整批都不是 FBF 品牌，直接返回空列表，连数据库事务都不开。\n对放行下来的事件，再逐条调 shouldConsume(event)——基类默认在这里过滤掉待翻译事件（!event.hasPendingTranslations()），同时也防止某些绕过 preFilter 的单条消费路径漏掉门控。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "它们不是为了“重复筛两遍”，而是把**整批省 I/O 的筛法**和**单条纯内存的默认规则**拆开：\n- **`preFilter(events)`**（批量前置过滤）让你把 100 条事件攒在一起只做 **1 次** Redis/DB 批量查询，避免在单条方法里循环查 100 次（**N+1 查询**）；\n- **`shouldConsume(event)`**（单条消费判定）是基类 `BatchReplicatedEntityEventConsumer` 自带的默认门卫（默认跳过待翻译事件 `!event.hasPendingTranslations()`），不塞进 `preFilter` 就是为了让子类只管写自己的批量 I/O 筛选，**不用每次重写都要手动记得补上基类的默认过滤**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "preFilter 与 shouldConsume 的分工",
+      "alt": "一张从上到下的三层漏斗图：preFilter 整批查一次外部存储，shouldConsume 用基类默认规则逐条纯内存过滤，最后才开库事务",
+      "svg": "<svg viewBox=\"0 0 300 226\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"32\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">preFilter（整批合并做外部查询）</text><text x=\"24\" y=\"52\" font-size=\"13\" style=\"fill:var(--ink-2)\">100 条只查 1 次缓存或从库，挡掉 99%</text><line x1=\"150\" y1=\"68\" x2=\"150\" y2=\"88\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"90\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"24\" y=\"112\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">shouldConsume（基类自带单条规则）</text><text x=\"24\" y=\"132\" font-size=\"13\" style=\"fill:var(--ink-2)\">纯内存逐条筛，自动挡掉待翻译事件</text><line x1=\"150\" y1=\"148\" x2=\"150\" y2=\"168\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"170\" width=\"276\" height=\"44\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"24\" y=\"197\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">留下的事件去重后，才开数据库事务</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**仓库里有现成的强先例（Existing Pattern）**：\n- 框架串联逻辑：`core/core-events/src/main/kotlin/com/faire/core/event/BatchReplicatedEntityEventConsumer.kt:49-62`（先调 `preFilter`，再接 `shouldConsume`）。\n- 生产标杆参考：`search/src/main/kotlin/com/faire/search/ads/AdsProductBoostEventConsumer.kt:38-58` 与同目录的 `AdsProductExclusionEventConsumer.kt:38`——两者都是只重写 `preFilter` 做整批查从库校验，`shouldConsume` 直接沿用基类默认实现。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 71,
+      "end": 131,
+      "text": "把 100 条事件攒在一起只做 1 次 Redis/DB 批量查询，避免在单条方法里循环查 100 次（N+1 查询）；"
+    },
+    {
+      "start": 161,
+      "end": 206,
+      "text": "基类 BatchReplicatedEntityEventConsumer 自带的默认门卫"
+    },
+    {
+      "start": 269,
+      "end": 286,
+      "text": "子类只管写自己的批量 I/O 筛选"
+    }
+  ]
+}
