@@ -1,0 +1,50 @@
+{
+  "id": "mxgm1hxyxlzh",
+  "at": "2026-12-09T20:58:27.478Z",
+  "q": "什么叫做 内置单行判脏？你的意思是说 DbEntityCollectionPersistor 会按整行进行改动而 ReplicatedChildReconciler 是按照单行单 field 进行改动？什么叫做 补一句 if (hasChanges(dbEntity, input)) 再更新（并且调用前保证输入列表没有重复 key）？",
+  "thread": "mxgkd0b3k5w0",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "不是「改整行 vs 只改单字段」——数据库一旦决定更新，都是更新这一行；**「单行判脏（Row-Level Dirty Check）」指的是：在决定要不要写这一行之前，先看一眼这行里的字段到底变没变，没变就直接跳过不写。**\n\n- **为什么说 `ReplicatedChildReconciler` 是「内置单行判脏」？**\n  拿前面 `US: $10`（没变）和 `CA: $12 → $15`（变了）举例：`ReplicatedChildReconciler.reconcile` 在自己代码内部就写死了 `if (hasRowChanged)`。遍历到 `US` 时，它自己对比完发现 `$10 == $10`，**直接跳过**，连更新回调都不会调；只有 `CA` 会真正触发更新。\n- **为什么 `DbEntityCollectionPersistor` 需要你「自己补一句 `if`」？**\n  因为 `DbEntityCollectionPersistor` 只负责按 key 分出删、改、增三个桶，**它不负责看内容变没变**——只要两边都有 `US`，它照样把 `US` 丢进 `updateDbEntity` 回调。如果你不想白写 `US`，就得自己在回调里补一句 `if (hasRelevantChanges)` 把它拦住。\n- **为什么调用前要「保证输入列表没有重复 key」？**\n  `DbEntityCollectionPersistor` 源码里有一句硬断言：`check(createsAndUpdatesByKey.size == createsAndUpdates.size)`。意思是如果上游事件抽风，在列表里塞了两条同 key 的记录（比如两个 `US` 价格），转成 Map 后数量变少了，它会**直接抛 `IllegalStateException` 崩掉**卡住消费；所以传给它之前，要先按 key 去重（比如 `.associateBy { key }.values`）。\n\n把这两处补上，调用平台轮子长这样："
+    },
+    {
+      "t": "view",
+      "kind": "instance",
+      "title": "给 DbEntityCollectionPersistor 补上去重与单行判脏",
+      "lang": "kotlin",
+      "code": "val uniqueInputs = event.prices.associateBy { it.toPricingGeoKey() }.values\nDbEntityCollectionPersistor.updateByUniqueIdentifiers(\n    currentDbEntities = prices,\n    createsAndUpdates = uniqueInputs,\n    updateDbEntity = { dbPrice, input ->\n        if (dbPrice.hasRelevantChanges(input)) {\n            dbPrice.sync(input)\n            session.update(dbPrice)\n        }\n    }, // 其余 key 提取与 create/delete 回调照旧\n)",
+      "marks": [
+        {
+          "line": 1,
+          "note": "调用前先按 key 去重，防止内部 check 抛异常"
+        },
+        {
+          "line": 6,
+          "note": "自己补一句单行判脏，US 这种没变的行直接跳过"
+        }
+      ]
+    },
+    {
+      "t": "text",
+      "md": "加上第 1 行防崩、第 6 行防空写之后，平台轮子在落盘侧的效果就和自写的 `ReplicatedChildReconciler.reconcile` **完全一致**了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 69,
+      "end": 108,
+      "text": "在决定要不要写这一行之前，先看一眼这行里的字段到底变没变，没变就直接跳过不写。"
+    },
+    {
+      "start": 412,
+      "end": 421,
+      "text": "不负责看内容变没变"
+    },
+    {
+      "start": 423,
+      "end": 461,
+      "text": "只要两边都有 US，它照样把 US 丢进 updateDbEntity 回调"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "id": "mxgmcqfpn39r",
+  "at": "2026-12-09T21:07:11.701Z",
+  "q": "所以你的意思是说 ShippingCatalogsEntitiesModule 按照 上游 把 副本表打包，绑进 @CrdbDefaultCustom Transactor（CRDB 事务路由器），那 ShippingProductReplicationEntitiesModule 不是也打包了这六张副本表吗",
+  "thread": "mxgk26sfp1hy",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你抓得太准了！确实**两边都打包了同样的这 6 张表**，但它们并不是重复劳动——因为 `shipping` 服务内部同时跑着**两套彼此独立的 Hibernate Entity Pool（实体池 / 事务管理器）**，这两份清单各自往**不同的池子**里登记。"
+    },
+    {
+      "t": "text",
+      "md": "用大白话讲，这就像同一个员工要在公司两栋楼上班，必须分别录进两栋楼的门禁系统：\n- **`ShippingProductReplicationEntitiesModule`**（继承 `AbstractEntitiesModule`）：把这 6 张表录进**默认 `Transactor`（无注解的默认事务管理器）**的实体池。因为 `core-events` 的事件复制消费者框架默认走的就是这个无注解通道，不录进去，消费者收完 Kafka 事件根本写不进库。\n- **`ShippingCatalogsEntitiesModule`**（继承 `AbstractCrdbDefaultCustomEntitiesModule`）：把同样的 6 张表再录进 **`@CrdbDefaultCustom` `Transactor`（纯 CRDB 专属事务路由器）**的实体池。因为 `shipping` 里的履约（Fulfillment）业务代码和组件测试都带着 `@CrdbDefaultCustom` 标记来读写 CRDB，不录进去，以后 M2 同步任务和 M3 查表就会直接报错说不认识这些表。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么同一组 6 张表要在两个 Module 里各登记一次",
+      "alt": "顶部是同一组 6 张商品副本实体类，分叉成左右两条平行通道：左边通过 ShippingProductReplicationEntitiesModule 登记进无注解的默认 Transactor 实体池，供事件复制消费者写入；右边通过 ShippingCatalogsEntitiesModule 登记进带 @CrdbDefaultCustom 标记的独立 CRDB 实体池，供履约业务代码与组件测试读写。",
+      "svg": "<svg viewBox=\"0 0 720 336\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"180\" y=\"12\" width=\"360\" height=\"52\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--ink);stroke-width:1.5\"/><text x=\"360\" y=\"34\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">同一组 6 张商品副本实体类</text><text x=\"360\" y=\"54\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">需要同时被两套独立的数据库通道认出来</text><path d=\"M 300 64 L 300 78 L 182 78 L 182 94\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr)\"/><path d=\"M 420 64 L 420 78 L 538 78 L 538 94\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"16\" y=\"96\" width=\"332\" height=\"76\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"182\" y=\"119\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">ShippingProductReplicationEntitiesModule</text><text x=\"182\" y=\"141\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">继承 AbstractEntitiesModule</text><text x=\"182\" y=\"161\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">装进默认实体池，同时刻意绕开老 MySQL</text><line x1=\"182\" y1=\"172\" x2=\"182\" y2=\"205\" style=\"stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr)\"/><text x=\"192\" y=\"194\" font-size=\"13\" style=\"fill:var(--accent)\">注册进默认池</text><rect x=\"16\" y=\"208\" width=\"332\" height=\"112\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"182\" y=\"232\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">默认 Transactor（无注解）</text><text x=\"182\" y=\"254\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">默认 Hibernate SessionFactory 实体池</text><text x=\"182\" y=\"280\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">谁用它：事件复制消费者写入副本表</text><text x=\"182\" y=\"300\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">（BatchReplicatedEntityEventConsumer）</text><rect x=\"372\" y=\"96\" width=\"332\" height=\"76\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"538\" y=\"119\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">ShippingCatalogsEntitiesModule</text><text x=\"538\" y=\"141\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">继承 AbstractCrdbDefaultCustomEntitiesModule</text><text x=\"538\" y=\"161\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">按上游域归类，只管 CRDB 专属实体池</text><line x1=\"538\" y1=\"172\" x2=\"538\" y2=\"205\" style=\"stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr)\"/><text x=\"548\" y=\"194\" font-size=\"13\" style=\"fill:var(--accent)\">注册进 CRDB 专属池</text><rect x=\"372\" y=\"208\" width=\"332\" height=\"112\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"538\" y=\"232\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">@CrdbDefaultCustom Transactor</text><text x=\"538\" y=\"254\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">独立的 CRDB Hibernate SessionFactory</text><text x=\"538\" y=\"280\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">谁用它：履约业务代码和组件测试</text><text x=\"538\" y=\"300\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">（如 M2 同步任务、M3 查商品副本）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "仓库里原本就有的库存地点实体 `DbShippingInventoryLocation` 也是完全一样的双边登记套路：一边在复制实体模块里给消费者写，一边在 `ShippingCatalogsEntitiesModule` 里给履约业务读。所以如果漏掉任何一边，对应的那条读写通道一启动就会报错「找不到该实体映射」。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 40,
+      "end": 99,
+      "text": "shipping 服务内部同时跑着两套彼此独立的 Hibernate Entity Pool（实体池 / 事务管理器）"
+    },
+    {
+      "start": 127,
+      "end": 156,
+      "text": "同一个员工要在公司两栋楼上班，必须分别录进两栋楼的门禁系统"
+    },
+    {
+      "start": 236,
+      "end": 266,
+      "text": "**默认 Transactor（无注解的默认事务管理器）**"
+    },
+    {
+      "start": 412,
+      "end": 478,
+      "text": "把同样的 6 张表再录进 **@CrdbDefaultCustom Transactor（纯 CRDB 专属事务路由器）**的实体池"
+    }
+  ]
+}
