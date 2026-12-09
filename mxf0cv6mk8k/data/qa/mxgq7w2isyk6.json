@@ -1,13 +1,71 @@
 {
   "id": "mxgq7w2isyk6",
   "at": "2026-12-09T22:55:24.186Z",
-  "q": "请你帮我 review https://github.com/Faire/backend/pull/338505/changes 现有的实现。请你根据具体文件以行级讲解。分成具体实现和测试部分。",
+  "q": "请你帮我 review https://github.com/Faire/backend/pull/338505/changes 现有的实现，然后请你根据具体文件以行级讲解 + 指出你 review 之后的可能需要额外注意 / 修改的部分。按照具体实现和测试部分讲解。",
   "thread": "mxgchldcyosm",
   "blocks": [
     {
       "t": "text",
-      "md": "*已停止生成*"
+      "md": "PR `#338505`（`[FBF-345538] Add FBF brand replication cache and credentials vendor query`，共 5 个文件、+246 行，目前 Draft，编译已过）对应的正是我们上一轮拆出来的 **PR 3（Gate 1 品牌白名单缓存 + 凭证查询基建）**。整体拆分非常干净、严格复用了 Faire 平台轮子，已经很接近可合并状态；但逐行 Review 后有 **3 个建议修改或提前拍板的点**：① 查询方法命名隐藏了 `unlinked_at IS NULL` 过滤语义；② 缓存缺少主动失效（Invalidation）入口，新入驻品牌会有 10 分钟盲窗；③ 缓存单测里对 `Transactor` 的 mock 跳过了 lambda 执行，留出了一块“胶水代码没测到”的真空带。"
+    },
+    {
+      "t": "text",
+      "md": "### 一、具体实现部分（2 个文件，行级讲解 + Review 意见）\n\n#### 1. `shipping/src/main/kotlin/com/faire/fulfillment/persistence/FulfillmentCredentialsQueries.kt`（L140–152）\n\n**逐行拆解它在做什么：**\n- **L140–144**：定义 `findBrandTokensByVendor(session: ReadSession, brandTokens: Set<Token<BRAND>>, fulfillmentVendor: FulfillmentVendor): Set<Token<BRAND>>`。入参收 `ReadSession`（只读会话），天然约束调用方可以在从库安全调用。\n- **L145**：`if (brandTokens.isEmpty()) return setOf()` —— 空集合短路保护，避免拼出非法或无意义的 `IN ()` SQL。\n- **L146–151**：用 `createYawnProjectedCriteria`（**Projection Query，投影查询**：只向数据库要你指定的列，不把整行实体和几 KB 的加密 `access_token` 拖回内存）拼 3 个条件：\n  - `addEq(fulfillmentVendor)`：限定厂商（比如只查 `SHIPBOB`）；\n  - `addIsNull(unlinkedAt)`：排除已解绑的品牌；\n  - `addIn(brandToken, brandTokens)`：只查当前这一批关注的品牌；\n  - `project(brandToken)` + `.set()`：只取 `brand_token` 一列并去重返回。\n\n**底层索引核对（已核对真实迁移脚本 `v202607282100__shipping.sqm`）：**\n- 这张表建了唯一联合索引 `unq_brand_token__fulfillment_vendor (brand_token ASC, fulfillment_vendor ASC)`。虽然代码里 `addEq(fulfillmentVendor)` 写在 `addIn(brandToken)` 前面，但 CockroachDB 的优化器会按索引列顺序自动重写为 `(brand_token, fulfillment_vendor)` 的批量点查，再回表过滤 `unlinked_at IS NULL`。全表只有 ~240 行，性能完全不是瓶颈。\n\n**Review 发现 #1（建议修改）：方法命名隐藏了 `unlinked_at IS NULL` 的过滤语义**\n- 对比同文件上面已有的方法：`singleOrNullByBrandToken`（L18）和 `criteriaByBrandTokensAndVendor`（L34）**都不过滤 `unlinkedAt`**；凡是过滤了 `unlinkedAt` 的方法，命名里都显式带了 `WithValidAuth`（如 `existsByBrandTokensWithValidAuth`）。\n- 而你新加的 `findBrandTokensByVendor` 既过滤了 `unlinkedAt IS NULL`（排除解绑），又**故意不过滤 `refreshTokenExpiresAt`**（保留 OAuth 临时过期的品牌，防止商家续签期间商品副本断更）。这个业务决策本身完全正确，但方法名里看不出来，以后别的工程师看到 `findBrandTokensByVendor` 很容易误以为它返回“所有曾绑过该厂商的品牌”。\n- **建议**：改名为 `findLinkedBrandTokensByVendor`，并补 2 行 KDoc 写明“返回未解绑的品牌，包含 token 已过期者”。\n\n---\n\n#### 2. `shipping/src/main/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCache.kt`（L1–57）\n\n**逐行拆解它在做什么：**\n- **L18–19**：文件内定义 `CACHE_NAME = \"FbfBrandReplicationCache.cache\"` 和 `CACHE_TTL = Duration.ofMinutes(10)`，符合 Faire 缓存类的本地常量惯例。\n- **L25–30**：`@Singleton` 保证整个服务进程共用同一个缓存实例；`@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)` 用于监控指标和账单归属；`@Inject internal constructor` 注入 `RedisOnlyCacheProvider` 和带 `@CrdbDefaultCustom` 注解的 `Transactor`（CockroachDB 事务管理器）。\n- **L31–38**：调用 `redisOnlyCacheProvider.getRedisLoadingCache(...)` 创建一个 **LoadingCache（读穿透加载型缓存）**——业务代码只管调 `getAll`，Redis 里有的直接返回，没命中的 key 由框架自动打包传给 `loader = ::batchLoad` 回源查库，并异步写回 Redis。值类型通过 `TypeLiteral<Boolean>()` 告诉序列化器存的是布尔值。\n- **L40–45**：对外方法 `filterFbfBrands(brandTokens)`。L41 先做空集合短路；L42 用 `brandTokens.toSet()` 先在内存去重（1 批 100 条商品事件可能全属于同一个品牌，去重后只查 1 个 key），再走 `cache.getAll(...)`；L43–44 只保留值为 `true` 的 key 返回。\n- **L47–56**：回源回调 `batchLoad(brandTokens)`。\n  - L48–54：用 `transactor.callReplicaReadOnly` 显式走 **Read Replica（只读从库）** 查 `FulfillmentVendor.SHIPBOB`。\n  - **L55 是整个类的灵魂**：`brandTokens.associateWith { it in fbfBrandTokens }`。查不到的 99% 非 FBF 品牌不会直接丢掉，而是被显式映射成 `false` 写进 Redis。这就是 **Negative Caching（负缓存）**——哪怕某个非 FBF 大品牌 1 分钟发来几千条商品事件，也只会穿透到 DB 1 次，接下来 10 分钟全在 Redis 挡掉。\n\n**Review 发现 #2（重点注意 / 需决策）：缺少缓存主动失效（Cache Invalidation）入口，存在 10 分钟冷启动盲窗**\n- 翻看 Linear 工单 `FBF-345538` 的 Scope，里面明确提过：`with cache invalidation on credential creation`。而当前 `FbfBrandReplicationCache` 里只有 `filterFbfBrands`，没有暴露 `invalidate(brandToken)`（底层 `LoadingCacheClient` 已经自带 `cache.delete(brandToken)`，参考 `catalogs` 里的 `FalseOosBannerCache`）。\n- **推一步看后果**：如果一个原本在平台上卖货的非 FBF 品牌刚刚接入 ShipBob（此时它大概率已经在 Redis 里被负缓存成了 `false`），在接下来的 **10 分钟内**：① 商家立刻编辑商品，实时消费者会把事件直接扔掉；② 如果入驻流程马上触发 M1.4 存量回填且走同一套消费者，回填事件也会被 Gate 1 挡掉！\n- **建议**：两条路二选一——要么在这个 PR 里顺手加上 3 行 `fun invalidate(brandToken: Token<BRAND>) { cache.delete(brandToken) }`（以后在 `DbFulfillmentCredentials.Factory.createOrUpdate` / 解绑流程里直接调），要么在 PR 描述里明确写清“本 PR 暂不做主动失效，接受最多 10 分钟延迟，或在 M1.4 接入时补齐”，免得 Reviewer 追问。\n\n**Review 发现 #3（轻量提醒）：CI 检查项与入参规模假设**\n- `batchLoad` 里没有对 `brandTokens` 做 `chunked` 分片：在 M1.3 消费者 `batchSize = 100` 的前提下单次 `IN (...)` 最多 100 个 token，完全安全；只要未来别有人拿它一次性扫几万个品牌就行。\n- 另外 PR 页面上的 CI 里 `build` 已经绿了，但 `Fairely specific requirements` 是红的（通常是 PR 描述模板项或 Draft 校验未满足），转为 Ready for Review 前记得点开看一眼。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "发现点"
+        },
+        {
+          "name": "风险 / 影响"
+        },
+        {
+          "name": "建议动作"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "#1 查询方法命名（FulfillmentCredentialsQueries.kt:140）",
+          "values": [
+            "findBrandTokensByVendor 暗含 unlinkedAt IS NULL，与同文件风格不一致",
+            "后续调用方易误判语义，漏查已解绑品牌",
+            "改名为 findLinkedBrandTokensByVendor 并补 KDoc"
+          ]
+        },
+        {
+          "aspect": "#2 缺少缓存失效入口（FbfBrandReplicationCache.kt）",
+          "values": [
+            "无 invalidate(brandToken)，负缓存 TTL 10 分钟",
+            "新接入 ShipBob 的品牌 10 分钟内商品事件/回填可能被丢弃",
+            "顺手加 cache.delete(brandToken) 或在 PR 描述写明延后处理"
+          ]
+        },
+        {
+          "aspect": "#3 单测 mock 跳过 lambda（FbfBrandReplicationCacheTest.kt:42）",
+          "values": [
+            "callReplicaReadOnly 的 lambda 从未执行",
+            "传给 SQL 的 SHIPBOB 参数与“仅查缺失 key”未受测试保护",
+            "改为真 CRDB + FakeRedis 组件测试，或在 PR 4a 组件测试兜底"
+          ]
+        },
+        {
+          "aspect": "#4 SQL 索引与真库测试（DbFulfillmentCredentialsTest.kt:227）",
+          "values": [
+            "5 组边界样本覆盖活跃/过期/解绑/异厂商/未查询",
+            "CRDB 可走 (brand_token, fulfillment_vendor) 唯一索引",
+            "已非常扎实，无需修改"
+          ]
+        }
+      ],
+      "bottom": "结论：PR #338505 骨架和复用度都很高，处理完 #1 命名、明确 #2 失效策略、补齐 #3 的真库验证（本 PR 或明确挂到 PR 4a）后，就能非常干净地过审。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：这两个 Review 点背后通用的工程习惯",
+      "md": "- **为什么一眼盯上方法名和 mock 写法**：\n  1. **隐含过滤条件必须上浮到 API 名字（Self-Documenting Query）**：数据库查询层最容易埋雷的地方，就是“名字看着像全量查，实现里偷偷加了业务过滤条件（如 `unlinkedAt IS NULL` / `deletedAt IS NULL`）”。在共享的 `Queries` 对象里，只要方法名和同文件兄弟方法约定不一致，半年后必有人踩坑。\n  2. **Mock 切口太靠外会制造“测试真空带”**：当你把 `transactor.callReplicaReadOnly` 整个 mock 掉直接返回假数据时，你测的其实是 `FakeRedisOnlyCacheProvider` 框架本身，而不是你自己写的 `batchLoad` 胶水逻辑。\n- **这次卡在哪一维**：属于「局部语境 / Codebase 约定（Queries 命名一致性）」+「事前自问方法论（检查测试是否真覆盖了自己写的胶水代码与缓存失效路径）」。\n- **下次提 PR 前顺手自问两句**：① 如果我把实现里的 `SHIPBOB` 改成 `UNKNOWN`，现有测试会挂吗？（不会挂 = 测试有真空带）② 如果这条数据在缓存 TTL 内从 `false` 变成 `true`，线上业务能接受这段盲窗吗？"
     }
-  ],
-  "interrupted": "stopped"
+  ]
 }
