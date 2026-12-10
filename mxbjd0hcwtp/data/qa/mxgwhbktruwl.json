@@ -1,0 +1,72 @@
+{
+  "id": "mxgwhbktruwl",
+  "at": "2026-12-10T01:50:41.885Z",
+  "q": "怎么理解 PLA，他是怎么解决全译码问题的？请你用直观易懂的方式讲解",
+  "quotes": [
+    "2. 硬件设计里的折中方案：PLA（Programmable Logic Array，可编程逻辑阵列）\n既然 ROM 的痛点是「前面的 AND 译码面被焊死成全译码 2N2^N2N 行」，工程师就发明了 PLA：\n\nROM = 固定全译码的 AND Plane（与阵列，覆盖全部 2N2^N2N 个最小项） + 可编程/掩膜刻死的 OR Plane（或阵列）。\nPLA = 可编程的 AND Plane（只放化简后真正需要的乘积项，支持 Don't Care X！） + 可编程的 OR Plane。\n这样既保留了阵列规整好布线的优点，又不用把 2N2^N2N 行全展开；而现代芯片更进一步，直接用 EDA 逻辑综合工具（Logic Synthesis） 把真值表自动编译成多层化简后的 Standard Cell（标准单元） Hardwired 门电路。"
+  ],
+  "thread": "mxgvaoc87jtm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "用一句大白话理解 **PLA（Programmable Logic Array，可编程逻辑阵列）**：**它把 ROM 前面那个「死板全枚举」的行译码器，换成了一张可以自己画规则的「AND 阵列（AND Plane）」——不关心的输入位直接不接线，从而把成千上万行压缩成寥寥几十行。**\n\n数字电路里任何控制逻辑都能写成 **Sum of Products（SOP，积之和）**：先用一堆 **AND** 查出「当前是不是某种指令条件（叫做 **Product Term，乘积项**）」，再用 **OR** 把能让某个控制信号变 `1` 的条件合起来。\n\n- **ROM 的死板之处**：它的前半段（Row Decoder）被焊死成全译码，不管你要不要，必须把 $N$ 位输入的 $2^N$ 种组合全拆开；哪怕 `sw` 指令压根不关心 `BrEq`，也得拆成两行。\n- **PLA 的解法（两招一起生效）**：\n  1. **每个输入同时给「原信号」和「反相信号」两根竖线（比如 `BrEq` 和 `~BrEq`）**：某一行规则需要它为 `1` 就连原信号，需要为 `0` 就连反相信号，**不关心（Don't Care `X`）就两根线都不连！** 这一行就能一次性覆盖多种组合，彻底干掉全译码。\n  2. **后半段 OR 阵列天生支持合并**：多条匹配规则可以自由汇总到同一个输出（比如 `PCSel = P2 + P3`），不需要像 ROM 那样为了防 Bitline 冲突而硬逼每行互斥。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "PLA 内部门级原理图：用「两根都不连」把 8 行全译码压成 3 行",
+      "alt": "L2 门级 PLA 原理图：顶部 Op1、Op0、BrEq 三个输入各自经反相器分成原信号与反相信号两根竖线穿过左侧可编程 AND Plane，仅用 3 行乘积项 P1(sw)、P2(beq)、P3(jal) 替代 ROM 原本的 8 行全译码，其中 P1 在 BrEq 与 ~BrEq 交叉处两根都不连并用黄色高亮标出 Don't Care (X)，右侧可编程 OR Plane 经两个 OR 门输出 MemRW 与 PCSel",
+      "svg": "<svg viewBox=\"0 0 860 472\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"126\" y=\"24\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Op1</text><text x=\"240\" y=\"24\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Op0</text><text x=\"350\" y=\"24\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">BrEq</text><path d=\"M 138,30 V 312\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 138,38 H 186 V 48\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><circle cx=\"138\" cy=\"38\" r=\"3.2\" style=\"fill:var(--ink)\"/><polygon points=\"178,48 194,48 186,62\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><circle cx=\"186\" cy=\"65\" r=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><path d=\"M 186,68 V 312\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 252,30 V 312\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 252,38 H 300 V 48\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><circle cx=\"252\" cy=\"38\" r=\"3.2\" style=\"fill:var(--ink)\"/><polygon points=\"292,48 308,48 300,62\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><circle cx=\"300\" cy=\"65\" r=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><path d=\"M 300,68 V 312\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 366,30 V 312\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 366,38 H 414 V 48\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><circle cx=\"366\" cy=\"38\" r=\"3.2\" style=\"fill:var(--ink)\"/><polygon points=\"406,48 422,48 414,62\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><circle cx=\"414\" cy=\"65\" r=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><path d=\"M 414,68 V 312\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><text x=\"125\" y=\"96\" font-size=\"12\" style=\"fill:var(--ink-2)\">Op1</text><text x=\"170\" y=\"96\" font-size=\"12\" style=\"fill:var(--ink-2)\">~Op1</text><text x=\"239\" y=\"96\" font-size=\"12\" style=\"fill:var(--ink-2)\">Op0</text><text x=\"284\" y=\"96\" font-size=\"12\" style=\"fill:var(--ink-2)\">~Op0</text><text x=\"351\" y=\"96\" font-size=\"12\" style=\"fill:var(--ink-2)\">BrEq</text><text x=\"396\" y=\"96\" font-size=\"12\" style=\"fill:var(--ink-2)\">~BrEq</text><rect x=\"104\" y=\"106\" width=\"388\" height=\"212\" rx=\"8\" style=\"fill:var(--paper);fill-opacity:0.55;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,4\"/><rect x=\"610\" y=\"106\" width=\"230\" height=\"212\" rx=\"8\" style=\"fill:var(--paper);fill-opacity:0.55;stroke:var(--ok);stroke-width:1.6;stroke-dasharray:5,4\"/><text x=\"186\" y=\"338\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">AND Plane（可编程与阵列）</text><text x=\"622\" y=\"96\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">OR Plane（可编程或阵列）</text><rect x=\"354\" y=\"142\" width=\"72\" height=\"28\" rx=\"5\" style=\"fill:var(--marker);fill-opacity:0.4;stroke:var(--r-causes);stroke-width:1.4;stroke-dasharray:4,3\"/><text x=\"340\" y=\"132\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">两根都不连 = X</text><text x=\"18\" y=\"160\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">P1 (sw)</text><path d=\"M 118,156 H 448\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M 448,142 L 462,142 A 14,14 0 0,1 462,170 L 448,170 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><path d=\"M 476,156 H 824\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><circle cx=\"138\" cy=\"156\" r=\"4.5\" style=\"fill:var(--accent)\"/><circle cx=\"300\" cy=\"156\" r=\"4.5\" style=\"fill:var(--accent)\"/><text x=\"506\" y=\"148\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Op1 · ~Op0</text><text x=\"18\" y=\"222\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">P2 (beq)</text><path d=\"M 118,218 H 448\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M 448,204 L 462,204 A 14,14 0 0,1 462,232 L 448,232 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><path d=\"M 476,218 H 824\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><circle cx=\"138\" cy=\"218\" r=\"4.5\" style=\"fill:var(--accent)\"/><circle cx=\"252\" cy=\"218\" r=\"4.5\" style=\"fill:var(--accent)\"/><circle cx=\"366\" cy=\"218\" r=\"4.5\" style=\"fill:var(--accent)\"/><text x=\"492\" y=\"210\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Op1 · Op0 · BrEq</text><text x=\"18\" y=\"284\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">P3 (jal)</text><path d=\"M 118,280 H 448\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M 448,266 L 462,266 A 14,14 0 0,1 462,294 L 448,294 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><path d=\"M 476,280 H 824\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><circle cx=\"186\" cy=\"280\" r=\"4.5\" style=\"fill:var(--accent)\"/><circle cx=\"252\" cy=\"280\" r=\"4.5\" style=\"fill:var(--accent)\"/><text x=\"506\" y=\"272\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">~Op1 · Op0</text><path d=\"M 668,120 V 328\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M 778,120 V 328\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><circle cx=\"668\" cy=\"156\" r=\"4.5\" style=\"fill:var(--ok)\"/><circle cx=\"778\" cy=\"218\" r=\"4.5\" style=\"fill:var(--ok)\"/><circle cx=\"778\" cy=\"280\" r=\"4.5\" style=\"fill:var(--ok)\"/><path d=\"M 652,324 Q 668,332 684,324 L 684,336 Q 684,350 668,358 Q 652,350 652,336 Z\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><path d=\"M 762,324 Q 778,332 794,324 L 794,336 Q 794,350 778,358 Q 762,350 762,336 Z\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"638\" y=\"378\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">MemRW</text><text x=\"756\" y=\"378\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">PCSel</text><rect x=\"16\" y=\"394\" width=\"422\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.4\"/><text x=\"30\" y=\"418\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">怎么干掉全译码？两根线都不连 = Don't Care (X)</text><text x=\"30\" y=\"440\" font-size=\"13\" style=\"fill:var(--ink-2)\">P1 不连 BrEq 和 ~BrEq，1 行顶 ROM 里 2 行；8 行压成 3 行！</text><rect x=\"452\" y=\"394\" width=\"392\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.4\"/><text x=\"466\" y=\"418\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">为什么不用 One-Hot？OR 阵列天生允许合并</text><text x=\"466\" y=\"440\" font-size=\"13\" style=\"fill:var(--ink-2)\">PCSel = P2 + P3，任意相关行命中就出 1，不会信号打架。</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "ROM"
+        },
+        {
+          "name": "PLA"
+        },
+        {
+          "name": "Hardwired（随机逻辑）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "前端 AND 译码",
+          "values": [
+            "固定全译码（2^N 行，全枚举）",
+            "可编程 AND Plane（支持 X，只留有效行）",
+            "按信号独立化简成多层门网"
+          ]
+        },
+        {
+          "aspect": "后端 OR 汇总",
+          "values": [
+            "可编程/掩膜刻死",
+            "可编程 OR Plane",
+            "融入多层组合门网"
+          ]
+        },
+        {
+          "aspect": "面积与布线规整度",
+          "values": [
+            "最规整，但输入一多行数指数爆炸",
+            "规整阵列 + 行数大幅缩水（折中方案）",
+            "面积最小，但手工画图杂乱（靠 EDA 综合）"
+          ]
+        },
+        {
+          "aspect": "读取延迟",
+          "values": [
+            "慢（全译码树 + 长 Bitline 电容）",
+            "中等（两级阵列，Bitline 短得多）",
+            "最快（门级数浅、短线低电容）"
+          ]
+        }
+      ],
+      "bottom": "从 ROM → PLA → Hardwired，本质上是不断用「支持 Don't Care 化简」来砍掉全译码带来的指数爆炸。"
+    }
+  ]
+}

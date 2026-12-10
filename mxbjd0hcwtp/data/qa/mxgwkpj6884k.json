@@ -1,0 +1,40 @@
+{
+  "id": "mxgwkpj6884k",
+  "at": "2026-12-10T01:53:19.938Z",
+  "q": "那为什么不选择非对称级联实现 + 1 bit extra 控制信号呢，在 ALUsel 中加 passB 不也是 fan in 变大输出寄生电容变大 吗",
+  "thread": "mxgvn9enq6ij",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你这个追问非常锋利！如果 ALU 输出端真的是一个**11 路全并联在同一根线上的扁平 11-to-1 MUX**，那多挂一路 `PassB` 确实会增加输出寄生电容。\n\n但真实芯片里不会把 10 几个输入直接并成一级扁平门，而是做成**分层树状 MUX（Hierarchical MUX Tree）**——并且把同样的「晚到信号放最后一级」技巧用在 ALU 内部：最慢的 **`ADD / SUB / SLT`（32-bit 进位链）** 直接进最顶层的 2-to-1 Root MUX，而 **`PassB`**（延迟几乎为 0）塞进另一侧**早到子树（Logic / Shift）本来就空着的槽位**里，根本不挂在 `Adder` 的输出节点上，对关键路径的 Fan-in 和电容增量都是 **0**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 ALU 内加 PassB 不增加 Adder 关键路径的 Fan-in 与寄生电容",
+      "alt": "L2 ALU 内部树状输出 MUX 结构图：早到的 Logic、Shifter 与 PassB 先进入 Stage 1 早到子树 MUX，最晚到的 Adder 直接进入最终的 Stage 2 2-to-1 Root MUX，展示 PassB 复用空槽位且不影响关键路径延迟",
+      "svg": "<svg viewBox=\"0 0 840 326\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-ctrl\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"18\" y=\"26\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">真实 ALU 的 Output MUX 是分层树状结构：PassB 躲在早到子树空槽位里</text><rect x=\"22\" y=\"58\" width=\"178\" height=\"34\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.6\"/><text x=\"111\" y=\"79\" font-size=\"12.5\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">Logic (AND / OR / XOR)</text><path d=\"M 200,75 H 308\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"22\" y=\"102\" width=\"178\" height=\"34\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.6\"/><text x=\"111\" y=\"123\" font-size=\"12.5\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">Shifter (SLL / SRL / SRA)</text><path d=\"M 200,119 H 308\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"22\" y=\"146\" width=\"178\" height=\"34\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.8\"/><text x=\"111\" y=\"167\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ok)\">PassB (直连 Port B，延迟≈0)</text><path d=\"M 200,163 H 308\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr)\"/><text x=\"254\" y=\"155\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ok)\">占已有空槽位</text><rect x=\"22\" y=\"212\" width=\"178\" height=\"44\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:2\"/><text x=\"111\" y=\"231\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Adder (ADD / SUB / SLT)</text><text x=\"111\" y=\"248\" font-size=\"11.5\" text-anchor=\"middle\" style=\"fill:var(--r-causes)\">32-bit 进位链 · 最晚到</text><path d=\"M 200,234 H 526\" style=\"fill:none;stroke:var(--marker);stroke-width:7;opacity:0.65\"/><path d=\"M 200,234 H 526\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#arr)\"/><polygon points=\"310,56 350,72 350,166 310,182\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"330\" y=\"48\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ok)\">早到子树 MUX</text><text x=\"322\" y=\"80\" font-size=\"11\" style=\"fill:var(--ink-2)\">...</text><text x=\"322\" y=\"123\" font-size=\"11\" style=\"fill:var(--ink-2)\">...</text><text x=\"316\" y=\"167\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ok)\">PassB</text><path d=\"M 330,200 V 176\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr-ctrl)\"/><text x=\"330\" y=\"214\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--accent)\">ALUSel[2:0]</text><path d=\"M 350,119 H 442 V 197 H 526\" style=\"fill:none;stroke:var(--ok);stroke-width:1.8\" marker-end=\"url(#arr)\"/><text x=\"442\" y=\"109\" font-size=\"12\" text-anchor=\"middle\" style=\"fill:var(--ok)\">早就稳定好了，等着 Adder</text><polygon points=\"528,176 564,190 564,238 528,252\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:2\"/><text x=\"536\" y=\"201\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">0</text><text x=\"536\" y=\"238\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">1</text><path d=\"M 546,148 V 182\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr-ctrl)\"/><text x=\"546\" y=\"140\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--accent)\">ALUSel[3]</text><path d=\"M 564,214 H 782\" style=\"fill:none;stroke:var(--marker);stroke-width:7;opacity:0.65\"/><path d=\"M 564,214 H 782\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#arr)\"/><line x1=\"596\" y1=\"220\" x2=\"604\" y2=\"208\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"674\" y=\"201\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">ALU Result (32-bit)</text><text x=\"674\" y=\"236\" font-size=\"12\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">Adder 依然只过这 1 级 2-to-1 MUX</text><rect x=\"22\" y=\"274\" width=\"796\" height=\"38\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"36\" y=\"298\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">关键结论：PassB 塞进早到子树的空槽位，根本不挂在 Adder 关键输出节点上 → 对 Critical Path 的 Fan-in 与电容增量 = 0</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以两种方案在**时序（Timing）**上其实都能打平，但 `PassB` 赢在剩下的两笔硬件账：\n- **零新增控制位**：`ALUSel[3:0]` 本来就有 16 个编码、只用了约 10 个，直接白嫖一个空位，不用扩宽控制总线。\n- **零新增顶层面积与布线（Area & Routing）**：省掉一整组 **32-bit 外部 2-to-1 MUX** 以及一条横跨 32 根数据线的控制信号走线。\n\n不过你的思路在工程上也完全成立：如果某款芯片里的 **ALU 是不可改的黑盒 IP**，或者 **`ASel` 本来就要为别的指令引入常数 `0`**，那用「非对称级联 `ASel` + 1 bit 控制」反而是更划算的做法。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 145,
+      "end": 172,
+      "text": "把同样的「晚到信号放最后一级」技巧用在 ALU 内部："
+    },
+    {
+      "start": 297,
+      "end": 321,
+      "text": "对关键路径的 Fan-in 和电容增量都是 0。"
+    },
+    {
+      "start": 707,
+      "end": 891,
+      "text": "两种方案在**时序（Timing）**上其实都能打平，但 PassB 赢在剩下的两笔硬件账：\n\n零新增控制位：ALUSel[3:0] 本来就有 16 个编码、只用了约 10 个，直接白嫖一个空位，不用扩宽控制总线。\n零新增顶层面积与布线（Area & Routing）：省掉一整组 32-bit 外部 2-to-1 MUX 以及一条横跨 32 根数据线的控制信号走线。"
+    }
+  ]
+}
