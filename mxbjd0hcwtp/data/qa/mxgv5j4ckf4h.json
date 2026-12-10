@@ -1,0 +1,88 @@
+{
+  "id": "mxgv5j4ckf4h",
+  "at": "2026-12-10T01:13:32.172Z",
+  "q": "给我详细讲解这个 slide 需要了解的所有知识，确认和 sides 覆盖的部分完全一致和精确。",
+  "attachments": [
+    {
+      "id": "umxgv3t91h4ha",
+      "name": "04_datapath_control-part2.pdf",
+      "file": "umxgv3t91h4ha-04_datapath_control-part2.pdf",
+      "relPath": "files/uploads/umxgv3t91h4ha-04_datapath_control-part2.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxbjd0hcwtp/files/uploads/umxgv3t91h4ha-04_datapath_control-part2.pdf",
+      "url": "upload/umxgv3t91h4ha-04_datapath_control-part2.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 1474880,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（1.4MB）",
+      "thread": "",
+      "uploadedAt": 1796865131990
+    }
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这份 Part 2（Slides 47–66）聚焦在**如何把指令变成控制信号（Control Implementation）**，以及**单周期处理器的性能天花板**。\n\n### 1. Control 的本质与 9 个控制信号（Slides 48, 59）\n- 在我们的 RV32I 单周期数据通路里，一共有 **9 个控制信号**（本质是 MUX 选择线、寄存器/内存写使能、以及功能单元模式选择），合并起来总宽度为 **15 bits**：\n  - **`PCSel`** (1b) · **`ImmSel[2:0]`** (3b) · **`BrUn`** (1b) · **`ASel`** (1b) · **`BSel`** (1b) · **`ALUSel[3:0]`** (4b) · **`MemRW`** (1b) · **`RegWEn`** (1b) · **`WBSel[1:0]`** (2b)。\n- 现代复杂微处理器的数据通路可能有多达 **数百个（100s）** 控制信号。\n\n### 2. 控制真值表（完全对照 Slides 49–54）\n> 注：Slide 54 中间有一块标注 `Incomplete` 的练习遮挡区，下表已将遮挡区对应的 `beq(1)`、`bne`、`blt`、`bltu`、`jalr` 一并补全（加斜体标出），与原 Slide 底层表格完全一致。\n\n| `Inst[31:0]` | `BrEq` | `BrLT` | `PCSel` | `ImmSel` | `BrUn` | `ASel` | `BSel` | `ALUSel` | `MemRW` | `RegWEn` | `WBSel` |\n| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n| `add` | `*` | `*` | `+4` | `*` | `*` | Reg | Reg | Add | Read | 1 | ALU |\n| `sub` | `*` | `*` | `+4` | `*` | `*` | Reg | Reg | Sub | Read | 1 | ALU |\n| `(R-R Op)` | `*` | `*` | `+4` | `*` | `*` | Reg | Reg | `(Op)` | Read | 1 | ALU |\n| `addi` | `*` | `*` | `+4` | I | `*` | Reg | Imm | Add | Read | 1 | ALU |\n| `lw` | `*` | `*` | `+4` | I | `*` | Reg | Imm | Add | Read | 1 | Mem |\n| `sw` | `*` | `*` | `+4` | S | `*` | Reg | Imm | Add | Write | 0 | `*` |\n| `beq` | 0 | `*` | `+4` | B | `*` | PC | Imm | Add | Read | 0 | `*` |\n| *`beq`* | *1* | *`*`* | *ALU* | *B* | *`*`* | *PC* | *Imm* | *Add* | *Read* | *0* | *`*`* |\n| *`bne`* | *0 / 1* | *`*`* | *ALU / +4* | *B* | *`*`* | *PC* | *Imm* | *Add* | *Read* | *0* | *`*`* |\n| *`blt`* | *`*`* | *1 (0)* | *ALU (+4)* | *B* | *0* | *PC* | *Imm* | *Add* | *Read* | *0* | *`*`* |\n| *`bltu`* | *`*`* | *1 (0)* | *ALU (+4)* | *B* | *1* | *PC* | *Imm* | *Add* | *Read* | *0* | *`*`* |\n| *`jalr`* | *`*`* | *`*`* | *ALU* | *I* | *`*`* | *Reg* | *Imm* | *Add* | *Read* | *1* | *PC+4* |\n| `jal` | `*` | `*` | ALU | J | `*` | PC | Imm | Add | Read | 1 | PC+4 |\n| `auipc` | `*` | `*` | `+4` | U | `*` | PC | Imm | Add | Read | 1 | ALU |\n\n### 3. 为什么 RISC-V 被称为 “9-bit ISA”？（Slides 56–57）\n- 整个 ECE 320 覆盖的 RV32I 指令集（不含 `FENCE`/`ECALL`/`EBREAK`/`CSR*`）中，**所有指令类型仅需 9 个 bit 就能唯一区分**：\n  - **`inst[30]`**（1 bit：区分 `ADD/SUB`、`SRL/SRA`、`SRLI/SRAI`）\n  - **`inst[14:12]`**（3 bits：`funct3`）\n  - **`inst[6:2]`**（5 bits：`opcode` 的高 5 位；因为所有标准 32-bit RV32I 指令的 **`inst[1:0]` 恒为 `11`**，不用译码！）\n- 把部分控制信息直接编码在指令固定字段里（例如寄存器编号直连 `RegFile`），**优点**是极大简化控制器硬件，**代价**是需要非常精心的 ISA 编码设计。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "L1/L2 控制器硬件实现对比：ROM 查表法（Slides 58–60） vs 组合逻辑门译码（Slide 61）",
+      "alt": "控制器硬件实现对比图：左侧将 32-bit 指令裁剪为 9-bit（inst[30], inst[14:12], inst[6:2]）并与 BrEq、BrLT 拼成 11-bit 控制输入；右侧上方展示 ROM 实现（11-bit 进 Address Decoder 选出 2048 行中的一条 15-bit Control Word，拆出全部 9 个控制信号与精确位宽）；右侧下方展示 Combinational Logic 实现（利用 IEEE 逻辑门与 Don't Care 化简，速度更快，满足 Control 必须快于 Datapath 的要求）",
+      "svg": "<svg viewBox=\"0 0 860 356\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"ac\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"16\" y=\"22\" font-size=\"13\" style=\"fill:var(--ink-2)\">目标完全相同：把 11-bit 输入（9-bit 指令类型 + BrEq + BrLT）翻译成 15-bit 控制输出（9 个控制信号）</text><rect x=\"16\" y=\"92\" width=\"170\" height=\"166\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"101\" y=\"114\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\">11-bit 控制器输入</text><rect x=\"28\" y=\"128\" width=\"146\" height=\"58\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"101\" y=\"148\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">Inst[30, 14:12, 6:2]</text><text x=\"101\" y=\"166\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">9-bit ISA 类型编码</text><text x=\"101\" y=\"180\" text-anchor=\"middle\" font-size=\"10\" style=\"fill:var(--ink-2)\">(inst[1:0] 恒为 11 省去)</text><rect x=\"28\" y=\"196\" width=\"68\" height=\"26\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"62\" y=\"214\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\">BrEq (1b)</text><rect x=\"106\" y=\"196\" width=\"68\" height=\"26\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"140\" y=\"214\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\">BrLT (1b)</text><text x=\"101\" y=\"246\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">9 + 1 + 1 = 11 bits</text><path d=\"M 186 174 H 236 M 236 108 V 256 M 236 108 H 280 M 236 256 H 280\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#a)\"/><path d=\"M 236 108 H 280\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#a)\"/><circle cx=\"236\" cy=\"174\" r=\"3.5\" style=\"fill:var(--ink)\"/><line x1=\"206\" y1=\"180\" x2=\"214\" y2=\"168\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"210\" y=\"163\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\">11</text><rect x=\"272\" y=\"38\" width=\"376\" height=\"144\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-dasharray:5,4\"/><text x=\"460\" y=\"56\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\">方案 1：Control ROM（查表法 · 适合 CISC 微码）</text><polygon points=\"286,74 352,64 352,162 286,152\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"319\" y=\"108\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Address</text><text x=\"319\" y=\"124\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Decoder</text><text x=\"319\" y=\"142\" text-anchor=\"middle\" font-size=\"10\" style=\"fill:var(--ink-2)\">11 → 2048</text><rect x=\"382\" y=\"68\" width=\"246\" height=\"92\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><line x1=\"382\" y1=\"91\" x2=\"628\" y2=\"91\" style=\"stroke:var(--rule)\"/><line x1=\"382\" y1=\"114\" x2=\"628\" y2=\"114\" style=\"stroke:var(--rule)\"/><line x1=\"382\" y1=\"137\" x2=\"628\" y2=\"137\" style=\"stroke:var(--rule)\"/><text x=\"505\" y=\"84\" text-anchor=\"middle\" font-size=\"11.5\">Control Word for add (15 bits)</text><text x=\"505\" y=\"107\" text-anchor=\"middle\" font-size=\"11.5\">Control Word for sub (15 bits)</text><text x=\"505\" y=\"130\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">⋮ 共 2¹¹ = 2048 行 ⋮</text><text x=\"505\" y=\"153\" text-anchor=\"middle\" font-size=\"11.5\">Control Word for jal (15 bits)</text><path d=\"M 352 80 H 382\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\" marker-end=\"url(#a)\"/><path d=\"M 352 103 H 382\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\" marker-end=\"url(#a)\"/><path d=\"M 352 148 H 382\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\" marker-end=\"url(#a)\"/><text x=\"460\" y=\"175\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--r-contrast)\">短板：指令多时（~4KB）译码慢，容易拖慢关键路径</text><rect x=\"272\" y=\"196\" width=\"376\" height=\"124\" rx=\"8\" style=\"fill:var(--marker);opacity:0.2;stroke:var(--ok);stroke-width:1.8\"/><text x=\"460\" y=\"216\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">方案 2：Combinational Logic（组合逻辑门 · Lab 采用）</text><path d=\"M 286 244 H 346 M 286 268 H 346\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\"/><path d=\"M 346,236 L 368,236 A 18,18 0 0,1 368,272 L 346,272 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 386 254 H 434\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\"/><path d=\"M 430,236 Q 440,255 430,274 L 446,274 Q 464,274 474,255 Q 464,236 446,236 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 474 255 H 628\" style=\"fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#ac)\"/><text x=\"554\" y=\"246\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">利用 * (Don't Care) 化简</text><text x=\"460\" y=\"306\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">优势：门级延迟极低，确保 Control 永远快于 Datapath！</text><path d=\"M 628 114 H 678 V 176 H 706\" style=\"fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#ac)\"/><path d=\"M 628 255 H 678 V 176\" style=\"fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:5,4\"/><circle cx=\"678\" cy=\"176\" r=\"3.2\" style=\"fill:var(--accent)\"/><line x1=\"688\" y1=\"182\" x2=\"696\" y2=\"170\" style=\"stroke:var(--accent);stroke-width:1.4\"/><text x=\"692\" y=\"165\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--accent)\">15</text><rect x=\"706\" y=\"52\" width=\"138\" height=\"250\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"775\" y=\"74\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">15-bit 控制输出</text><text x=\"720\" y=\"98\" font-size=\"11.5\">PCSel (1b)</text><text x=\"720\" y=\"120\" font-size=\"11.5\">ImmSel[2:0] (3b)</text><text x=\"720\" y=\"142\" font-size=\"11.5\">BrUn (1b)</text><text x=\"720\" y=\"164\" font-size=\"11.5\">ASel (1b)</text><text x=\"720\" y=\"186\" font-size=\"11.5\">BSel (1b)</text><text x=\"720\" y=\"208\" font-size=\"11.5\">ALUSel[3:0] (4b)</text><text x=\"720\" y=\"230\" font-size=\"11.5\">MemRW (1b)</text><text x=\"720\" y=\"252\" font-size=\"11.5\">RegWEn (1b)</text><text x=\"720\" y=\"274\" font-size=\"11.5\">WBSel[1:0] (2b)</text><text x=\"775\" y=\"294\" text-anchor=\"middle\" font-size=\"10.5\" style=\"fill:var(--ink-2)\">合计 9 组 / 15 bits</text><text x=\"430\" y=\"344\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">硬性原则（Slide 61）：Control 必须比 Datapath 更快，否则控制信号会成为新的关键路径瓶颈！</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 4. 控制器的两种实现权衡（Slides 57–61）\n- **Option #1 · ROM（Read-Only Memory，只读存储器）**：\n  - 原理像不可写的 RAM：用 **11-bit**（9-bit 指令类型 + `BrEq` + `BrLT`）作地址索引，经 **Address Decoder** 直接读出对应行的 **15-bit Control Word（控制字）**（经典案例：**CISC microcode，微码**）。\n  - **局限（Slide 61）**：对 7 条指令、9 个控制信号还行；但真实处理器有 **100+ 条指令、300+ 个控制信号**，需要 **30,000+ control bits（~4 KB）**——面积不算大，但**很难做得足够快**。而架构设计有一条铁律：**Control must be faster than datapath（控制通路必须快于数据通路）**。\n- **Option #2 · Combinational Logic（组合逻辑门，多周期时则是 FSM）**：\n  - 直接用逻辑门（大一/大三数字逻辑的卡诺图/综合化简）实现真值表，能充分利用真值表里大量的 **`*`（Don't Care）** 砍掉多余门电路，速度远快于大 ROM——这也是你在 **ECE 320 Lab** 里实际采用的做法。\n\n### 5. 单周期处理器的性能分析（Slide 65）\n- **优点（`+`）**：性能公式极其简单——每条指令固定 1 个周期，即 **$\\text{CPI} = 1$**：\n  $$\\text{Seconds / program} = (\\text{insns / program}) \\times 1\\text{ CPI} \\times (N\\text{ seconds / cycle})$$\n- **致命短板（`-`）：太慢（Slow!）**：\n  - 时钟周期 $N$ 必须被拉长到能容纳**最慢的那条指令**。\n  - 在我们的 RV32I 数据通路里，最慢指令是 **`lw`**，它必须依次串联走完 **5 个结构**：**`IMEM` → `RegFile (read)` → `ALU` → `DMEM` → `RegFile (write)`**。\n  - 结果就是所有快指令（比如 `add`）都得陪着 `lw` 跑超慢时钟——*“Who will buy a machine with a slow clock?”*，这也直接引出了下一单元的 **Pipelining（流水线）**。"
+    },
+    {
+      "t": "fold",
+      "title": "细节核对：Slide 59 的 15-bit 位宽是怎么算出来的？以及 jal / auipc 怎么复用通路？",
+      "md": "1. **15-bit 控制输出位宽拆解（Slide 59）**：\n   - `PCSel` (**1 bit**)：`0`=`pc+4`，`1`=`alu`。\n   - `ImmSel[2:0]` (**3 bits**)：需要编码 **I / S / B / U / J** 共 5 种立即数格式（$2^2 = 4$ 不够，至少 3 bits）。\n   - `BrUn` (**1 bit**)：`0`=有符号，`1`=无符号。\n   - `ASel` (**1 bit**)：`0`=`Reg[rs1]`，`1`=`PC`。\n   - `BSel` (**1 bit**)：`0`=`Reg[rs2]`，`1`=`imm`。\n   - `ALUSel[3:0]` (**4 bits**)：RV32I 有 `ADD/SUB/SLL/SLT/SLTU/XOR/SRL/SRA/OR/AND` 等 10+ 种运算（加上 `LUI` 可能的 `PassB`），$2^3 = 8$ 不够，需 4 bits。\n   - `MemRW` (**1 bit**)：`Read` / `Write`。\n   - `RegWEn` (**1 bit**)：`0` / `1`。\n   - `WBSel[1:0]` (**2 bits**)：3 选 1（`0`=`mem`，`1`=`alu`，`2`=`pc+4`）。\n   - 合计：$1 + 3 + 1 + 1 + 1 + 4 + 1 + 1 + 2 = \\mathbf{15\\text{ bits}}$。\n\n2. **`jal` 与 `auipc` 在 Slide 54 里为什么零硬件改动就能支持？**\n   - **`jal`（J-type）**：`ASel=PC`、`BSel=Imm`（`ImmSel=J`）、`ALUSel=Add` 算出 `PC + imm` 送回 `PCSel=ALU` 跳转；同时 `WBSel=PC+4`、`RegWEn=1` 把返回地址存进 `Reg[rd]`。\n   - **`auipc`（U-type）**：同样用 `ASel=PC`、`BSel=Imm`（`ImmSel=U`）、`ALUSel=Add` 算出 `PC + imm`，但不跳转（`PCSel=+4`），而是把结果经 `WBSel=ALU`、`RegWEn=1` 写进 `Reg[rd]`！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 1102,
+      "end": 1103,
+      "text": "J"
+    },
+    {
+      "start": 1124,
+      "end": 1128,
+      "text": "PC+4"
+    },
+    {
+      "start": 1144,
+      "end": 1145,
+      "text": "U"
+    },
+    {
+      "start": 1218,
+      "end": 1295,
+      "text": "整个 ECE 320 覆盖的 RV32I 指令集（不含 FENCE/ECALL/EBREAK/CSR*）中，所有指令类型仅需 9 个 bit 就能唯一区分"
+    },
+    {
+      "start": 1297,
+      "end": 1446,
+      "text": "inst[30]（1 bit：区分 ADD/SUB、SRL/SRA、SRLI/SRAI）\ninst[14:12]（3 bits：funct3）\ninst[6:2]（5 bits：opcode 的高 5 位；因为所有标准 32-bit RV32I 指令的 inst[1:0] 恒为 11，不用译码！）"
+    },
+    {
+      "start": 1759,
+      "end": 1788,
+      "text": "Control ROM（查表法 · 适合 CISC 微码）"
+    },
+    {
+      "start": 2041,
+      "end": 2047,
+      "text": "15-bit"
+    },
+    {
+      "start": 2272,
+      "end": 2299,
+      "text": "ROM（Read-Only Memory，只读存储器）"
+    }
+  ]
+}
