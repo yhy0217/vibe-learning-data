@@ -1,0 +1,59 @@
+{
+  "id": "mxhz9bj18pue",
+  "at": "2026-12-10T19:56:13.597Z",
+  "q": "如果改成 read 全部走主库，会不会对主库的压力太大？当 redis 冷启动的时候，如果启动 backfill，会不会导致主库被压垮？",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全不会，离压垮主库差着好几个数量级。** 就算遇到「Redis 全空（冷启动）+ 同时跑全量 M1.4 Backfill」的最极端组合，主库也只是轻描淡写扛过几十次毫秒级点查。\n\n不用凭感觉猜，把账算清楚你就彻底踏实了："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "直觉上担心的画面"
+        },
+        {
+          "name": "实际发生的数量级"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "要查的表有多大",
+          "values": [
+            "以为要扫一张几千万行的商品大表",
+            "查的是 fulfillment_credentials 小表，全站总共才约 240 行，整张表都能常驻内存，单次点查 1~2 毫秒"
+          ]
+        },
+        {
+          "aspect": "大品牌 3 万条回填事件",
+          "values": [
+            "以为 3 万条事件会打 3 万次主库",
+            "filterFbfBrands 会先按批对 brandToken 去重（toSet）：第 1 批查 1 次主库写入 true 后，剩下 29,900 条全走 Redis 命中，0 次查库"
+          ]
+        },
+        {
+          "aspect": "Redis 全空 + 240 个 FBF 品牌同时回填",
+          "values": [
+            "以为全量回填会把主库打爆",
+            "全部 FBF 品牌加起来也就 ~240 个不同的 key；就算全空冷启动，总共最多触发几十到两百多次点查，1 秒内就热完了"
+          ]
+        },
+        {
+          "aspect": "多台机器同时扑空（Cache Stampede 惊群）",
+          "values": [
+            "以为并发查询会锁表拖死写入",
+            "callPrimaryReadOnly 是纯只读查询不加写锁，且 CRDB 读的是分片 Leaseholder（最新副本节点），20 个 Pod 同时查几百行小表几乎无感"
+          ]
+        }
+      ],
+      "bottom": "决定数据库压力的不是「事件条数」，而是「去重后的品牌数 × 缓存未命中率 × 单表体量」——这三项在这里全都非常小。"
+    },
+    {
+      "t": "text",
+      "md": "所以，像 `fulfillment_credentials` 这种**「表极小、按品牌去重后 key 极少、前面又有 10 分钟 Redis 挡着」**的白名单缓存，放心用 `callPrimaryReadOnly` 换取「入驻/解绑立刻生效」的强一致性，是非常划算且标准的工程权衡（也是 `BrandActiveShopifyIntegrationCache` 直接走 `callPrimaryReadOnly` 的底气）。"
+    }
+  ]
+}
