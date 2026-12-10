@@ -1,0 +1,35 @@
+{
+  "id": "mxhp9yzc9dms",
+  "at": "2026-12-10T15:16:47.832Z",
+  "q": "你针对这个文件指出的 reviewer 发现是什么意思？请你用直观易懂的方式讲解",
+  "thread": "mxho8azqvqmc",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这句话用大白话说就是：**方法名和它实际干的活“货不对板”，藏了一个悄悄生效的过滤条件。**\n\n`FulfillmentCredentialsQueries` 这个文件里其实有一套默认的命名默契：名字里**不加任何限定词**的方法，默认查的是表里所有记录（不管解没解绑）；只要在 SQL 里**悄悄加了过滤条件**，方法名里就要明说。你新加的 `findBrandTokensByVendor` 名字听起来像“查全部”，但代码里其实筛掉了已解绑（`unlinked_at IS NULL`）的品牌。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "fulfillment_credentials 的三层数据范围与方法命名对应关系",
+      "alt": "三层嵌套方框图：最外层是全部凭证记录（方法名不加修饰），中间层高亮为未解绑记录（对应新方法，应改名为 findLinkedBrandTokensByVendor），最内层是有效授权记录（已有方法均带 WithValidAuth）。",
+      "svg": "<svg viewBox=\"0 0 720 270\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"20\" y=\"20\" width=\"680\" height=\"230\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"40\" y=\"48\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">全部凭证记录（含已解绑）</text><text x=\"236\" y=\"48\" font-size=\"14\" style=\"fill:var(--ink-2)\">方法名不加修饰：singleOrNullByBrandToken</text><rect x=\"44\" y=\"68\" width=\"632\" height=\"162\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"64\" y=\"96\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">未解绑（Linked：unlinked_at IS NULL，含 OAuth 临时过期）</text><text x=\"64\" y=\"122\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">你的新方法落在这里，改名 findLinkedBrandTokensByVendor 让名字和范围一致</text><rect x=\"68\" y=\"140\" width=\"584\" height=\"72\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"88\" y=\"168\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">有效授权（Valid Auth：未解绑且 OAuth 未过期）</text><text x=\"88\" y=\"194\" font-size=\"14\" style=\"fill:var(--ink-2)\">已有方法都带 WithValidAuth：existsByBrandTokensWithValidAuth</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**如果不改名会有什么坑？** 半年后如果另一个同事要写对账或清理脚本，需要查“历史上所有绑过 ShipBob 的品牌（包括已解绑的）”，他看到 `findBrandTokensByVendor` 以为是查最外层，直接拿来用，结果悄悄漏掉所有已解绑品牌——这种不报错、只少数据的 **Silent Bug（静默错误）** 最难排查。把名字改成 `findLinkedBrandTokensByVendor` 再补两行 KDoc 说明“含过期 token”，这三层边界就彻底清楚了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 91,
+      "end": 125,
+      "text": "名字里不加任何限定词的方法，默认查的是表里所有记录（不管解没解绑）；"
+    },
+    {
+      "start": 194,
+      "end": 229,
+      "text": "代码里其实筛掉了已解绑（unlinked_at IS NULL）的品牌"
+    }
+  ]
+}

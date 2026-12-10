@@ -1,0 +1,19 @@
+{
+  "id": "mxhpg55ufmkb",
+  "at": "2026-12-10T15:21:35.778Z",
+  "q": "什么叫做 “解绑”？你的意思是说 FulfillmentCredentialsQueries 这个文件里面名字里不加任何限定词的方法，默认查的是表里所有记录，但是这个方法只查未解绑？那 existsByBrandTokensWithValidAuth 这个应该查的是 未解绑 + 有效授权，它加了限定词了嘛？怎么理解限定词？",
+  "thread": "mxho8azqvqmc",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "### 1. 什么叫「解绑（Unlink）」？\n当一个品牌退出 FBF、不再用 ShipBob 履约时，系统**不会把 `fulfillment_credentials` 表里那一行直接 `DELETE` 删掉**，而是做 **Soft Delete（软删除/软解绑）**：保留这行历史记录，只往 `unlinked_at` 这一列填上解绑的时间戳（方便留审计记录，万一品牌以后重新绑定，把 `unlinked_at` 重新清空成 `null` 就行）。\n所以表里每一行都有两种状态：\n- `unlinked_at IS NULL`：**未解绑（Linked）**，品牌目前还在绑定状态。\n- `unlinked_at IS NOT NULL`：**已解绑（Unlinked）**，品牌已经退出了，这行只是历史留档。\n\n### 2. 什么叫方法名里的「限定词（Qualifier）」？\n把方法名想成商品外包装上的标签：**限定词就是写在名字里、专门告诉调用方「我在 SQL 的 `WHERE` 里帮你额外过滤了什么状态」的那个词**。\n\n你直接把同文件里这三个名字摆在一起看，就秒懂了：\n- **`singleOrNullByBrandToken` / `criteriaByBrandTokensAndVendor`**（**没加限定词**）：标签上只写了按品牌和厂商查，没说按状态筛选 → 所以它默认查**全部行**（不管有没有解绑、token 过没过期）。\n- **`existsByBrandTokensWithValidAuth`**（**加了限定词 `WithValidAuth`**）：对，它查的是「未解绑 + OAuth 未过期」，而且它把 `WithValidAuth`（有效授权）这个限定词**明明白白写在了名字末尾**，别人一看名字就知道它过滤了失效和解绑的记录。\n- **`findBrandTokensByVendor`**（**你的原名，漏了限定词**）：代码里加了 `addIsNull(unlinkedAt)`（只查未解绑），但名字里没写任何状态词，看起来就像“查全部”。改成 **`findLinkedBrandTokensByVendor`** 后，`Linked` 就是补上去的限定词——别人一眼就知道它只返回“未解绑”的品牌。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 48,
+      "end": 120,
+      "text": "系统不会把 fulfillment_credentials 表里那一行直接 DELETE 删掉，而是做 Soft Delete（软删除/软解绑）"
+    }
+  ]
+}

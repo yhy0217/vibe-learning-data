@@ -1,0 +1,32 @@
+{
+  "id": "mxhplply6mkx",
+  "at": "2026-12-10T15:25:55.558Z",
+  "q": "请你用直观易懂的方式给我解释这个部分 - 你是什么意思？什么叫做主动失效？怎么理解 M1.4 要做的东西和这里之间的联系",
+  "thread": "mxhpjl55fwcz",
+  "anchor": {
+    "qa": "mxgq7w2isyk6",
+    "start": 3061,
+    "end": 3779,
+    "text": "Review 发现 #2（重点注意 / 需决策）：缺少缓存主动失效（Cache Invalidation）入口，存在 10 分钟冷启动盲窗\n\n翻看 Linear 工单 FBF-345538 的 Scope，里面明确提过：with cache invalidation on credential creation。而当前 FbfBrandReplicationCache 里只有 filterFbfBrands，没有暴露 invalidate(brandToken)（底层 LoadingCacheClient 已经自带 cache.delete(brandToken)，参考 catalogs 里的 FalseOosBannerCache）。\n推一步看后果：如果一个原本在平台上卖货的非 FBF 品牌刚刚接入 ShipBob（此时它大概率已经在 Redis 里被负缓存成了 false），在接下来的 10 分钟内：① 商家立刻编辑商品，实时消费者会把事件直接扔掉；② 如果入驻流程马上触发 M1.4 存量回填且走同一套消费者，回填事件也会被 Gate 1 挡掉！\n建议：两条路二选一——要么在这个 PR 里顺手加上 3 行 fun invalidate(brandToken: Token<BRAND>) { cache.delete(brandToken) }（以后在 DbFulfillmentCredentials.Factory.createOrUpdate / 解绑流程里直接调），要么在 PR 描述里明确写清“本 PR 暂不做主动失效，接受最多 10 分钟延迟，或在 M1.4 接入时补齐”，免得 Reviewer 追问。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**主动失效（Cache Invalidation）**就是不等 Redis 里那条 10 分钟的旧记录自己过期，而是在品牌刚绑定 ShipBob 凭证时，代码**主动把缓存里那条「它不是 FBF（`false`）」删掉**。它和 **M1.4（存量回填）** 直接咬合：品牌刚入驻时，M1.4 会立刻把它的老商品补发给 `shipping`，而且走的还是同一道 **Gate 1** 门卫（`FbfBrandReplicationCache`）——如果没提前清掉旧的 `false`，刚补发出来的老商品就会被门卫误判成非 FBF 品牌直接扔掉。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 M1.4 存量回填需要缓存主动失效",
+      "alt": "纵向四步对比图：展示 FbfBrandReplicationCache 留存 10 分钟旧 false 缓存时，M1.4 回填在未做与做了 Cache Invalidation 下的截然不同结果",
+      "svg": "<svg viewBox=\"0 0 300 332\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"14\" y=\"10\" width=\"272\" height=\"54\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"26\" y=\"31\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">FbfBrandReplicationCache（Redis）</text><text x=\"26\" y=\"51\" font-size=\"13\" style=\"fill:var(--ink-2)\">之前记了品牌 A 是 false，要留 10 分钟</text><line x1=\"150\" y1=\"64\" x2=\"150\" y2=\"84\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"14\" y=\"88\" width=\"272\" height=\"54\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"26\" y=\"109\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">品牌刚入驻，M1.4 立刻回填老商品</text><text x=\"26\" y=\"129\" font-size=\"13\" style=\"fill:var(--ink)\">回填事件会经过同一道 Gate 1 门卫</text><line x1=\"150\" y1=\"142\" x2=\"150\" y2=\"162\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"14\" y=\"166\" width=\"272\" height=\"70\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"26\" y=\"187\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">没做 Cache Invalidation（主动失效）</text><text x=\"26\" y=\"207\" font-size=\"13\" style=\"fill:var(--ink)\">门卫读到旧的 false，把回填商品全扔掉</text><text x=\"26\" y=\"225\" font-size=\"13\" style=\"fill:var(--ink-2)\">新入驻头 10 分钟形成盲窗，会漏数据</text><rect x=\"14\" y=\"250\" width=\"272\" height=\"70\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"26\" y=\"271\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">做了 Cache Invalidation（主动失效）</text><text x=\"26\" y=\"291\" font-size=\"13\" style=\"fill:var(--ink)\">绑定凭证时立刻删掉旧缓存</text><text x=\"26\" y=\"309\" font-size=\"13\" style=\"fill:var(--ink-2)\">门卫回库查到 true，回填商品顺利入库</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 26,
+      "end": 102,
+      "text": "不等 Redis 里那条 10 分钟的旧记录自己过期，而是在品牌刚绑定 ShipBob 凭证时，代码主动把缓存里那条「它不是 FBF（false）」删掉"
+    }
+  ]
+}
