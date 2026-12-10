@@ -1,0 +1,81 @@
+{
+  "id": "mxhr3ukybo6w",
+  "at": "2026-12-10T16:08:01.426Z",
+  "q": "hm。那这样的话我们这个 PR 接入 chunked 的话是不是可以直接沿用这个部分的实现？这两个文件的实现方式有什么不同，参考哪一个会更接近我们的需求？",
+  "quotes": [
+    "就在你同包的两个真实标杆：\n\nshipping/src/main/kotlin/com/faire/fulfillment/queries/FulfillmentProductVendorMatchesQueries.kt（第 18 行定义 QUERY_BATCH_SIZE = 100，第 163–182 行、203–220 行）\n先 if (tokens.isEmpty()) return emptySet() 判空；\n再 tokens.chunked(QUERY_BATCH_SIZE).flatMapTo(mutableSetOf()) { batch -> session.createYawnProjectedCriteria(...) { addIn(..., batch) }.list() }。\n\n\nshipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingBrandMilestoneBatchReplicatedEntityEventConsumer.kt（第 19 行 IN_CLAUSE_CHUNK_SIZE = 250，第 52–66 行）\n同模块复制消费者里用 entityKeys.asSequence().chunked(IN_CLAUSE_CHUNK_SIZE).flatMap { ... } 分批回查副本表。"
+  ],
+  "thread": "mxhq11bwkbnz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**可以直接沿用，而且应该参考第 1 个（`FulfillmentProductVendorMatchesQueries.kt`），把 `chunked` 写在 Query 层，而不是写在 `FbfBrandReplicationCache.batchLoad` 里。**\n\n原因很直接：SQL `IN (...)` 怕超长是**数据库查询层（Persistence / Query Layer）**的职责。把分片封在 Query 方法里，将来不管是缓存的 `batchLoad` 还是别的定时任务来调它，都自动安全，不用每个调用方自己记着切分。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "FulfillmentProductVendorMatchesQueries（推荐参考）"
+        },
+        {
+          "name": "ShippingBrandMilestoneConsumer"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "所在层级",
+          "values": [
+            "通用 Query 查询层，所有调用方共享保护",
+            "某个特定 Consumer 内部，只服务自己的回查"
+          ]
+        },
+        {
+          "aspect": "SQL 条件形态",
+          "values": [
+            "单列 IN 查询（addIn(列, batch)），直接查一列 token",
+            "复合主键查询，用 addOr 拼一堆 (brand AND milestone)"
+          ]
+        },
+        {
+          "aspect": "返回与合并方式",
+          "values": [
+            "只投影单列，用 flatMapTo(mutableSetOf()) 直接去重合并成 Set",
+            "查整行 Entity，用 associateBy 拼成 Map<PrimaryKey, Entity>"
+          ]
+        },
+        {
+          "aspect": "集合处理方式",
+          "values": [
+            "直接 .chunked(100)（急切求值 Eager），代码最短最直观",
+            "先 .asSequence().chunked(250)（惰性求值 Lazy），少建中间小列表"
+          ]
+        },
+        {
+          "aspect": "与你们 PR 的匹配度",
+          "values": [
+            "几乎 1:1 匹配（同样是单列 brandToken 的 IN 查 Set）",
+            "场景更重，复合主键 OR 拼装逻辑你们用不到"
+          ]
+        }
+      ],
+      "bottom": "你们查的是「一批 brandToken 对应的活跃凭证集合」，单列 IN + 投影返回 Set，和 FulfillmentProductVendorMatchesQueries 的 findActivePrepackProductTokensByTokens 完全同构。"
+    },
+    {
+      "t": "text",
+      "md": "具体落地到你们这个 PR，照着 `FulfillmentProductVendorMatchesQueries.kt` 第 203–220 行走最顺手：\n- **先判空**：`if (brandTokens.isEmpty()) return emptySet()`，避免传入空集合生成非法 SQL `IN ()`。\n- **在 Query 里分片并直接合并进 Set**：用 `brandTokens.chunked(QUERY_BATCH_SIZE).flatMapTo(mutableSetOf()) { batch -> ... }`，不需要像第 2 个文件那样写复合主键的 `addOr`。\n- **关于 `asSequence()` 和分片大小**：`asSequence()` 只有在入参极大、链式操作很多、想省掉中间集合内存分配时才划算；这里直接 `.chunked(100)` 更易读，而且 `100` 也和你们同包 `fulfillment/queries` 里的 `QUERY_BATCH_SIZE = 100` 约定完全一致。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 7,
+      "end": 126,
+      "text": "而且应该参考第 1 个（FulfillmentProductVendorMatchesQueries.kt），把 chunked 写在 Query 层，而不是写在 FbfBrandReplicationCache.batchLoad 里。"
+    },
+    {
+      "start": 150,
+      "end": 190,
+      "text": "**数据库查询层（Persistence / Query Layer）**的职责"
+    }
+  ]
+}

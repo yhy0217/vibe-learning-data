@@ -1,0 +1,16 @@
+{
+  "id": "mxhr8oxsjxbw",
+  "at": "2026-12-10T16:11:47.392Z",
+  "q": "FulfillmentCredentialsQueries.findBrandTokensByVendor 的 IN 分块： 建议按 IN_CLAUSE_CHUNK_SIZE = 250 分块查询（与 shipping/ 下主流写法一致，避免大批量冷缓存未命中触发参数上限或计划退化）。\n\n这个 review 和我们刚才讨论的是一个问题吗",
+  "thread": "mxhq11bwkbnz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**是完全同一个问题，连建议改的位置都一模一样**——就是把 `.chunked(...)` 直接加在查询层方法 `FulfillmentCredentialsQueries.findBrandTokensByVendor` 里。"
+    },
+    {
+      "t": "text",
+      "md": "顺手把这条 Review 里提到的两个词和那个数字翻成大白话，方便你直接落地：\n- **大批量冷缓存未命中（Cold Cache Miss）**：Redis 刚清空、或者缓存刚过 10 分钟过期窗口时，这一批 `brandToken` 在缓存里全都查不到，于是全部穿透落到数据库的 `IN (...)` 查询上。\n- **查询计划退化（Query Plan Degradation）**：数据库优化器看到 `IN` 里塞了太多值，可能会放弃走索引、改去扫整张表，导致这条查询突然变慢。\n- **为什么写 `IN_CLAUSE_CHUNK_SIZE = 250` 而不是 `100`**：`100` 和 `250` 在安全性和性能上几乎没差别；因为 `shipping/` 下面大多数 `*Queries.kt`（比如 `ShippingShipmentQueries`、`ShipmentTrackerQueries`）都习惯叫 `IN_CLAUSE_CHUNK_SIZE = 250`，**直接照 Review 建议用 `IN_CLAUSE_CHUNK_SIZE = 250` 就好**，结构照样沿用 `FulfillmentProductVendorMatchesQueries` 那套 `判空 + chunked + flatMapTo(mutableSetOf())`。"
+    }
+  ]
+}
