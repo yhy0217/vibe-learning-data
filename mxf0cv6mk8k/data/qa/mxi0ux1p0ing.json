@@ -1,0 +1,64 @@
+{
+  "id": "mxi0ux1p0ing",
+  "at": "2026-12-10T20:41:00.877Z",
+  "q": "但你认为 excludedConsumerNames 这个 field 是有充足理由存在的吗，还是非常特化于我们的需求？就比如说 catalogs 和非 shipping 的其他下游服务可能会涉及到某些 consumer 需要被特意 exclude 的场景吗",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**结论：它完全不是为 `shipping` 特化的“临时补丁”，而是有非常充足理由存在的平台级通用能力——事实上，就在 3 周前（11 月 19 日，PR `#325402`），Faire 另一个团队已经刚把它正式加进了 `core-events` 底层！**\n\n### 一、为什么其他非 `shipping` 服务也会大量遇到这个场景？\n\n在微服务里，**一个服务进程里往往会在同一条事件流（比如 `ProductEvent`）上挂好几个不同职责的消费者**。只要遇到下面 3 类非常常见的工程场景，做回填时就必须把部分消费者排除掉：\n\n1. **新增存储 / 特征库（已真实发生在 Faire）**：PR `#325402` 就是 **Real Time Feature Store（实时特征库）** 团队提的。他们想回填数据只灌进 DynamoDB / Redis，但同一条流上还挂着其他很重、写别的基础设施的消费者——如果不排除，孤立回填会把无关基础设施一并打爆。\n2. **带外部副作用或非幂等的消费者（比如你们的 `shipping`）**：同一条流上，新消费者只做幂等落盘，老消费者却会发邮件、推通知、或者调有严格限流的外部 API（ShipBob、Shopify 等）。回填历史数据时，绝对不能让副作用消费者跟着重放几万条旧事件。\n3. **新老架构灰度迁移（Shadow / Dual-write）**：只要任何团队在「不删老消费者」的前提下先上线一套新副本消费者并做存量回填，就必然存在「只喂新消费者、跳过老消费者」的窗口期。\n\n### 二、为什么底层设计成「排除名单（Exclude List）」而不是「白名单（Allowlist）」？\n\n这是 PR `#325402` 里一个非常漂亮的 **Fail-Safe（安全默认）** 设计：\n- 如果做成**白名单**（只填“我要发给谁”），作者漏填了一个本来该收的消费者，或者未来别人新挂了一个消费者，回填就会**静默漏发**。\n- 做成**排除名单（`excludedConsumerNames`）**，默认空列表就是“照常发给所有消费者”，只有明确有风险的才显式划掉；而且 `EventConsumerRouter` 底层做了**防手滑校验**——如果名字拼错、匹配不到任何消费者，或者把整条流所有消费者全排除了，直接报 `400 Bad Request` 拒绝执行，防止拼错名导致流量误泄给想保护的消费者。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "支持留在 RPC 的理由"
+        },
+        {
+          "name": "需要警惕的审慎点（Kevin 追问的原因）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "平台通用性",
+          "values": [
+            "底层 PostEventsRequest 和 EventConsumerRouter 已在 PR #325402 正式支持，并非自造轮子",
+            "Backfila UI 故意没暴露它，怕人工操作时当成 footgun（误排导致数据不一致）"
+          ]
+        },
+        {
+          "aspect": "你们的刚需程度",
+          "values": [
+            "M2 删除老 ShipBob 消费者前，不排除就会在回填时瞬间打爆 150 req/min 限流",
+            "等 M2 下线老消费者后，shipping 自身对它的依赖会下降"
+          ]
+        },
+        {
+          "aspect": "接口复杂度代价",
+          "values": [
+            "可选字段（默认空），直接透传给现有底层，几乎零新增维护成本",
+            "一旦对外开放 RPC 字段，就要长期兼容（但默认空、语义清晰，负担很轻）"
+          ]
+        }
+      ],
+      "bottom": "保留它完全站得住脚：它复用的是 3 周前刚合入的平台原生能力，解决的是「同流多消费者回填避开副作用/重负载」的通用痛点。"
+    },
+    {
+      "t": "text",
+      "md": "所以回复 Kevin 在 Notion 上的 `\"whats this for?\"` 时，你可以直接这样简短有力地回他（既给足业务上下文，又点出它复用的是现有平台能力）：\n\n> 「在 `shipping` 里，同一条 `ProductEvent` / `ProductOptionEvent` 流上目前同时挂着新的副本消费者和老的 ShipBob 实时推送消费者。新品牌入驻做回填时，需要跳过老消费者避免瞬间打爆 ShipBob 限流（150 req/min）。底层的 `PostEventsRequest` 和 `EventConsumerRouter` 已经在 `#325402` 支持了 `excludedConsumerNames`（默认空列表，安全透传），这里只是把它从控制面透传下去。」"
+    }
+  ],
+  "marks": [
+    {
+      "start": 54,
+      "end": 121,
+      "text": "就在 3 周前（11 月 19 日，PR #325402），Faire 另一个团队已经刚把它正式加进了 core-events 底层！"
+    },
+    {
+      "start": 1877,
+      "end": 1986,
+      "text": "底层的 PostEventsRequest 和 EventConsumerRouter 已经在 #325402 支持了 excludedConsumerNames（默认空列表，安全透传），这里只是把它从控制面透传下去。"
+    }
+  ]
+}
