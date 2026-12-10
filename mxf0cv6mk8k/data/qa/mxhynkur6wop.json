@@ -19,5 +19,22 @@
       "t": "text",
       "md": "结合上面这张图，你可以把整个局面拆成**「不变的骨架」**和**「要改的 3 处」**来记：\n\n### 一、现在已经立住的心智模型（骨架不动）\n\n整套回填系统走的是 **Control Plane（控制面下单）与 Data Plane（数据面搬运）分离** 的四步闭环：\n1. **下单（同步）**：`shipping` 在新品牌入驻时，通过同步 RPC（`StartNamedEntityBackfill`）告诉 `catalogs`「我要跑某个命名的过滤器」。\n2. **托管调度（异步）**：`catalogs` 校验完后，**自己不建 SQS 队列**，而是通过内嵌的 `core-events` 平台层把任务交给 **Backfila**——直接白嫖分批推进、失败重试、DB 延迟限速和 UI 一键急停。\n3. **读从库搬运（旁路）**：Backfila 按批回调 `catalogs` 里的 `TokenNamedPublishableEntityBackfill`，走带索引的查询读 **Read Replica（从库）**，再通过 `DirectEventPublisher` 绕过全站 Kafka，点对点直发给 `shipping-worker`。\n4. **安全落盘（幂等）**：`shipping` 内嵌的 `EventBackfillAction` 收到批次后，由 `EventConsumerRouter` 屏蔽掉老的推送消费者，只交给 Hop 1 复制消费者，靠 `source_version` 单调校验幂等写进 6 张 CRDB 副本表。\n\n### 二、Kevin 要在这套模型上做的 3 处改动（对应图上 3 个黄框）\n\n- **改 1（入口合同收紧）**：删掉 `targetServiceName`，强制只能回填给调用方自己（从 Misk 鉴权的 `caller.service` 自动推导，直发时沿用 `RealEventBackfillClientFactory` 自动补 `-worker`）；把弱类型 `Map<String, String>` 换成 `filterParamsJson`；并在文档里补一句说明 `excludedConsumerNames` 是为了防止回填误触发 `shipping` 里老的 ShipBob 实时消费者。\n- **改 2（插件接口瘦身 + 强类型校验）**：`NamedEventBackfillFilter` 里砍掉能从 `entityClass` 自动推导的元数据（比如 `primaryKeyHibernateName`），并新增 `val parametersClass: KClass<M>` 指向强类型 **Protobuf Message**——以后每个过滤器不用自己写 `Map` 解析和校验，框架解码 JSON 后直接复用 Faire 现成的 **Proto Validator**。\n- **改 3（PR 拆分改为依赖图，先平台后业务）**：把线性的 PR 0~5 改成依赖图，**先把 `core-events`、`backfila/client`、`misk-core` 这层平台底座设计稳、合入主干**，再做 `catalogs` 建索引和注册 3 个业务过滤器（另外顺带记住 PR #334345 留下的通用原则：公共分页查询绝不能只按随机 `token/id` 排序，要用 `(created_at, token)` 组合游标防漏数）。"
     }
+  ],
+  "marks": [
+    {
+      "start": 1856,
+      "end": 1970,
+      "text": "删掉 targetServiceName，强制只能回填给调用方自己（从 Misk 鉴权的 caller.service 自动推导，直发时沿用 RealEventBackfillClientFactory 自动补 -worker）"
+    },
+    {
+      "start": 1971,
+      "end": 2015,
+      "text": "把弱类型 Map<String, String> 换成 filterParamsJson"
+    },
+    {
+      "start": 2027,
+      "end": 2086,
+      "text": "excludedConsumerNames 是为了防止回填误触发 shipping 里老的 ShipBob 实时消费者"
+    }
   ]
 }
