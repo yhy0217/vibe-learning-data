@@ -1,0 +1,86 @@
+{
+  "id": "mxh172602nm8",
+  "at": "2026-12-10T04:02:41.208Z",
+  "q": "可以理解为我们说的 \"can always solve a structural hazards by adding hw\" 就是 splitting / replication / banking （microarch 级别概念）吗？或者说这几种概念之间应该怎么联系起来\n还有就是你可以给我一个 hazard 的 formal 定义吗",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全可以这样理解——而且你抓住了核心。** Slide 21 说的 `Can always solve a structural hazard by adding more hardware`，落到 **Microarchitecture（微架构）** 实现里，本质上都是在回答同一个问题：**“两条指令同一拍要进同一个硬件，怎么给它们各开一条路？”** 你提到的 **Splitting（按用途拆分）**、**Replication（直接复制）**、**Banking（分体交错）**，再加上课件里重点讲的 **Multi-porting（多端口化）**，正是按“资源是否共享状态、容量多大、成本多高”分化出来的 4 种标准微架构解法："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Splitting（拆分）"
+        },
+        {
+          "name": "Replication（复制）"
+        },
+        {
+          "name": "Multi-porting（多端口）"
+        },
+        {
+          "name": "Banking（分体交错）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "适用场景",
+          "values": [
+            "同一硬件承担两种不同用途",
+            "无共享状态的纯运算部件",
+            "必须共享同一份小容量存储",
+            "必须共享同一份大容量存储"
+          ]
+        },
+        {
+          "aspect": "硬件怎么加",
+          "values": [
+            "按功能一分为二，各用各的",
+            "直接多摆几份相同的电路",
+            "在同一存储阵列上加多套读写端口",
+            "按地址低位切成多个独立单端口 Bank"
+          ]
+        },
+        {
+          "aspect": "硬件代价",
+          "values": [
+            "中等（各自容量变小或总面积增）",
+            "低到中（按份数线性增长）",
+            "极高（面积和延迟近平方级膨胀）",
+            "低（比多端口便宜得多，多一层仲裁）"
+          ]
+        },
+        {
+          "aspect": "还会冲突吗？",
+          "values": [
+            "彻底消除该类冲突",
+            "只要并发请求 ≤ 份数就不冲突",
+            "端口数够就彻底消除冲突",
+            "访问不同 Bank 并行；撞同 Bank 仍需 Stall"
+          ]
+        },
+        {
+          "aspect": "对应实例",
+          "values": [
+            "Unified Cache 拆成 IMEM + DMEM（Slide 24）",
+            "独立 +4 加法器、多 ALU、复制乘法器（Slide 59）",
+            "RegFile 配 2R1W（Slide 22）；2-port Cache 太贵（Slide 24）",
+            "多 Bank L1 Data Cache、DRAM Banks、GPU Shared Mem"
+          ]
+        }
+      ],
+      "bottom": "四者的内在联系：能按用途拆就 Splitting；无状态就 Replication；必须共享存储时，小存储用 Multi-porting 硬扛，大存储用 Banking 换性价比。"
+    },
+    {
+      "t": "text",
+      "md": "### Hazard（冒险）的 Formal 定义\n\n在计算机体系结构（及 Slide 19）中，**Hazard（冒险）** 的严格定义可以分成两层来记：\n\n1. **统一定义（涵盖全部三类 Hazard）**：\n   > **Hazard** 是**特定流水线微架构**在重叠执行多条指令时出现的一种**冲突条件**：如果不介入额外机制（如加硬件、**Forwarding 前递**、**Stall 停顿**或 **Flush 冲刷**），下一条指令就无法在预定的下一个时钟周期正确执行——要么因为**硬件资源争抢**（**Structural Hazard**），要么因为**指令间依赖被重叠打乱了程序语义**（**Data / Control Hazard**）。\n\n2. **Slide 19 的核心形式化公式（针对 Data / Control Hazard）**：\n   $$\\text{Hazard} = \\underbrace{\\text{Dependence（程序固有依赖）}}_{\\text{ISA / 代码层属性}} \\;\\land\\; \\underbrace{\\text{Possibility of violating Program Order（可能违背程序顺序）}}_{\\text{Microarchitecture 流水线重叠时序属性}}$$\n   同时必须满足约束：**`Effects of wrong insn order cannot be externally visible`**（无论流水线内部怎么重叠，对外呈现的寄存器和内存结果必须与严格按 **Program Order** 一条条顺序执行完全一致）。"
+    },
+    {
+      "t": "fold",
+      "title": "考试/面试必考辨析：Dependence 和 Hazard 到底差在哪？",
+      "md": "- **Dependence（依赖）是程序本身的属性**：只要代码里两条指令读写了同一个寄存器/内存（Data Dependence），或一条分支决定了另一条是否执行（Control Dependence），这个依赖**永远存在**——哪怕你把它放在 Single-Cycle 或 Multi-Cycle CPU 上跑，依赖依然在，只是不会出错。\n- **Hazard（冒险）是具体微架构的属性**：只有当某条流水线的重叠方式让这个 Dependence **有可能读到旧值、写错顺序或执行了不该执行的指令**时，Dependence 才升级成 Hazard。\n  - 例子 1：两条有 RAW 依赖的指令中间隔了 4 条无关指令 → **有 Dependence，但没有 Hazard**（等第二条到 Decode 时，第一条早已写回完成）。\n  - 例子 2：**Structural Hazard** 甚至不需要两条指令之间有任何 Dependence——两条完全无关的指令（如 `lw` 和 `sw`）只是同一拍抢了同一个统一内存（Slide 23），也会触发 Structural Hazard。"
+    }
+  ]
+}
