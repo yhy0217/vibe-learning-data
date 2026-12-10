@@ -1,0 +1,72 @@
+{
+  "id": "mxhps8nxjf1b",
+  "at": "2026-12-10T15:31:00.189Z",
+  "q": "那这个主动失效的 cache 是否有 codebase 中已经可以参照的先例？从功能层面，为了防止“如果没提前清掉旧的 false，品牌刚入驻时这种特殊情况可能会被门卫误判成非 FBF 品牌直接扔掉”，这个是否在 codebase 中有类似先例可以参考？",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "有，而且仓库里正好有一个**几乎一模一样的「双胞胎先例」**——`shop-integration` 服务做 Shopify 选择性商品复制时的品牌白名单缓存。除此之外，还有一种更轻量的「写路径手动删缓存」先例。\n\n### 先例一（1:1 业务双胞胎）：`BrandActiveShopifyIntegrationCache`\n`shop-integration` 也要监听 `catalogs` 的 `ProductEvent`，只复制绑定了 Shopify 的品牌商品（`shop-integration/shop-integration-brands-shopify/src/main/kotlin/com/faire/shop_integration/faire/brand/ProductEventConsumer.kt` L25-L31），和你现在做的事几乎完全同构：\n- **缓存本身**：`shop-integration/shop-integration-brands-shopify/src/main/kotlin/com/faire/shop_integration/link/brand/BrandActiveShopifyIntegrationCache.kt`（L17-L39）——同样是 10 分钟 TTL 的 `RedisLoadingCache<Token<BRAND>, Boolean>`，在第 32 行暴露了 1 行 `fun invalidate(brandToken: Token<BRAND>): Boolean = cache.delete(brandToken)`。\n- **防新入驻误杀的主动失效**：它没有在业务代码里到处手动删缓存，而是挂了一个 **Hibernate Listener（实体持久化监听器）**——`BrandActiveShopifyIntegrationCacheHibernateListener.kt`（L25-L62）。只要 `DbBrandLink` 插入或状态变更，就在当前数据库事务上注册一个 **Post-Commit Task（事务提交后任务）**（`session.addPostCommitTask(PostCommitTaskClassification.CACHE_INVALIDATION)`），等事务真正提交成功后再删 Redis 缓存。\n\n### 先例二（写路径单一时的轻量做法）：`FalseOosBannerCache`\n如果写入凭证的入口很少且集中（比如目前 `shipping` 里的入驻写入主要就在 `shipping/src/main/kotlin/com/faire/vendor/shipbob/ShipbobOnboardingService.kt` L41-L70 的 `handleOauthCallback`），也可以参考 `catalogs` 里的 `FalseOosBannerCache.kt`（L32）和 `FalseOosExclusionService.kt`（L213-L218）：在 DB 事务提交之后直接调 `invalidate(brandToken)`，并用 `runCatching` 兜底记日志，避免 Redis 临时抖动把主流程搞挂。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Hibernate Listener + PostCommitTask（Shopify 先例）"
+        },
+        {
+          "name": "写路径提交后手动调 invalidate（FalseOos 先例）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "怎么触发失效",
+          "values": [
+            "监听 DbFulfillmentCredentials 插入/更新事件自动触发",
+            "在 ShipbobOnboardingService / 解绑方法里手动调用"
+          ]
+        },
+        {
+          "aspect": "会不会漏掉新入口",
+          "values": [
+            "不会，以后任何地方新增/修改凭证都会自动失效",
+            "以后如果新增其他写凭证的入口，需要开发者记得补调用"
+          ]
+        },
+        {
+          "aspect": "代码复杂度",
+          "values": [
+            "多一个 Listener 类 + Guice 模块注册，测试要测集成监听",
+            "极简，缓存类加 3 行方法 + 写路径加几行调用"
+          ]
+        },
+        {
+          "aspect": "对当前 PR #338505 的建议",
+          "values": [
+            "如果要彻底防漏（入驻、重连、解绑、脚本写库全兜住），这套最稳",
+            "如果只想先轻量落地，在 handleOauthCallback 事务后、发同步任务前调用即可"
+          ]
+        }
+      ],
+      "bottom": "两种先例的核心前提一样：缓存类先暴露 invalidate(brandToken)，且删除动作必须发生在 DB 事务提交之后。"
+    },
+    {
+      "t": "fold",
+      "title": "细节延伸：为什么 Shopify 先例非要等 Post-Commit（事务提交后）才删缓存？",
+      "md": "你可能会问：在事务里写完 DB 顺手删一下 Redis 不行吗？有两个并发坑：\n1. **事务回滚误删**：如果删完缓存后事务后面的步骤报错回滚了，DB 没变，缓存却白删了。\n2. **旧值回填（Race Condition）**：如果在事务还没真正 `COMMIT` 前就删了 Redis，同一毫秒内另一个 Kafka 消费者来查这个品牌，缓存未命中去查 DB——因为事务还没提交，它查到的还是旧结果 `false`，又顺手把旧的 `false` 写回 Redis 锁死 10 分钟！\n\n所以用 `session.addPostCommitTask(PostCommitTaskClassification.CACHE_INVALIDATION)`（或者像 `ShipbobOnboardingService` 那样等 `transactor.callPrimary { ... }` 整个块结束后再删缓存），才能保证删缓存那一刻，新凭证已经在 DB 里对外可见了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 689,
+      "end": 741,
+      "text": "它没有在业务代码里到处手动删缓存，而是挂了一个 Hibernate Listener（实体持久化监听器）"
+    },
+    {
+      "start": 807,
+      "end": 969,
+      "text": "只要 DbBrandLink 插入或状态变更，就在当前数据库事务上注册一个 Post-Commit Task（事务提交后任务）（session.addPostCommitTask(PostCommitTaskClassification.CACHE_INVALIDATION)），等事务真正提交成功后再删 Redis 缓存。"
+    }
+  ]
+}
