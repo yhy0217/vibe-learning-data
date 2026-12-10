@@ -1,0 +1,29 @@
+{
+  "id": "mxi23cdm7mzh",
+  "at": "2026-12-10T21:15:33.610Z",
+  "q": "BackfillTuning 这个是现有 codebase 中已经存在，定义好的类吗\n你觉得这个已经是最简的 filter 类设计了是吗",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "刚刚直接查了本地代码库，给你两个干脆的答案：\n\n### 1. `BackfillTuning` 是现成的类吗？\n**不是！仓库里根本没有 `BackfillTuning` 这个类**，它是 design sketch 里新起的名字。\n\n现有的 `BackfilaManagementClient.createAndStartBackfill(...)` 本身就已经自带了现成的调优参数和默认值（`batchSize = 50`、`numThreads = 5`、`extraSleepMs = null`），而且任务跑起来后，在 **Backfila UI 里随时可以直接在线改限速和并发**。\n\n### 2. 上一轮那个版本已经是最简了吗？\n**还能再砍一刀！** 按照 **YAGNI（You Ain't Gonna Need It，今天用不到就不提前造抽象）** 的尺子再筛一遍：\n\n- **`defaultTuning` / `BackfillTuning` 可以整个先砍掉**：既然 `BackfilaManagementClient` 已经自带默认参数、Backfila UI 又能随时调，v1 没必要为了“以后也许某张表想配不同初始值”而专门新建一个 `BackfillTuning` 类。真到需要那天，再给接口加一个带默认值的属性，完全向后兼容。\n- **`name` 必须留**：同一张表（同一个 `entityClass`）用同样的参数（同一个 `parametersClass`），完全可能对应两种不同过滤逻辑（比如「品牌全部商品」vs「品牌未删商品」），所以必须有一个稳定、不怕类改名的字符串 `name` 作为对外菜名。\n- **`loadBatch`（带默认实现）必须留**：不是为了假设的未来，而是你的第 3 个过滤器 `Preferences` **今天立刻就要用它**（JOIN 预加载防 N+1 + 跳过孤儿行）。\n\n砍完之后，**真正最简的 `NamedEventBackfillFilter` 接口**只剩 **3 个必需属性 + 1 个必需方法 + 1 个可选覆写**：\n\n```kotlin\ninterface NamedEventBackfillFilter<E : PublishableEntity<*>, P : Message<P, *>> {\n  val name: String                  // 菜名（区分同表不同过滤条件）\n  val entityClass: KClass<E>        // 查哪张表（框架自动推主键名）\n  val parametersClass: KClass<P>    // Proto 参数类型（框架自动解码 + 校验）\n\n  fun buildCriteria(session: ReadSession, params: P): EntityYawnQueryBuilder<E, *>\n\n  // 带默认实现（单表主键 IN 查）；只有 Preferences 覆写来做 JOIN 预加载 + 跳过孤儿行\n  fun loadBatch(session: ReadSession, keys: List<Any>): List<E> = defaultLoadByKeys(session, keys)\n}\n```\n\n再往里砍任何一样都会缺功能，再往里加任何一样都是提前买单——到这个程度，就已经是最简、最能打动 Kevin 的版本了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 657,
+      "end": 744,
+      "text": "loadBatch（带默认实现）必须留：不是为了假设的未来，而是你的第 3 个过滤器 Preferences 今天立刻就要用它（JOIN 预加载防 N+1 + 跳过孤儿行）。"
+    },
+    {
+      "start": 991,
+      "end": 1005,
+      "text": "查哪张表（框架自动推主键名）"
+    },
+    {
+      "start": 1051,
+      "end": 1053,
+      "text": "参数"
+    }
+  ]
+}

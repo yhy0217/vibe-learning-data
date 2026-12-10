@@ -1,0 +1,100 @@
+{
+  "id": "mxi1wrgb8cef",
+  "at": "2026-12-10T21:10:26.555Z",
+  "q": "菜名就是指在 catalogs 定义的白名单里面对应的 过滤逻辑是吧\n然后 entityClass 就是查哪张表\nparametersClass：怎么理解“把 Map<String, String> + validateParameters 砍掉，换成强类型 Proto 参数（parametersClass）——框架自动把 JSON 解成 Proto 并用 Faire 现成校验器拦住非法参数”？这个 proto 在这个 flow 里面是用来做什么的？\ndefaultTuning 和 buildCriteria 是用来干嘛的？什么叫做“把已校验好的强类型参数 P，翻译成走索引的 Yawn 查询条件”？DEFAULT_TUNING 是什么样的？loadBatch 又是干嘛的？preferences 的特殊性是来自于他没有自己的 token 是吗，而是用 option token 做主键，这个特性为什么导致它需要覆写 loadBatch？loadBatch 的默认行为是怎样的？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "前面两个理解完全对：**`name`（菜名）**就是 `catalogs` 白名单里某套过滤逻辑的代号；**`entityClass`** 就是查哪张表对应的数据库实体类。\n\n至于剩下 4 个成员——`parametersClass`、`defaultTuning`、`buildCriteria`、`loadBatch`——它们其实正好对应**「收到参数 → 走索引捞主键 → 捞完整数据 → 转成事件」**的 4 棒接力："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "NamedEventBackfillFilter 里每个字段和方法依次干什么活",
+      "alt": "四阶段横向流水线图：第一棒 parametersClass 把 JSON 解码成强类型 Proto 并自动跑校验；第二棒 defaultTuning 控制批大小与限速，buildCriteria 把参数翻译成走索引的 Yawn 查询只捞出主键列表；第三棒 loadBatch 拿主键批量捞出完整实体（Preferences 覆写它来做 JOIN 预加载防 N+1 并过滤孤儿行）；第四棒用 entityClass 自带的 PublishableEntity 翻译成标准 Event；底部黄框点破 Preferences 覆写 loadBatch 的真正原因。",
+      "svg": "<svg viewBox=\"0 0 840 274\"><defs><marker id=\"f-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"18\" y=\"18\" width=\"184\" height=\"154\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"30\" y=\"42\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">1. parametersClass</text><text x=\"30\" y=\"64\" font-size=\"13\" style=\"fill:var(--ink)\">把 filterParamsJson</text><text x=\"30\" y=\"83\" font-size=\"13\" style=\"fill:var(--ink)\">解码成强类型 Proto P</text><text x=\"30\" y=\"106\" font-size=\"13\" style=\"fill:var(--ok)\">自动跑 Proto Validator</text><text x=\"30\" y=\"125\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">非空 / 条数超限直接 400</text><text x=\"30\" y=\"158\" font-size=\"12\" style=\"fill:var(--ink-2)\">取代手写 Map 解析校验</text><line x1=\"202\" y1=\"95\" x2=\"224\" y2=\"95\" stroke-width=\"2\" marker-end=\"url(#f-b)\" style=\"stroke:var(--accent)\"/><rect x=\"228\" y=\"18\" width=\"188\" height=\"154\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"240\" y=\"42\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. buildCriteria + Tuning</text><text x=\"240\" y=\"64\" font-size=\"13\" style=\"fill:var(--ink)\">把参数 P 翻译成走索引</text><text x=\"240\" y=\"83\" font-size=\"13\" style=\"fill:var(--ink)\">的 Yawn WHERE 条件</text><text x=\"240\" y=\"106\" font-size=\"13\" style=\"fill:var(--accent)\">先只捞出本批主键 keys</text><text x=\"240\" y=\"125\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">defaultTuning 控批大小、</text><text x=\"240\" y=\"142\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">并发线程和每批休眠</text><line x1=\"416\" y1=\"95\" x2=\"438\" y2=\"95\" stroke-width=\"2\" marker-end=\"url(#f-b)\" style=\"stroke:var(--accent)\"/><rect x=\"442\" y=\"18\" width=\"184\" height=\"154\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2\"/><text x=\"454\" y=\"42\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. loadBatch(keys)</text><text x=\"454\" y=\"64\" font-size=\"13\" style=\"fill:var(--ink)\">拿主键捞出完整行对象</text><text x=\"454\" y=\"88\" font-size=\"13\" style=\"fill:var(--ink-2)\">默认：单表 WHERE pk IN</text><text x=\"454\" y=\"112\" font-size=\"13\" style=\"fill:var(--r-causes)\">Preferences 覆写：</text><text x=\"454\" y=\"131\" font-size=\"12.5\" style=\"fill:var(--ink)\">JOIN 预加载 + 跳过孤儿行</text><line x1=\"626\" y1=\"95\" x2=\"648\" y2=\"95\" stroke-width=\"2\" marker-end=\"url(#f-b)\" style=\"stroke:var(--accent)\"/><rect x=\"652\" y=\"18\" width=\"170\" height=\"154\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.8\"/><text x=\"664\" y=\"42\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">4. entityClass 转 Event</text><text x=\"664\" y=\"64\" font-size=\"13\" style=\"fill:var(--ink)\">调用实体自带的</text><text x=\"664\" y=\"83\" font-size=\"13\" style=\"fill:var(--ink)\">getEvent() 方法</text><text x=\"664\" y=\"106\" font-size=\"13\" style=\"fill:var(--ink)\">翻译成标准 Event 包裹</text><text x=\"664\" y=\"128\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">交给 DirectEventPublisher</text><text x=\"664\" y=\"146\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">旁路直发 shipping</text><rect x=\"18\" y=\"190\" width=\"804\" height=\"68\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--marker);stroke-width:2\"/><text x=\"32\" y=\"214\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">纠偏：Preferences 覆写 loadBatch 不是因为主键叫 productOptionToken（Hibernate 能自动认主键）！</text><text x=\"32\" y=\"236\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">真正原因是它的 getEvent() 里要读懒加载的 productOption 和条码子表（默认查会触发 N+1），且孤儿行会让 productOption!! 炸空指针。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "把每个你问到的细节再用大白话补透：\n\n1. **`parametersClass` 和那个参数 Proto 在 flow 里干嘛的？**\n   - 以前用 `Map<String, String>` 传参，就像寄信时把参数随便写在便利贴上（`{\"brandTokens\": \"b_1,b_2\"}`），收到后每个过滤器都得手写代码拆逗号、判空、查数量上限。\n   - 换成 **强类型 Proto** 后，你会定义一个专门装过滤参数的小 Protobuf Message（比如 `BrandTokensFilterParams`，里面直接写好规则：`brand_tokens` 必填、最少 1 个、最多 20 个）。\n   - 在流程里：`shipping` 把它转成 JSON 字符串塞进 `filterParamsJson`；`catalogs` 平台收到后，看过滤器声明的 `parametersClass`，**自动把 JSON 还原成强类型对象 `P`，并直接调用 Faire 现成的 Proto Validator 检查规则**——不合法立刻返回 400，合法才把干净的 `P` 递给下一棒。\n\n2. **`buildCriteria` 怎么把参数 `P` 翻译成「走索引的 Yawn 查询条件」？**\n   - **Yawn** 是 Faire 在 Hibernate 上面封装的**强类型数据库查询写法**（用 Kotlin 代码拼 SQL 的 `WHERE` 条件，编译器会帮你检查列名有没有拼错）。\n   - `buildCriteria` 拿到上面校验好的 `P`（比如 `params.brandTokens = [\"b_1\", \"b_2\"]`），把它翻译成类似 `WHERE brand_token IN ('b_1', 'b_2') AND deleted = false` 的 Yawn 条件。因为 `brand_token` 上建了索引，Backfila 扫描从库时只会顺着索引精准挑出这两个品牌的主键，绝不扫全表。\n\n3. **`defaultTuning` 和 `DEFAULT_TUNING` 长什么样？**\n   - 它就是 Backfila 跑回填时的**「油门和刹车旋钮」**（`BackfillTuning`），通常包含 3 个数：**每批查多少行（`batchSize`，如 100）**、**开几个线程并发（`numThreads`，如 1~2）**、**每批之间歇几毫秒（`extraSleepMs`，如 0~100ms）**。\n   - 平台给一套保守的 `DEFAULT_TUNING`，90% 的过滤器直接继承就行；只有特别重的大表才覆写调慢。重点是**旋钮掌握在 `catalogs` 手里**，不让调用方在 RPC 里乱调把从库打爆。\n\n4. **`loadBatch` 的默认行为是什么？为什么 `Preferences` 要覆写它？**\n   - Backfila 处理每一批分两步：先用 `buildCriteria` 走索引**只捞出这一批的主键列表 `keys`**，再调用 **`loadBatch(session, keys)`** 拿主键把完整实体查出来。\n   - **默认行为**：最普通的单表批量查——`SELECT * FROM <表> WHERE <主键> IN (:keys)`，对 `Product` 和 `ProductOption` 完全够用。\n   - **`Preferences` 必须覆写，不是因为它用 `productOptionToken` 当主键**（主键列名 Hibernate 看 `@Id` 注解就自动知道了），而是因为看它的源码 `DbCatalogProductOptionFulfillmentPreferences.getEvent()` 有**两大特殊坑**：\n     - **防 N+1 懒加载（Lazy Loading）**：它自己表里没存 `productToken` 和条码列表，靠两个懒加载关联（`productOption` 和 `fulfillmentBarcodeRows`）去别的表拿。如果用默认单表查捞出 100 行，调 `getEvent()` 时会瞬间多发 200 条零碎 SQL！覆写 `loadBatch` 可以用 **JOIN 预加载（Prefetch）** 一条 SQL 全捞齐。\n     - **跳过孤儿行（Orphan Row）**：它的 `getEvent()` 里直接写了 `productOption!!.productToken`。如果历史数据里某条选项被删了但偏好行还在，`productOption` 就是 `null`，一转事件就会抛 `NullPointerException` 炸掉整批任务——覆写 `loadBatch` 刚好可以在转事件前把 `productOption == null` 的孤儿行安全过滤掉。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 910,
+      "end": 1026,
+      "text": "换成 强类型 Proto 后，你会定义一个专门装过滤参数的小 Protobuf Message（比如 BrandTokensFilterParams，里面直接写好规则：brand_tokens 必填、最少 1 个、最多 20 个）。"
+    },
+    {
+      "start": 1113,
+      "end": 1132,
+      "text": "自动把 JSON 还原成强类型对象 P"
+    },
+    {
+      "start": 1133,
+      "end": 1169,
+      "text": "并直接调用 Faire 现成的 Proto Validator 检查规则"
+    },
+    {
+      "start": 1253,
+      "end": 1286,
+      "text": "Faire 在 Hibernate 上面封装的强类型数据库查询写法"
+    },
+    {
+      "start": 1333,
+      "end": 1461,
+      "text": "buildCriteria 拿到上面校验好的 P（比如 params.brandTokens = [\"b_1\", \"b_2\"]），把它翻译成类似 WHERE brand_token IN ('b_1', 'b_2') AND deleted = false"
+    },
+    {
+      "start": 1462,
+      "end": 1471,
+      "text": "的 Yawn 条件"
+    },
+    {
+      "start": 1631,
+      "end": 1714,
+      "text": "每批查多少行（batchSize，如 100）、开几个线程并发（numThreads，如 1~2）、每批之间歇几毫秒（extraSleepMs，如 0~100ms）。"
+    },
+    {
+      "start": 1771,
+      "end": 1788,
+      "text": "旋钮掌握在 catalogs 手里"
+    },
+    {
+      "start": 1872,
+      "end": 1950,
+      "text": "先用 buildCriteria 走索引只捞出这一批的主键列表 keys，再调用 loadBatch(session, keys) 拿主键把完整实体查出来。"
+    },
+    {
+      "start": 2060,
+      "end": 2085,
+      "text": "它用 productOptionToken 当主键"
+    },
+    {
+      "start": 2220,
+      "end": 2241,
+      "text": "没存 productToken 和条码列表"
+    },
+    {
+      "start": 2290,
+      "end": 2295,
+      "text": "去别的表拿"
+    },
+    {
+      "start": 2345,
+      "end": 2392,
+      "text": "覆写 loadBatch 可以用 JOIN 预加载（Prefetch） 一条 SQL 全捞齐。"
+    },
+    {
+      "start": 2460,
+      "end": 2480,
+      "text": "如果历史数据里某条选项被删了但偏好行还在"
+    },
+    {
+      "start": 2481,
+      "end": 2596,
+      "text": "productOption 就是 null，一转事件就会抛 NullPointerException 炸掉整批任务——覆写 loadBatch 刚好可以在转事件前把 productOption == null 的孤儿行安全过滤掉。"
+    }
+  ]
+}

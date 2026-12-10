@@ -1,0 +1,71 @@
+{
+  "id": "mxi2dy5nql7p",
+  "at": "2026-12-10T21:23:48.395Z",
+  "q": "我们怎么没有类似于 ElasticsearchIndexRebuildConfig 的实现呢，还是说 ElasticsearchIndexRebuildConfig 在功能上就等同于 NamedEventBackfillFilter？如果是，那名字上是不是应该参考一下 ElasticsearchIndexRebuildConfig？\n你是说 ElasticsearchIndexRebuildConfig 有 轻量重试保护？你说“你的同步 RPC 本身也可以交由调用方重试，两者别叠太深”是什么意思？\nElasticsearchIndexRebuildConfig 是否有 buildCriteria 和 loadBatch 或者类似实现？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先澄清一个小地方：轻量重试保护不是写在 `ElasticsearchIndexRebuildConfig` 里，而是搜索那边在调用 `BackfilaManagementClient` 时外面套了一层 `RetryingBackfilaManagementClient`。\n\n下面把你的 3 个问题逐一拆透：\n\n### 1. `ElasticsearchIndexRebuildConfig` 和 `NamedEventBackfillFilter` 是一回事吗？为什么它没有 `buildCriteria` / `loadBatch`？\n\n它们在「按名字查 Guice `MapBinder`」这个定位上很像，但**本质职责不同**：\n- 搜索重建索引是**全表重灌**，而且每个索引早就各自写好了一个独立的 `Backfill` 子类（查库逻辑全写在各自子类里）；所以 `ElasticsearchIndexRebuildConfig` 只是个**纯静态数据袋子（data class）**，里面没有任何方法，只告诉状态机「这个索引对应哪个 Backfill 类、批大小和线程数是多少」。\n- 你们要让全站共用**同一个**通用引擎 `TokenNamedPublishableEntityBackfill`，把「按动态参数怎么过滤（`buildCriteria`）」「有没有特殊加载（`loadBatch`）」抽成插件传给引擎——所以它是有行为的 **Strategy（策略接口）**，叫 **`NamedEventBackfillFilter`** 比叫 `Config` 准确得多，不用改名。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "ElasticsearchIndexRebuildConfig"
+        },
+        {
+          "name": "NamedEventBackfillFilter"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "形态",
+          "values": [
+            "纯配置 data class（无方法）",
+            "带过滤与加载方法的接口（Strategy）"
+          ]
+        },
+        {
+          "aspect": "和 Backfill 引擎的关系",
+          "values": [
+            "每个索引各写一个专属 Backfill 子类",
+            "全站共用一个通用引擎，靠它注入差异"
+          ]
+        },
+        {
+          "aspect": "有没有 buildCriteria / loadBatch",
+          "values": [
+            "没有（全表重建，逻辑散落在各自子类里）",
+            "有（核心就是动态条件过滤 + 按需特殊加载）"
+          ]
+        },
+        {
+          "aspect": "为什么叫这个名字",
+          "values": [
+            "只存静态参数，叫 Config 名副其实",
+            "核心是带名字的过滤策略，叫 Filter 更准确"
+          ]
+        }
+      ],
+      "bottom": "两者共享「Guice MapBinder 查表 + 平铺调优参数」的骨架，但一个是静态配置袋，一个是动态过滤插件。"
+    },
+    {
+      "t": "text",
+      "md": "### 2. 「同步 RPC 交由调用方重试，两者别叠太深」是什么意思？\n\n这是分布式系统里一个非常经典的坑，叫 **Retry Amplification（重试放大）**：\n\n- **乘法雪崩**：假设调用链是 `shipping → catalogs → Backfila`。如果 `shipping` 调 RPC 失败会重试 3 次，`catalogs` 调 `Backfila` 失败也重试 3 次：一旦 Backfila 抖动变慢，`catalogs` 内部重试把时间拖长，触发了 `shipping` 超时，于是 `shipping` 再发第 2、3 次请求……最后 1 次业务请求被放大成 **$3 \\times 3 = 9$ 次请求**，直接把 Backfila 打垮。\n- **无幂等键会起重复任务**：`BackfilaManagementClient.createAndStart` **没有 Idempotency Key（幂等键）**。万一第 1 次其实已经在 Backfila 里把任务建好了、只是回包超时，上下两层叠加重试就会在 Backfila 里同时启动好几个一模一样的重复任务。\n- **工程铁律（单层重试）**：跨服务链路里**只在一层做重试**。对你们来说，让 `catalogs` 的下单口直接调用一次 `BackfilaManagementClient`、失败就干脆报错返回，把重试权留给外层调用方（如 `shipping` 的异步入驻任务），既避免超时叠加，又最不容易起重复任务。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 293,
+      "end": 304,
+      "text": "搜索重建索引是全表重灌"
+    },
+    {
+      "start": 307,
+      "end": 349,
+      "text": "每个索引早就各自写好了一个独立的 Backfill 子类（查库逻辑全写在各自子类里）"
+    }
+  ]
+}
