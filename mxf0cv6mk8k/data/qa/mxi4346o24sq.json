@@ -1,0 +1,23 @@
+{
+  "id": "mxi4346o24sq",
+  "at": "2026-12-10T22:11:22.224Z",
+  "q": "全仓库所有 Backfill 现在都只用唯一的一套无过滤默认实现 - 但是不是有切范围 吗？切范围 难道不是过滤的一种表述吗，还是只是 chunked？",
+  "thread": "mxi3l3pergtt",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你猜得完全对——默认实现里的「切范围」**纯粹只是 Chunking（按主键硬切块），不是 Filtering（按业务条件过滤）**。**Chunking** 解决的是“单次查全表太大、把数据库打挂，所以按主键每 1 万行切成一小口”；而 **Filtering** 解决的是“利用 **Secondary Index（二级索引）** 直接跳过不相关的行，根本别去碰其他品牌的数据”。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "纯按主键切块（Chunking）vs 先过滤再切块（Filtered Chunking）",
+      "alt": "上下对比图：上方展示默认实现按主键把全站5800万行硬切成5800块再逐块空扫；下方展示加上backfillCriteria后先通过brand_token二级索引直接定位品牌A的50行，1块切完跳过其余5799万行",
+      "svg": "<svg viewBox=\"0 0 720 292\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"20\" y=\"28\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">现在（默认实现）：纯 Chunking（按主键硬切块）</text><rect x=\"20\" y=\"42\" width=\"680\" height=\"46\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><rect x=\"258\" y=\"43\" width=\"8\" height=\"44\" style=\"fill:var(--marker)\"/><line x1=\"185\" y1=\"42\" x2=\"185\" y2=\"88\" stroke-dasharray=\"4,3\" style=\"stroke:var(--ink-2);stroke-width:1.2\"/><line x1=\"350\" y1=\"42\" x2=\"350\" y2=\"88\" stroke-dasharray=\"4,3\" style=\"stroke:var(--ink-2);stroke-width:1.2\"/><line x1=\"515\" y1=\"42\" x2=\"515\" y2=\"88\" stroke-dasharray=\"4,3\" style=\"stroke:var(--ink-2);stroke-width:1.2\"/><text x=\"102\" y=\"70\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">第 1 块（1 万行）</text><text x=\"267\" y=\"70\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">第 2 块（1 万行）</text><text x=\"432\" y=\"70\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">…… 省略 5,797 块 ……</text><text x=\"607\" y=\"70\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">第 5800 块（1 万行）</text><text x=\"102\" y=\"107\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">查完 0 条</text><text x=\"267\" y=\"107\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">只中 1 条</text><text x=\"607\" y=\"107\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">查完 0 条</text><text x=\"20\" y=\"132\" font-size=\"14\" style=\"fill:var(--r-contrast)\">切范围时不管品牌，每 1 万行硬切一块，块里再查品牌 A，导致 50 个商品要空扫全站 5,800 块。</text><line x1=\"20\" y1=\"148\" x2=\"700\" y2=\"148\" stroke-dasharray=\"5,5\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"20\" y=\"176\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">加上 backfillCriteria 后：先按索引过滤，再 Chunking</text><rect x=\"20\" y=\"192\" width=\"190\" height=\"52\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"115\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">brand_token 索引</text><text x=\"115\" y=\"234\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">直接定位品牌 A 的行</text><line x1=\"210\" y1=\"218\" x2=\"254\" y2=\"218\" marker-end=\"url(#arr)\" style=\"stroke:var(--accent);stroke-width:2\"/><rect x=\"258\" y=\"192\" width=\"186\" height=\"52\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.4\"/><text x=\"351\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">品牌 A 的 50 行</text><text x=\"351\" y=\"234\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">1 块切完，直接收工</text><rect x=\"470\" y=\"192\" width=\"230\" height=\"52\" rx=\"8\" stroke-dasharray=\"5,4\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"585\" y=\"214\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">其余 5,799 万行（其他品牌）</text><text x=\"585\" y=\"234\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">直接跳过，压根不扫</text><text x=\"20\" y=\"274\" font-size=\"14\" style=\"fill:var(--ok)\">切范围的三处都带上过滤条件后，每一步只数品牌 A 自己的行，不再为全站数据买单。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，以前全站回填（要改全表大部分行）只靠 **Chunking** 完全够用；但像我们这次只回填单个 FBF 品牌（占比不到 0.001%），如果切范围时不先过滤，Backfila 就会把 99.999% 的时间全浪费在切空块上。"
+    }
+  ]
+}

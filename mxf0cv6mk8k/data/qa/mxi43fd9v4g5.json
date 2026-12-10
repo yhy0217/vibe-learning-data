@@ -1,0 +1,40 @@
+{
+  "id": "mxi43fd9v4g5",
+  "at": "2026-12-10T22:11:36.717Z",
+  "q": "那我们要 filtering 的原因是？我们不能 backfill 之后在 caller 服务侧让它自行根据业务逻辑去 filtering 吗",
+  "thread": "mxi3l3pergtt",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "不能——核心规律叫 **Predicate Pushdown（谓词下推）**，大白话就是：**能早扔的垃圾，绝不要扛过整条链路到终点再扔**。因为单次 Backfill 通常只为一个新入驻的 FBF 品牌（占比不到 0.001%）播种，如果不先在 `catalogs` 数据库层过滤，整条链路就得先白白搬运全站几亿条数据，再让 `shipping` 扔掉 99.999%。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么不能等发到 shipping 侧再过滤（Predicate Pushdown 对比）",
+      "alt": "上下对比图：上方展示在 shipping 调用方过滤会导致 catalogs 全表扫描 3.8 亿行、打爆网络队列并让新品牌入驻耗时数小时；下方展示在 catalogs 数据库用 brand_token 二级索引做谓词下推，只读并发出品牌 A 的 50 行，秒级完成。",
+      "svg": "<svg viewBox=\"0 0 840 420\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-bad\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"16\" y=\"12\" width=\"808\" height=\"188\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"32\" y=\"38\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">做法 A：不在源头过滤，发到 shipping 侧再按业务扔掉（全链路白干活）</text><rect x=\"32\" y=\"54\" width=\"206\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"135\" y=\"82\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 数据库</text><text x=\"135\" y=\"106\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">全表硬扫 5,800 万商品</text><text x=\"135\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--r-contrast)\">3.2 亿选项全读出来</text><line x1=\"238\" y1=\"103\" x2=\"322\" y2=\"103\" style=\"stroke:var(--r-contrast);stroke-width:5;stroke-dasharray:8,4\" marker-end=\"url(#arr-bad)\"/><text x=\"280\" y=\"82\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">发 3.8 亿条</text><text x=\"280\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">耗时数小时</text><rect x=\"328\" y=\"54\" width=\"196\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"426\" y=\"82\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">DirectEventPublisher</text><text x=\"426\" y=\"106\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">把全站旧数据序列化</text><text x=\"426\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--r-contrast)\">打爆网络与消息队列</text><line x1=\"524\" y1=\"103\" x2=\"598\" y2=\"103\" style=\"stroke:var(--r-contrast);stroke-width:5;stroke-dasharray:8,4\" marker-end=\"url(#arr-bad)\"/><text x=\"561\" y=\"82\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">全量灌入</text><rect x=\"604\" y=\"54\" width=\"204\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"706\" y=\"82\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 消费者</text><text x=\"706\" y=\"106\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">拼命反序列化再判断</text><text x=\"706\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--r-contrast)\">扔掉 99.999%，留 50 条</text><text x=\"32\" y=\"180\" font-size=\"14\" style=\"fill:var(--r-contrast)\">后果：每新入驻 1 个品牌都要扫全站 3.8 亿行，源库 I/O、队列带宽和入驻耗时全部爆炸。</text><rect x=\"16\" y=\"216\" width=\"808\" height=\"190\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"32\" y=\"242\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">做法 B：Predicate Pushdown（谓词下推）— 把过滤推到 catalogs 数据库索引层</text><rect x=\"32\" y=\"258\" width=\"206\" height=\"98\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"135\" y=\"286\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 数据库</text><text x=\"135\" y=\"310\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">走 brand_token 二级索引</text><text x=\"135\" y=\"332\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">直接挑出品牌 A 的 50 行</text><line x1=\"238\" y1=\"307\" x2=\"322\" y2=\"307\" style=\"stroke:var(--ok);stroke-width:2.5;stroke-dasharray:6,4\" marker-end=\"url(#arr-ok)\"/><text x=\"280\" y=\"286\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">只发 50 条</text><text x=\"280\" y=\"330\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">秒级完成</text><rect x=\"328\" y=\"258\" width=\"196\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"426\" y=\"286\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">DirectEventPublisher</text><text x=\"426\" y=\"310\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只序列化这 50 条事件</text><text x=\"426\" y=\"332\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ok)\">几乎零网络与队列开销</text><line x1=\"524\" y1=\"307\" x2=\"598\" y2=\"307\" style=\"stroke:var(--ok);stroke-width:2.5;stroke-dasharray:6,4\" marker-end=\"url(#arr-ok)\"/><text x=\"561\" y=\"286\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">精准投递</text><rect x=\"604\" y=\"258\" width=\"204\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"706\" y=\"286\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 消费者</text><text x=\"706\" y=\"310\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">收到的全是目标品牌</text><text x=\"706\" y=\"332\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ok)\">Gate 1/2 兜底后落盘</text><text x=\"32\" y=\"384\" font-size=\"14\" style=\"fill:var(--ok)\">收益：完全不碰其他 26 万个品牌，新品牌几秒完成播种，且 catalogs 仍无需感知 FBF 业务。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "你可能会顺着想到两个很自然的问题，把它们对齐，整个模型就严丝合缝了：\n\n1. **为什么实时同步（Hop 1）可以放 `shipping` 侧过滤，而回填（Backfill）不行？**\n   - **实时流（Passive Stream）**：平时商家改商品时，`catalogs` **本来就要**往全局 Kafka 广播事件给全站几十个服务看。`shipping` 只是顺手旁听，在内存里用 **Gate 1（`FbfBrandReplicationCache`）** 扔掉 99% 非 FBF 事件，不会给 `catalogs` 增加任何额外的数据库读取或发送成本。\n   - **按需回填（Active Backfill）**：那 3.8 亿行存量数据平时安安静静躺在硬盘里，**没人动它**。为了某一个新品牌硬把它全读出来发一遍，等于你为了找一页纸，把整座图书馆的书全搬上卡车运到家门口再一本本扔掉。\n2. **在 `catalogs` 侧过滤，会不会破坏服务边界（让 `catalogs` 懂 FBF 业务）？**\n   - 不会。两边做了**两层分工**：`catalogs` 只按最通用的中性维度（`brand_token = ? AND deleted = false`）做**粗筛**，它根本不知道这个 `brand_token` 是不是 FBF；真正跟履约业务绑定的判断（是不是 FBF 品牌、哪些字段变化值得写库），依然保留在 `shipping` 侧的 **Gate 1 / Gate 2** 里兜底。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么「在哪里过滤」成本天差地别",
+      "md": "- **本质权衡**：表面是在选「过滤代码写在上游还是下游」，实质是在算**过滤发生之前，谁为「读盘 + 序列化 + 网络传输」买了单**。数据越靠近源头被过滤，前面省下的 I/O 和队列成本是指数级的（尤其是选择率只有 0.001% 时）。\n- **这次卡在哪一维**：**心智模型缺口 + 底层引擎特性**——容易把「旁听已有事件流（在下游过滤几乎免费）」和「主动触发存量回填（每一行都要现读现发）」混成同一种成本模型。\n- **下次提前自问**：设计数据搬运或过滤逻辑前，先问一句：**「这批数据原本就会流过来，还是为了我这次请求才现查现发的？如果现查现发，过滤条件能不能下推到源库的索引层（Predicate Pushdown）？」**"
+    }
+  ],
+  "marks": [
+    {
+      "start": 4,
+      "end": 63,
+      "text": "核心规律叫 Predicate Pushdown（谓词下推），大白话就是：能早扔的垃圾，绝不要扛过整条链路到终点再扔。"
+    },
+    {
+      "start": 762,
+      "end": 844,
+      "text": "实时流（Passive Stream）：平时商家改商品时，catalogs 本来就要往全局 Kafka 广播事件给全站几十个服务看。shipping 只是顺手旁听，"
+    }
+  ]
+}
