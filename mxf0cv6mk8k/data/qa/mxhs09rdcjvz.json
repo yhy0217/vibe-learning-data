@@ -1,0 +1,12 @@
+{
+  "id": "mxhs09rdcjvz",
+  "at": "2026-12-10T16:33:14.089Z",
+  "q": "还有这个 review：DbFulfillmentCredentialsTest 改用 Token.generate<BRAND>() 并补充无 credentials 行的品牌用例；两处单行早退 if 后补空行；FbfBrandReplicationCacheTest 轻微去重\n\n请你给我分析和解释",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这四条都是非常典型的 **Code Hygiene（代码整洁度）+ 测试完整性** Review 意见，每一条都很轻、很好改，逐条拆给你看：\n\n1. **`DbFulfillmentCredentialsTest` 改用 `Token.generate<BRAND>()`**\n   - **原来怎么写的**：用了硬编码假字符串（如 `\"b_active_shipbob\".toToken()`）。\n   - **为什么要改**：这个测试跑在真实数据库里，用硬编码 Token 在并发跑测试或复用表时容易撞唯一键导致偶发失败（**Flaky Test，不稳定测试**）。改成 `Token.generate<BRAND>()` 每次生成唯一随机 Token，能保证每个用例彻底隔离，也符合仓库统一写法。\n\n2. **补充「无 credentials 行的品牌」用例**\n   - **原来漏了啥**：原测试传进去查的 4 个品牌（活跃、过期、已解绑、其他 vendor），**在 `fulfillment_credentials` 表里全都有记录**。\n   - **为什么要补**：线上 99% 的非 FBF 品牌在这张表里**一行都没有**。加一个 `noCredentialsBrand = Token.generate<BRAND>()`，不往库里插数据、直接塞进 `brandTokens` 一起查，断言它不在结果里，就把线上最主流的 99% 场景补齐了。\n\n3. **两处单行早退 `if` 后补空行**\n   - **在哪两处**：`FulfillmentCredentialsQueries.kt` 和 `FbfBrandReplicationCache.kt` 里各自的 `if (brandTokens.isEmpty()) return setOf()` 后面。\n   - **为什么要补**：这叫 **Guard Clause（卫语句 / 边界早退）**。在早退判断和后面的主干逻辑之间留一个空行，读代码的人扫一眼就能把「边界防御」和「核心查询」分开，纯可读性润色。\n\n4. **`FbfBrandReplicationCacheTest` 轻微去重**\n   - **原来怎么写的**：两个测试方法里重复写了一模一样的 `mockk<Transactor>()` 和创建 `FbfBrandReplicationCache` 的样板代码。\n   - **和你刚才决定的联动**：如果你按刚才的方案把 `FbfBrandReplicationCacheTest` 升级成跑真实 CRDB 的 `componentTest`（加上 Hibernate Listener 失效测试），这两段 mock 样板本来就会**整个删掉**，这条意见也就顺带自动解决了；如果保留原单测结构，抽一个小 helper 函数即可。"
+    }
+  ]
+}
