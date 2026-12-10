@@ -1,0 +1,39 @@
+{
+  "id": "mxhrcoog0ptn",
+  "at": "2026-12-10T16:14:53.680Z",
+  "q": "怎么理解这个 review？FbfBrandReplicationCache.kt 序列化版本： 应使用 CacheSerializationPerformance.V2 替代 STANDARD（新建 Redis-only cache 规范要求，上线后再切换需改 cacheName）。",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这条 Review 很好理解，结论先说：**直接照改就行，就改一个词（`STANDARD` → `V2`），趁缓存还没上线一步到位最省事。**\n\n用大白话拆成两半讲透：\n1. **什么是序列化版本（`STANDARD` vs `V2`）**：Redis 里只能存字节串，不能直接存 Kotlin 对象。把对象打包成字节存进 Redis、再拆包还原的过程叫 **Serialization（序列化）**。`STANDARD` 是老版纯 JSON 打包器（`gsonSerializerFactory`），`V2` 是平台新版更快的混合打包器（`fasterGsonSerializerFactory`，对复杂嵌套对象和 Protobuf 更省内存、更快）。\n2. **为什么建议新建时直接用 `V2`**：虽然你这里存的只是一个 `Boolean`，性能上几乎没差别，但平台规范要求新建 Redis 缓存统一用新版 `V2`，免得以后全站清理老 `STANDARD` 时再回头迁移。\n3. **为什么说「上线后再切麻烦」**：如果缓存已经在线上跑起来了再切序列化格式，新旧版本对应的 Redis keyspace 不一样，切换瞬间会导致**线上已热好的缓存全部失效（Cache Cold Start）**，流量会一下子全打回数据库，同时旧 key 还会白白占着 Redis 内存等过期；所以与其上线后再折腾迁移或改 `cacheName`，不如趁现在还没流量，建表/建缓存第一天就定成 `V2`。"
+    },
+    {
+      "t": "fold",
+      "title": "源码核对：STANDARD 和 V2 在 core-cache 底层到底怎么工作的",
+      "md": "翻了一下本地仓库 `core-cache` 的真实实现，细节如下：\n- **序列化器映射**（`core/core-cache/src/main/kotlin/com/faire/core/cache/serialization/CacheSerializerTypeResolver.kt` L13-L15）：\n  - `STANDARD` → `CacheSerializerType.JSON`（走普通 `gsonSerializerFactory`）\n  - `V2` → `CacheSerializerType.MIXED`（走 `fasterGsonSerializerFactory`）\n- **对 `cacheName` 的影响**（`core/core-cache/src/main/kotlin/com/faire/core/cache/AbstractCaffeineProvider.kt` L310-L316）：\n  - 框架其实会自动把非 JSON 的序列化类型拼进最终的 Redis keyspace（`STANDARD` 生成 `${cacheName}_Boolean`，`V2` 生成 `${cacheName}_Boolean_MIXED`），所以哪怕以后切换也不会反序列化报错，但依然会造成**全量缓存冷启动（Cache Miss 尖峰）**。\n- **小结**：`CacheSerializationPerformance.kt` 注释也说明了 `Boolean` 这种简单类型本身并不缺 `V2` 的性能，改成 `V2` 主要是**对齐新缓存规范 + 避免日后迁移折腾**，属于零成本顺手改好的最佳实践。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 102,
+      "end": 200,
+      "text": "Redis 里只能存字节串，不能直接存 Kotlin 对象。把对象打包成字节存进 Redis、再拆包还原的过程叫 Serialization（序列化）。STANDARD 是老版纯 JSON 打包器"
+    },
+    {
+      "start": 224,
+      "end": 240,
+      "text": "V2 是平台新版更快的混合打包器"
+    },
+    {
+      "start": 342,
+      "end": 367,
+      "text": "平台规范要求新建 Redis 缓存统一用新版 V2"
+    },
+    {
+      "start": 1017,
+      "end": 1054,
+      "text": "会自动把非 JSON 的序列化类型拼进最终的 Redis keyspace"
+    }
+  ]
+}

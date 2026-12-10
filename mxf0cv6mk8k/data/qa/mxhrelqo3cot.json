@@ -1,0 +1,44 @@
+{
+  "id": "mxhrelqo3cot",
+  "at": "2026-12-10T16:16:23.184Z",
+  "q": "这个是在改什么？STANDARD 和 V2 是对什么东西的改动？",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "改的只是你在代码里创建缓存时传进去的一个**配置开关**——它决定**「往 Redis 存数据时，用哪一套打包工具（Serializer，序列化器）」**。\n\n你的 Kotlin 代码里装的是程序对象，但 Redis 是一台独立的缓存服务器，只认打包成字节串的数据。`STANDARD`（老版纯 JSON 打包器）和 `V2`（新版更快的混合打包器）就是平台提供的两套打包工具；这条 Review 让你把开关从 `STANDARD` 拨到 `V2`，本质上就是**趁新缓存还没上线，直接选用平台新版打包工具**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "STANDARD 和 V2 到底在改链路里的哪一环",
+      "alt": "左中右三段数据流图：Kotlin 对象经过中间的 Serializer 打包工具（STANDARD 老版或 V2 新版）变成字节串存进右侧的 Redis",
+      "svg": "<svg viewBox=\"0 0 720 206\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"14\" y=\"58\" width=\"172\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"26\" y=\"88\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Kotlin 代码里的对象</text><text x=\"26\" y=\"114\" font-size=\"14\" style=\"fill:var(--ink-2)\">比如 true 或复杂数据</text><line x1=\"186\" y1=\"101\" x2=\"218\" y2=\"101\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#a)\"/><rect x=\"222\" y=\"18\" width=\"276\" height=\"168\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"236\" y=\"44\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Serializer（打包与拆包工具）</text><text x=\"236\" y=\"66\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">STANDARD 和 V2 改的就是这一步</text><rect x=\"236\" y=\"80\" width=\"248\" height=\"40\" rx=\"7\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"248\" y=\"105\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">STANDARD：老版纯 JSON 打包器</text><rect x=\"236\" y=\"130\" width=\"248\" height=\"42\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"248\" y=\"156\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">V2：新版更快的混合打包器（推荐）</text><line x1=\"498\" y1=\"101\" x2=\"530\" y2=\"101\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#a)\"/><rect x=\"534\" y=\"58\" width=\"172\" height=\"86\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"546\" y=\"88\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Redis 缓存服务器</text><text x=\"546\" y=\"114\" font-size=\"14\" style=\"fill:var(--ink-2)\">只认打包后的字节串</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "instance",
+      "title": "FbfBrandReplicationCache.kt 里实际只改这一行",
+      "lang": "kotlin",
+      "code": "private val cache = redisOnlyCacheProvider.getRedisLoadingCache(\n    cacheName = CACHE_NAME,\n    expireAfter = CACHE_TTL,\n    valueTypeLiteral = object : TypeLiteral<Boolean>() {},\n    loader = ::batchLoad,\n    cacheSerializationPerformance = CacheSerializationPerformance.V2,\n    productArea = ProductArea.FULFILLED_BY_FAIRE,\n)",
+      "marks": [
+        {
+          "line": 6,
+          "note": "只需把原来的 STANDARD 改成 V2，业务逻辑和读写方式完全不变"
+        }
+      ]
+    }
+  ],
+  "marks": [
+    {
+      "start": 5,
+      "end": 24,
+      "text": "在代码里创建缓存时传进去的一个配置开关"
+    },
+    {
+      "start": 31,
+      "end": 73,
+      "text": "「往 Redis 存数据时，用哪一套打包工具（Serializer，序列化器）」**"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "mxhrjm6avutg",
+  "at": "2026-12-10T16:20:17.026Z",
+  "q": "这个是什么意思呀\n怎么理解 cacheName, 是什么意思\n然后还有就是为什么 v2 表现会比 老版本 JSON 的表现好",
+  "quotes": [
+    "全量缓存冷启动（Cache Miss 尖峰）"
+  ],
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这三个概念刚好串成一条线，一个个用大白话拆开：\n\n1. **`cacheName`（缓存命名空间前缀）**：Redis 就像全公司公用的一整面**储物柜墙**，几十个功能都在里面存数据。`cacheName` 就是贴在你这一排柜子上的**大标签**（比如 `FbfBrandReplicationCache.cache`）。每次存取时，框架都会把 `cacheName` 拼在 key 的最前面，保证你的柜子和别人的柜子绝对不会串门覆盖。\n2. **全量缓存冷启动（Cache Cold Start / Cache Miss 尖峰）**：缓存刚上线或刚换柜子排号时，里面是空的，叫「冷缓存」；跑了一阵子装满常用数据后，叫「热缓存」。如果上线后再把 `STANDARD` 切到 `V2`（或改 `cacheName`），相当于突然把所有请求指到**一排全新的空柜子**前——原本 99% 能直接命中的请求瞬间全部扑空（**Cache Miss，缓存未命中**），在同一秒齐刷刷涌回数据库重新查询，把数据库瞬间打出一个流量尖峰。\n3. **为什么 `V2` 比老版纯 JSON（`STANDARD`）表现好**：\n   - **体积更小、编解码更快**：老版 `STANDARD` 不管数据多复杂，一律转成带满引号、大括号、字段名的纯文本 JSON；而 `V2`（混合序列化器）遇到 **Protobuf（二进制消息）** 时直接用紧凑的二进制编码，省掉冗长的文字标签，读写都更快。\n   - **更省内存、减轻 GC 压力**：解析大段 JSON 字符串会制造大量临时短命对象，逼着 Java/Kotlin 的 **GC（Garbage Collector，垃圾回收器）** 频繁打扫内存拖慢服务；`V2` 底层的新版序列化器大幅减少了这类临时内存分配。（不过只存 `Boolean` 时差距极小，新建用 `V2` 主要是为了直接对齐平台规范、避免以后冷启动迁移。）"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么上线后再换 cacheName 或 V2 会引发全量缓存冷启动",
+      "alt": "上下两行对比图：上方展示热缓存下请求在旧 cacheName 柜子 99% 命中、数据库很清闲；下方展示切换到 V2 新柜子后整排全空，触发 Cache Miss 尖峰全部打回数据库",
+      "svg": "<svg viewBox=\"0 0 720 264\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"14\" y=\"24\" width=\"166\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"26\" y=\"52\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 消费者</text><text x=\"26\" y=\"76\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">拿着 brand_123 来查</text><line x1=\"180\" y1=\"62\" x2=\"216\" y2=\"62\" style=\"stroke:var(--ink-2);stroke-width:1.6\" marker-end=\"url(#a)\"/><rect x=\"220\" y=\"16\" width=\"276\" height=\"92\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"234\" y=\"40\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">旧柜子：STANDARD 对应的排号</text><text x=\"234\" y=\"64\" font-size=\"13.5\" style=\"fill:var(--ink)\">里面已经装满热乎乎的数据</text><text x=\"234\" y=\"88\" font-size=\"13.5\" style=\"fill:var(--ok)\">99% 命中（Cache Hit），直接返回</text><line x1=\"496\" y1=\"62\" x2=\"540\" y2=\"62\" stroke-dasharray=\"5,4\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#a)\"/><rect x=\"544\" y=\"24\" width=\"160\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"556\" y=\"52\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">CRDB 数据库</text><text x=\"556\" y=\"76\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">很清闲，几乎没流量</text><rect x=\"14\" y=\"158\" width=\"166\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"26\" y=\"186\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 消费者</text><text x=\"26\" y=\"210\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">改去查 V2 的新柜子</text><line x1=\"180\" y1=\"196\" x2=\"216\" y2=\"196\" style=\"stroke:var(--ink-2);stroke-width:1.6\" marker-end=\"url(#a)\"/><rect x=\"220\" y=\"148\" width=\"276\" height=\"96\" rx=\"8\" stroke-dasharray=\"5,4\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"234\" y=\"172\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">新柜子：V2 对应的全新排号</text><text x=\"234\" y=\"196\" font-size=\"13.5\" style=\"fill:var(--ink)\">刚切换瞬间，整排柜子全是空的</text><text x=\"234\" y=\"220\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">全部扑空（Cache Miss 尖峰）</text><line x1=\"496\" y1=\"196\" x2=\"540\" y2=\"196\" style=\"stroke:var(--r-contrast);stroke-width:2.6\" marker-end=\"url(#r)\"/><rect x=\"544\" y=\"158\" width=\"160\" height=\"76\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"556\" y=\"186\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">CRDB 数据库</text><text x=\"556\" y=\"210\" font-size=\"13.5\" style=\"fill:var(--ink)\">瞬间扛下全部查询</text></svg>"
+    }
+  ]
+}
