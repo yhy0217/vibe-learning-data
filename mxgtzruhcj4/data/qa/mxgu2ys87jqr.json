@@ -97,5 +97,27 @@
       "title": "Multi-Cycle Operations（4 拍乘法器）与 Lab 必踩坑（Slides 59–66）",
       "md": "### 一、在 5 级流水线里加入 4 拍乘法器（`P0, P1, P2, P3`，Slides 59–64）\n- **硬件结构（Slide 59）**：需要独立的流水线寄存器直连 `W` 级，并由流水线控制 **FSM（有限状态机）** 管理；乘法器自身通常也会**流水化（Pipelined Multiplier）**——复制部分积/被乘数寄存器与加法器，使其能**连续每拍发射一条新乘法**。\n- **引入的 3 个新麻烦**：\n  1. **更长的 RAW 停顿（Slide 60 上）**：`mul x4, x3, x5`（`F D P0 P1 P2 P3 W`）后紧跟 `addi x6, x4, 1`，必须连停 **3 拍（`D* D* D*`）** 才能读到 `x4`。\n  2. **Writeback Structural Hazard 与 OoO 完成（Slides 60 下–61）**：\n     - `mul x4, x3, x5`（第 7 拍 `W`）、`addi x6, x1, 1`（第 6 拍 `W`，比更老的 `mul` 先完成！）、`add x5, x6, x10`（第 7 拍 `W`）→ **第 7 拍 `mul` 和 `add` 同时写 RegFile，触发 Structural Hazard！**\n  3. **WAW Hazard 乱序写回（Slides 62–64）**：\n     - `mul x4, x3, x5`（第 7 拍写 `x4`）后紧跟 `addi x4, x1, 1`（第 6 拍写 `x4`），后面再执行 `add x10, x4, x6`。\n     - 软件以为 `add` 拿到的是更年轻的 `addi` 算出的 `x4`，结果因为 `mul` 晚写一拍把 `x4` 覆盖掉了！\n     - **修正方案（Slide 64）**：用 Stall 逻辑把 `addi` 在 Decode 级卡住 2 拍（`D* D*`），强迫 `addi` 推迟到第 8 拍写回（晚于 `mul` 的第 7 拍），从而保住写回顺序。\n\n### 二、Slide 65–66 总结与 Lab 特别提示\n- **总结（Slide 65）**：5 级标量整数流水线看似简单，但到了 22 级深流水线或带多周期浮点单元时，Bypass 通路与 Hazard 检测逻辑极其复杂；且 Part 1 尚未结束——下一步（Part 2）是 **Control Hazards（控制冒险）**。\n- **Note for the Lab（Slide 66 必看 3 点）**：\n  1. **Branch Compare Unit 也要加前递通路**：不仅 ALU 需要前递，分支比较器在比较 `rs1`/`rs2` 时同样可能用到前面刚算出的最新值。\n  2. **多重前递同时命中时的优先级**：如果 `X/M` 和 `M/W` **同时**匹配当前 `D/X` 的源寄存器（例如连续两条指令都写了 `x3`），硬件必须选**更年轻、更新的那一条（即优先选 `X/M` 的 MX Forward，而非 `M/W` 的 WX Forward）**；实战中还要记得屏蔽 `rd == x0`（RISC-V 的 `x0` 恒为 0）和 `RegWEn == 0` 的指令。\n  3. **找出暴露 WD Structural/Data Hazard 的指令序列**：即老指令在 `W` 级写回某寄存器，恰好与相隔 2 条指令后的新指令在 `D` 级读同一寄存器撞在同一拍（例如 `add x3, x2, x1` → 2 条无关指令 → `sub x5, x3, x4`），需在实验中妥善处理（通过 WD Bypass 或半拍写/半拍读或 Stall）。"
     }
+  ],
+  "marks": [
+    {
+      "start": 5044,
+      "end": 5076,
+      "text": "M/W → M 级 DMEM 的 Store 数据口 DataW"
+    },
+    {
+      "start": 5123,
+      "end": 5158,
+      "text": "不能前递到 DMEM 地址口（因为地址早在 X 级用 ALU 算完了）"
+    },
+    {
+      "start": 5194,
+      "end": 5238,
+      "text": "只要存在前递通路，前递的“源阶段”和“目标阶段”就在同一时钟周期执行（图上画垂直箭头）。"
+    },
+    {
+      "start": 5241,
+      "end": 5256,
+      "text": "Load-Use Hazard"
+    }
   ]
 }
