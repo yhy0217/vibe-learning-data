@@ -1,0 +1,50 @@
+{
+  "id": "mxh6ibshbnp9",
+  "at": "2026-12-10T06:31:24.977Z",
+  "q": "怎么理解 double-pumping 和 WD bypass，WD-bypass 是不是就是你说的 mux 实现？对于 方案 B，如果内部是 sram 可以支持组合读吗？不是 sram 只能同步读吗？我没懂为什么 negedge 写入可以实现 Write-then-Read",
+  "thread": "mxh3q4vo57sx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这三个追问全部打在真实芯片设计的要害上，逐一拆清：\n\n1. **WD Bypass 是不是就是方案 A 的 MUX 实现？** **是的，完全就是它！** **WD Bypass（Writeback-to-Decode Bypass）** 的本质就是给 RegFile 加一组「地址比较器 + 2-to-1 梯形 MUX」——当 `W` 级正在写、`D` 级同拍正好要读同一个寄存器（且 `RegWEn == 1`、`rd != x0`）时，直接把 `DataD` 绕过存储体甩给 `DataA/DataB`。把它包在 RegFile 里面叫 **Internal Forwarding（内部前递）**，画在 RegFile 外面叫 **WD Bypass**，电路上完全等价。\n2. **什么是 Double-Pumping（双沿/半拍复用）？** 就是把 **1 个 CPU 时钟周期劈成前后两半拍**，让同一个存储体在 1 拍内干两次活——前半拍写（Write）、后半拍读（Read），听起来像 1 拍「泵（pump）」了两下。\n3. **为什么 `negedge`（下降沿）写入就能实现 Write-then-Read？** 核心在于：**流水线寄存器 `D/X` 是踩着下一个 `posedge`（周期结束）才锁存数据的**。把写入提前半拍挪到 `negedge`（周期正中间），就硬生生给后半拍腾出了「写完 → 读出新值 → 赶在 `D/X` 锁存前稳定」的时间窗口："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Cycle 5 内部时间轴：为什么 negedge 写入能实现 Write-then-Read",
+      "alt": "五轨硬件时序波形图（CLK、DataD、RegFile[x3]、DataA、D/X.rs1X）展示 Cycle 5 从 t=0 上升沿经 t=T/2 下降沿到 t=T 下一上升沿的信号演变：negedge 处将 New x3 写入存储单元，后半拍组合读将 New x3 传到 DataA，并在 t=T 被 D/X 成功锁存",
+      "svg": "<svg viewBox=\"0 0 860 396\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arrR\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arrG\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><text x=\"16\" y=\"24\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cycle 5 逐时刻波形：negedge 写入如何让 I2 在同一拍读到 I1 的新值</text><text x=\"16\" y=\"44\" font-size=\"13\" style=\"fill:var(--ink-2)\">场景：I1 (add x3,...) 处于 W 级，I2 (lw x4, 0(x3)) 处于 D 级；写口下降沿触发，读口组合读出</text><rect x=\"240\" y=\"56\" width=\"270\" height=\"240\" style=\"fill:var(--marker);opacity:0.12\"/><rect x=\"510\" y=\"56\" width=\"270\" height=\"240\" style=\"fill:var(--accent-soft);opacity:0.4\"/><line x1=\"240\" y1=\"56\" x2=\"240\" y2=\"296\" style=\"stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:4,3\"/><line x1=\"510\" y1=\"56\" x2=\"510\" y2=\"296\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,3\"/><line x1=\"780\" y1=\"56\" x2=\"780\" y2=\"296\" style=\"stroke:var(--ok);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"240\" y=\"70\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">t = 0 (C5 posedge)</text><text x=\"510\" y=\"70\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">t = T/2 (C5 negedge 写入!)</text><text x=\"780\" y=\"70\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">t = T (C6 posedge 锁存!)</text><text x=\"16\" y=\"100\" font-size=\"13.5\" font-family=\"monospace\" font-weight=\"bold\" style=\"fill:var(--ink)\">CLK</text><path d=\"M 192,108 H 240 V 80 H 510 V 108 H 780 V 80 H 832\" fill=\"none\" style=\"stroke:var(--ink);stroke-width:2.2\"/><text x=\"375\" y=\"99\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">前半拍 (写数据就绪)</text><text x=\"645\" y=\"99\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--accent)\">后半拍 (读出新值稳定)</text><text x=\"16\" y=\"142\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">M/W.DataD</text><text x=\"16\" y=\"156\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">(I1 算出的新值)</text><polygon points=\"192,126 238,126 246,141 238,156 192,156\" style=\"fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.4\"/><polygon points=\"246,141 254,126 774,126 782,141 774,156 254,156\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"514\" y=\"145\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">New x3（C5 上升沿后即到达写口，等待下降沿）</text><text x=\"16\" y=\"188\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">RegFile[x3]</text><text x=\"16\" y=\"202\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">(存储单元内部)</text><polygon points=\"192,172 504,172 512,187 504,202 192,202\" style=\"fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"375\" y=\"191\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">Old x3（还没写入）</text><polygon points=\"512,187 520,172 832,172 832,202 520,202\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"668\" y=\"191\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">New x3（negedge 瞬间写入！）</text><text x=\"16\" y=\"234\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">DataA 输出</text><text x=\"16\" y=\"248\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">(组合读端口)</text><polygon points=\"192,218 524,218 534,233 524,248 192,248\" style=\"fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"375\" y=\"237\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Old x3（暂为旧值，D/X 尚未采样）</text><polygon points=\"534,233 544,218 832,218 832,248 544,248\" style=\"fill:var(--marker);fill-opacity:0.45;stroke:var(--accent);stroke-width:1.8\"/><text x=\"672\" y=\"237\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">New x3（延迟 t_read 后变新）</text><text x=\"16\" y=\"278\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">D/X.rs1X</text><text x=\"16\" y=\"292\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">(送给下拍 X 级)</text><polygon points=\"192,262 774,262 782,277 774,292 192,292\" style=\"fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"510\" y=\"281\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">上一条指令的操作数（C5 期间保持不变）</text><polygon points=\"782,277 790,262 832,262 832,292 790,292\" style=\"fill:var(--ok);fill-opacity:0.25;stroke:var(--ok);stroke-width:1.8\"/><text x=\"810\" y=\"281\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">New x3</text><path d=\"M 510,108 L 510,168\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arrR)\"/><path d=\"M 780,248 L 780,260\" fill=\"none\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arrG)\"/><rect x=\"16\" y=\"310\" width=\"406\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"28\" y=\"331\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">negedge 写能生效的关键</text><text x=\"28\" y=\"352\" font-size=\"12.5\" style=\"fill:var(--ink)\">D/X 寄存器只在 t = T（C6 上升沿）才采样 DataA；</text><text x=\"28\" y=\"372\" font-size=\"12.5\" style=\"fill:var(--ink)\">写操作提前到 t = T/2，后半拍读出新值刚好赶上采样！</text><rect x=\"438\" y=\"310\" width=\"406\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5\"/><text x=\"450\" y=\"331\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">如果底层是同步 SRAM 怎么办？</text><text x=\"450\" y=\"352\" font-size=\"12.5\" style=\"fill:var(--ink)\">标准同步 SRAM 不支持纯组合读：要么真用 2× 时钟</text><text x=\"450\" y=\"372\" font-size=\"12.5\" style=\"fill:var(--ink)\">前半拍同步写+后半拍同步读，要么直接用方案 A 的 MUX</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "4. **直击你最犀利的第 4 问：方案 B 如果内部是 SRAM，能支持组合读吗？**\n   **你抓得太准了——标准同步 SRAM（如 FPGA 里的 BRAM、ASIC 里的同步 SRAM Macro）确实只能同步读（Synchronous Read），不支持纯组合读！**\n   - 教科书里画「`negedge` 写入 + 后半拍组合读」，默认底层是 **DFF 阵列（用 MUX 树做异步组合读）**，或者是一个理想化的异步读存储模型。\n   - 如果底层真的是**同步 SRAM**，想靠方案 B 做同拍先写后读，就必须在 SRAM 上真正跑 **2 倍频时钟（2× CLK，原教旨的 Double-Pumping）**：前半拍给一个时钟沿做完整同步写，后半拍再给一个时钟沿做完整同步读——但这会把 SRAM 的访问时间砍半、极其难收敛主频。\n   - 所以在**真实芯片与 FPGA 工程**里，不管底层是 DFF 还是同步 SRAM，业界最通用的做法都是**全同步 `posedge` + 方案 A 的外部 WD Bypass MUX**（既不砍半周期，又彻底避开 SRAM 的同地址读写竞争）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 110,
+      "end": 227,
+      "text": "给 RegFile 加一组「地址比较器 + 2-to-1 梯形 MUX」——当 W 级正在写、D 级同拍正好要读同一个寄存器（且 RegWEn == 1、rd != x0）时，直接把 DataD 绕过存储体甩给 DataA/DataB"
+    },
+    {
+      "start": 1217,
+      "end": 1296,
+      "text": "标准同步 SRAM（如 FPGA 里的 BRAM、ASIC 里的同步 SRAM Macro）确实只能同步读（Synchronous Read），不支持纯组合读"
+    },
+    {
+      "start": 1402,
+      "end": 1450,
+      "text": "必须在 SRAM 上真正跑 2 倍频时钟（2× CLK，原教旨的 Double-Pumping）"
+    },
+    {
+      "start": 1487,
+      "end": 1510,
+      "text": "会把 SRAM 的访问时间砍半、极其难收敛主频"
+    },
+    {
+      "start": 1560,
+      "end": 1596,
+      "text": "全同步 posedge + 方案 A 的外部 WD Bypass MUX"
+    }
+  ]
+}
