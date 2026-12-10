@@ -1,0 +1,47 @@
+{
+  "id": "mxh2hovqfmnp",
+  "at": "2026-12-10T04:38:56.822Z",
+  "q": "我又忘记了，一般是只有 L1 有 splitting （这是 splitting 不是 banking 对吧？）分成 I-cache 和 D-cache（甚至 TLB 也是 L1 有 I-TLB 和 D-TLB），但是 L2，L3 cache 和 main memory 都没有分 instruction 和 data 对吧？",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你全记对了，一点没偏：**\n1. **是 Splitting，不是 Banking**。把 L1 分成 **L1 I-Cache（指令缓存）** 和 **L1 D-Cache（数据缓存）**（以及 **L1 I-TLB / D-TLB**），是按**用途/类型**拆开，叫 **Splitting**；而在 L1 D-Cache 或 L2/L3 **内部**再按地址切成多块以支持多路并发，才叫 **Banking**。\n2. **通常确实只有 L1（Cache 和 TLB）做 Split，而 L2、L3（以及 L2 Unified TLB / STLB）和 Main Memory 都是 Unified（统一的，指令和数据混存）**。这种“贴近流水线的 L1 拆开、下层全部统一”的现代标配设计，叫 **Modified Harvard Architecture（改进型哈佛架构）**。\n\n背后的唯一决定规律是：**越靠近流水线，越怕每拍撞车（Bandwidth / Structural Hazard）；越往下层，越在乎容量利用率（Capacity Utilization）**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "L1 Cache & L1 TLB（Split 拆分）"
+        },
+        {
+          "name": "L2 / L3 / Main Memory（Unified 统一）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "访问频率与冲突",
+          "values": [
+            "几乎每个周期同时发生 Fetch（取指）和 Memory（访数），不拆必撞 Structural Hazard",
+            "只有 L1 Miss 时才下来访问，频率低得多，很少发生取指与访数撞车"
+          ]
+        },
+        {
+          "aspect": "首要优化目标",
+          "values": [
+            "高带宽、低延迟、消除结构冒险；且 I-Cache 只读可省掉写回/脏位电路",
+            "动态共享容量（Capacity Utilization）：代码多就多放指令，数据多就多放数据，压低 Miss Rate"
+          ]
+        },
+        {
+          "aspect": "是否还能叠加 Banking",
+          "values": [
+            "可以：例如 L1 D-Cache 内部常再做 Banking，支持超标量 CPU 一拍发射多条 Load",
+            "可以：L2/L3 和 DRAM 内部普遍按地址做多 Bank 交错来提吞吐"
+          ]
+        }
+      ],
+      "bottom": "一句话记牢：L1 做 Splitting 是为了给流水线“防撞开双车道”；L2 以下做 Unified 是为了把贵重的大容量“动态共享给最需要的一方”。"
+    }
+  ]
+}
