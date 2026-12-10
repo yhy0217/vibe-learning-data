@@ -1,0 +1,60 @@
+{
+  "id": "mxi0r8bgbwbe",
+  "at": "2026-12-10T20:38:08.860Z",
+  "q": "message StartNamedEntityBackfillRequest {\n  optional string filterName = 1 [\n    (.faire.validation.validationRule) = notNull,\n    (.faire.validation.minLength) = 1\n  ];\n  map<string, string> filterParameters = 2 [(.faire.validation.maxSize) = 20];\n  optional string targetServiceName = 3; // optional; defaults to and must match caller.service (see open question 2)\n  repeated string excludedConsumerNames = 4 [(.faire.validation.maxSize) = 50];\n}\nmessage StartNamedEntityBackfillResponse {\n  optional int64 backfillRunId = 1;\n}\n这个部分是定义了 shipping 的 ShipbobOnboardingService 发给 catalogs 的 内嵌 misk-core 下单口的 message 格式是吗，然后他的意思就是不需要 optional string targetServiceName = 3; // optional; defaults to and must match caller.service (see open question 2) 而是应该在 misk-core 下单口 被调用后直接读取 “是什么服务发来的这个请求”（但是这个信息要怎么获取呢）\n然后我们需要 repeated string excludedConsumerNames = 4 是因为我们想要 catalogs 能发送 backfill 到 shipping 但是我们希望 shipping 的这几个 特定 consumers 不要接收这些信息对吗\n那这个是不是应该作为白名单的一部分吗，怎么划分什么东西应该进入白名单什么东西应该在 rpc 消息中动态由 backfill 请求端发送给上游接收端？\n然后 entityclass 是用来建模什么东西的，在心智系统中的哪个部分，被谁创建由谁管理由谁接收\n整个 PR flow 应该是怎样的；我们目前规划的 PR 是否已经 cover 了全部内容并且已经根据平台层（misk-core 和 core-events）以及业务层（catalogs, shipping) 分割好了？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你这几个追问全踩在**服务边界划分**的命门上，逐个直接给你定论：\n\n1. **`StartNamedEntityBackfillRequest` 的位置 & 怎么拿“是谁发来的”**：对，它就是 `shipping`（`ShipbobOnboardingService`）发给 `catalogs` 内嵌 `misk-core` 下单口（`StartNamedEntityBackfillAction`）的请求格式。删掉 `targetServiceName` 后，服务端不是靠请求体里对方“口头自报家门”，而是靠 Misk 框架自带的服务间认证（相当于**刷工卡进门**）：在 `StartNamedEntityBackfillAction` 里注入 **`ActionScoped<MiskCaller?>`**，调用 `caller.get()?.service` 就能直接拿到经过认证、无法伪造的调用方服务名（比如 `\"shipping\"`），底层 `RealEventBackfillClientFactory` 路由回填流量时再自动补上 `-worker`。\n2. **`excludedConsumerNames` 该进白名单还是放 RPC 动态传？**：你的理解完全对（就是跳过 `shipping` 里老的 ShipBob 消费者）。它**绝对不能进 `catalogs` 白名单，必须放 RPC 里动态传**。划分的铁尺子只有一条——**看归属（Ownership）**：\n   - **源服务（`catalogs`）的内部细节 → 进白名单（`NamedEventBackfillFilter`）**：查哪张表、走什么索引、怎么拼查询条件、每批限速多少。\n   - **调用方（`shipping`）的内部细节 → 放 RPC 动态传**：想查哪些 `brandTokens`（`filterParamsJson`）、以及**自己服务里**哪些消费者别收这批数据（`excludedConsumerNames`）。`catalogs` 绝不该知道 `shipping` 内部消费者的类名，否则 `shipping` 一改名还得去改 `catalogs`。\n3. **`entityClass` 建模的是什么？谁创建、谁管理、谁接收？**：它代表**源服务数据库里某张表对应的 ORM 实体类**（如 `DbCatalogProduct::class`，且实现了 `PublishableEntity`）。由 **`catalogs` 创建并长期管理**，写进自己的白名单过滤器里；由**嵌入式平台层（`core-events` 的 `TokenNamedPublishableEntityBackfill`）接收**——平台靠它自动反推主键列名（所以不用手写 `primaryKeyHibernateName`）、去从库捞行数据、并把实体转成标准事件。**`shipping` 永远看不见、也不接收 `entityClass`**。\n4. **PR 拆分是否完整 & 怎么画依赖图**：你原本的 PR 1~5 已经把**平台层**和 **`catalogs` 业务层**切得很干净了，但缺了两处打磨：① 它不是一条直线，而是一张**先平台、后业务的依赖图（DAG）**；② 端到端闭环还差最后一块 **`shipping` 接入 PR（M1.4）**，下面图里一并给你补齐。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "归属边界尺子 + 平台层/业务层 PR 依赖图（DAG）",
+      "alt": "上下双栏架构图：上栏展示跨服务信息归属尺子（shipping 内部细节与 MiskCaller 进 RPC、catalogs 内部表与 entityClass 留在白名单、core-events 平台接收 entityClass 自动推导元数据）；下栏展示两阶段 PR 依赖图（左侧蓝色为先合稳的平台层 PR A1/A2/A3，右侧灰色为后接入的业务层 catalogs-db、catalogs 过滤器及补齐的 shipping M1.4 接入 PR）。",
+      "svg": "<svg viewBox=\"0 0 860 404\"><defs><marker id=\"d-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"d-k\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"16\" y=\"12\" width=\"828\" height=\"170\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"30\" y=\"36\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">一、归属尺子：什么放 RPC 动态传？什么进白名单？entityClass 停在哪里？</text><rect x=\"30\" y=\"48\" width=\"244\" height=\"120\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"42\" y=\"70\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">RPC 动态传（shipping 说了算）</text><text x=\"42\" y=\"92\" font-size=\"13\" style=\"fill:var(--ink)\">• filterName：点哪道菜</text><text x=\"42\" y=\"112\" font-size=\"13\" style=\"fill:var(--ink)\">• filterParamsJson：业务参数</text><text x=\"42\" y=\"132\" font-size=\"13\" style=\"fill:var(--ink)\">• excludedConsumerNames：屏蔽</text><text x=\"52\" y=\"149\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">shipping 自己的老消费者</text><text x=\"42\" y=\"164\" font-size=\"12\" style=\"fill:var(--ok)\">（身份由 MiskCaller 刷工卡自动带）</text><line x1=\"274\" y1=\"108\" x2=\"308\" y2=\"108\" stroke-width=\"2\" marker-end=\"url(#d-b)\" style=\"stroke:var(--accent)\"/><rect x=\"312\" y=\"48\" width=\"246\" height=\"120\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"324\" y=\"70\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">白名单（catalogs 门内说了算）</text><text x=\"324\" y=\"92\" font-size=\"13\" style=\"fill:var(--ink)\">• entityClass：catalogs 的表实体</text><text x=\"334\" y=\"109\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">（谁建谁管，绝不跨出服务边界）</text><text x=\"324\" y=\"130\" font-size=\"13\" style=\"fill:var(--ink)\">• parametersClass：Proto 校验</text><text x=\"324\" y=\"150\" font-size=\"13\" style=\"fill:var(--ink)\">• 索引查询、JOIN 预加载、限速</text><line x1=\"558\" y1=\"108\" x2=\"592\" y2=\"108\" stroke-width=\"2\" marker-end=\"url(#d-k)\" style=\"stroke:var(--ink-2)\"/><rect x=\"596\" y=\"48\" width=\"234\" height=\"120\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"608\" y=\"70\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">core-events 平台接收执行</text><text x=\"608\" y=\"92\" font-size=\"13\" style=\"fill:var(--ink)\">• 拿 entityClass 自动推导主键名</text><text x=\"608\" y=\"112\" font-size=\"13\" style=\"fill:var(--ink)\">• 查从库并把实体转标准事件</text><text x=\"608\" y=\"132\" font-size=\"13\" style=\"fill:var(--ink)\">• 原样透传 excludedConsumerNames</text><text x=\"618\" y=\"150\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">发回给 shipping 自己过滤</text><rect x=\"16\" y=\"196\" width=\"828\" height=\"196\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"30\" y=\"220\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">二、PR 依赖图（DAG）：先合稳蓝色平台底座，再并行接灰色业务层</text><rect x=\"30\" y=\"232\" width=\"422\" height=\"146\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-dasharray:6,4\"/><text x=\"42\" y=\"252\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">阶段 1：通用平台层（零业务耦合，先合稳）</text><rect x=\"42\" y=\"262\" width=\"176\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"52\" y=\"282\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PR A1 (core-events)</text><text x=\"52\" y=\"299\" font-size=\"12\" style=\"fill:var(--ink-2)\">Filter 接口 + MapBinder</text><rect x=\"42\" y=\"320\" width=\"176\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"52\" y=\"340\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PR A2 (backfila+events)</text><text x=\"52\" y=\"357\" font-size=\"12\" style=\"fill:var(--ink-2)\">过滤扫描 + Backfill 引擎</text><rect x=\"258\" y=\"288\" width=\"180\" height=\"52\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:2\"/><text x=\"268\" y=\"309\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">PR A3 (protos+misk-core)</text><text x=\"268\" y=\"328\" font-size=\"12\" style=\"fill:var(--ink-2)\">RPC + Action + MiskCaller</text><path d=\"M 218 285 H 238 V 306 H 254\" fill=\"none\" stroke-width=\"1.8\" marker-end=\"url(#d-b)\" style=\"stroke:var(--accent)\"/><path d=\"M 218 343 H 238 V 322 H 254\" fill=\"none\" stroke-width=\"1.8\" marker-end=\"url(#d-b)\" style=\"stroke:var(--accent)\"/><line x1=\"130\" y1=\"308\" x2=\"130\" y2=\"317\" stroke-width=\"1.5\" marker-end=\"url(#d-b)\" style=\"stroke:var(--accent)\"/><rect x=\"476\" y=\"232\" width=\"354\" height=\"146\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-dasharray:6,4\"/><text x=\"488\" y=\"252\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">阶段 2：业务层（平台定型后按需并行）</text><rect x=\"488\" y=\"262\" width=\"144\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"498\" y=\"282\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PR B1 (catalogs-db)</text><text x=\"498\" y=\"299\" font-size=\"12\" style=\"fill:var(--ink-2)\">补 brand_token 索引</text><rect x=\"662\" y=\"262\" width=\"156\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"672\" y=\"282\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PR B2 (catalogs)</text><text x=\"672\" y=\"299\" font-size=\"12\" style=\"fill:var(--ink-2)\">3 个 Filter + 关旧 PR</text><rect x=\"662\" y=\"320\" width=\"156\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.5\"/><text x=\"672\" y=\"340\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PR B3 (shipping M1.4)</text><text x=\"672\" y=\"357\" font-size=\"12\" style=\"fill:var(--ink-2)\">入驻接入（原清单漏了）</text><line x1=\"632\" y1=\"285\" x2=\"658\" y2=\"285\" stroke-width=\"1.8\" marker-end=\"url(#d-k)\" style=\"stroke:var(--ink-2)\"/><path d=\"M 438 308 H 466 V 242 H 740 V 258\" fill=\"none\" stroke-width=\"1.8\" marker-end=\"url(#d-b)\" style=\"stroke:var(--accent)\"/><path d=\"M 438 320 H 466 V 343 H 658\" fill=\"none\" stroke-width=\"1.8\" marker-end=\"url(#d-b)\" style=\"stroke:var(--accent)\"/></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以你看清这张依赖图后，行动顺序就很明确了：**先专心把左边的平台底座（PR A1 → A2 → A3）推进评审并合入；平台接口一旦定稿，右边的 `catalogs-db` 建索引、`catalogs` 注册 3 个过滤器和 `shipping` 接入调用就能顺着依赖线稳稳接上，而且你之前担心的 `catalogs` 评审阻力也会小很多（因为 `catalogs` 只需审最后薄薄几十行过滤器代码）。**"
+    }
+  ],
+  "marks": [
+    {
+      "start": 86,
+      "end": 186,
+      "text": "shipping（ShipbobOnboardingService）发给 catalogs 内嵌 misk-core 下单口（StartNamedEntityBackfillAction）的请求格式。"
+    },
+    {
+      "start": 232,
+      "end": 259,
+      "text": "靠 Misk 框架自带的服务间认证（相当于刷工卡进门）"
+    },
+    {
+      "start": 522,
+      "end": 553,
+      "text": "绝对不能进 catalogs 白名单，必须放 RPC 里动态传"
+    },
+    {
+      "start": 582,
+      "end": 634,
+      "text": "源服务（catalogs）的内部细节 → 进白名单（NamedEventBackfillFilter）："
+    },
+    {
+      "start": 661,
+      "end": 691,
+      "text": "调用方（shipping）的内部细节 → 放 RPC 动态传"
+    },
+    {
+      "start": 729,
+      "end": 745,
+      "text": "自己服务里哪些消费者别收这批数据"
+    },
+    {
+      "start": 769,
+      "end": 831,
+      "text": "catalogs 绝不该知道 shipping 内部消费者的类名，否则 shipping 一改名还得去改 catalogs。"
+    }
+  ]
+}
