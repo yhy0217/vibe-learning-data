@@ -1,0 +1,18 @@
+{
+  "id": "mxhodlsvg4ch",
+  "at": "2026-12-10T14:51:37.759Z",
+  "q": "fun findBrandTokensByVendor(\n        session: ReadSession,\n        brandTokens: Set<Token<BRAND>>,\n        fulfillmentVendor: FulfillmentVendor,\n    ): Set<Token<BRAND>> {\n        if (brandTokens.isEmpty()) return setOf()\n        return session.createYawnProjectedCriteria(DbFulfillmentCredentialsTable) { fulfillmentCredentials ->\n            addEq(fulfillmentCredentials.fulfillmentVendor, fulfillmentVendor)\n            addIsNull(fulfillmentCredentials.unlinkedAt)\n            addIn(fulfillmentCredentials.brandToken, brandTokens)\n            project(fulfillmentCredentials.brandToken)\n        }.set()\n    }\n\n这个现有的查询函数没有已有的实现同等功能的实现吗，之前 codebase 中是否有 find brand token 的例子\n因为你之前说我们筛选 vendor + brand 是因为以后可能要支持其他 vendors 对吧，但是现在下游有其他 vendors 吗？接入其他 vendors 这个是已经规划 / 已经部分实现的功能还是暂且没有计划？",
+  "thread": "mxho8azqvqmc",
+  "anchor": {
+    "qa": "mxgq7w2isyk6",
+    "start": 399,
+    "end": 1900,
+    "text": "1. shipping/src/main/kotlin/com/faire/fulfillment/persistence/FulfillmentCredentialsQueries.kt（L140–152）\n逐行拆解它在做什么：\n\nL140–144：定义 findBrandTokensByVendor(session: ReadSession, brandTokens: Set<Token<BRAND>>, fulfillmentVendor: FulfillmentVendor): Set<Token<BRAND>>。入参收 ReadSession（只读会话），天然约束调用方可以在从库安全调用。\nL145：if (brandTokens.isEmpty()) return setOf() —— 空集合短路保护，避免拼出非法或无意义的 IN () SQL。\nL146–151：用 createYawnProjectedCriteria（Projection Query，投影查询：只向数据库要你指定的列，不把整行实体和几 KB 的加密 access_token 拖回内存）拼 3 个条件：\naddEq(fulfillmentVendor)：限定厂商（比如只查 SHIPBOB）；\naddIsNull(unlinkedAt)：排除已解绑的品牌；\naddIn(brandToken, brandTokens)：只查当前这一批关注的品牌；\nproject(brandToken) + .set()：只取 brand_token 一列并去重返回。\n\n\n\n底层索引核对（已核对真实迁移脚本 v202607282100__shipping.sqm）：\n\n这张表建了唯一联合索引 unq_brand_token__fulfillment_vendor (brand_token ASC, fulfillment_vendor ASC)。虽然代码里 addEq(fulfillmentVendor) 写在 addIn(brandToken) 前面，但 CockroachDB 的优化器会按索引列顺序自动重写为 (brand_token, fulfillment_vendor) 的批量点查，再回表过滤 unlinked_at IS NULL。全表只有 ~240 行，性能完全不是瓶颈。\n\nReview 发现 #1（建议修改）：方法命名隐藏了 unlinked_at IS NULL 的过滤语义\n\n对比同文件上面已有的方法：singleOrNullByBrandToken（L18）和 criteriaByBrandTokensAndVendor（L34）都不过滤 unlinkedAt；凡是过滤了 unlinkedAt 的方法，命名里都显式带了 WithValidAuth（如 existsByBrandTokensWithValidAuth）。\n而你新加的 findBrandTokensByVendor 既过滤了 unlinkedAt IS NULL（排除解绑），又故意不过滤 refreshTokenExpiresAt（保留 OAuth 临时过期的品牌，防止商家续签期间商品副本断更）。这个业务决策本身完全正确，但方法名里看不出来，以后别的工程师看到 findBrandTokensByVendor 很容易误以为它返回“所有曾绑过该厂商的品牌”。\n建议：改名为 findLinkedBrandTokensByVendor，并补 2 行 KDoc 写明“返回未解绑的品牌，包含 token 已过期者”。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**1. 没有完全等价的现成方法，但有很近的先例。**\n同文件 `FulfillmentCredentialsQueries` 里已有两个用同样 **Projection Query（投影查询，只取单列）** 查 `brandToken` 的方法：`existsByBrandTokensWithValidAuth`（按一批品牌查，但会过滤掉 OAuth 过期的）和 `listBrandTokensWithValidAuth`（按厂商查全量，也会过滤过期的）。你的新方法是唯一一个「**批量按品牌 + 厂商查、排除解绑、但故意保留 token 临时过期品牌**」的查询，所以必须新建。\n\n**2. 目前下游只有 `SHIPBOB`，没有其他厂商的代码实现。**\n`FulfillmentVendor` 枚举里现在只有 `SHIPBOB` 和 `FULFILLMENT_VENDOR_UNKNOWN`。整个 `fulfillment` 模块是按 **Vendor-Agnostic（厂商无关，不把核心表和逻辑写死给单一服务商）** 预留的扩展架构，目前代码里看不到第二个厂商已立项或部分实现；这里带上 `fulfillmentVendor` 参数，既是为以后扩展留口子，也正好贴合表上的 `(brand_token, fulfillment_vendor)` 联合索引。"
+    }
+  ]
+}
