@@ -1,0 +1,78 @@
+{
+  "id": "mxhozyl7xyey",
+  "at": "2026-12-10T15:09:00.763Z",
+  "q": "所以是不是这个 findBrandTokensByVendor 在 (brand_token / external_id, fulfillment_vendor)  作为 Schema Convention 的前提下很有必要？那为什么之前已有两个用同样 Projection Query（投影查询，只取单列） 查 brandToken 的方法不能直接使用？调用这两个方法的调用者的调用需求是否和我们一致？\n我主要的考虑是担心他们认为我重复造轮子。",
+  "thread": "mxho8azqvqmc",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全不算重复造轮子，而且绝对不能直接复用那两个旧方法。** 它们长得很像（都是 `Projection Query` 只取 `brandToken`），但背后的**业务语义完全不同**：两个旧方法问的是「**此刻能不能调通外部 API**」，而你的 Hop 1 副本门控问的是「**这个品牌是不是还在 FBF 里、需要继续保鲜本地副本**」。\n\n至于带上 `fulfillmentVendor`，确实是为了对齐全模块 `(brand_token, fulfillment_vendor)` 的 Schema 约定与联合索引，和同文件的 `listBrandTokensWithValidAuth` 保持统一风格。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "existsByBrandTokensWithValidAuth（已有）"
+        },
+        {
+          "name": "listBrandTokensWithValidAuth（已有）"
+        },
+        {
+          "name": "你的新方法（建议改名 findLinkedBrandTokensByVendor）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "谁在调用",
+          "values": [
+            "FulfillmentProductService（旧版一跳直推商品）",
+            "ShipbobSyncSettingsResolver（库存/箱规等定时同步）",
+            "FbfBrandReplicationCache（新版 Hop 1 Gate 1 缓存）"
+          ]
+        },
+        {
+          "aspect": "核心业务意图",
+          "values": [
+            "此刻能否发 HTTP 推给外部厂商",
+            "拉出所有此刻能调通 API 的品牌跑定时任务",
+            "判断哪些品牌需要持续维护本地商品副本"
+          ]
+        },
+        {
+          "aspect": "是否过滤 OAuth 过期品牌",
+          "values": [
+            "过滤（过期了发请求必 401，干脆不推）",
+            "过滤（过期了定时任务调不通 API）",
+            "故意不过滤（只排除 unlinkedAt 已解绑）"
+          ]
+        },
+        {
+          "aspect": "查询范围",
+          "values": [
+            "按传入的一批 brandTokens 查",
+            "拉全表（不收 brandTokens 参数）",
+            "按传入的一批 brandTokens + vendor 查"
+          ]
+        }
+      ],
+      "bottom": "前两个服务于「当下调外部 API」，你的服务于「本地副本持续保鲜」，业务语义不能混用。"
+    },
+    {
+      "t": "text",
+      "md": "**如果硬复用 `existsByBrandTokensWithValidAuth`，会埋下真实的线上 Bug：**\n假设某个 FBF 品牌的 ShipBob OAuth token 周末过期了，商家三天后才重新授权。如果 Hop 1 用了 `WithValidAuth`，这三天里商家改过的所有商品事件都会被 Gate 1 直接丢弃；等商家续签回来，你的本地副本就已经漏了三天数据，出现 **Silent Data Drift（静默数据漂移，副本和上游悄悄对不上了）**。而只过滤 `unlinkedAt IS NULL` 的话，过期期间本地副本照常更新，商家一续签，Hop 2 的哈希比对立刻就能把最新状态补推过去。\n\n**怎么让 Reviewer 一眼看出你不是重复造轮子？**\n把方法改名为 `findLinkedBrandTokensByVendor`，并在 KDoc 里写明一句：「*Intentionally includes brands with expired OAuth tokens so local product replicas stay fresh while credentials are being renewed（故意包含 token 过期品牌，确保续签期间本地副本不断更）*」。Reviewer 看到这句，不仅不会觉得你造轮子，反而会觉得你想得非常细。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 12,
+      "end": 26,
+      "text": "绝对不能直接复用那两个旧方法"
+    },
+    {
+      "start": 83,
+      "end": 153,
+      "text": "两个旧方法问的是「此刻能不能调通外部 API」，而你的 Hop 1 副本门控问的是「这个品牌是不是还在 FBF 里、需要继续保鲜本地副本」。"
+    }
+  ]
+}

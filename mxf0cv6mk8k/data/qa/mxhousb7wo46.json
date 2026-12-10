@@ -1,0 +1,70 @@
+{
+  "id": "mxhousb7wo46",
+  "at": "2026-12-10T15:04:59.347Z",
+  "q": "那是不是其实说明 表上的 (brand_token, fulfillment_vendor) 联合索引 就不是很有必要？还是说其他 shipping 表有先例他们加入了对于 fulfillment_vendor 的扩展",
+  "thread": "mxho8azqvqmc",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**很有必要，不是多余的。** 一方面，这是 `shipping` 整个履约模块建表时就统一好的先例；另一方面，这个联合索引的核心价值不只是“加速查询”，而是用几乎零成本锁住正确的 **Unique Constraint（唯一性约束，数据库层防重规则）**，避免以后改表伤筋动骨。\n\n### 1. 先看 `shipping` 里的既有先例\n几乎所有 `fulfillment_*` 核心表都把 `fulfillment_vendor` 放进了联合唯一索引，属于全模块统一的 **Multi-Vendor Schema Convention（多厂商表结构约定）**：\n- `fulfillment_credentials`：`(brand_token, fulfillment_vendor)`\n- `fulfillment_sync_settings`：`(brand_token, fulfillment_vendor, config_type)`\n- `fulfillment_product_vendor_matches`：`(fulfillment_vendor, product_option_token)`\n- `fulfillment_requests`：`(external_order_id, fulfillment_vendor)`\n- `fulfillment_inbound_shipments`：`(external_id, fulfillment_vendor)`\n- `fulfillment_centers`：`(fulfillment_vendor, external_fulfillment_center_id)`\n\n### 2. 就算今天只有 ShipBob，为什么也值得带上 `fulfillment_vendor`？\n- **不损失只按品牌查的性能**：按数据库的 **Leftmost Prefix Rule（最左前缀原则，联合索引从第一列开始匹配就能命中）**，`brand_token` 排在最前面，只按 `brand_token` 查照样走这个索引；而且凭证表只有 ~240 行，多带一列的存储和写入开销几乎为零。\n- **避免将来破坏性改表**：它带 `UNIQUE`，定义的是业务实体边界——“每个品牌在**每家厂商**下最多一套凭证”。如果当初只建 `UNIQUE (brand_token)`，以后哪怕只是让某个品牌在“从 ShipBob 迁到新厂商”的过渡期同时挂两套凭证，都会被数据库直接拦死。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "只建 UNIQUE (brand_token)"
+        },
+        {
+          "name": "建 UNIQUE (brand_token, fulfillment_vendor)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "当前（仅 ShipBob）防重",
+          "values": [
+            "能防止同品牌重复建凭证",
+            "同样能防止同品牌重复建凭证"
+          ]
+        },
+        {
+          "aspect": "只按 brand_token 查询",
+          "values": [
+            "命中索引",
+            "命中索引（符合最左前缀原则）"
+          ]
+        },
+        {
+          "aspect": "将来接新厂商 / 迁移并存",
+          "values": [
+            "直接报错，必须做破坏性改表与全量改代码",
+            "无缝兼容，表结构和现有查询都不用动"
+          ]
+        }
+      ],
+      "bottom": "事前顺手加上几乎零成本，却挡掉了未来极高成本的 Breaking Schema Migration（破坏性表结构迁移）。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：什么时候算过度设计（YAGNI），什么时候该提前留口子？",
+      "md": "- **核心权衡**：工程上把决策分成 **Two-Way Door（双向门，以后随时好改）** 和 **One-Way Door（单向门，事后改造成本极高）**。为假想的新厂商提前写一堆复杂代码抽象层，属于典型的 **YAGNI（用不着就别提前写）**；但数据库表的唯一约束和主键维度属于单向门，事前几乎零成本留对维度，不是过度设计，而是高性价比的防锁死。\n- **下次提前自问**：评审或建表时遇到“现在只有一个枚举值，要不要放进唯一键？”先问两句——① 加上它现在的读写/存储代价大吗？② 以后一旦出现第二个值，改表的成本高不高？代价极小、未来改造成本极高时，果断加上。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 16,
+      "end": 44,
+      "text": "这是 shipping 整个履约模块建表时就统一好的先例"
+    },
+    {
+      "start": 50,
+      "end": 118,
+      "text": "这个联合索引的核心价值不只是“加速查询”，而是用几乎零成本锁住正确的 Unique Constraint（唯一性约束，数据库层防重规则）"
+    },
+    {
+      "start": 153,
+      "end": 206,
+      "text": "几乎所有 fulfillment_* 核心表都把 fulfillment_vendor 放进了联合唯一索引"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "mxhp6g45muyc",
+  "at": "2026-12-10T15:14:03.413Z",
+  "q": "所以不能使用 existsByBrandTokensWithValidAuth 唯一的问题就是你说的线上 bug\n但是之前的 flow ：旧版一跳直推商品 不是也同样有这个问题吗？我的理解是只不过我们维护本地副本之后对数据没有和 catalogs 一致这件事更不可容忍？\n但是就说 ShipBob OAuth token 如果过期了，这三天里商家还能正常改动商品吗",
+  "thread": "mxho8azqvqmc",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你的直觉完全抓到点子上了，而且顺着再推一步，还能看到两跳架构最值钱的“自愈”能力。**\n\n先把三个问题按因果串起来：\n\n1. **OAuth 过期这 3 天，商家当然能正常改商品。** 商品的 **Source of Truth（唯一权威数据源）** 在 Faire 自己的 `catalogs` 服务里，`catalogs` 根本不知道也不关心 ShipBob 授权过没过期，商家照常上下架、改价、改条码。\n2. **旧版一跳直推确实也会漏推，但新版维护本地副本后后果严重得多，而且会毁掉“失败域隔离”。**\n   - **旧版**在 `shipping` 里不存商品，库存/订单每次都现场调 `catalogs.listProducts`，所以至少 `shipping` 内部看到的还是新数据，只是 ShipBob 那边漏了 3 天，事后得人工跑 Backfill 补推。\n   - **新版**在 M3 切读后，库存同步、订单推送、入库校验全都要读 `shipping` 本地副本。一旦 Hop 1 也去卡 `WithValidAuth`，外部 OAuth 过期就会穿透进 Faire 内部——本地副本直接脏掉，还把 Hop 2 靠 **Desired-State Hash（期望状态指纹）** 自动追平的能力废掉了。\n3. **所以不能复用 `existsByBrandTokensWithValidAuth` 有两个原因**：最核心的是**不能把第三方 OAuth 故障耦合进 Hop 1 内部复制**（**Failure Domain Isolation，失败域隔离**）；次要原因是它连 `fulfillmentVendor` 参数都不收，不符合表上的多厂商约定。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "OAuth 临时过期 3 天时，两跳解耦如何保住数据并自动自愈",
+      "alt": "三段式数据流图：左侧 catalogs 照常产出事件，中间 Hop 1 本地副本只查未解绑因此 3 天改动照常落库零漂移，右侧 Hop 2 在第 4 天续签后靠指纹自动补推；底部虚线框警示若 Hop 1 查过期则会破坏失败域隔离。",
+      "svg": "<svg viewBox=\"0 0 840 310\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-org\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0 1 L9 5 L0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr-acc\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0 1 L9 5 L0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"20\" y=\"48\" width=\"225\" height=\"155\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"132\" y=\"78\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs（商品主库）</text><text x=\"132\" y=\"102\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">Source of Truth</text><text x=\"132\" y=\"136\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">不感知 ShipBob 授权状态</text><text x=\"132\" y=\"160\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">过期 3 天内商家照常改商品</text><line x1=\"245\" y1=\"125\" x2=\"300\" y2=\"125\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:6,4\" marker-end=\"url(#arr-org)\"/><text x=\"273\" y=\"112\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-causes)\">Kafka</text><rect x=\"306\" y=\"38\" width=\"248\" height=\"175\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"430\" y=\"68\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">Hop 1 · shipping 本地副本</text><text x=\"430\" y=\"94\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">Gate 1 只查未解绑，不查过期</text><rect x=\"322\" y=\"112\" width=\"216\" height=\"82\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"430\" y=\"144\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">3 天改动照常落进 CRDB</text><text x=\"430\" y=\"170\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">本地副本零丢失、零漂移</text><line x1=\"554\" y1=\"125\" x2=\"609\" y2=\"125\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-acc)\"/><text x=\"582\" y=\"112\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">指纹同步</text><rect x=\"615\" y=\"48\" width=\"205\" height=\"155\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"717\" y=\"78\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">Hop 2 · ShipBob</text><text x=\"717\" y=\"114\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-contrast)\">前 3 天：OAuth 过期推不动</text><text x=\"717\" y=\"150\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">第 4 天续签：靠指纹比对</text><text x=\"717\" y=\"174\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">自动补推 3 天全部改动</text><rect x=\"20\" y=\"236\" width=\"800\" height=\"54\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"420\" y=\"268\" text-anchor=\"middle\" font-size=\"14.5\" style=\"fill:var(--r-contrast)\">反例：若 Hop 1 复用 WithValidAuth，外部 OAuth 过期会穿透进内部副本，3 天改动直接丢失、无法自动自愈。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以只要记住这条边界：**Hop 1 只管 Faire 内部数据同步，绝不看第三方认证状态；只有真正要发外部请求的 Hop 2，才关心 OAuth 过没过期。**"
+    }
+  ],
+  "marks": [
+    {
+      "start": 83,
+      "end": 186,
+      "text": "商品的 Source of Truth（唯一权威数据源） 在 Faire 自己的 catalogs 服务里，catalogs 根本不知道也不关心 ShipBob 授权过没过期，商家照常上下架、改价、改条码。"
+    }
+  ]
+}
