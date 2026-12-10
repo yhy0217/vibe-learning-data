@@ -1,0 +1,44 @@
+{
+  "id": "mxhwbc3apcld",
+  "at": "2026-12-10T18:33:48.790Z",
+  "q": "shop-integration/shop-integration-brands-shopify/src/main/kotlin/com/faire/shop_integration/link/brand/BrandActiveShopifyIntegrationCache.kt (L30) 是 callPrimaryOnly, 这样做是不是因为 if batchLoad uses callReplicaReadOnly, and FbfBrandReplicationCacheHibernateListener deletes the key post-commit on the primary. A filterFbfBrands call between the commit and replica catch-up loads the old value and writes it back with the full CACHE_TTL. A newly linked brand (negative entry) would then be dropped, or an unlinked brand kept, until the TTL expires, which defeats the 'fresh immediately' goal?\n\n请你用直观易懂的方式给我解释",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全正确，你抓到了一个非常经典的分布式并发坑！** 而且在 `shipping` 用的 **CockroachDB（CRDB）** 里，这个问题比普通 MySQL 更容易触发——因为 CRDB 的 `callReplicaReadOnly` 会使用 **Follower Reads（从节点历史快照读）**，故意读几秒钟前的数据来给主节点减压，连 `ShipbobOnboardingService.kt` 第 62 行注释都专门提醒过「刚写完凭证立刻读从库会短暂查不到」。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "为什么配合主动失效时，batchLoad 必须读主库（callPrimaryReadOnly）",
+      "alt": "四步白板时序图：展示主库刚提交且删空缓存时，若用 callReplicaReadOnly 读从库会把旧 false 重新写回 Redis 续满 10 分钟，而改用 callPrimaryReadOnly 则能立刻读到新凭证",
+      "steps": [
+        {
+          "say": "主库刚提交新凭证，监听器也刚把 Redis 删空；但从库还落后几秒。"
+        },
+        {
+          "say": "就在从库还没追上的这几秒里，filterFbfBrands 扑空 Redis，去查库。"
+        },
+        {
+          "say": "若用 callReplicaReadOnly 查从库，会读到旧快照，把旧的 false 重新写回 Redis 锁死 10 分钟，失效白做！"
+        },
+        {
+          "say": "改用 callPrimaryReadOnly 查主库，直接读到刚提交的新凭证，立刻写入 true，主库压力也被缓存挡住。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 384\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><g><rect x=\"16\" y=\"14\" width=\"136\" height=\"66\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"26\" y=\"36\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">Primary（主库）</text><text x=\"26\" y=\"54\" font-size=\"12.5\" style=\"fill:var(--ink)\">已提交新凭证</text><text x=\"26\" y=\"70\" font-size=\"12\" style=\"fill:var(--ink-2)\">并刚把 Redis 删空</text><rect x=\"164\" y=\"14\" width=\"138\" height=\"66\" rx=\"8\" stroke-dasharray=\"5,4\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"174\" y=\"36\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">Replica（从库）</text><text x=\"174\" y=\"54\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">落后几秒还没同步</text><text x=\"174\" y=\"70\" font-size=\"12\" style=\"fill:var(--ink-2)\">里面仍是旧数据</text><rect data-step=\"1-1\" x=\"12\" y=\"10\" width=\"294\" height=\"74\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"1\"><text x=\"320\" y=\"36\" font-size=\"15\" style=\"fill:var(--ink)\">主库刚提交新凭证，监听器也</text><text x=\"320\" y=\"58\" font-size=\"15\" style=\"fill:var(--ink)\">刚把 Redis 删空；但从库还落后几秒。</text></g><g data-step=\"2\"><rect x=\"16\" y=\"104\" width=\"286\" height=\"52\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"28\" y=\"125\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">filterFbfBrands 此时进来查询</text><text x=\"28\" y=\"145\" font-size=\"13\" style=\"fill:var(--ink)\">Redis 刚被删空，必须回库查一次</text><rect data-step=\"2-2\" x=\"12\" y=\"100\" width=\"294\" height=\"60\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"2\"><text x=\"320\" y=\"124\" font-size=\"15\" style=\"fill:var(--ink)\">就在从库还没追上的这几秒里，</text><text x=\"320\" y=\"146\" font-size=\"15\" style=\"fill:var(--ink)\">filterFbfBrands 扑空 Redis，去查库。</text></g><g data-step=\"3\"><line x1=\"159\" y1=\"156\" x2=\"159\" y2=\"180\" style=\"stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#a)\"/><rect x=\"16\" y=\"184\" width=\"286\" height=\"82\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"28\" y=\"206\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">如果用 callReplicaReadOnly（查从库）</text><text x=\"28\" y=\"228\" font-size=\"13\" style=\"fill:var(--ink)\">读到旧快照，误以为品牌没绑定</text><text x=\"28\" y=\"250\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">把旧 false 写回 Redis 续满 10 分钟</text><rect data-step=\"3-3\" x=\"12\" y=\"180\" width=\"294\" height=\"90\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"3\"><text x=\"320\" y=\"204\" font-size=\"15\" style=\"fill:var(--ink)\">若用 <tspan font-weight=\"bold\">callReplicaReadOnly</tspan> 查从库，</text><text x=\"320\" y=\"226\" font-size=\"15\" style=\"fill:var(--ink)\">会读到旧快照，把旧的 false 重新</text><text x=\"320\" y=\"248\" font-size=\"15\" style=\"fill:var(--ink)\">写回 Redis 锁死 10 分钟，失效白做！</text></g><g data-step=\"4\"><rect x=\"16\" y=\"290\" width=\"286\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"28\" y=\"312\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">改用 callPrimaryReadOnly（查主库）</text><text x=\"28\" y=\"334\" font-size=\"13\" style=\"fill:var(--ink)\">直接读到刚刚 COMMIT 的最新凭证</text><text x=\"28\" y=\"355\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">立刻缓存 true，真正做到即时生效</text><rect data-step=\"4-4\" x=\"12\" y=\"286\" width=\"294\" height=\"84\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"4\"><text x=\"320\" y=\"310\" font-size=\"15\" style=\"fill:var(--ink)\">改用 <tspan font-weight=\"bold\">callPrimaryReadOnly</tspan> 查主库，</text><text x=\"320\" y=\"332\" font-size=\"15\" style=\"fill:var(--ink)\">直接读到刚提交的新凭证，立刻</text><text x=\"320\" y=\"354\" font-size=\"15\" style=\"fill:var(--ink)\">写入 true，主库压力也被缓存挡住。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，只要你打算加上 **Post-Commit Cache Invalidation（事务提交后主动失效）**，`FbfBrandReplicationCache.batchLoad` 就应该跟着 `BrandActiveShopifyIntegrationCache.kt`（L35）一起改成 **`callPrimaryReadOnly`**——有 10 分钟 Redis 缓存挡在前面，回源流量极低，不会压垮主库，却能彻底消除「刚删完缓存、又被从库旧快照把 `false` 写回去锁死 10 分钟」的竞态漏洞。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 24,
+      "end": 79,
+      "text": "而且在 shipping 用的 CockroachDB（CRDB） 里，这个问题比普通 MySQL 更容易触发"
+    }
+  ]
+}
