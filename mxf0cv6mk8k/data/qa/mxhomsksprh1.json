@@ -1,0 +1,70 @@
+{
+  "id": "mxhomsksprh1",
+  "at": "2026-12-10T14:58:46.444Z",
+  "q": "https://github.com/Faire/backend/pull/338482/changes\n这个 PR 现在的实现是否和 codebase 中 existing pattern 一致（按照 brand roll out)\n请你给我找出参考范例\n怎么理解 \n\n            staging {\n                segments {\n                    testSegment(\"overrideAsTrue\") {\n                        directValue = true\n                    }\n                    default {\n                        directValue = false\n                    }\n                }\n            }\n            production {\n                segments {\n                    testSegment(\"overrideAsTrue\") {\n                        directValue = true\n                    }\n                    default {\n                        directValue = false\n                    }\n                }\n            }\n\n？\n\n为什么 ENABLE_FBF_SKIP_BUNDLE_INVENTORY_SYNC_260620 （应该是同样 brand roll out?) 是 overrideAsFalse\n\n        setting(ENABLE_FBF_SKIP_BUNDLE_INVENTORY_SYNC_260620) {\n            staging {\n                segments {\n                    testSegment(\"overrideAsFalse\") {\n                        directValue = false\n                    }\n                    default {\n                        directValue = true\n                    }\n                }\n            }\n            production {\n                segments {\n                    testSegment(\"overrideAsTrue\") {\n                        directValue = true\n                    }\n                    default {\n                        directValue = false\n                    }\n                }\n            }\n        }",
+  "thread": "mxhny0xkga6u",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全一致，就是仓库里按 Brand 灰度的标准写法（Golden Path）。** 就在同一个配置类 `FulfillmentSettingConfigurationModule` 里，有现成的一比一标杆先例：最近新增的 `ENABLE_FBF_INVENTORY_SYNC_IN_FLIGHT_FORMULA_261117` 和 `ENABLE_SHIPBOB_AI_CUSTOMS_DESCRIPTION_SUMMARIZATION_260402`，在 `FulfillmentSetting` 里的声明和在 `staging` / `production` 里的配置和你现在的 PR **逐字完全一致**。"
+    },
+    {
+      "t": "text",
+      "md": "这套 DSL 可以理解成一个**从上往下匹配的漏斗（Audience Segments，人群分桶）**，记一条规律就能看懂所有写法：**`testSegment` 永远是给「少数例外品牌」留的手动通道，所以它的值永远和 `default` 相反**。\n- **`testSegment(\"overrideAsTrue\")`**：在底层配置 DSL（`SettingDsl`）里，它等价于一个 **`active = false`（默认休眠）的分组**。正常流量路过会直接跳过它，绝不会误开；只有工程师在测试或灰度时，手动把某几个 `brandToken` 点名放进这个桶里，它们才会拿到 `directValue = true`。\n- **`default`**：放在最底下的兜底桶，所有没被点名的品牌一律拿这里的默认值。\n\n所以 `ENABLE_FBF_SKIP_BUNDLE_INVENTORY_SYNC_260620` 在 `staging` 里写成 `overrideAsFalse`，只是因为它**在 staging 已经推进到「默认全开（`default = true`）」阶段了**：既然所有人默认都是 `true`，再留 `overrideAsTrue` 就没意义了，反过来要留一个 `overrideAsFalse` 通道，方便测试时把个别品牌单独关掉做对照；而它的 `production` 还没全开，所以依然保持 `default = false` + `overrideAsTrue`。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "阶段 1：刚上线暗发（你的 PR）"
+        },
+        {
+          "name": "阶段 2：Staging 全开 / Prod 灰度"
+        },
+        {
+          "name": "阶段 3：Prod 比例放量"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "仓库真实先例",
+          "values": [
+            "ENABLE_FBF_INVENTORY_SYNC_IN_FLIGHT_FORMULA_261117",
+            "ENABLE_FBF_SKIP_BUNDLE_INVENTORY_SYNC_260620",
+            "ENABLE_SHIPBOB_WEBHOOK_SAVES_BOXES_FOR_BRANDS_261202"
+          ]
+        },
+        {
+          "aspect": "Staging 写法",
+          "values": [
+            "default = false + overrideAsTrue（全关，点名开）",
+            "default = true + overrideAsFalse（全开，点名关）",
+            "default = true + overrideAsFalse（全开，点名关）"
+          ]
+        },
+        {
+          "aspect": "Production 写法",
+          "values": [
+            "default = false + overrideAsTrue（全关，点名开）",
+            "default = false + overrideAsTrue（全关，点名开）",
+            "partialRollout 25% + 同时留 overrideAsTrue 和 overrideAsFalse"
+          ]
+        },
+        {
+          "aspect": "为什么这么配",
+          "values": [
+            "新功能先暗发，只挑 1~2 个测试品牌验证",
+            "测试环境默认全开跑回归，生产环境继续按品牌点名灰度",
+            "生产既有开也有关，需要双向通道随时白名单开或黑名单摘"
+          ]
+        }
+      ],
+      "bottom": "规律：default 决定绝大多数品牌的常态，testSegment 永远给相反方向的少数例外留手动通道。"
+    },
+    {
+      "t": "text",
+      "md": "所以，你这个 PR 现在两边都是 `default = false` + `overrideAsTrue` 正是新开关暗发的标准起步形态；等以后 M1.3 消费者合进去、staging 跑稳想默认全开时，再把 staging 翻成 `default = true` + `overrideAsFalse` 即可。"
+    }
+  ]
+}
