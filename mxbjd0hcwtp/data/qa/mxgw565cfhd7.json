@@ -1,0 +1,55 @@
+{
+  "id": "mxgw565cfhd7",
+  "at": "2026-12-10T01:41:14.976Z",
+  "q": "怎么理解使用 ROM 必须全译码？",
+  "thread": "mxgvaoc87jtm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**Full Decoding（全译码）**的意思是：不管某根控制信号实际只关心哪几位输入，ROM 前面的 **Row Decoder（行译码器）** 都必须把**全部 $N$ 位输入信号一个不漏地比对完**，从 $2^N$ 行里精准点亮**唯一的那 1 行**。\n\nROM 没法偷懒、必须全译码，是被两个硬约束逼出来的：\n1. **物理防冲突（必须 One-Hot 独热）**：ROM 里所有行共用同一组竖直的 **Bitline（位线）**。如果少看几位输入，导致两根 **Wordline（字线）** 同时为 `1`，两行的晶体管就会同时去拉同一根 Bitline，发生信号打架；所以必须比对全部输入位，保证每次**有且仅有 1 行**导通。\n2. **所有信号共用一张表（没法丢掉 Don't Care）**：在 **Hardwired（硬布线）** 里，每个控制信号各搭各的门电路，不关心的输入位当作 **Don't Care（无关项 `X`）** 直接不接线；但在 ROM 里，所有控制信号挤在同一张表里，只要有**哪怕一个**信号用到了某一位输入（比如只有 `PCSel` 用到分支比较结果 `BrEq`），整张表的 Row Decoder 就必须把这一位也译码进去。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "部分译码（Hardwired）vs. 强制全译码（NOR Mask ROM）",
+      "alt": "L2 门级对比图：左侧 Hardwired 生成 MemRW 时借用 Don't Care 只把 opcode 接进 1 到 2 级 IEEE 逻辑门，funct3、inst[30]、BrEq 直接不接线；右侧 NOR Mask ROM 必须把全部输入位送进多级 AND 树组成的 Row Decoder，确保每次只有 1 根 One-Hot Wordline 导通去驱动共享 Bitline 的 ROM 阵列",
+      "svg": "<svg viewBox=\"0 0 860 450\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"16\" y=\"16\" width=\"374\" height=\"390\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"30\" y=\"44\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">Hardwired（按需部分译码）</text><text x=\"30\" y=\"64\" font-size=\"13\" style=\"fill:var(--ink-2)\">以生成 MemRW 为例：用 Don't Care 扔掉无关位</text><text x=\"28\" y=\"128\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode[6:2]</text><path d=\"M 110,124 H 132 V 114 H 150\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M 132,124 V 134 H 206\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><circle cx=\"132\" cy=\"124\" r=\"3.2\" style=\"fill:var(--ink)\"/><polygon points=\"150,105 166,114 150,123\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><circle cx=\"169\" cy=\"114\" r=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 172,114 H 206\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M 206,106 L 222,106 A 17,17 0 0,1 222,140 L 206,140 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 239,123 H 294\" style=\"fill:none;stroke:var(--ok);stroke-width:2.4\"/><polygon points=\"294,118 304,123 294,128\" style=\"fill:var(--ok)\"/><text x=\"310\" y=\"128\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">MemRW</text><text x=\"186\" y=\"96\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">仅 1~2 级门延迟</text><text x=\"28\" y=\"206\" font-size=\"13\" style=\"fill:var(--ink-3)\">funct3[2:0]</text><path d=\"M 110,202 H 134\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:4,3\"/><text x=\"138\" y=\"207\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">×</text><text x=\"156\" y=\"206\" font-size=\"13\" style=\"fill:var(--ink-2)\">Don't Care (X)：不接线</text><text x=\"28\" y=\"242\" font-size=\"13\" style=\"fill:var(--ink-3)\">inst[30]</text><path d=\"M 110,238 H 134\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:4,3\"/><text x=\"138\" y=\"243\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">×</text><text x=\"156\" y=\"242\" font-size=\"13\" style=\"fill:var(--ink-2)\">Don't Care (X)：不接线</text><text x=\"28\" y=\"278\" font-size=\"13\" style=\"fill:var(--ink-3)\">BrEq / BrLt</text><path d=\"M 110,274 H 134\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:4,3\"/><text x=\"138\" y=\"279\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">×</text><text x=\"156\" y=\"278\" font-size=\"13\" style=\"fill:var(--ink-2)\">Don't Care (X)：不接线</text><rect x=\"28\" y=\"308\" width=\"350\" height=\"84\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"42\" y=\"332\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">独立门电路，按需化简：</text><text x=\"42\" y=\"354\" font-size=\"13\" style=\"fill:var(--ink-2)\">每个控制信号只看自己关心的几位输入，</text><text x=\"42\" y=\"376\" font-size=\"13\" style=\"fill:var(--ink-2)\">无关位直接删掉，门级数极浅、连线极短。</text><rect x=\"406\" y=\"16\" width=\"438\" height=\"390\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"420\" y=\"44\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">NOR Mask ROM（强制全译码）</text><text x=\"420\" y=\"64\" font-size=\"13\" style=\"fill:var(--ink-2)\">全部输入位必须一起进 Row Decoder，拼出唯一行</text><text x=\"418\" y=\"114\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">opcode[6:2]</text><text x=\"418\" y=\"146\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">funct3[2:0]</text><text x=\"418\" y=\"178\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">inst[30]</text><text x=\"418\" y=\"210\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">BrEq / BrLt</text><text x=\"518\" y=\"84\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Row Decoder（多级译码树）</text><rect x=\"518\" y=\"90\" width=\"136\" height=\"142\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><path d=\"M 498,110 H 540\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 498,142 H 528 V 124 H 540\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 498,174 H 528 V 190 H 540\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 498,206 H 540\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 540,104 L 554,104 A 13,13 0 0,1 554,130 L 540,130 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><path d=\"M 540,184 L 554,184 A 13,13 0 0,1 554,210 L 540,210 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><path d=\"M 567,117 H 582 V 148 H 596\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\"/><path d=\"M 567,197 H 582 V 162 H 596\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\"/><path d=\"M 596,142 L 610,142 A 13,13 0 0,1 610,168 L 596,168 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"520\" y=\"250\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">N 位全比对 → 展开 2^N 行</text><rect x=\"654\" y=\"147\" width=\"178\" height=\"16\" rx=\"3\" style=\"fill:var(--marker);opacity:0.45\"/><text x=\"742\" y=\"84\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ROM 阵列</text><rect x=\"722\" y=\"90\" width=\"110\" height=\"142\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><path d=\"M 654,110 H 832\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"660\" y=\"105\" font-size=\"11.5\" style=\"fill:var(--ink-3)\">WL0 = 0</text><path d=\"M 623,155 H 832\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\"/><text x=\"659\" y=\"145\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">WL_k = 1</text><path d=\"M 654,198 H 832\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"660\" y=\"193\" font-size=\"11.5\" style=\"fill:var(--ink-3)\">WL_m = 0</text><text x=\"672\" y=\"222\" font-size=\"12\" style=\"fill:var(--ink-3)\">⋮ (共 2^N 行)</text><path d=\"M 744,96 V 236\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 777,96 V 236\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 810,96 V 236\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><circle cx=\"744\" cy=\"110\" r=\"3.5\" style=\"fill:var(--ink-3)\"/><circle cx=\"777\" cy=\"155\" r=\"4\" style=\"fill:var(--ink)\"/><circle cx=\"810\" cy=\"155\" r=\"4\" style=\"fill:var(--ink)\"/><circle cx=\"744\" cy=\"198\" r=\"3.5\" style=\"fill:var(--ink-3)\"/><circle cx=\"810\" cy=\"198\" r=\"3.5\" style=\"fill:var(--ink-3)\"/><text x=\"730\" y=\"250\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">Mem</text><text x=\"765\" y=\"250\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">ALU</text><text x=\"801\" y=\"250\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">PC</text><rect x=\"420\" y=\"266\" width=\"412\" height=\"126\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"434\" y=\"289\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">为什么 ROM 必须全译码、一位都不能省？</text><text x=\"434\" y=\"313\" font-size=\"13\" style=\"fill:var(--ink)\">1. 所有行共享 Bitline，必须严格 One-Hot（独热）：</text><text x=\"434\" y=\"333\" font-size=\"13\" style=\"fill:var(--ink-2)\">   每次有且只有 1 根 WL=1，否则两行同时拉低会打架。</text><text x=\"434\" y=\"357\" font-size=\"13\" style=\"fill:var(--ink)\">2. 所有控制信号共用一张表：哪怕 MemRW 不管 BrEq，</text><text x=\"434\" y=\"377\" font-size=\"13\" style=\"fill:var(--ink-2)\">   只要 PCSel 需要，译码器就得把 BrEq 一起拆成两倍行！</text><text x=\"30\" y=\"432\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">图例：实线 = 信号通路  ·  黄色高亮 = 当前唯一导通的 One-Hot Wordline  ·  黑圆点 = 交叉点刻死的 NMOS  ·  × = 被化简忽略的无关位</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果控制逻辑多加 1 位输入（比如多加一个比较信号 `BrLt`），Hardwired 通常只在用到它的那一小块门电路里多加一两颗门；而 ROM 的全译码不仅要拉长译码树层级（因为 CMOS 里不能直接做十几输入的单级大门，高 **Fan-in（扇入）** 会很慢），还会让 ROM 总行数直接翻倍（$2^N \\to 2^{N+1}$），把 Bitline 拉长一倍。"
+    },
+    {
+      "t": "fold",
+      "title": "算一笔账：RV32I 控制 ROM 全译码有多大？以及折中方案 PLA",
+      "md": "### 1. 算一笔具体的账（以 RV32I 单周期控制为例）\n在 RV32I 单周期数据通路里，决定 9 个控制信号（总宽 15 bits）的输入一共有 **11 位**：\n- `opcode[6:2]`（5 bits，因为所有 RV32I 指令低 2 位都是 `11`）\n- `funct3[2:0]`（3 bits）\n- `inst[30]`（1 bit，区分 `add`/`sub`、`srl`/`sra`）\n- `BrEq`、`BrLt`（2 bits，分支比较结果）\n\n如果直接做一张全译码 ROM：\n- **行数** $= 2^{11} = 2048$ 行（即使 RV32I 真正合法的指令类型只有三四十种，剩下的上千行全是浪费的空行，或者同一条 `add` 指令因为不关心 `BrEq/BrLt` 而被迫重复存 4 遍！）。\n- **容量** $= 2048 \\times 15\\text{ bits} \\approx 30\\text{ Kbits}$。\n- **译码深度**：要把 11 位全比对完（等价于 11-input AND），在真实 CMOS 里必须拆成 **3～4 级** 2～3 输入的 **Pre-decoder（预译码器）+ Post-decoder（后译码器）** 树，电信号光是走到 Wordline 就要先花好几级门延迟。\n\n### 2. 硬件设计里的折中方案：PLA（Programmable Logic Array，可编程逻辑阵列）\n既然 ROM 的痛点是「前面的 AND 译码面被焊死成全译码 $2^N$ 行」，工程师就发明了 **PLA**：\n- **ROM** = 固定全译码的 **AND Plane（与阵列，覆盖全部 $2^N$ 个最小项）** + 可编程/掩膜刻死的 **OR Plane（或阵列）**。\n- **PLA** = 可编程的 **AND Plane（只放化简后真正需要的乘积项，支持 Don't Care `X`！）** + 可编程的 **OR Plane**。\n- 这样既保留了阵列规整好布线的优点，又不用把 $2^N$ 行全展开；而现代芯片更进一步，直接用 **EDA 逻辑综合工具（Logic Synthesis）** 把真值表自动编译成多层化简后的 **Standard Cell（标准单元）** Hardwired 门电路。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 68,
+      "end": 118,
+      "text": "都必须把全部 NNN 位输入信号一个不漏地比对完，从 2N2^N2N 行里精准点亮唯一的那 1 行。"
+    },
+    {
+      "start": 290,
+      "end": 317,
+      "text": "所有信号共用一张表（没法丢掉 Don't Care）："
+    },
+    {
+      "start": 925,
+      "end": 956,
+      "text": "所有行共享 Bitline，必须严格 One-Hot（独热）："
+    },
+    {
+      "start": 1953,
+      "end": 2001,
+      "text": "硬件设计里的折中方案：PLA（Programmable Logic Array，可编程逻辑阵列）"
+    },
+    {
+      "start": 2131,
+      "end": 2200,
+      "text": "PLA = 可编程的 AND Plane（只放化简后真正需要的乘积项，支持 Don't Care X！） + 可编程的 OR Plane。"
+    }
+  ]
+}
