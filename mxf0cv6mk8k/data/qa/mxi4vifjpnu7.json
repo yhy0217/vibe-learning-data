@@ -1,0 +1,60 @@
+{
+  "id": "mxi4vifjpnu7",
+  "at": "2026-12-10T22:33:27.055Z",
+  "q": "但是他说：don’t see any reason to not lean on the existing. unfortunately, it’ll still be a bit of a heavy request anyway as you’ll be pulling all the data from the row anyway 🙂 not a big deal to use the prefix that already exists. \n\n这个是不是也适用这个 case，还是非常明确只是针对 product option 的",
+  "thread": "mxi4rkdmfmal",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**非常明确只针对 `product_options`，不适用于 `product_option_fulfillment_preferences`。**\n\n把 Kevin 这句话拆成两层，你就立刻明白为什么：\n- **先看“use the prefix that already exists”**：他指的是复用现成的 **Index Prefix（索引前缀）**——也就是本来就以 `brand_token` 开头的目录。`product_options` 已经有 4 个以 `brand_token` 开头的现成索引可以“蹭”，而 `product_option_fulfillment_preferences` 删掉旧索引后一个都不剩，根本无处可蹭。\n- **再看“pulling all the data from the row anyway”**：**Secondary Index（二级索引）**里只存了索引列本身，不存整行的几十个业务字段。因为回填发事件必须把整行数据全捞出来，所以无论用现成索引还是新建 `(brand_token, token)`，查到位置后都免不了再回主表读整行（**Index Lookup / 回表**）。既然对 `product_options` 来说横竖都要回表、新索引省不了这个重开销，还不如直接用现成的，省得给大表白添一份写入负担。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "product_options"
+        },
+        {
+          "name": "product_option_fulfillment_preferences"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "现有 brand_token 开头索引",
+          "values": [
+            "已有 4 个（如 brand_token + product_token + ...）",
+            "0 个（唯一的旧索引已在删字段时一起删掉）"
+          ]
+        },
+        {
+          "aspect": "不加新索引会怎样",
+          "values": [
+            "直接走现成索引定位到该品牌，再回表读整行",
+            "触发 Full Table Scan（全表扫描），把全站所有行翻一遍"
+          ]
+        },
+        {
+          "aspect": "加新索引的收益 vs 代价",
+          "values": [
+            "收益很小（照样要回表读整行），但大表每次写入都要多维护一份索引",
+            "收益巨大（从全表扫描降到只读单个品牌），且表小得多的多"
+          ]
+        },
+        {
+          "aspect": "结论",
+          "values": [
+            "不加，直接蹭现成前缀索引（Kevin 这句话说的就是它）",
+            "必须加 INDEX (brand_token, product_option_token)"
+          ]
+        }
+      ],
+      "bottom": "有现成前缀索引时，「蹭旧索引」只是回表稍微重一点；完全没有前缀索引时，就是全表扫描的灾难，性质完全不同。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么 Kevin 对两张表态度截然不同",
+      "md": "- **他在担心什么**：给几亿行的 `product_options` 多挂一个二级索引，会让以后全站每一次商品写入都永久多写一份索引（**Write Amplification / 写放大**）；而回填因为本来就要回表读整行，新索引换来的加速很有限，投入产出比不划算。\n- **这次卡在哪一维**：**底层原理 / 引擎特性**——区分「缺少前导列导致全表扫描（数量级风险）」和「已有前导列、只是需要回表读整行（可接受的常数级开销）」。\n- **下次提前自问**：准备给线上大表加索引前，先查两件事：① 表里是不是已经有以相同过滤列开头的现成索引可复用？② 这次查询最后是不是本来就要回表拉整行（如果是，只要能靠现成前缀把扫描范围缩到单品牌，往往就够用了）？"
+    }
+  ]
+}

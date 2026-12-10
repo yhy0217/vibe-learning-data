@@ -1,0 +1,32 @@
+{
+  "id": "mxi4t84te11k",
+  "at": "2026-12-10T22:31:40.397Z",
+  "q": "为什么这个是必须加呢\n这个 brand_token, product_option_token 索引起到什么作用？",
+  "thread": "mxi4rkdmfmal",
+  "anchor": {
+    "qa": "mxi3ik9ia8v9",
+    "start": 573,
+    "end": 700,
+    "text": "product_option_fulfillment_preferences（必须加）：它之前删掉了 brand_token 索引，现在查单个品牌只能全表扫，所以必须补 INDEX (brand_token, product_option_token)。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "因为旧的 `brand_token` 索引在删字段时一起删掉了，现在表里没有任何按品牌排的目录；不加的话，每回填一个品牌都会触发 **Full Table Scan（全表扫描）**，把全站所有品牌的行从头翻到尾，既慢又拖垮数据库。\n\n加上 **Composite Index（复合索引）** `(brand_token, product_option_token)` 后两列各司其职：第一列 **`brand_token`** 像按品牌分章的目录，直接跳到目标品牌；第二列 **`product_option_token`** 让该品牌内的行天然有序，回填时能顺着游标一批批翻页（**Keyset Pagination**），不用临时排序。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么必须加 (brand_token, product_option_token) 复合索引",
+      "alt": "上下对比没有索引时的全表扫描，与加上复合索引后两列各自的分工：第一列按品牌定位，第二列在品牌内按顺序翻页",
+      "svg": "<svg viewBox=\"0 0 300 245\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"10\" y=\"10\" width=\"280\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"22\" y=\"32\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">无 brand_token 索引：Full Table Scan</text><text x=\"22\" y=\"53\" font-size=\"13\" style=\"fill:var(--ink)\">查单个品牌时，只能把全站所有行</text><text x=\"22\" y=\"72\" font-size=\"13\" style=\"fill:var(--ink)\">从头翻到尾，慢且拖垮数据库。</text><rect x=\"10\" y=\"100\" width=\"280\" height=\"135\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"22\" y=\"122\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">加上 Composite Index（复合索引）</text><rect x=\"20\" y=\"133\" width=\"260\" height=\"44\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2\"/><text x=\"30\" y=\"151\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. brand_token（按品牌定位）</text><text x=\"30\" y=\"169\" font-size=\"13\" style=\"fill:var(--ink-2)\">直接跳到该品牌，跳过其他品牌</text><rect x=\"20\" y=\"184\" width=\"260\" height=\"44\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.2\"/><text x=\"30\" y=\"202\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. product_option_token（组内排序）</text><text x=\"30\" y=\"220\" font-size=\"13\" style=\"fill:var(--ink-2)\">品牌内已排好序，顺着一批批翻页</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 30,
+      "end": 46,
+      "text": "现在表里没有任何按品牌排的目录；"
+    }
+  ]
+}

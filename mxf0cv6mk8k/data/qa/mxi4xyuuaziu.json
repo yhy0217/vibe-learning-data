@@ -1,0 +1,26 @@
+{
+  "id": "mxi4xyuuaziu",
+  "at": "2026-12-10T22:35:21.654Z",
+  "q": "这个问题本身应该怎么理解，为什么会有这个问题，是否有之前已经存在的现成 reference 可以参考",
+  "thread": "mxi4vfpq1wdv",
+  "anchor": {
+    "qa": "mxi3ik9ia8v9",
+    "start": 1198,
+    "end": 1327,
+    "text": "2. 鉴权 @AnyServiceAccess如果现有 EventBackfillAction 用了它，那新 RPC 沿用就没问题已定调：核对 PostEvents 确认有 @AnyServiceAccess 后直接沿用 + 锁死 target = self"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**怎么理解**：**`@AnyServiceAccess`** 是 Misk 的内部服务鉴权注解——不写死“只允许 `shipping` 调”，而是放行所有经 **Linkerd**（服务网格）验明正身的内部服务；同时服务端从 **`MiskCaller`**（Linkerd 注入、调用方无法伪造的真实身份）里读出“谁在调”，强制把回填目标 **`target` 锁死成调用方自己**，不听请求体里随便传。"
+    },
+    {
+      "t": "text",
+      "md": "**为什么会有这个问题**：通用平台 RPC 的经典两难——若用 `@Authenticated(services=...)` 写死白名单，以后每多一个服务要用回填都得改平台代码；若直接用 `@AnyServiceAccess` 放开又不锁死目标，服务 A 就能误触发回填去**轰炸服务 B**。所以标准解法是**入口放宽（`@AnyServiceAccess`）+ 出口锁死（`target = self`）**。"
+    },
+    {
+      "t": "text",
+      "md": "**仓库现成 Reference**：\n- **`@AnyServiceAccess` 直接先例**：`EventBackfillAction`（`misk-core/src/main/kotlin/com/faire/misk/event/EventBackfillAction.kt:L21-L29`），现有的 `PostEvents` 接口就是这样配的。\n- **`@AnyServiceAccess` + 锁死 `target = self` 标杆写法**：`ScheduleJobsAction`（`delayer/src/main/kotlin/com/faire/delayer/actions/ScheduleJobsAction.kt:L35-L48`），通过 `ActionScoped<MiskCaller?>` 拿 `service` 并去掉 `-web`/`-worker` 后缀，确保服务只能给自己排任务（同类校验还可见 `backfila/src/main/kotlin/com/faire/backfila/service/PauseBackfillForServiceAction.kt:L33-L40`）。"
+    }
+  ]
+}
