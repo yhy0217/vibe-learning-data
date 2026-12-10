@@ -27,5 +27,17 @@
       "title": "延伸与关联：用这套公式一秒秒杀「任意变体流水线」考题",
       "md": "你这套时间轴模型最厉害的地方，是遇到任何没见过的流水线魔改题都能直接代公式算答案：\n\n1. **变体 A：如果把 `DMEM` 拆成两拍（`M1`、`M2`），变成 6 级流水线 `IF-ID-EX-M1-M2-WB`，Load-Use 要停几拍？**\n   - `lw` 的 $t_{\\text{prod}}$ 从 `MEM 末` 变成 `M2 末`（$t=5$）；\n   - 紧跟的 `add` 的 $t_{\\text{use}}$ 仍在 `EX 初`（$t=3$）；\n   - 代入 $\\Delta = \\max(0,\\; t_{\\text{prod}} - t_{\\text{use}}) = 5 - 3 = 2$ 拍！直接秒出需要 **2 拍 Stall**，之后走 `M2/WB → EX` 前递。\n2. **变体 B：如果为了减少分支惩罚，把 `beq` 分支比较提前到 `ID` 阶段完成（Early Branch in ID）？**\n   - 此时 `beq` 的消费死线 $t_{\\text{use}}$ 从 `EX 初` 提前到了 `ID 初`（对紧跟的前一条 ALU 指令，ALU 的 $t_{\\text{prod}}$ 是 `EX 末` = $3$，而 `beq` 的 `ID` 需要数据时是 $t=2$）；\n   - 代入 $\\Delta = 3 - 2 = 1$ 拍！所以**连 ALU → `beq` 都会冒出 1 拍 Stall**（而 `lw → beq` 会冒出 $4 - 2 = 2$ 拍 Stall），这正是教科书里强调「把分支比较提前到 ID 会有额外数据冒险代价」的底层原因。\n3. **变体 C：如果把 RegFile 改成「前半拍写、后半拍读（Half-Cycle RegFile / Write-before-Read）」？**\n   - 相当于把 $t(\\text{WB 末})$ 的入柜生效时间提前了半拍，落到 $t_{\\text{ID 读}}$ 之前；\n   - 于是**情况 ③ 的 1 拍交接盲区直接消失**，不再需要显式的 `WD` 旁路导线和 MUX（本质上是用半拍时序错开在 RegFile 内部隐式完成了 WD）。"
     }
+  ],
+  "marks": [
+    {
+      "start": 506,
+      "end": 660,
+      "text": "流水线内存活区间（未入柜）：[tprod,  t(WB 末))[t_{\\text{prod}},\\; t(\\text{WB 末}))[tprod​,t(WB 末))\nRegFile 生效区间（已入柜）：[t(WB 末),  +∞)[t(\\text{WB 末}),\\; +\\infty)[t(WB 末),+∞)"
+    },
+    {
+      "start": 672,
+      "end": 704,
+      "text": "判断能否避免 Stall，用「≥\\ge≥」而不是严格「>>>」："
+    }
   ]
 }
