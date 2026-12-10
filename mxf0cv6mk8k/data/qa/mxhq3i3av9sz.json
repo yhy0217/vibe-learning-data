@@ -26,5 +26,17 @@
       "title": "Codebase 现成参考（点击展开）",
       "md": "就在你同包的两个真实标杆：\n\n1. `shipping/src/main/kotlin/com/faire/fulfillment/queries/FulfillmentProductVendorMatchesQueries.kt`（第 18 行定义 `QUERY_BATCH_SIZE = 100`，第 163–182 行、203–220 行）\n   - 先 `if (tokens.isEmpty()) return emptySet()` 判空；\n   - 再 `tokens.chunked(QUERY_BATCH_SIZE).flatMapTo(mutableSetOf()) { batch -> session.createYawnProjectedCriteria(...) { addIn(..., batch) }.list() }`。\n2. `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingBrandMilestoneBatchReplicatedEntityEventConsumer.kt`（第 19 行 `IN_CLAUSE_CHUNK_SIZE = 250`，第 52–66 行）\n   - 同模块复制消费者里用 `entityKeys.asSequence().chunked(IN_CLAUSE_CHUNK_SIZE).flatMap { ... }` 分批回查副本表。"
     }
+  ],
+  "marks": [
+    {
+      "start": 18,
+      "end": 109,
+      "text": "把一大把要查的 ID 切成每份固定上限（如 100 个）的小包，分批跑 SQL IN (...) 再把结果拼起来，防止单条 IN 太长导致数据库查询变慢、锁时间拉长或超参数上限报错。"
+    },
+    {
+      "start": 280,
+      "end": 383,
+      "text": "未来 M2 定时任务或别的调用方可能一次塞进几百上千个品牌；在 Query 层花 2 行代码加上 .chunked(100) 几乎零成本，是最划算的防御性编程（Defensive Programming）。"
+    }
   ]
 }

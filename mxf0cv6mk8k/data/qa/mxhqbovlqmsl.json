@@ -1,0 +1,28 @@
+{
+  "id": "mxhqbovlqmsl",
+  "at": "2026-12-10T15:46:07.665Z",
+  "q": "我认为应该在这个 PR 补上 Hibernate Listener + invalidate\n请你告诉我 shop-integration 都覆盖了哪些测试（给我建立一个大概的心智模型，分成几类，分别用来覆盖什么功能，什么粒度）等",
+  "thread": "mxhpjl55fwcz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "`shop-integration` 的测试心智模型非常干净——它**没有写 mock 数据库的单测**，而是全部用 `@MiskTest(startService = true)` 跑真实数据库和缓存，把测试清清楚楚地拆成了**两大类**：一类只测「当下查得准不准」，另一类专测「状态一变，旧缓存能不能自动清掉」。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "shop-integration 缓存测试的两类心智模型",
+      "alt": "左右分栏对比图：左侧是静态读契约测试（正例与负例），右侧是动态翻转与自动失效测试（Prime、Mutate、Verify 三步法）",
+      "svg": "<svg viewBox=\"0 0 720 336\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"16\" y=\"16\" width=\"296\" height=\"304\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"32\" y=\"42\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">第一类：静态读契约测试</text><text x=\"32\" y=\"64\" font-size=\"14\" style=\"fill:var(--ink-2)\">不管缓存旧值，只问当下查得准不准</text><rect x=\"32\" y=\"82\" width=\"264\" height=\"62\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"44\" y=\"105\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">正例：应该放行的品牌</text><text x=\"44\" y=\"127\" font-size=\"14\" style=\"fill:var(--ink)\">活跃凭证，以及过期但未解绑凭证</text><rect x=\"32\" y=\"158\" width=\"264\" height=\"62\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"44\" y=\"181\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">负例：应该拦掉的品牌</text><text x=\"44\" y=\"203\" font-size=\"14\" style=\"fill:var(--ink-2)\">从未绑定、已解绑或其他履约商</text><text x=\"32\" y=\"246\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">粒度：真实数据库与真实缓存</text><text x=\"32\" y=\"268\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">对应 BrandActiveShopifyIntegration</text><text x=\"32\" y=\"288\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">CacheTest（7 个静态状态用例）</text><rect x=\"332\" y=\"16\" width=\"372\" height=\"304\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"348\" y=\"42\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">第二类：动态翻转与自动失效测试</text><text x=\"348\" y=\"64\" font-size=\"14\" style=\"fill:var(--ink-2)\">固定用「预热、改库、验证」三拍子</text><rect x=\"348\" y=\"82\" width=\"340\" height=\"46\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"360\" y=\"101\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Prime（预热旧缓存）</text><text x=\"360\" y=\"120\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">先查一次，把旧的 false 或 true 钉死在缓存里</text><line x1=\"518\" y1=\"128\" x2=\"518\" y2=\"144\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"348\" y=\"146\" width=\"340\" height=\"48\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"360\" y=\"165\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">2. Mutate（改库触发监听）</text><text x=\"360\" y=\"184\" font-size=\"13.5\" style=\"fill:var(--ink)\">底层直接写凭证表，或走高层入驻和解绑流程</text><line x1=\"518\" y1=\"194\" x2=\"518\" y2=\"210\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"348\" y=\"212\" width=\"340\" height=\"48\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"360\" y=\"231\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">3. Verify（立刻验证新结果）</text><text x=\"360\" y=\"250\" font-size=\"13.5\" style=\"fill:var(--ink)\">不等 10 分钟过期，再查必须立刻翻转成新值</text><text x=\"348\" y=\"282\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">对应 HibernateListenerTest（6 个翻转用例）</text><text x=\"348\" y=\"302\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">直接防住新入驻冷启动被旧 false 误杀</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "具体看 `shop-integration` 在第二类里特意拆出的**两种触发粒度**，这个设计很值得学：\n- **底层直接改 DB（3 个用例）**：直接开事务修改 `DbBrandLink` 或 `DbPosLink` 的 `linkState`（甚至在同一事务里一起改），验证**即使绕过所有业务 Service**，Hibernate Listener 也能稳稳兜底触发失效。\n- **高层业务流（3 个用例）**：走真实的「新品牌安装 Shopify」「解绑渠道」「卸载 POS」流程，验证真实业务路径里**不会出现先预热 `false` 后入驻仍读到旧值**的冷启动问题。\n\n好消息是：Shopify 有两张表（`DbBrandLink` + `DbPosLink`）和 4 种组合态，所以它写了 13 个用例；而我们的 `shipping` 只有**一张表** `DbFulfillmentCredentials`，照着同一套心智模型写，用例数量能精简一半、覆盖率反而更满。"
+    },
+    {
+      "t": "fold",
+      "title": "可直接对照落地的 shipping 测试清单（点击展开）",
+      "md": "在 `shipping/src/componentTest` 里用真实 CRDB + 真实缓存，按两类覆盖即可：\n\n**一、静态读契约（`FbfBrandReplicationCacheComponentTest`）**\n1. **批量混合过滤**：一次传入「活跃 ShipBob + 过期未解绑 ShipBob + 已解绑 ShipBob + 其他 Vendor + 未绑定品牌」，断言只返回前两个（活跃 + 过期未解绑）。\n2. **边界输入**：传入空集合返回空集合；重复 `brandToken` 正常去重返回。\n\n**二、动态翻转与 Listener 自动失效（三拍子：Prime → Mutate → Verify）**\n3. **冷启动正向翻转（`false → true` · 最关键）**：先对新品牌调 `filterFbfBrands` 把 `false` 预热进缓存 → 事务内 `dbFulfillmentCredentialsFactory.create(...)` 插入 ShipBob 凭证 → 立刻再查，必须返回该品牌。\n4. **解绑反向翻转（`true → false`）**：先对已有 ShipBob 凭证的品牌调 `filterFbfBrands` 预热 `true` → 事务内调 `credential.unlink(now)` 并 `session.update` → 立刻再查，必须不再包含该品牌。\n5. **重连再次翻转（`false → true`）**：已解绑品牌预热 `false` → 调 `createOrUpdate` 重新绑定（清除 `unlinked_at`）→ 立刻再查，重新返回该品牌。\n6. **事务回滚防误删（可选加分项）**：预热 `false` → 事务里插凭证但故意抛异常回滚 → 确认 Post-Commit 不触发、再查仍是 `false`。\n\n> 提示：`shipping` 目前还没有注册过 Hibernate Listener，实现时记得核对 `DbFulfillmentCredentials` 绑定在 `@CrdbDefaultCustom` 对应的 Hibernate 模块上，把 Listener 挂到正确的 `HibernateModule`（`EventType.POST_INSERT`、`EventType.POST_UPDATE`），并在 `onPostUpdate` 里只关注 `unlinkedAt` 变化（避免每次 OAuth 刷新 `accessToken` 都无效地删缓存）。"
+    }
+  ]
+}
