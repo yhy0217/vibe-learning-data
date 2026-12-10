@@ -1,0 +1,60 @@
+{
+  "id": "mxi1oq4oi7h1",
+  "at": "2026-12-10T21:04:11.592Z",
+  "q": "所以你认为 NamedEventBackfillFilter 应该怎么设计比较合理呢，这个就是一个 backfill 需要 filter 掉哪些数据的一个接口实现？这个是不是由 shipping 在白名单里面实现的？但是这样的话和你让 shipping 直接传 sqlfilter 有什么不同？\n他好像意思是说这个 NamedEventBackfillFilter 只需要 name 和 entityClass? 怎么理解这个事情？NamedEventBackfillFilter 为什么需要 name 和 entityClass 和现在 design sketch 写的一大堆 fields？\n我的理解就是这个特定的 entity class 就是 catalogs 创建出来用来表示数据表中的数据的？所以是用来表示 backfill 过来的数据应该长什么样子还是什么？",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你这里正好踩到了两个最容易绕晕的弯，先把这两个点直接掰正，后面全都会豁然开朗：\n\n1. **谁实现白名单？是 `catalogs`（源服务），绝不是 `shipping`！**\n   - 如果是 `shipping` 自己写过滤逻辑，那跟直接传裸 `sqlFilter` 就没区别了。正因为 **`NamedEventBackfillFilter` 是由 `catalogs` 在自己代码库里实现、经 `catalogs` 团队审核确认走索引后登记进白名单的**，`shipping` 才只能「按菜名点单 + 传业务参数」，完全碰不到 `catalogs` 的表结构和 SQL。\n2. **`entityClass` 不是传给 `shipping` 的数据格式，而是 `catalogs` 内部「读数据库 + 翻译成 Event」的原料！**\n   - `entityClass`（比如 `DbCatalogProduct::class`）代表 `catalogs` 数据库里 `products` 表的一行 ORM 对象，它**永远留在 `catalogs` 进程内部，绝不发给 `shipping`**。\n   - 它之所以重要，是因为在 Faire 里 `DbCatalogProduct` 实现了 `PublishableEntity<ProductEvent>`——相当于**自带翻译官**：平台拿着 `entityClass` 去 `catalogs` 从库捞出这一批 `DbCatalogProduct` 行对象，再调用它自带的转换方法翻译成标准的 **`ProductEvent`**，最后通过 gRPC 发给 `shipping` 的是 `ProductEvent`（跟日常 Kafka 广播的格式一模一样）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "谁实现白名单？entityClass 怎么变成发给 shipping 的 Event？",
+      "alt": "跨服务职责图：左侧 shipping 只负责报菜名与参数、最后只收标准 ProductEvent；右侧 catalogs 自己实现 NamedEventBackfillFilter 白名单，用 entityClass（DbCatalogProduct）去从库读出行对象，再经 PublishableEntity 翻译成标准 ProductEvent 发回 shipping，DbCatalogProduct 绝不跨出服务边界。",
+      "svg": "<svg viewBox=\"0 0 840 318\"><defs><marker id=\"e-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"e-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"e-k\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"16\" y=\"14\" width=\"232\" height=\"290\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-dasharray:6,4\"/><text x=\"30\" y=\"38\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping（调用方 / 收货方）</text><rect x=\"30\" y=\"52\" width=\"204\" height=\"86\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"42\" y=\"75\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">只报菜名 + 传参数</text><text x=\"42\" y=\"97\" font-size=\"13\" style=\"fill:var(--ink)\">filterName + filterParamsJson</text><text x=\"42\" y=\"118\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">不实现 Filter，绝不写 SQL</text><rect x=\"30\" y=\"196\" width=\"204\" height=\"92\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"42\" y=\"219\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">只收标准 Event 包裹</text><text x=\"42\" y=\"241\" font-size=\"13\" style=\"fill:var(--ink)\">收到 ProductEvent</text><text x=\"42\" y=\"261\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">跟日常 Kafka 格式一模一样，</text><text x=\"42\" y=\"278\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">完全看不见 DbCatalogProduct</text><rect x=\"332\" y=\"14\" width=\"492\" height=\"290\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-dasharray:6,4\"/><text x=\"346\" y=\"38\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs（白名单实现方 / 数据真源）</text><rect x=\"346\" y=\"52\" width=\"244\" height=\"112\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"358\" y=\"74\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">NamedEventBackfillFilter（catalogs 实现）</text><text x=\"358\" y=\"96\" font-size=\"13\" style=\"fill:var(--ink)\">• name：菜名（对外暴露）</text><text x=\"358\" y=\"115\" font-size=\"13\" style=\"fill:var(--ink)\">• parametersClass：Proto 强校验</text><text x=\"358\" y=\"134\" font-size=\"13\" style=\"fill:var(--ink)\">• entityClass：指定表实体（自动推主键）</text><text x=\"358\" y=\"153\" font-size=\"13\" style=\"fill:var(--ink)\">• buildCriteria()：拼走索引的查询</text><path d=\"M 624 68 C 624 58, 808 58, 808 68 L 808 144 C 808 154, 624 154, 624 144 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><ellipse cx=\"716\" cy=\"68\" rx=\"92\" ry=\"10\" style=\"fill:var(--code-bg);stroke:var(--ink);stroke-width:1.4\"/><text x=\"652\" y=\"104\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 从库</text><text x=\"640\" y=\"126\" font-size=\"13\" style=\"fill:var(--ink-2)\">按索引捞出表行数据</text><line x1=\"590\" y1=\"106\" x2=\"620\" y2=\"106\" stroke-width=\"1.8\" marker-end=\"url(#e-k)\" style=\"stroke:var(--ink-2)\"/><rect x=\"346\" y=\"196\" width=\"462\" height=\"92\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.2\"/><text x=\"360\" y=\"218\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">core-events 平台：把数据库实体翻译成标准 Event</text><rect x=\"588\" y=\"230\" width=\"204\" height=\"46\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"600\" y=\"250\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">DbCatalogProduct</text><text x=\"600\" y=\"267\" font-size=\"12\" style=\"fill:var(--ink-2)\">内部数据库行（绝不出门）</text><rect x=\"360\" y=\"230\" width=\"176\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--r-causes)\"/><text x=\"372\" y=\"250\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">ProductEvent</text><text x=\"372\" y=\"267\" font-size=\"12\" style=\"fill:var(--ink-2)\">跨服务标准事件包裹</text><line x1=\"588\" y1=\"253\" x2=\"540\" y2=\"253\" stroke-width=\"2\" marker-end=\"url(#e-o)\" style=\"stroke:var(--r-causes)\"/><text x=\"546\" y=\"245\" font-size=\"12\" style=\"fill:var(--r-causes)\">翻译</text><line x1=\"716\" y1=\"154\" x2=\"716\" y2=\"192\" stroke-width=\"1.8\" marker-end=\"url(#e-k)\" style=\"stroke:var(--ink-2)\"/><line x1=\"234\" y1=\"95\" x2=\"342\" y2=\"95\" stroke-width=\"2.2\" marker-end=\"url(#e-b)\" style=\"stroke:var(--accent)\"/><text x=\"252\" y=\"85\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Sync RPC</text><line x1=\"346\" y1=\"248\" x2=\"238\" y2=\"248\" stroke-width=\"2.2\" stroke-dasharray=\"6,4\" marker-end=\"url(#e-o)\" style=\"stroke:var(--r-causes)\"/><text x=\"250\" y=\"238\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">直发 Event</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 三、再看 Kevin 的原意：他并不是说只要 `name` 和 `entityClass`，而是「砍掉能自动算的、给可选的设默认值」\n\nKevin 在 Notion 上两条评论隔了半小时，合起来看就完全顺理成章了：\n- **第一条（16:48）**：他看到你原草稿写了 `name`、`entityClass`、`primaryKeyHibernateName`、`defaultTuning` 一串字段，觉得太重——因为**只要有了 `entityClass`，像主键列名（`primaryKeyHibernateName`）这种信息，框架直接问 Hibernate 元数据就能算出来**，没必要让业务方手写一遍。\n- **第二条（17:16）**：他看懂了 `name` 是菜名后，进一步建议把 `Map<String, String>` + `validateParameters` 砍掉，换成**强类型 Proto 参数（`parametersClass`）**——框架自动把 JSON 解成 Proto 并用 Faire 现成校验器拦住非法参数。\n\n所以，**最合理、最精简的 `NamedEventBackfillFilter` 设计**只需要这 4 个必需项（其余全给默认值或自动推导）：\n\n```kotlin\ninterface NamedEventBackfillFilter<E : PublishableEntity<*>, P : Message<P, *>> {\n  val name: String                  // 1. 对外暴露的「菜名」，如 BRAND_NON_DELETED_PRODUCTS\n  val entityClass: KClass<E>        // 2. 查 catalogs 哪张表（框架自动反推主键列名，不用手写）\n  val parametersClass: KClass<P>    // 3. 参数对应的 Proto 类（框架自动解码 JSON + 跑 Proto 校验）\n\n  // 4. 核心逻辑：把已校验好的强类型参数 P，翻译成走索引的 Yawn 查询条件\n  fun buildCriteria(session: ReadSession, params: P): EntityYawnQueryBuilder<E, *>\n\n  // 以下两项设成「带默认实现的可选项」，90% 的过滤器根本不用写：\n  val defaultTuning: BackfillTuning get() = DEFAULT_TUNING\n  fun loadBatch(session: ReadSession, keys: List<Any>): List<E> = defaultLoadByKeys(session, keys)\n}\n```\n\n这样一来，**90% 的普通过滤器只需要填 3 个属性 + 写一个 `buildCriteria`（十几行代码就搞定）**；只有像 `Preferences` 这种需要 JOIN 预加载条码、跳过孤儿行的特殊表，才去覆写 `loadBatch`。既没有重复样板，又完全守住了「只有源服务能写索引查询」的安全红线。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 126,
+      "end": 201,
+      "text": "NamedEventBackfillFilter 是由 catalogs 在自己代码库里实现、经 catalogs 团队审核确认走索引后登记进白名单的"
+    },
+    {
+      "start": 304,
+      "end": 325,
+      "text": "「读数据库 + 翻译成 Event」的原料"
+    },
+    {
+      "start": 366,
+      "end": 403,
+      "text": "代表 catalogs 数据库里 products 表的一行 ORM 对象"
+    },
+    {
+      "start": 405,
+      "end": 438,
+      "text": "永远留在 catalogs 进程内部，绝不发给 shipping。"
+    },
+    {
+      "start": 580,
+      "end": 609,
+      "text": "调用它自带的转换方法翻译成标准的 ProductEvent"
+    },
+    {
+      "start": 2338,
+      "end": 2394,
+      "text": "只有像 Preferences 这种需要 JOIN 预加载条码、跳过孤儿行的特殊表，才去覆写 loadBatch"
+    },
+    {
+      "start": 2410,
+      "end": 2421,
+      "text": "只有源服务能写索引查询"
+    }
+  ]
+}
