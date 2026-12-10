@@ -1,0 +1,60 @@
+{
+  "id": "mxh3bozg4m0r",
+  "at": "2026-12-10T05:02:16.636Z",
+  "q": "对于这一页 slide 描述的这个情况，假设 DMEM 和 IMEM 是同一块物理内存，如果 lw 改成任意不访存的指令，还会有这个问题吗？如果是 sw 呢？这个和我们使用的控制信号机制是 memRW = W/R 还是 memR = 1/0 和 memW = 1/0 有关系吗？",
+  "thread": "mxh2u5fcfqyc",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "三个问题答案都很干脆：\n1. **把 `lw` 改成不访存指令（如 `add`）**：**不会冲突**。M 级根本不需要碰内存，单口物理内存直接让给 F 级取指即可。\n2. **把 `lw` 改成 `sw`**：**照样冲突**。`sw` 在 M 级必须**写**内存，和 F 级**读**指令抢同一个内存端口，同样要冻结 `PC`、往 `F/D` 插 NOP。\n3. **和 `MemRW` vs `MemR`/`MemW` 的关系**：**高度相关！** 1-bit **`MemRW`** 只能表示“读/写”，没有“不访存（Idle）”状态——在分离 DMEM 时，`add` 设为 `MemRW=R` 做一次“假读”再在 WB 级用 MUX 扔掉没关系；但换成统一内存后，**Arbiter（内存仲裁器）** 必须分得清 M 级到底用不用内存，否则 `add` 也会被误判成冲突而白白 Stall F 级。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "1-bit MemRW"
+        },
+        {
+          "name": "2-bit MemR + MemW"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "能表达的状态",
+          "values": [
+            "只有读 (R) / 写 (W)",
+            "读 / 写 / 不访存 (0, 0)"
+          ]
+        },
+        {
+          "aspect": "add 走到 M 级",
+          "values": [
+            "只能设成 R（做假读）",
+            "MemR=0, MemW=0（明确空闲）"
+          ]
+        },
+        {
+          "aspect": "统一内存下 F 级",
+          "values": [
+            "分不清真读假读，需另加 MemEn",
+            "直接放行取指，不产生多余 Stall"
+          ]
+        }
+      ],
+      "bottom": "统一内存里，只要控制逻辑能表达「不访存」（MemR/MemW 或 MemEn+MemRW），就只有 lw/sw 会和 F 级冲突。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 33,
+      "end": 69,
+      "text": "不会冲突。M 级根本不需要碰内存，单口物理内存直接让给 F 级取指即可。"
+    },
+    {
+      "start": 668,
+      "end": 726,
+      "text": "只要控制逻辑能表达「不访存」（MemR/MemW 或 MemEn+MemRW），就只有 lw/sw 会和 F 级冲突"
+    }
+  ]
+}

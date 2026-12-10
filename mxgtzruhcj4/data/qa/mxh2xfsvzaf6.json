@@ -1,0 +1,36 @@
+{
+  "id": "mxh2xfsvzaf6",
+  "at": "2026-12-10T04:51:11.551Z",
+  "q": "对于这个 slide, 这里的 stall 流水线 应该怎么处理，相当于要 stall F, D, X, M stage (older 指令当前所处阶段的所有上游阶段和当前阶段) => IF/ID，ID/EX，EX/MEM 寄存器全部不更新，MEM/WB valid 清 0 （flush）？",
+  "thread": "mxh2u5fcfqyc",
+  "anchor": {
+    "qa": "mxgu2ys87jqr",
+    "start": 3992,
+    "end": 4004,
+    "text": "③ Stall 流水线。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**正好相反**：在 Slide 24（Unified Memory，统一指令/数据内存冲突）里，冲突发生在第 4 周期的 **M 级（`lw`）** 和 **F 级（`sw`）**。按 **Older-First（老指令优先）** 原则，必须让已经走到 M 级的老指令 `lw` 优先用内存并往前排空，所以 **D、X、M 三级都不用停**（`D/X`、`X/M`、`M/W` 正常更新），只停被拦住的 **F 级**：冻结 **PC**（不更新，下周期重取 `sw`），并往 **F/D** 寄存器里塞一个 **Bubble / NOP（空操作气泡，valid 清 0）**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Slide 24 统一内存冲突（第 4 周期）的 Stall 处理",
+      "alt": "300px 紧凑结构图：对比第 4 周期里被冻结的 PC、注入 NOP 气泡的 F/D，以及正常推进的 D/X、X/M、M/W",
+      "svg": "<svg viewBox=\"0 0 300 236\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"24\" y=\"33\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">PC（冻结，不更新）</text><text x=\"24\" y=\"54\" font-size=\"13\" style=\"fill:var(--ink)\">年轻指令 sw 抢不到内存，下周期再取</text><line x1=\"150\" y1=\"68\" x2=\"150\" y2=\"88\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><rect x=\"12\" y=\"90\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"24\" y=\"113\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">F/D 寄存器（写入 NOP 气泡）</text><text x=\"24\" y=\"134\" font-size=\"13\" style=\"fill:var(--ink)\">没有取到新指令，valid 清 0 送去 D 级</text><line x1=\"150\" y1=\"148\" x2=\"150\" y2=\"168\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><rect x=\"12\" y=\"170\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.8\"/><text x=\"24\" y=\"193\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">D/X、X/M、M/W（正常更新）</text><text x=\"24\" y=\"214\" font-size=\"13\" style=\"fill:var(--ink)\">lw 优先用内存，add 和 sub 照常前进</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "记住一条通用规律：**永远只冻结“被卡住的那一级及其上游”，在它紧后面那个流水线寄存器插 NOP 气泡，下游的老指令全部放行排空**——这里被卡的是 F，所以只冻 PC、只清 F/D。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 395,
+      "end": 448,
+      "text": "永远只冻结“被卡住的那一级及其上游”，在它紧后面那个流水线寄存器插 NOP 气泡，下游的老指令全部放行排空"
+    }
+  ]
+}
