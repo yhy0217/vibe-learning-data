@@ -1,0 +1,69 @@
+{
+  "id": "mxi3ik9ia8v9",
+  "at": "2026-12-10T21:55:23.286Z",
+  "q": "Retries are at-least-once (no idempotency key in BackfilaManagementClient), which is fine since replicated consumers dedupe on source_version.\n\n1. **Catalogs indexes:** Are we okay adding `INDEX (brand_token, product_option_token)` on `product_option_fulfillment_preferences`? (I think necessary for avoiding scanning the whole table each time) \n    \n    And for `product_options`, would it be better to add `INDEX (brand_token, token)` or just lean on the existing `brand_token`-prefixed index (since adding a new index on `product_options` is a heavier change)? → optional\n\n给我解释一下这个部分 + 请你再次根据他在 open questions 下新的结论说明一下现状",
+  "thread": "mxf0y9hd00a8",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "刚刚拉取了你 Notion 文档里 **5 分钟前 Kevin 刚回的 5 条最新评论**！先把你问的两段话用大白话拆透，再把 **4 个 Open Questions 的最新拍板现状**整理成一张总表给你。\n\n### 一、你贴的两段话怎么理解？\n\n1. **`Retries are at-least-once (no idempotency key in BackfilaManagementClient), which is fine since replicated consumers dedupe on source_version.`**\n   - **At-Least-Once（至少一次）**：因为 `BackfilaManagementClient` 启动回填时没有 **Idempotency Key（防重单号）**，如果 `shipping` 调 RPC 时网络超时触发了重试，最坏情况是 Backfila 里**同一个品牌被启动了两次回填**（消息可能发重，但绝不漏发）。\n   - **为什么不用怕发重？**：因为 `shipping` 这边的复制消费者内置了 **`source_version` 单调校验**——第二次回填发来的同版本或旧版本事件，一对比版本号不比本地新，就会被直接丢掉，绝不会覆盖新数据。这就是经典的**「上游不强求恰好一次，靠下游消费端幂等兜底」**。\n\n2. **Open Question 1 里的两张表索引差异**\n   - **`product_option_fulfillment_preferences`（必须加）**：它之前删掉了 `brand_token` 索引，现在查单个品牌只能全表扫，所以必须补 `INDEX (brand_token, product_option_token)`。\n   - **`product_options`（Kevin 拍板不加，复用现有索引）**：它已经有联合索引 `(brand_token, product_token, lifecycle_state, token)`。靠数据库的**最左前缀原则（Leftmost Prefix Rule）**，只要条件带 `brand_token = ?` 就能直接命中这个索引。虽然中间夹了两个列、不如 `(brand_token, token)` 顺手，但 `product_options` 是 3.2 亿行的大表，加新索引代价太重，而且 `loadBatch` 反正都要回表捞整行数据，Kevin 明确说直接用现有前缀索引即可。\n\n### 二、刚刚 5 分钟前 Kevin 对全部 4 个 Open Questions 的最新结论"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Open Question"
+        },
+        {
+          "name": "Kevin 最新回复"
+        },
+        {
+          "name": "现状 & 下一步动作"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "1. Catalogs 索引",
+          "values": [
+            "product_options 直接用现有前缀索引，别加新索引（回表本来就重）",
+            "已定调：只给 preferences 加 (brand_token, product_option_token)，不动 product_options"
+          ]
+        },
+        {
+          "aspect": "2. 鉴权 @AnyServiceAccess",
+          "values": [
+            "如果现有 EventBackfillAction 用了它，那新 RPC 沿用就没问题",
+            "已定调：核对 PostEvents 确认有 @AnyServiceAccess 后直接沿用 + 锁死 target = self"
+          ]
+        },
+        {
+          "aspect": "3. Proto 放哪",
+          "values": [
+            "新 RPC 本身全站都会用，不用拆新文件；但各业务过滤参数 Proto 应放各自 <service>-client",
+            "已定调：RPC 加进现有 event_backfill_service.proto；BrandTokensFilterParams 放 catalogs-client"
+          ]
+        },
+        {
+          "aspect": "4. Filtered PartitionProvider",
+          "values": [
+            "\"idk that we need this / might not be required\"（平时都只用 criteria 过滤）",
+            "唯一待拍板！见下方提醒：先确认不改是否真会扫 3.2 亿行，再决定省不省这步"
+          ]
+        }
+      ],
+      "bottom": "4 个问题已经落地了 3 个（还顺手帮你把工作量砍掉了一大块），只剩第 4 题需要你核实一个关键事实。"
+    },
+    {
+      "t": "text",
+      "md": "### 三、特别提醒：第 4 题（Filtered `PartitionProvider`）别急着删，也别硬刚\n\nKevin 说「平时大家都是直接用 `criteria` 过滤，可能不需要改 `backfila/client`」，但他之前自己在 PR #334345 里也提过一个顾虑：**单品牌入驻（比如只有 40 个商品）如果走默认的无过滤 `PartitionProvider`，Backfila 会把 `product_options` 整张 3.2 亿行的主键区间从头扫到尾！**\n\n所以你现在最好的应对只有两步：\n1. 先确认一下 `YawnKeyedBackfill` 现有实现里，只用 `criteria` 过滤时，`PartitionProvider` / `BoundingRangeStrategy` 到底是不是真的会扫全表 3.2 亿行；\n2. 如果**确实会扫全表**，在 Notion 回复他一句：「如果不改，每次新入驻一个 40 商品的小品牌，Backfila 都会把 3.2 亿行的 `product_options` 从头扫一遍（正好是你之前在 PR 评论里担心的全表扫描）；如果咱们能接受新品牌入驻扫一遍，或者只在 `backfila/client` 最小改动让 range 也带 criteria，你更倾向哪种？」——把权衡摆在桌上，他一秒就能拍板，而且你还能顺理成章确认到底要不要写 PR 2 的 `backfila/client` 改动！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 617,
+      "end": 700,
+      "text": "它之前删掉了 brand_token 索引，现在查单个品牌只能全表扫，所以必须补 INDEX (brand_token, product_option_token)。"
+    }
+  ]
+}
