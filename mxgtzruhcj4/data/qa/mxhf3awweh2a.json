@@ -1,0 +1,61 @@
+{
+  "id": "mxhf3awweh2a",
+  "at": "2026-12-10T10:31:40.544Z",
+  "q": "请你给我用直观易懂的方式讲解一下 out-of-order cpu 的 register renaming 和发射队列是怎么在现有的非乱序5级基本 pipeline 上演变的，对外是如何表现得一致的",
+  "thread": "mxhf0sd25qse",
+  "anchor": {
+    "qa": "mxhewg61nrkc",
+    "start": 1025,
+    "end": 1092,
+    "text": "现代乱序（Out-of-Order）CPU 靠 Register Renaming + 发射队列唤醒，不再有固定位置的 WD 兜底线。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "在 5 级顺序流水线基础上，**Out-of-Order（乱序执行）** 的核心演变是「**两头顺序、中间乱序**」：在 Decode 后加 **Register Renaming（寄存器重命名）**，给每次写入换发全新的 **Physical Register（物理寄存器）** 编号，把因重名引起的 **WAR / WAW** 假冒险彻底抹掉；再把死板的顺序等待换成 **Issue Queue（发射队列）**，让指令谁的操作数齐了就先算，算完立刻广播 **Wakeup（唤醒）** 后面的指令。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "顺序 5 级流水线如何演变为「两头顺序、中间乱序」",
+      "alt": "四层竖向结构图，展示指令经由 Register Renaming 顺序进入、在 Issue Queue 和 Execution Units 乱序执行并广播唤醒、最后由 Reorder Buffer 顺序提交的演化模型",
+      "svg": "<svg viewBox=\"0 0 300 326\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"252\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"138\" y=\"36\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Register Renaming（顺序进入）</text><text x=\"138\" y=\"56\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">把架构寄存器换发成新物理编号</text><line x1=\"138\" y1=\"70\" x2=\"138\" y2=\"91\" style=\"stroke:var(--ink-2);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"94\" width=\"252\" height=\"60\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"138\" y=\"119\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Issue Queue（乱序发射）</text><text x=\"138\" y=\"139\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">不按排队先后，谁数据齐就先算</text><line x1=\"138\" y1=\"154\" x2=\"138\" y2=\"175\" style=\"stroke:var(--ink-2);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"178\" width=\"252\" height=\"56\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"138\" y=\"202\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Execution Units（乱序执行）</text><text x=\"138\" y=\"222\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">算完立刻广播，唤醒等待的指令</text><path d=\"M264 206 L286 206 L286 124 L267 124\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:1.6;stroke-dasharray:4 3\" marker-end=\"url(#arr-o)\"/><line x1=\"138\" y1=\"234\" x2=\"138\" y2=\"255\" style=\"stroke:var(--ink-2);stroke-width:1.6\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"258\" width=\"252\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.8\"/><text x=\"138\" y=\"282\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Reorder Buffer（顺序提交）</text><text x=\"138\" y=\"302\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">按原顺序生效，对外表现完全一致</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "对外之所以表现完全一致，全靠末尾的 **Reorder Buffer (ROB，重排序缓冲区)**：不管中间谁先算完，结果都必须先在 ROB 里按原始 **Program Order（程序顺序）** 排队，只有轮到队头才正式 **Commit（提交）** 生效并处理异常，所以从软件视角看和顺序 5 级流水线毫无差别。"
+    },
+    {
+      "t": "fold",
+      "title": "展开对照：和 5 级顺序流水线逐一映射",
+      "md": "- **ID 阶段 → Register Renaming**：5 级里直接读架构寄存器 `r1–r31`；乱序里用 **Rename Table（重命名表）** 把它们动态映射到物理寄存器 `p1–p128`，每次写同一个 `r3` 都领一张新号码，只保留真实的 **RAW** 依赖。\n- **ID→EX 的死板传递 → Issue Queue**：5 级里前面一条 `lw` 卡住，后面不相关的指令也跟着 **Stall**；乱序里指令都先停进发射队列，靠物理寄存器编号比对完成 **Wakeup（唤醒）** 与 **Select（择优发射）**，彻底替代固定位置的 `EX→EX / MEM→EX` 前递兜底线。\n- **WB 阶段 → Reorder Buffer (ROB) Commit**：5 级靠顺序抵达 WB 保证精确异常和状态一致；乱序里执行完只是把结果写进物理寄存器并标记完成，真正更新对外架构状态、写入内存（Store Buffer 刷出）和触发异常，全在 ROB 队头按原顺序完成。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 39,
+      "end": 50,
+      "text": "「两头顺序、中间乱序」"
+    },
+    {
+      "start": 184,
+      "end": 197,
+      "text": "让指令谁的操作数齐了就先算"
+    },
+    {
+      "start": 351,
+      "end": 371,
+      "text": "Reorder Buffer（顺序提交）"
+    },
+    {
+      "start": 405,
+      "end": 432,
+      "text": "Reorder Buffer (ROB，重排序缓冲区)"
+    },
+    {
+      "start": 601,
+      "end": 646,
+      "text": "乱序里用 Rename Table（重命名表） 把它们动态映射到物理寄存器 p1–p128"
+    }
+  ]
+}
