@@ -1,0 +1,67 @@
+{
+  "id": "mxidvvuocagj",
+  "at": "2026-12-11T02:45:40.992Z",
+  "q": "stall 表达式有没有什么通用的方法论？slide 64 页的 stall 表达式应该怎么写？",
+  "thread": "mxh3q4vo57sx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "### 一、写任何 Stall 表达式的通用方法论：「剩余拍数不等式法」\n不用靠感觉硬凑，站在前端闸门 **`D` 级（`F/D`）**，给后端每一级寄存器 $S$ 和待发射指令 `F/D` 标出 4 个极简数字，**所有 Stall 表达式都能机械推导出来**：\n- **`rem_prod(S)`**：老指令从当前级 $S$ 到「数据产出可供前递」还剩几拍；\n- **`rem_W(S)`**：老指令从当前级 $S$ 到「进入 `W` 级写回」还剩几拍；\n- **`need_use(F/D)`**：年轻指令放行后，到「消费操作数」还剩几拍（常规 `X` 初 = `1`，`sw` 的 `rs2` 在 `M` 初 = `2`）；\n- **`need_W(F/D)`**：年轻指令放行后，到「进入 `W` 级写回」还剩几拍（普通 5 级指令 = `3`，4 拍 `mul` = `5`）。\n\n只要把后端所有可能违约的级 $S$ 扫一遍，把下面三条不等式用 `||` 拼起来，就是完整 Stall 表达式：\n1. **RAW 停顿**：`rem_prod(S) > need_use(F/D)` 且 `S.rd == F/D.rs1/rs2`\n2. **WAW 停顿**：`need_W(F/D) <= rem_W(S)` 且 `S.rd == F/D.rd`（用 `<=` 是因为 `<` 会写回超车，`=` 会撞写口）\n3. **Structural 写口停顿**：`need_W(F/D) == rem_W(S)` 且两边都要写寄存器（`RegWrite == 1`）\n\n---\n\n### 二、代入方法论，直接写出 Slide 64 的 Stall 表达式\n在 Slides 60–64 的 **「5 级流水线 + 4 拍流水化乘法器（`P0-P1-P2-P3-W`）」** 里：\n- 4 拍 `mul` 处于 `D/P0`（`P0`）、`P0/P1`（`P1`）、`P1/P2`（`P2`）、`P2/P3`（`P3`）时，距 `W` 的剩余拍数 `rem_W` 分别是 **`4, 3, 2, 1`**；\n- 普通指令（如 `addi x4, x1, 1`）在 `D` 级距 `W` 的拍数 `need_W` = **`3`**。\n\n直接套入 **WAW 条件 `need_W(3) <= rem_W(S)`**，立刻得出只有 `rem_W = 4`（`P0`）和 `rem_W = 3`（`P1`）会触发停顿（这正好对应 Slide 64 上 `addi` 在 c3、c4 连续两个 `D*`，c5 放行后于 c8 写回、晚于 `mul` 的 c7！）：\n```text\n// 1. Slide 64 核心：防 WAW（mul 后跟写同一 rd 的普通指令）\nStall_WAW = (F/D.RegWrite && F/D.rd != 0 && F/D.Op != MUL) &&\n            ( (D/P0.Op  == MUL && D/P0.rd  == F/D.rd) ||   // rem_W=4 >= 3 (c3: D*)\n              (P0/P1.Op == MUL && P0/P1.rd == F/D.rd) )    // rem_W=3 >= 3 (c4: D*)\n```\n\n如果把这套带乘法器流水线的 **全部 Stall（Slides 53 + 60 + 61 + 64）** 合并成一个总控制逻辑：\n```text\nStall_Total =\n  Stall_LoadUse ||                                                   // Slide 53: lw 在 D/X\n  ((D/P0.Op==MUL || P0/P1.Op==MUL || P1/P2.Op==MUL) && match_RAW) || // Slide 60: mul RAW (停3拍)\n  (P0/P1.Op == MUL && F/D.RegWrite && F/D.Op != MUL) ||              // Slide 61: W 写口撞车 (已顺带覆盖 P0/P1 的 WAW)\n  (D/P0.Op  == MUL && F/D.RegWrite && F/D.Op != MUL &&               // Slide 64: D/P0 的 WAW\n   D/P0.rd != 0 && D/P0.rd == F/D.rd)\n```"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "RAW 因果停顿"
+        },
+        {
+          "name": "WAW 写回超车停顿"
+        },
+        {
+          "name": "Structural 写口撞车"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "通用剩余拍数不等式",
+          "values": [
+            "rem_prod(S) > need_use(F/D)",
+            "need_W(F/D) ≤ rem_W(S)",
+            "need_W(F/D) == rem_W(S)"
+          ]
+        },
+        {
+          "aspect": "寄存器匹配条件",
+          "values": [
+            "S.RegWrite && S.rd != 0 && S.rd == F/D.rs1/rs2",
+            "S.RegWrite && F/D.RegWrite && S.rd != 0 && S.rd == F/D.rd",
+            "S.RegWrite && F/D.RegWrite（不要求 rd 相同！）"
+          ]
+        },
+        {
+          "aspect": "在 5 级 + 4 拍 mul 中的落点",
+          "values": [
+            "lw 在 D/X (停1拍)；mul 在 P0/P1/P2 (停3拍)",
+            "mul 在 P0/P1 且普通指令写同 rd (停2拍，Slide 64)",
+            "mul 在 P1 且普通指令写任意寄存器 (停1拍，Slide 61)"
+          ]
+        },
+        {
+          "aspect": "放行后的物理效果",
+          "values": [
+            "对齐后走 WX 前递",
+            "年轻指令严格晚 1 拍进 W",
+            "两条指令错开 1 拍进 W"
+          ]
+        }
+      ],
+      "bottom": "以后遇到任意魔改流水线，只要先算出每级的 rem_prod 和 rem_W，直接套这三行不等式，就能 100% 不漏项地写出 Stall 表达式。"
+    },
+    {
+      "t": "fold",
+      "title": "细节彩蛋：Slide 64 最后一行 `add x10, x4, x6` 为什么在第 8 拍也有一个 `D*`？& 两条 `mul` 连续写 `x4` 会触发 WAW 吗？",
+      "md": "1. **Slide 64 最后一行的隐藏彩蛋（第 8 拍的 `D*`）**：\n   - 细看 Slide 64 表格：第 8 拍时，`addi x4, x1, 1` 正处于 **`W`**，而 `add x10, x4, x6` 恰好处于 **`D`**！\n   - 记住本课件 Slide 29 的铁律（`not in our case`，无同拍写后读且此处未画 `WD` 旁路）：所以 `add` 撞上了 **W/D 同拍交接盲区**，被迫在第 8 拍标了一个 `D*`，等到第 9 拍 `addi` 写进 RegFile 后再读 `x4`！\n   - 如果你的硬件没做 `WD` 旁路，上面 `Stall_Total` 末尾还要再 `||` 一条 `Stall_NoWD = M/W.RegWrite && (M/W.rd != 0) && match_RAW(F/D, M/W.rd)`。\n2. **为什么 `Stall_WAW` 里专门写了 `F/D.Op != MUL`？**\n   - 因为 4 拍乘法器本身是**流水化（Pipelined）**的（见 Slide 59）：如果 `mul x4, ...` 后面紧跟另一条 `mul x4, ...`，年轻 `mul` 的 `need_W = 5`，而老 `mul` 在 `P0` 时的 `rem_W = 4`——满足 $5 > 4$，年轻 `mul` 天然比老 `mul` 晚 1 拍到 `W`，既不会 WAW 也不会抢写口，完全不需要停顿！"
+    }
+  ]
+}
