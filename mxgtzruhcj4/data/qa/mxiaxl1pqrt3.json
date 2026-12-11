@@ -1,0 +1,26 @@
+{
+  "id": "mxiaxl1pqrt3",
+  "at": "2026-12-11T01:23:01.453Z",
+  "q": "这里不应该是 c11 是 D* 吗",
+  "quotes": [
+    "同拍 D/W 冲突（I2 → I6，寄存器 x3）：第 11 拍 I2 正在 W，I6 恰好在 D；由于没有 WD 前递也不是 Half-Cycle RegFile（半拍寄存器堆），到第 12 拍 I2 已经彻底离开流水线、没有任何后续前递能救场，规矩 B 第二条立刻触发 → 在 C12 补 1 个 D*，等 I2 写完再从 RegFile 读出新值。"
+  ],
+  "thread": "mxia004qvhou",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你说得非常对！按真实的硬件动作，**确实是 C11 才是真正被卡住的 `D*`，而 C12 才是真正成功译码放行的 `D`**。\n\n因为 `I2` 在 C11 的**拍末时钟上升沿**才把新的 `x3` 写进 **RegFile（寄存器堆）**：所以 **Hazard Detection Unit（冒险检测单元）** 是在 **C11** 拉高 **Stall（停顿）** 信号、往 `X1` 塞 **Bubble（气泡）**；到了 **C12**，`x3` 已经落盘，停顿解除，`I6` 正常读出新值并在拍末进入 C13 的 `X1`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "C11 与 C12 的真实硬件时序：为什么 C11 才是 D*",
+      "alt": "左右对比第 11 拍和第 12 拍，中间是拍末时钟上升沿，展示 C11 时 I6 因读不到新 x3 而停顿为 D*，拍末写入后 C12 才真正成功译码为 D。",
+      "svg": "<svg viewBox=\"0 0 720 220\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"150\" y=\"24\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第 11 拍（C11）：被卡住</text><text x=\"570\" y=\"24\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第 12 拍（C12）：成功放行</text><rect x=\"20\" y=\"38\" width=\"260\" height=\"54\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"150\" y=\"60\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">I2 在 W 级准备写 x3</text><text x=\"150\" y=\"81\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">拍末时钟沿才真正写入</text><rect x=\"20\" y=\"116\" width=\"260\" height=\"58\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"150\" y=\"140\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">I6 是 D*（停顿发气泡）</text><text x=\"150\" y=\"162\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">读不到新值，不能进 X1</text><line x1=\"360\" y1=\"16\" x2=\"360\" y2=\"186\" stroke-dasharray=\"5,3\" style=\"stroke:var(--ok);stroke-width:2.2\"/><rect x=\"296\" y=\"84\" width=\"128\" height=\"44\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"360\" y=\"103\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">拍末上升沿</text><text x=\"360\" y=\"121\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ok)\">x3 正式写入</text><rect x=\"440\" y=\"38\" width=\"260\" height=\"54\" rx=\"6\" stroke-dasharray=\"4,3\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"570\" y=\"60\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink-2)\">I2 已离开流水线</text><text x=\"570\" y=\"81\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">新 x3 已安全存在 RegFile</text><rect x=\"440\" y=\"116\" width=\"260\" height=\"58\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"570\" y=\"140\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">I6 是 D（真正译码成功）</text><text x=\"570\" y=\"162\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">读出新 x3，下拍进 X1</text><text x=\"360\" y=\"206\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">硬件控制信号 stall 在 C11 拉高、C12 拉低，标成 C11 为 D*、C12 为 D 最贴合硬件真相</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "上一张图里写成 `D, D*` 是「把多占出来的后几拍标星号」的简化写法；但更严格、也更推荐你在作业/考试里坚持的是**星号标在前面（`D*, D`）**——同理，上一张图里的 `I2` 写成 `D*, D*, D*, D`（C3–C5 停顿、C6 放行）、`I3` 写成 `D*, D`（C7 停顿、C8 放行）更忠实于硬件。两种记法算出来的**总拍数、进 `X1` 的时刻、以及前递箭头的位置完全一致**，只是星号标在「发气泡的前拍」还是「顺延的后拍」的区别。"
+    }
+  ]
+}
