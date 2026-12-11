@@ -1,0 +1,29 @@
+{
+  "id": "mxia1xcor528",
+  "at": "2026-12-11T00:58:24.408Z",
+  "q": "你可以给我举个 random pipeline 的具体例子证明这个方法论通用吗",
+  "thread": "mxia004qvhou",
+  "anchor": {
+    "qa": "mxhhehkxiywx",
+    "start": 552,
+    "end": 943,
+    "text": "规矩 B（时间轴判定 Stall 与箭头）：对当前指令的每个 RAW 依赖，比较老指令的可读时间 tavailt_{\\text{avail}}tavail​ 与当前指令的消费死线 tuset_{\\text{use}}tuse​：\n若 tuse<tavailt_{\\text{use}} < t_{\\text{avail}}tuse​<tavail​ → 在 D 阶段插入 Δ=tavail−tuse\\Delta = t_{\\text{avail}} - t_{\\text{use}}Δ=tavail​−tuse​ 个 D*；\n若无 WD（且非半拍 RegFile），且当前指令的 D 恰好与老指令的 W 落在同一拍（又没有后续前递救场）→ 在 D 补 1 个 D*；\n若满足前递条件 → 在**同一拍（同一列）**画竖直箭头，从老指令的 M 或 W 指向当前指令的 X、M 或 D。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "随便造一条 **7-Stage Pipeline（7 级流水线）** `F - D - X1 - X2 - M1 - M2 - W`（把执行和访存各拆两拍，支持 `M2` 结束后 **Bypass（前递/旁路）** 给 `X1`），执行 `I1: lw x1, 0(x2)` 紧跟 `I2: add x3, x1, x4`。\n\n不用背新模板，直接套规矩 B：`I1` 到 `M2` 结束才拿到数据，**$t_{\\text{avail}}$（可读时间）** 是第 7 拍初；`I2` 原定第 4 拍初进 `X1`，**$t_{\\text{use}}$（消费死线）** 是第 4 拍初，相减得 $\\Delta = 7 - 4 = 3$，立刻算出要在 `D` 级插 3 个 **Stall（停顿 `D*`）**，并在第 7 拍画一根竖直前递箭头。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "7 级流水线直接套时间轴减法",
+      "alt": "在 7 级流水线的时间轴上，I1 第 7 拍初才可读而 I2 第 4 拍初要用，中间黄色标出停顿 3 拍，第 7 拍用绿色竖直箭头前递给 X1。",
+      "svg": "<svg viewBox=\"0 0 300 202\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><text x=\"24\" y=\"18\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">第1拍</text><text x=\"138\" y=\"18\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">第4拍</text><text x=\"252\" y=\"18\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">第7拍</text><line x1=\"138\" y1=\"24\" x2=\"138\" y2=\"154\" stroke-dasharray=\"3,3\" style=\"stroke:var(--rule);stroke-width:1.2\"/><line x1=\"252\" y1=\"24\" x2=\"252\" y2=\"154\" stroke-dasharray=\"3,3\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"14\" y=\"42\" font-size=\"13\" style=\"fill:var(--ink)\">I1 (lw) 到 M2 结束才读出数据</text><rect x=\"24\" y=\"50\" width=\"228\" height=\"26\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"138\" y=\"68\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">第 7 拍初变为可读</text><line x1=\"252\" y1=\"76\" x2=\"252\" y2=\"119\" marker-end=\"url(#arr)\" style=\"stroke:var(--ok);stroke-width:2\"/><text x=\"244\" y=\"103\" text-anchor=\"end\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">第 7 拍竖直前递</text><rect x=\"62\" y=\"122\" width=\"76\" height=\"26\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"100\" y=\"140\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">取指译码</text><rect x=\"138\" y=\"122\" width=\"114\" height=\"26\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.4\"/><text x=\"195\" y=\"140\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">停顿 3 拍</text><rect x=\"252\" y=\"122\" width=\"36\" height=\"26\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.4\"/><text x=\"270\" y=\"140\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">X1</text><text x=\"14\" y=\"170\" font-size=\"13\" style=\"fill:var(--ink)\">I2 (add) 原定第 4 拍初进 X1 消费</text><text x=\"14\" y=\"190\" font-size=\"13\" style=\"fill:var(--ink-2)\">差 3 拍就补 3 个 D*，刚好接上前递</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "不管流水线拆成几级、前递从哪连到哪，本质都只是比较「数据可读时刻」和「指令消费死线」的时间差，所以这套方法论完全通用。"
+    }
+  ]
+}
