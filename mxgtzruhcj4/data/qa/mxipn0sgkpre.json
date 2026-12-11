@@ -1,0 +1,71 @@
+{
+  "id": "mxipn0sgkpre",
+  "at": "2026-12-11T08:14:42.880Z",
+  "q": "为什么 twobit saturating counters 会导致 one mispredict each loop execution\n为什么 combination of PC and GHR（more specifically, PC xor with GHR) accesses BHT 会有更好的 predict 性能",
+  "thread": "mxiophthphmu",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**问题 1：** **2-bit Saturating Counter（两位饱和计数器）** 在循环里稳定停在 11（Strongly Taken，强烈倾向跳）。每次循环只有退出那一次实际不跳，这一次必然猜错，而且一次不跳不足以让它改口。所以是每次执行循环错一次。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "两位计数器走完一次循环：只在退出时错一次",
+      "alt": "四个状态方框从 00 到 11 排成一排，一根箭头从 11 退到 10 表示循环退出时猜错，另一根箭头从 10 回到 11 表示下次进循环时猜对",
+      "svg": "<svg viewBox=\"0 0 720 275\"><defs><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"6\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8z\" style=\"fill:var(--ink)\"/></marker></defs><text x=\"30\" y=\"22\" font-size=\"14\">下一次进入循环，第一次实际是跳：10 猜跳，猜对，回到 11</text><path d=\"M470 60 V38 H600 V58\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#a)\"/><g style=\"fill:var(--paper);stroke:var(--ink-3)\"><rect x=\"30\" y=\"60\" width=\"140\" height=\"70\"/><rect x=\"200\" y=\"60\" width=\"140\" height=\"70\"/></g><g style=\"fill:var(--marker);stroke:var(--ink)\"><rect x=\"370\" y=\"60\" width=\"140\" height=\"70\"/><rect x=\"540\" y=\"60\" width=\"140\" height=\"70\"/></g><g font-size=\"13\" text-anchor=\"middle\"><text x=\"100\" y=\"80\" font-size=\"15\" font-weight=\"bold\">00</text><text x=\"100\" y=\"98\">Strongly Not-taken</text><text x=\"100\" y=\"116\">强烈猜不跳</text><text x=\"270\" y=\"80\" font-size=\"15\" font-weight=\"bold\">01</text><text x=\"270\" y=\"98\">Weakly Not-taken</text><text x=\"270\" y=\"116\">弱猜不跳</text><text x=\"440\" y=\"80\" font-size=\"15\" font-weight=\"bold\">10</text><text x=\"440\" y=\"98\">Weakly Taken</text><text x=\"440\" y=\"116\">弱猜跳</text><text x=\"610\" y=\"80\" font-size=\"15\" font-weight=\"bold\">11</text><text x=\"610\" y=\"98\">Strongly Taken</text><text x=\"610\" y=\"116\">强烈猜跳，循环中停在这里</text></g><path d=\"M620 130 V168 H480 V132\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#a)\"/><text x=\"30\" y=\"195\" font-size=\"14\" style=\"fill:var(--r-contrast)\">循环退出那一次：实际不跳，计数器却猜跳，猜错一次，退到 10。</text><text x=\"30\" y=\"216\" font-size=\"14\">10 依然猜跳，所以下次进入循环不会再错，一次循环只错这一次。</text><text x=\"30\" y=\"250\" font-size=\"14\" style=\"fill:var(--ink-2)\">对比只有 1 位历史：退出后立刻改成猜不跳，下次循环第一次也猜错，一次循环错两次。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**问题 2：** 用 PC 异或 **GHR（Global History Register，全局历史寄存器）** 去索引 BHT，就是 **gshare** 这一类 **Correlated Predictor（相关预测器）**。它能更准，是因为很多分支的结果取决于「刚才别的分支怎么走的」，而只用 PC 的 BHT 看不到这一点。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "PC 与 GHR 异或后当作 BHT 的下标",
+      "alt": "左边 PC 低位和 GHR 两个框，箭头汇入异或圆圈，再指向 BHT 表中的一行，最后得到预测结果",
+      "svg": "<svg viewBox=\"0 0 720 300\"><defs><marker id=\"b\" markerWidth=\"8\" markerHeight=\"8\" refX=\"6\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8z\" style=\"fill:var(--ink)\"/></marker></defs><rect x=\"20\" y=\"30\" width=\"170\" height=\"60\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"28\" y=\"54\" font-size=\"15\">PC（程序计数器）</text><text x=\"28\" y=\"76\" font-size=\"14\">低几位，区分是哪条分支</text><rect x=\"20\" y=\"150\" width=\"170\" height=\"70\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"28\" y=\"174\" font-size=\"15\">GHR 全局历史寄存器</text><text x=\"28\" y=\"194\" font-size=\"14\">最近几条分支的结果，</text><text x=\"28\" y=\"212\" font-size=\"14\">1 是跳，0 是不跳</text><path d=\"M190 60 H270 V101\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#b)\"/><path d=\"M190 185 H270 V149\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#b)\"/><circle cx=\"270\" cy=\"125\" r=\"24\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:2\"/><text x=\"270\" y=\"130\" font-size=\"14\" text-anchor=\"middle\">XOR</text><path d=\"M294 125 H335 V155 H366\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#b)\"/><rect x=\"360\" y=\"50\" width=\"160\" height=\"180\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"440\" y=\"70\" font-size=\"15\" text-anchor=\"middle\" font-weight=\"bold\">BHT 分支历史表</text><g style=\"fill:var(--paper);stroke:var(--ink-3)\"><rect x=\"372\" y=\"84\" width=\"136\" height=\"26\"/><rect x=\"372\" y=\"110\" width=\"136\" height=\"26\"/><rect x=\"372\" y=\"168\" width=\"136\" height=\"26\"/><rect x=\"372\" y=\"194\" width=\"136\" height=\"26\"/></g><rect x=\"372\" y=\"136\" width=\"136\" height=\"32\" style=\"fill:var(--marker);stroke:var(--ink)\"/><g font-size=\"13\" text-anchor=\"middle\"><text x=\"440\" y=\"102\">2 位计数器</text><text x=\"440\" y=\"128\">2 位计数器</text><text x=\"440\" y=\"157\">被选中的计数器</text><text x=\"440\" y=\"186\">2 位计数器</text><text x=\"440\" y=\"212\">2 位计数器</text></g><path d=\"M520 152 H566\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#b)\"/><rect x=\"570\" y=\"120\" width=\"130\" height=\"64\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"635\" y=\"148\" font-size=\"15\" text-anchor=\"middle\">预测结果</text><text x=\"635\" y=\"168\" font-size=\"14\" text-anchor=\"middle\">跳或不跳</text><text x=\"20\" y=\"264\" font-size=\"14\">同一条分支，最近历史不同，异或出的下标就不同，会读到不同的计数器。</text><text x=\"20\" y=\"286\" font-size=\"14\">不同分支碰巧历史相同时，PC 会把它们错开，减少互相覆盖（aliasing）。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果一条分支的结果和前面某条分支相关，历史不同就落到不同计数器，各自学到对应的规律。"
+    },
+    {
+      "t": "fold",
+      "title": "为什么更准：三个要点与例子（点击展开）",
+      "md": "- **只用 PC 的缺点**：同一条分支永远共用一个计数器，不管它是从哪条路径走到的，所以学不到「前面怎么走，这里就怎么走」。\n- **只用 GHR 的缺点**：不同分支只要历史相同就共用同一个计数器，互相干扰。\n- **异或的作用**：在下标位数不变的前提下，同时用上 PC 和历史的信息，把「哪条分支 加 哪种历史」分散到整张表。如果改成拼接，各自分到的位数会减少。\n- **相关分支的例子**：`if (x==0) A; ... if (x==0) B;` 第二个判断的结果与第一个完全相同。历史里记着第一个跳了，第二个就该跳；只看 PC 的话看不到这一点。\n- **对循环也有帮助**：循环次数固定且较短时，历史会呈现类似「跳 跳 跳」后面接「不跳」的固定图案，用历史有机会连循环退出那次也猜对。\n- **代价**：异或后仍可能不同组合落到同一项，出现 aliasing；对和历史无关的分支，收益不大。\n- 注意：这两个问题我是按通用的 2-bit counter 与 gshare 机制回答的，没有逐页核对课件，课件里的画法或举例请以原页为准。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 6,
+      "end": 112,
+      "text": "2-bit Saturating Counter（两位饱和计数器） 在循环里稳定停在 11（Strongly Taken，强烈倾向跳）。每次循环只有退出那一次实际不跳，这一次必然猜错，而且一次不跳不足以让它改口。"
+    },
+    {
+      "start": 341,
+      "end": 371,
+      "text": "退出后立刻改成猜不跳，下次循环第一次也猜错，一次循环错两次。"
+    },
+    {
+      "start": 434,
+      "end": 472,
+      "text": "gshare 这一类 Correlated Predictor（相关预测器）"
+    },
+    {
+      "start": 479,
+      "end": 524,
+      "text": "因为很多分支的结果取决于「刚才别的分支怎么走的」，而只用 PC 的 BHT 看不到这一点。"
+    },
+    {
+      "start": 649,
+      "end": 682,
+      "text": "同一条分支，最近历史不同，异或出的下标就不同，会读到不同的计数器。"
+    },
+    {
+      "start": 725,
+      "end": 767,
+      "text": "如果一条分支的结果和前面某条分支相关，历史不同就落到不同计数器，各自学到对应的规律。"
+    }
+  ]
+}
