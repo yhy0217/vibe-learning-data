@@ -1,0 +1,128 @@
+{
+  "id": "mxigj11mch44",
+  "at": "2026-12-11T03:59:40.042Z",
+  "q": "请你用简单易懂的方式给我详细深度讲解这个 slides。请你确保的你的回答覆盖了这个 slides 所有的内容，知识点和思维逻辑和深度。",
+  "attachments": [
+    {
+      "id": "umxig4ongjbaa",
+      "name": "05_pipeline_part2.pdf",
+      "file": "umxig4ongjbaa-05_pipeline_part2.pdf",
+      "relPath": "files/uploads/umxig4ongjbaa-05_pipeline_part2.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxgtzruhcj4/files/uploads/umxig4ongjbaa-05_pipeline_part2.pdf",
+      "url": "upload/umxig4ongjbaa-05_pipeline_part2.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 507214,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（495KB）",
+      "thread": "",
+      "uploadedAt": 1796960910798
+    }
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**这份 Slides（第 67–106 页）讲的是一条主线：流水线遇到分支，不知道下一条该取哪条，所以先猜（Speculation），猜对白赚，猜错就把错路上的指令冲掉（Flush）。整份课件都在回答：怎么把猜的准确率提到最高，猜错的代价压到最低。**\n\n四个板块，顺序和课件完全一致：\n1. **Slides 67–77 · 问题与基本套路**：Control Hazard（控制冒险）从哪来，Speculative Execution（推测执行）和 Mis-speculation Recovery（推测失败后的恢复）怎么做。\n2. **Slides 78–94 · 猜方向**：Direction Predictor（方向预测器）怎样一步步变聪明：BHT → 2-bit Counter → Correlated → Hybrid。\n3. **Slides 95–102 · 猜地址**：BTB（分支目标缓冲）和 RAS（返回地址栈），把取指阶段的惩罚压到零。\n4. **Slides 103–105 · 干脆不要分支**：Predication（谓词执行）。\n\n### 板块 1：为什么分支是麻烦（Slides 68–77）\n- **Branch outcome（分支结果）**：只有两种。**Taken（跳）**：条件成立，PC 改成目标地址。**Not-taken（不跳）**：条件不成立，继续顺着往下执行。\n- **Control Dependence（控制依赖）**：一条指令决定另一条指令执不执行（Slide 19）。流水线一拍取一条，等不及结果，就出现 **Control Hazard**。\n- **答案什么时候才出来**（Slide 71）：Fetch 阶段只知道 PC；Decode 阶段才知道 opcode 和偏移量；**Execute 阶段**才算出分支条件，`jalr` 的寄存器值也要等到这里。所以条件分支在 X 阶段才 **resolve（定论）**。\n- **两种笨办法**（Slide 69）：\n  1. **Stall（停等）**：等到 X 出结果再取下一条，罚 **2 拍**（此时 F、D 各空转一拍）。\n  2. **Fetch past the branch（越过分支继续取）**：默认猜 **not-taken**，直接取 PC+4。课件特别强调：取指时**根本看不出它是分支**（要到 Decode 才知道），所以顺着取是唯一自然的选择。\n- **Slide 72 的电路**：`PCSel` 决定下一个 PC 取 +4 还是目标地址。Decode 阶段能认出 `Branch?`，Execute 阶段的比较器 BRC 给出 `Cond?`，加法器给出 `target`。两根杀死信号 **FKill、DKill** 分别把 F/D 寄存器和 D/X 寄存器里的指令变成 nop。\n- **Slides 73–74**：条件分支和 `jalr` 的流水线图一模一样：一旦在 X 才定论，后面两条指令只能是 **bubble（气泡）**，目标指令第 4 拍才开始 Fetch。`jalr` 的特殊在于目标地址要读寄存器，同样在 X 才有。\n- **Slide 75 的账**：分支占 20%，其中 75% 会跳，每次跳罚 2 拍：`CPI = 1 + 0.20 × 0.75 × 2 = 1.3`，**分支拖慢 30%**。流水线越深，定论越晚，罚得越多。\n- **Slide 76 的 Big Idea · Speculative Execution**：在所有参数都确定之前就先做，赌一把。猜对：省掉 stall。猜错（**mis-speculation**）：必须丢掉错误指令，并**撤销错误改动、恢复推测之前的状态**。收益公式：`[%correct × gain] − [(1−%correct) × penalty]`。针对 Control Hazard 的推测叫 **Control Speculation**，未知量只有一个：接下来取的这些指令对不对。\n- **Slide 77 为什么恢复不痛苦**：in-order 流水线里分支在 X 定论，比它年轻的指令最多走到 F、D，**还没碰过寄存器和内存**（永久状态），直接把 F/D 和 D/X 里的内容换成 nop 就行。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "猜 not-taken 却猜错：两条错路指令被冲掉，浪费 2 拍（Slides 70、77）",
+      "alt": "一张流水线时间表：beq 在第 3 拍的 X 阶段算出要跳，此时 sw 在 D、add 在 F 都是错路指令，被冲刷成 nop，第 4 拍才取目标指令，浪费 2 拍。",
+      "svg": "<svg viewBox='0 0 720 330' xmlns='http://www.w3.org/2000/svg'><text x='16' y='24' font-size='17' font-weight='bold' style='fill:var(--ink)'>默认猜 not-taken，结果分支其实要跳：浪费 2 拍</text><text x='16' y='56' font-size='13' style='fill:var(--ink-2)'>时钟周期</text><text x='127' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>1</text><text x='187' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>2</text><text x='247' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>3</text><text x='307' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>4</text><text x='367' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>5</text><text x='427' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>6</text><text x='487' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>7</text><text x='547' y='56' font-size='13' text-anchor='middle' style='fill:var(--ink-2)'>8</text><text x='16' y='86' font-size='14' font-weight='bold' style='fill:var(--ink)'>beq 分支</text><rect x='100' y='66' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='127' y='86' font-size='14' text-anchor='middle' style='fill:var(--ink)'>F</text><rect x='160' y='66' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='187' y='86' font-size='14' text-anchor='middle' style='fill:var(--ink)'>D</text><rect x='220' y='66' width='54' height='30' rx='3' style='fill:var(--marker);fill-opacity:0.6;stroke:var(--r-causes);stroke-width:2'/><text x='247' y='86' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>X</text><rect x='280' y='66' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='307' y='86' font-size='14' text-anchor='middle' style='fill:var(--ink)'>M</text><rect x='340' y='66' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='367' y='86' font-size='14' text-anchor='middle' style='fill:var(--ink)'>W</text><text x='16' y='124' font-size='14' font-weight='bold' style='fill:var(--r-contrast)'>sw 错路</text><rect x='160' y='104' width='54' height='30' rx='3' style='fill:var(--code-bg);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:4 3'/><text x='187' y='124' font-size='14' text-anchor='middle' style='fill:var(--ink-2)'>F</text><rect x='220' y='104' width='54' height='30' rx='3' style='fill:var(--code-bg);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:4 3'/><text x='247' y='124' font-size='14' text-anchor='middle' style='fill:var(--ink-2)'>D</text><text x='307' y='124' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--r-contrast)'>nop</text><text x='16' y='162' font-size='14' font-weight='bold' style='fill:var(--r-contrast)'>add 错路</text><rect x='220' y='142' width='54' height='30' rx='3' style='fill:var(--code-bg);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:4 3'/><text x='247' y='162' font-size='14' text-anchor='middle' style='fill:var(--ink-2)'>F</text><text x='307' y='162' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--r-contrast)'>nop</text><text x='16' y='200' font-size='14' font-weight='bold' style='fill:var(--ok)'>目标指令</text><rect x='280' y='180' width='54' height='30' rx='3' style='fill:var(--marker);fill-opacity:0.6;stroke:var(--r-causes);stroke-width:2'/><text x='307' y='200' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>F</text><rect x='340' y='180' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='367' y='200' font-size='14' text-anchor='middle' style='fill:var(--ink)'>D</text><rect x='400' y='180' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='427' y='200' font-size='14' text-anchor='middle' style='fill:var(--ink)'>X</text><rect x='460' y='180' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='487' y='200' font-size='14' text-anchor='middle' style='fill:var(--ink)'>M</text><rect x='520' y='180' width='54' height='30' rx='3' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5'/><text x='547' y='200' font-size='14' text-anchor='middle' style='fill:var(--ink)'>W</text><line x1='277' y1='60' x2='277' y2='216' style='stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4'/><text x='16' y='242' font-size='13.5' style='fill:var(--ink)'>第 3 拍结束：beq 在 X 阶段算出条件成立，才发现猜错了，此刻 sw 在 D、add 在 F。</text><text x='16' y='264' font-size='13.5' style='fill:var(--ink)'>Flush（冲刷）：把 F/D 与 D/X 里的这两条换成 nop，它们还没进 X，没改过寄存器和内存。</text><text x='16' y='286' font-size='13.5' style='fill:var(--ink)'>第 4 拍才开始取目标指令，中间白白浪费 2 拍，这就是 2 拍的 Mis-prediction Penalty。</text><text x='16' y='308' font-size='13.5' style='fill:var(--ink-2)'>猜对（真的不跳）时，sw 和 add 本来就是对的，一拍都不浪费。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 板块 2：怎么猜得更准（Slides 78–94）\n\n**Slide 78 · Dynamic Branch Prediction（动态分支预测）**：由硬件自己猜结果，从猜的地址开始取指，猜错再 flush。数据通路里多了一个 `BP` 方块，还有一个比较器 `<>` 把『猜的』和『X 阶段算出来的』对一下，对不上就拉动 nop。\n\n**Slide 79 · BP 里面有两样东西**：\n- **Target buffer（目标缓冲）**：把 PC 映射成『跳的话去哪』。\n- **Direction predictor（方向预测器）**：把 PC 映射成『跳还是不跳』。\n- 『map PC』的意思：拿 PC 的一部分位当下标去查一个数组，和 Register File 查寄存器是同一个道理。\n\n**Slides 80–81 · 用 PC 的哪几位当下标**：表有 N 项就需要 log₂N 位。取 **PC 最低的 log₂N 位，但跳过最低 2 位**，原因有两个：\n1. 指令都对齐在 4 字节边界，最低 2 位永远是 0，用了等于白用。\n2. 低位变化最频繁，不同分支的下标分布得最均匀。\n- **Aliasing（别名冲突）**：两个不同的 PC 在这些位上相同，就会共用一项，取到别人的预测甚至一个无意义的目标。**没关系，因为这只是猜测，只要有恢复机制，猜错了顶多损失性能，绝不会算错结果。**这是整份课件最重要的安全论点：预测器的正确性不用保证，只有性能受影响。\n\n**Slide 82 · 预测器怎么更新**：从这个分支以前的行为学：『X 上次跳了，这次多半还跳』。预测器还要有 **write port（写端口）**（图里没画），**只在原来猜错时才写入新预测**。\n\n**Slide 83 · 账**：假设 75% 准确率，只有猜错的 25% 付 2 拍：`CPI = 1 + 0.20 × 0.25 × 2 = 1.1`（对比 not-taken 的 1.3）。这里隐含一个前提：**猜对 taken 时目标地址也已经有了，不再付惩罚**，这要靠后面的 BTB 才做得到（Slide 95 会回头点出）。\n\n**Slide 84 · 预测要回答三个问题**：Step 1 这是分支吗？Step 2 跳还是不跳？Step 3 跳去哪？Decode 之后第 1、3 步都很容易，但我们想在 Fetch 就答，所以每一步都要预测。这一页先讲第 2 步。\n\n**Slide 85 · Direction Predictor（DIRP）**：把条件分支的 PC 映射成 T/N。依据是**多数分支是 biased（偏向的）**，90% 以上走同一边就算 biased，典型例子是**循环的回跳边（loop back edge）**：循环几百次都是 taken，最后一次才 not-taken。\n\n**Slide 86 · BHT（Branch History Table，分支历史表）**：最简单的方向预测器。用 `PC[9:2]` 当下标（共 256 项，跳过低 2 位，和 Slide 81 对上了），每项 1 bit（0=N，1=T），**没有 tag**（所以有 aliasing），含义是『和上次走同一边』。\n\n**Slide 87 · 1-bit BHT 的毛病**：嵌套循环里内层分支（Slide 表格里每圈的结果是 T T T N 反复）：在出口处猜错一次（预测 T，实际 N），状态变成 N，下一圈入口又猜错一次（预测 N，实际 T）。**每圈固定错 2 次，预测器『改主意太快』。**\n\n**Slides 88–89 · 2-bit Saturating Counter（2bc，两位饱和计数器）**：每项改成 2 bit，四档 `N(0) n(1) t(2) T(3)`，N、n 预测不跳，t、T 预测跳。结果是 T 就加 1，是 N 就减 1，到顶或到底就停住（saturating）。**这带来 hysteresis（迟滞）：必须连错两次才改口。** 出口那次 N 只把 T 拉到 t，仍然预测 T，所以**每圈只错 1 次**，入口那次预测依然正确。（表格头两次错是冷启动，N→n→t。）\n\n**Slides 90–93 · Correlated Predictor（关联预测器 / 两级预测器，Patt 1991）**：不同分支的结果之间可能相关。例子：`if(aa==2) aa=0; if(bb==2) bb=0; if(aa!=bb)`，前两个条件都成立时，第三个必定不成立。做法：加一个 **BHR（Branch History Shift Register，分支历史移位寄存器）**记最近几次结果，用（PC，BHR）这对组合去查表，同一个分支按历史有多份预测。\n- 2 位历史 = 4 个 1-bit 项：**仍然猜不准**，因为 `TT` 之后有时是 T 有时是 N，历史不够长，分不开。\n- 3 位历史 = 8 个项：`TTT→N`、`NTT→T`、`TTN→T`、`TNT→T` 全部能区分，**学会之后 0 次猜错**。规律：历史必须长到能覆盖整个循环周期。\n\n**Slide 94 · Hybrid（Tournament）Predictor（混合/锦标赛预测器，McFarling 1993）**：解决关联预测器的容量问题（历史每加 1 位，表翻倍）。把多套预测器合起来：**简单 BHT**负责大多数『各干各的』分支；**关联预测器**（PC 与全局历史 BHSR 异或后查 BHT）只管真正需要历史的分支；**Chooser（仲裁器）**决定每个分支听谁的。分支先放简单 BHT，猜错超过阈值再挪走。BHSR 是**全局**历史，记最近 M 个分支的结果。准确率 **90–97%**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "1-bit BHT"
+        },
+        {
+          "name": "2-bit Counter（2bc）"
+        },
+        {
+          "name": "Correlated（两级）"
+        },
+        {
+          "name": "Hybrid（混合）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "每项存什么",
+          "values": [
+            "1 bit：上次是 T 还是 N",
+            "2 bit：N、n、t、T 四档信心",
+            "每个（PC，最近 k 次结果）组合各存一份预测",
+            "两套预测器加一个 Chooser"
+          ]
+        },
+        {
+          "aspect": "嵌套循环（T T T N 反复）",
+          "values": [
+            "每圈错 2 次：出口错一次，下一圈入口又错一次",
+            "每圈错 1 次：只错出口，因为连错两次才改口",
+            "2 位历史仍猜不准；3 位历史学会后不再错",
+            "各取所长，准确率 90–97%"
+          ]
+        },
+        {
+          "aspect": "核心想法",
+          "values": [
+            "和上次一样",
+            "加 hysteresis，别改主意太快",
+            "分支之间、历史之间有关联",
+            "不同分支适合不同方法"
+          ]
+        },
+        {
+          "aspect": "代价",
+          "values": [
+            "最便宜，但会 aliasing",
+            "每项多 1 bit",
+            "历史每加 1 位，表翻倍",
+            "多一套表加 Chooser，更复杂"
+          ]
+        }
+      ],
+      "bottom": "演进逻辑：先发现『改主意太快』→ 加迟滞；再发现『分支之间有关联』→ 加历史；再发现『历史表太费容量』→ 分流给不同的预测器。"
+    },
+    {
+      "t": "text",
+      "md": "### 板块 3：猜出『去哪』，让取指零惩罚（Slides 95–102）\n\n**Slide 95 · 什么时候预测？**\n- **在 Decode 预测**：看 opcode 认出分支，PC-relative 的目标可以从指令本身算出来。缺点：**即使猜对，也有 1 拍 mis-fetch（错取）惩罚**，因为跳转要等到 Decode 才知道，Fetch 那一拍已经取了 PC+4。\n- **在 Fetch 预测**：要在没看到指令之前就知道这是不是分支、跳去哪，这就是下面的 BTB。这也说明 Slide 83 的 CPI=1.1 默认了取指阶段就能给出目标。\n\n**Slide 96 · 三步重新分工**：Step 1『是不是分支』现在也要在取指时靠预测器回答；Step 2 方向预测器；Step 3『跳去哪』由 **Branch Target Predictor（分支目标预测器，用 BTB 实现）**提供。\n\n**Slides 97–98 · BTB（Branch Target Buffer，分支目标缓冲）**：`学过去，猜未来`。记住：『上次从地址 X 的分支跳去了 Y，所以下次取到 X，就接着取 Y』。\n- 取指时**与指令存储器并行**查 BTB：`predictedTarget = BTB[PC]`。\n- 在 X 阶段，若实际目标和预测目标不一致就更新：`BTB[PC] = target`。\n- **关键巧思：用 BTB 来预测『哪些指令是分支』。**给每项加 **tag**（存对应的完整 PC），每条指令都查 BTB，**tag 匹配就说明这个 PC 是一条分支**。只在**跳转的分支**上更新 BTB：`BTB[PC].tag = PC; BTB[PC].target = targetPC`。\n- 最终选择：`predicted PC = (BTB[PC].tag == PC) ? BTB[PC].target : PC+4`。\n- 注意对比：BHT 没有 tag（容忍 aliasing），BTB 必须有 tag（否则无法判断是不是分支）。\n\n**Slide 99 · 为什么 BTB 有效**：大多数控制指令是 **direct target（直接目标）**，目标编码在指令里，每次『跳』去的都是同一个地方，值得记。**indirect target（间接目标）**的目标放在寄存器里，每次可能不同，BTB 记不住，只能认罚。但 `jalr` 常用来做**函数返回**，这一类太常见了，不能不管。\n\n**Slide 100 · RAS（Return Address Stack，返回地址栈）**：函数返回的地址取决于是谁调用的，但调用和返回成对出现，像栈：\n- 遇到 `jal`（调用）：`RAS[TOS++] = PC+4`（压入返回地址）。\n- 遇到 `jalr`（返回）：`PredictedTarget = RAS[--TOS]`（弹出栈顶）。\n- 问题：取指时还没译码，怎么知道这条是调用还是返回？每条指令都像 BTB 那样查 RAS 行不通（会乱压乱弹）。答案是 **Pre-decode bits（预解码位）**：指令从内存/Cache 取进来时，附带几位标记『这是调用/返回』。\n\n**Slide 101 · 合体**：取指时同时有 BTB、BHT、RAS 和预解码位，**如果预测都对，taken 分支也没有任何惩罚**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "取指阶段的预测电路：BTB、BHT、RAS 并行查，最后选出下一个 PC（Slides 98–101）",
+      "alt": "一张微架构图：PC 同时送进 BTB、BHT、加 4 电路和带预解码位的指令存储器；BTB 的 tag 与 PC 比较，BHT 给出跳不跳，预解码位指示是否返回；控制信号选择一个梯形多路选择器的输入，输出预测的下一个 PC。",
+      "svg": "<svg viewBox='0 0 720 392' xmlns='http://www.w3.org/2000/svg'><defs><marker id='ad' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='6' markerHeight='6' orient='auto'><path d='M0,1 L9,5 L0,9 z' style='fill:var(--ink)'/></marker><marker id='ac' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='6' markerHeight='6' orient='auto'><path d='M0,1 L9,5 L0,9 z' style='fill:var(--r-causes)'/></marker></defs><text x='16' y='16' font-size='16' font-weight='bold' style='fill:var(--ink)'>取指阶段：同一拍并行查，选出下一个 PC</text><rect x='16' y='160' width='44' height='56' rx='3' style='fill:var(--sheet);stroke:var(--ink);stroke-width:1.8'/><text x='38' y='192' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>PC</text><polygon points='24,216 30,208 36,216' style='fill:none;stroke:var(--ink);stroke-width:1.4'/><line x1='90' y1='20' x2='90' y2='318' style='stroke:var(--ink);stroke-width:2'/><path d='M60,188 H90' style='fill:none;stroke:var(--ink);stroke-width:2'/><circle cx='90' cy='188' r='3.2' style='fill:var(--ink)'/><path d='M90,20 H300 V42' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><path d='M90,70 H130' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><circle cx='90' cy='70' r='3.2' style='fill:var(--ink)'/><path d='M90,142 H130' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><circle cx='90' cy='142' r='3.2' style='fill:var(--ink)'/><path d='M90,200 H130' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><circle cx='90' cy='200' r='3.2' style='fill:var(--ink)'/><path d='M90,318 H130' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><circle cx='90' cy='318' r='3.2' style='fill:var(--ink)'/><rect x='130' y='40' width='120' height='70' rx='4' style='fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:2'/><text x='190' y='56' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>BTB</text><rect x='136' y='62' width='108' height='20' style='fill:var(--sheet);stroke:var(--ink-3)'/><text x='190' y='77' font-size='12.5' text-anchor='middle' style='fill:var(--ink)'>tag：分支的 PC</text><rect x='136' y='84' width='108' height='20' style='fill:var(--sheet);stroke:var(--ink-3)'/><text x='190' y='99' font-size='12.5' text-anchor='middle' style='fill:var(--ink)'>target：上次去向</text><path d='M250,72 H266 V60 H282' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><circle cx='300' cy='60' r='18' style='fill:var(--sheet);stroke:var(--ink);stroke-width:1.8'/><text x='300' y='65' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>==</text><path d='M318,60 H490' style='fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4'/><circle cx='490' cy='60' r='3.2' style='fill:var(--r-causes)'/><text x='330' y='52' font-size='12.5' style='fill:var(--r-causes)'>tag 匹配吗？匹配说明它是分支</text><path d='M250,96 H470 V130 H520' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><text x='262' y='114' font-size='12.5' style='fill:var(--ink-2)'>BTB 记的目标地址</text><rect x='130' y='120' width='120' height='44' rx='4' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8'/><text x='190' y='140' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>BHT</text><text x='190' y='156' font-size='12.5' text-anchor='middle' style='fill:var(--ink-2)'>方向：跳还是不跳</text><path d='M250,142 H490' style='fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4'/><circle cx='490' cy='142' r='3.2' style='fill:var(--r-causes)'/><text x='262' y='136' font-size='12.5' style='fill:var(--r-causes)'>BHT：预测跳吗？</text><rect x='130' y='180' width='120' height='40' rx='4' style='fill:var(--sheet);stroke:var(--ink);stroke-width:1.8'/><text x='190' y='205' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>PC + 4</text><path d='M250,200 H520' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><text x='262' y='194' font-size='12.5' style='fill:var(--ink-2)'>默认：顺着往下取</text><rect x='130' y='234' width='120' height='46' rx='4' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8'/><text x='190' y='252' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>RAS</text><text x='190' y='270' font-size='12.5' text-anchor='middle' style='fill:var(--ink-2)'>返回地址栈</text><path d='M250,258 H520' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><text x='262' y='252' font-size='12.5' style='fill:var(--ink-2)'>函数返回：弹出栈顶</text><rect x='130' y='296' width='120' height='46' rx='4' style='fill:var(--sheet);stroke:var(--ink);stroke-width:1.8'/><text x='190' y='314' font-size='14' font-weight='bold' text-anchor='middle' style='fill:var(--ink)'>IMEM + PD</text><text x='190' y='332' font-size='12.5' text-anchor='middle' style='fill:var(--ink-2)'>PD 预解码位</text><path d='M250,318 H490' style='fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4'/><circle cx='490' cy='318' r='3.2' style='fill:var(--r-causes)'/><text x='262' y='312' font-size='12.5' style='fill:var(--r-causes)'>PD：这条是 ret 吗？</text><line x1='490' y1='60' x2='490' y2='344' style='stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4'/><path d='M490,344 H540 V302' marker-end='url(#ac)' style='fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4'/><polygon points='520,100 560,120 560,290 520,310' style='fill:var(--sheet);stroke:var(--ink);stroke-width:1.8'/><path d='M560,205 H610' marker-end='url(#ad)' style='fill:none;stroke:var(--ink);stroke-width:2'/><text x='568' y='226' font-size='13' font-weight='bold' style='fill:var(--ink)'>预测的</text><text x='568' y='244' font-size='13' font-weight='bold' style='fill:var(--ink)'>下一个 PC</text><text x='568' y='262' font-size='12.5' style='fill:var(--ink-2)'>回到 PC</text><text x='16' y='366' font-size='13' style='fill:var(--ink)'>实线 = 数据通路，橙色虚线 = 控制信号。选择规则：tag 匹配且 BHT 说跳，选 BTB 目标；PD 说是返回，选 RAS；</text><text x='16' y='384' font-size='13' style='fill:var(--ink)'>否则选 PC+4。三者都在取指这一拍内并行完成，所以猜对时，跳转分支没有任何惩罚。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 板块 4：性能回顾与 Predication（Slides 102–106）\n\n**Slide 102 · 准确率到底值多少**：\n- 简单预测器 75%：`CPI = 1 + 0.20 × 0.25 × 2 = 1.1`。\n- 好的预测器 95%：`CPI = 1 + 0.20 × 0.05 × 2 = 1.02`。\n- 但课件强调：**猜错仍是大问题**，因为真实流水线很长，典型的 mis-prediction penalty 是 **10 拍以上**，不是这里算例里的 2 拍。同样 5% 的猜错，若罚 10 拍：`1 + 0.20 × 0.05 × 10 = 1.1`，又回到 1.1 了。这就是为什么前面讲『越深越难』。\n\n**Slide 103 · 换个思路：干脆不要分支（Predication，注意拼写是 predication 不是 prediction）**\n- **常规控制**：被条件控制的指令，连取指都是有条件的（要分支跳过去才不取）。如果 beq 猜错，`sub` 要冲（它在错路上，应该的），`add` 也被冲掉了，课件问『flushed: why?』：因为流水线是按**顺序**取的，`add` 排在 `sub` 之后，分支一猜错就把后面所有年轻指令一网打尽，哪怕 `add` 在两条路上本来都要执行（它与分支结果无关）。这是浪费。\n- **Predication**：ISA 支持**『无条件取指，有条件执行』**的指令。分支猜错只需**就地 annul（作废）`sub`**，`add` 保留。if-then 能做，if-then-else 也能做。\n\n**Slide 104 · Full Predication（完全谓词）**：每条指令都能被作废，作废的条件来自：\n- **Predicate registers（谓词寄存器）**：指令里多带一个寄存器，例如 IA-64 的 `sub.p r6,1,r5,p3`，前面由 `setp.eqz r3,p3` 设置 p3。\n- **Predicate codes（谓词码）**：每条指令带条件位，例如 ARM 的 `sub.nz r6,1,r5`，前面由 `setcc r3` 设置条件标志。\n- 作废的指令照样走完流水线（图中在 X 之后变成 `--`），不会写寄存器；适用于**所有指令，包括 store**；原来的分支被换成『set-predicate』指令。\n\n**Slide 105 · 成本收益**：\n- **好处**：没有分支就没有猜错；预测器里要记的分支更少，**表的压力更小**。\n- **成本**：作废的指令也占取指、译码带宽（多执行了没用的指令）。\n- 因为现代预测器已经非常准，Predication **不一定有帮助，甚至可能更糟**；但**流水线很深、猜错代价很大时**，它可能值得。\n\n**Slide 106**：致谢页，没有新的技术内容。"
+    },
+    {
+      "t": "fold",
+      "title": "逐页覆盖对照表（Slides 67–106）：对照原稿核对，确认没有遗漏",
+      "md": "| 页 | 内容 | 上面讲在哪 |\n|---|---|---|\n| 67 | 章节标题：Control Dependencies and Branch Prediction | 开头主线 |\n| 68 | Branch outcome、Taken、Not-taken | 板块 1 第一条 |\n| 69 | Control hazard 的选项：停等（2 拍）、越过分支继续取并默认 not-taken | 板块 1 |\n| 70 | 假设不跳，猜错后 kill / nop / squash 错取的指令 | 图 1 |\n| 71 | RISC-V 各阶段何时知道控制信息：F 只知 PC，D 知 opcode 和偏移，X 知分支条件和 jalr 寄存器值 | 板块 1 |\n| 72 | 条件分支电路：PCSel、FKill、DKill、Branch?、Cond?、target | 板块 1 |\n| 73–74 | 条件分支与 jalr 的流水线图，两个 bubble | 板块 1 |\n| 75 | 分支性能：CPI=1.3，分支拖慢 30%，越深越糟 | 板块 1 |\n| 76 | Speculative execution、mis-speculation、收益公式、Control speculation | 板块 1 |\n| 77 | 恢复：in-order 里不痛苦，flush F/D 和 D/X | 板块 1、图 1 |\n| 78 | Dynamic branch prediction：猜、从猜的地址取指、猜错 flush | 板块 2 |\n| 79 | 预测器内部：Target buffer、Direction predictor、map PC | 板块 2 |\n| 80–81 | 取哪些位、为什么跳过低 2 位、aliasing 没关系 | 板块 2 |\n| 82 | 更新：从过去学，需要写端口，猜错才写 | 板块 2 |\n| 83 | 75% 准确率，CPI=1.1 | 板块 2 |\n| 84 | 动态预测三步 | 板块 2 |\n| 85 | DIRP、biased 分支、循环回跳边 | 板块 2 |\n| 86–87 | BHT，1-bit 的嵌套循环问题，每圈错 2 次 | 板块 2 |\n| 88–89 | 2-bit 饱和计数器、hysteresis，每圈错 1 次 | 板块 2、对比表 |\n| 90–93 | 关联预测器、BHR、2 位历史不够、3 位历史学会 | 板块 2、折叠算例 |\n| 94 | Hybrid：简单 BHT、关联预测器、Chooser、BHSR，90–97% | 板块 2 |\n| 95 | 在 Decode 预测有 1 拍 mis-fetch；在 Fetch 怎么做 | 板块 3 |\n| 96 | 三步重访，Branch target predictor | 板块 3 |\n| 97–98 | BTB 原理、tag、更新规则、predicted PC 公式 | 板块 3、图 2 |\n| 99 | direct 与 indirect target、jalr 与返回 | 板块 3 |\n| 100 | RAS、jal 压入、jalr 弹出、预解码位 | 板块 3、图 2 |\n| 101 | 合体：BTB 加方向预测器，猜对没有 taken 惩罚 | 板块 3、图 2 |\n| 102 | 95% 准确率 CPI=1.02，猜错仍是大问题，惩罚 10+ 拍 | 板块 4 |\n| 103–105 | Predication：定义、完全谓词（IA-64、ARM）、成本收益 | 板块 4 |\n| 106 | 致谢 | 板块 4 |"
+    },
+    {
+      "t": "fold",
+      "title": "算例手推：CPI 的来龙去脉，以及 BHT / 2bc / 3 位历史的逐拍轨迹",
+      "md": "### 1. 三种方案的 CPI（分支占 20%，其中 75% 为 taken，罚 2 拍）\n- **总是 Stall**：每条分支都罚 2 拍：`1 + 0.20 × 2 = 1.4`。\n- **默认 not-taken（Slide 75）**：只有真的 taken 才罚：`1 + 0.20 × 0.75 × 2 = 1.3`。\n- **动态预测，75% 准确（Slide 83）**：罚的是猜错的 25%：`1 + 0.20 × 0.25 × 2 = 1.1`。\n- **动态预测，95% 准确（Slide 102）**：`1 + 0.20 × 0.05 × 2 = 1.02`。\n- 通用式：`CPI = 1 + 分支占比 × 猜错率 × 猜错惩罚拍数`。把惩罚改成 10 拍就能看出深流水线的压力。\n\n### 2. 1-bit BHT 与 2bc 的逐拍轨迹（结果序列 T T T N 反复）\n| 时刻 | 1 位：状态→预测→结果 | 2bc：状态→预测→结果 |\n|---|---|---|\n| 1 | N → N → T，错 | N → N → T，错（升到 n） |\n| 2 | T → T → T，对 | n → N → T，错（升到 t） |\n| 3 | T → T → T，对 | t → T → T，对（升到 T） |\n| 4 | T → T → N，错（降到 N） | T → T → N，错（降到 t） |\n| 5 | N → N → T，错（升到 T） | t → T → T，对（升到 T） |\n| 6–7 | T → T，对，对 | T → T，对，对 |\n| 8 | T → T → N，错 | T → T → N，错（降到 t） |\n\n稳定后：1 位每 4 次错 2 次（出口一次、入口一次）；2bc 每 4 次错 1 次（只错出口），因为出口那次的 N 只把计数器从 T 拉到 t，预测依然是 T。\n\n### 3. 关联预测器为什么 2 位不够、3 位够\n结果序列 T T T N 反复，看『最近几次』与『接下来是什么』：\n- 2 位历史：`TT` 之后，有时是 T（序列里第 3 个 T），有时是 N（出口），**同一个历史对应两种答案**，一个 1-bit 项无法同时对。所以一直有错。\n- 3 位历史：`TTT→N`，`NTT→T`，`TTN→T`，`TNT→T`，**每个历史只对应一种答案**，每项各学一次后，之后全部猜对。表的规模是 `2^3 = 8` 项。\n- 规律：历史位数要长到**覆盖整个重复周期**；但每加 1 位，表就翻倍，这就是 Hybrid 要解决的容量问题。"
+    },
+    {
+      "t": "fold",
+      "title": "隐含假设与易错点：课件没明说但结论成立必须满足的前提",
+      "md": "1. **『预测错了也不会算错』的前提是有恢复机制**：Slide 81 说 aliasing『没关系，只是猜测，只要有恢复机制』。这个前提成立的原因（Slide 77）：in-order 流水线里被推测的指令在分支定论前不会修改寄存器或内存，所以丢掉它们就等于没发生过。如果推测指令能提前写内存（比如 store 提前执行），恢复就不是 flush 这么简单。\n2. **CPI 公式里的『2 拍』是这条流水线的特例**：它等于分支定论前已经取进来的错路指令数（F、D 各一条）。定论越晚（流水线越深），这个数越大，所以 Slide 102 才说真实的 penalty 是 10+ 拍。\n3. **BHT 没有 tag，BTB 有 tag，不是疏忽**：BHT 只回答『跳不跳』，查到别人的预测只是猜错一点；BTB 要回答『这是不是分支』，如果不比较 tag，所有指令都会被当成分支，乱跳。\n4. **BTB 只在 taken 时更新**：not-taken 的分支落到 PC+4 本来就是默认值，不需要记。\n5. **BTB 只对 direct target 有效**：`jalr` 的目标在寄存器里，每次可能不同，所以单独用 RAS 处理返回，其余间接跳转认罚。\n6. **Decode 阶段预测永远带 1 拍代价**：Fetch 那拍已经按 PC+4 取了下一条，要到 Decode 才知道应该跳。想消掉，必须在 Fetch 阶段就拿到预测，这就是 BTB 的存在理由。\n7. **Predication 不是 Prediction**：前者是 ISA 层面把分支消掉（指令带条件），后者是微架构层面猜分支结果。Predication 需要 ISA 支持（IA-64 的谓词寄存器、ARM 的条件码），RISC-V 的基础指令集没有这一机制。\n8. **预测器越准，Predication 越没必要**：因为 Predication 的代价是多执行被作废的指令，只有在『猜错代价高、分支难猜』时才划算。"
+    }
+  ]
+}
