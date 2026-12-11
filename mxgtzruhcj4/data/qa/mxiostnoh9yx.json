@@ -1,0 +1,42 @@
+{
+  "id": "mxiostnoh9yx",
+  "at": "2026-12-11T07:51:13.956Z",
+  "q": "这个应该怎么理解？这里的分支应该怎么理解呢，是只有 branch 还是 jump 也算？直接跳转算分支吗？什么叫做循环的回跳边？为什么循环也有分支结构？请你用一个具体的程序对应的汇编给我讲解",
+  "thread": "mxiophthphmu",
+  "anchor": {
+    "qa": "mxigj11mch44",
+    "start": 2930,
+    "end": 3084,
+    "text": "Slide 85 · Direction Predictor（DIRP）：把条件分支的 PC 映射成 T/N。依据是多数分支是 biased（偏向的），90% 以上走同一边就算 biased，典型例子是循环的回跳边（loop back edge）：循环几百次都是 taken，最后一次才 not-taken。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**Branch（分支）在这里指一切会改变 PC（Program Counter，程序计数器）走向的指令**：条件分支（`beq`、`bne` 这类）和无条件跳转（`j`、`jal`、`jr`）都算。只有条件分支需要预测 **方向**（走还是不走），无条件跳转方向永远是 taken，只剩目标地址要猜。Slide 85 的 Direction Predictor 只管条件分支，所以它的输入输出是「条件分支的 PC → T 或 N」。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "一个 for 循环的汇编：哪条是回跳边",
+      "alt": "左边是 C 代码，右边是对应的 MIPS 汇编，用箭头标出循环末尾的条件分支向上回跳，形成 loop back edge",
+      "svg": "<svg viewBox=\"0 0 300 440\"><defs><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"6\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"10\" y=\"22\" font-size=\"13\" font-weight=\"bold\">C：for (i=0; i&lt;100; i++) s += a[i];</text><rect x=\"10\" y=\"34\" width=\"250\" height=\"26\" style=\"fill:var(--code-bg)\"/><text x=\"18\" y=\"52\" font-size=\"13\">    addi $t0, $0, 0   # i=0</text><rect x=\"10\" y=\"66\" width=\"250\" height=\"104\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"18\" y=\"84\" font-size=\"13\">loop:</text><text x=\"18\" y=\"104\" font-size=\"13\">  lw   $t1, 0($t2)  # 取 a[i]</text><text x=\"18\" y=\"124\" font-size=\"13\">  add  $s0,$s0,$t1  # 累加</text><text x=\"18\" y=\"144\" font-size=\"13\">  addi $t0,$t0,1    # i++</text><rect x=\"10\" y=\"152\" width=\"250\" height=\"22\" style=\"fill:var(--marker)\"/><text x=\"18\" y=\"168\" font-size=\"13\">  bne $t0,$t3,loop</text><path d=\"M268 163 L284 163 L284 80 L266 80\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#a)\"/><text x=\"10\" y=\"200\" font-size=\"13\" font-weight=\"bold\">bne 是条件分支，目标在它前面：</text><text x=\"10\" y=\"220\" font-size=\"13\">这就是 loop back edge（回跳边）。</text><text x=\"10\" y=\"246\" font-size=\"13\">前 99 次 i 不等于 100：taken（跳回）。</text><text x=\"10\" y=\"266\" font-size=\"13\">第 100 次 i 等于 100：not-taken，</text><text x=\"10\" y=\"286\" font-size=\"13\">顺着往下执行，离开循环。</text><rect x=\"10\" y=\"304\" width=\"250\" height=\"62\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"18\" y=\"324\" font-size=\"13\">100 次里 99 次 taken，约 99%，</text><text x=\"18\" y=\"344\" font-size=\"13\">超过 90%，所以它是 biased 分支，</text><text x=\"18\" y=\"360\" font-size=\"13\">预测永远猜 taken 就很准。</text><text x=\"10\" y=\"392\" font-size=\"13\">j、jal 也改 PC，但方向恒为 taken，</text><text x=\"10\" y=\"412\" font-size=\"13\">不需要 Direction Predictor。</text></svg>"
+    },
+    {
+      "t": "fold",
+      "title": "为什么循环一定有分支（点击展开）",
+      "md": "- 循环的本质是「条件满足就再来一遍」，硬件只有顺序取指，要回到前面只能靠改 PC，所以必须有一条会改 PC 的指令；而「是否再来」取决于运行时的 `i` 值，所以是 **conditional branch（条件分支）**，而非无条件 `j`。\n- 编译器通常把判断放在循环尾部（如上例），这样每轮只执行一条分支；若判断放在头部，则需要头部一条条件分支加尾部一条 `j`。\n- **Loop back edge（回跳边）**：控制流图里从循环末尾指回循环开头的那条边，对应目标地址比分支自身 PC 小（向后跳，backward branch）。\n- 注意：我没有逐页核对 Slide 85 的原文措辞，此处汇编是为解释概念自拟的示例，不是课件里的例子。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 0,
+      "end": 133,
+      "text": "Branch（分支）在这里指一切会改变 PC（Program Counter，程序计数器）走向的指令：条件分支（beq、bne 这类）和无条件跳转（j、jal、jr）都算。只有条件分支需要预测 方向（走还是不走），无条件跳转方向永远是 taken，只剩目标地址要猜。"
+    },
+    {
+      "start": 642,
+      "end": 728,
+      "text": "要回到前面只能靠改 PC，所以必须有一条会改 PC 的指令；而「是否再来」取决于运行时的 i 值，所以是 conditional branch（条件分支），而非无条件 j。"
+    }
+  ]
+}
