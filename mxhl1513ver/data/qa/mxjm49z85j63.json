@@ -1,0 +1,70 @@
+{
+  "id": "mxjm49z85j63",
+  "at": "2026-12-11T23:23:55.652Z",
+  "q": "相当于就是说整个 renaming  过程就是 decoder 内部有维护键值表 1：某个架构寄存器（key = rs1/rs2) 现在已经被写入的最新值（committed 的？还是也会看现在在途但是还没有 committed 的？如果只看 committed 的，如果某个在途的在当前指令被发射之后 commit 了，那当前指令应该要的是最新写入值也就是这个新的写回的物理寄存器吧？）在哪一个物理寄存器（val = 物理寄存器编号）上 + 键值表 2: key = 物理寄存器编号，val = 现在是否被在途的 指令 作为写目标寄存器使用 （1/0）\n然后整个工作流是 decode , 拿到 insn 中指定的架构寄存器 -> 对 rd （如果适用）找到 first available 物理寄存器（遍历查表 2？）, 对 rs1 / rs2 则查表 1 对应的物理寄存器，然后 “改写” 指令 -> dispatch，放到派发队列中；当且仅当 rs1 / rs2 对应的物理寄存器被 commit 了之后才允许派发 -> 乱序 issue？\n然后你的意思是说进入派发队列一定是按顺序的，但是送进执行单元 Issue 的顺序可能是乱序的？所以前端译码都是顺序的，即便是现代乱序超标量（Slide 24：Pentium Pro、Core i7、Apple M 系列）这些在前端译码阶段被发射之前也都是顺序的？",
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你已经把现代乱序 CPU 前端的骨架推得八九不离十了，**结论是：前端（Fetch → Decode → Rename → Dispatch）确实全部严格按程序顺序（即使 Core i7 / Apple M 也是如此）**，但你推演的工作流里有 **3 个关键硬件细节** 需要对齐到真实芯片做法：\n\n1. **表 1（RAT / Map Table，寄存器映射表）必须看「包含在途未 commit 指令的最新映射」**：正如你猜的，如果只看已 commit 的值，后续指令就会错过前面在途指令的新结果。所以旧指令 `I0` 一通过 Rename 拿到新物理格 `P10`，表 1 立刻把 `R1` 改成 `P10`（不等它算完，更不等它提交），下一条 `I1` 紧跟着查表就能直接拿到 `P10`。\n2. **表 2 不是每次遍历 0/1 位图，而是用 Free List（空闲列表，FIFO 队列）**：需要新格时直接从队头 O(1) 弹出一个编号；它记录的也不是「是否正在被写」，而是「**当前有没有任何架构寄存器或未提交指令还指着它**」（直到覆写者 Commit 才归还队尾）。\n3. **【最关键的修正】乱序 Issue 等的不是 `Commit`，而是 `Complete / Ready`（算完就行）！** Commit 是严格按序的，如果每条指令都等前面 Commit 才发射，队头一条 Cache Miss 就会把整个乱序引擎堵死。真实硬件给每个物理寄存器配一个 **1-bit Ready 位**：`I0` 刚算完（Complete）就通过 **Wakeup（唤醒广播）** 把 `P10` 的 `Ready` 翻成 `1`；只要 `I1` 的两个源操作数都 `Ready=1`，哪怕 `I0` 还没 Commit，`I1` 也立刻乱序发射！"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "现代乱序超标量微架构：In-Order 前端重命名与 OoO 后端唤醒执行",
+      "alt": "L1 微架构原理图：左侧为按序前端（ID/Ren 与 Ren/Disp 时钟边界、RAT 映射表、Free List 队列），右侧为乱序后端（Issue Queue 发射队列、PRF 物理寄存器堆、V型 ALU、按序 ROB），标出数据实线、Wakeup 唤醒虚线与 Commit 归还回路",
+      "svg": "<svg viewBox=\"0 0 860 422\"><defs><marker id=\"darr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"carr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"garr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"10\" y=\"8\" width=\"342\" height=\"374\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.2\"/><text x=\"181\" y=\"27\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">In-Order 前端（严格按程序顺序：Rename → Dispatch）</text><rect x=\"368\" y=\"8\" width=\"482\" height=\"374\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"609\" y=\"27\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Out-of-Order 执行后端（乱序发射与算完，ROB 按序提交）</text><rect x=\"20\" y=\"64\" width=\"16\" height=\"260\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"28\" y=\"56\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID/Ren</text><polygon points=\"20,308 30,314 20,320\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><rect x=\"100\" y=\"72\" width=\"168\" height=\"116\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"184\" y=\"94\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">RAT / Map Table</text><text x=\"184\" y=\"114\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">含在途指令的最新映射</text><text x=\"184\" y=\"136\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">查 rs1/rs2 → P_rs1, P_rs2</text><text x=\"184\" y=\"156\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">查 rd 旧值 → old_P_rd</text><text x=\"184\" y=\"176\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--accent)\">立刻覆写 rd → new_P_rd</text><rect x=\"100\" y=\"238\" width=\"168\" height=\"70\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"184\" y=\"261\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Free List (FIFO)</text><text x=\"184\" y=\"281\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">空闲物理寄存器队列</text><text x=\"184\" y=\"299\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">队头 O(1) 弹出 new_P_rd</text><rect x=\"324\" y=\"64\" width=\"16\" height=\"260\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"332\" y=\"56\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Ren/Disp</text><polygon points=\"324,308 334,314 324,320\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><rect x=\"392\" y=\"72\" width=\"174\" height=\"114\" rx=\"7\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.8\"/><text x=\"479\" y=\"94\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Issue Queue (RS)</text><text x=\"479\" y=\"114\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">按序进队 · 乱序发射</text><text x=\"479\" y=\"136\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">[op | P_rs1,Rdy | P_rs2,Rdy]</text><text x=\"479\" y=\"158\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">两操作数 Rdy=1 就发射</text><text x=\"479\" y=\"176\" text-anchor=\"middle\" font-size=\"11.8\" style=\"fill:var(--ink-2)\">不等前面指令 Commit！</text><rect x=\"392\" y=\"238\" width=\"174\" height=\"98\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"479\" y=\"260\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">ROB (按序 FIFO)</text><text x=\"479\" y=\"280\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">记录 [rd | old_P_rd | Done]</text><text x=\"479\" y=\"300\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ok)\">队头 Done=1 才按序提交</text><text x=\"479\" y=\"320\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">提交时把 old_P_rd 还回队列</text><rect x=\"620\" y=\"72\" width=\"92\" height=\"86\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"666\" y=\"98\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">PRF</text><text x=\"666\" y=\"117\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">物理寄存器堆</text><text x=\"666\" y=\"135\" text-anchor=\"middle\" font-size=\"11.8\" style=\"fill:var(--ink-2)\">含 Ready 位</text><polygon points=\"766,72 812,92 812,148 766,168 766,132 780,120 766,108\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"792\" y=\"124\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ALU</text><path d=\"M 36 104 H 97\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><line x1=\"62\" y1=\"110\" x2=\"70\" y2=\"98\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"66\" y=\"95\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">rs1,rs2 /5</text><path d=\"M 36 152 H 97\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><line x1=\"62\" y1=\"158\" x2=\"70\" y2=\"146\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"66\" y=\"143\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">rd /5</text><path d=\"M 184 238 V 191\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><text x=\"190\" y=\"218\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">new_P_rd</text><path d=\"M 268 104 H 321\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><text x=\"295\" y=\"96\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">P_rs1,2</text><path d=\"M 268 152 H 321\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><text x=\"295\" y=\"144\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">old_P_rd</text><path d=\"M 268 272 H 321\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><text x=\"295\" y=\"264\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">new_P_rd</text><path d=\"M 340 104 H 389\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><path d=\"M 340 152 H 360 V 302 H 389\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#darr)\"/><path d=\"M 340 272 H 389\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#darr)\"/><circle cx=\"376\" cy=\"272\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 376 272 V 154 H 389\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#darr)\"/><path d=\"M 566 102 H 617\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><path d=\"M 566 134 H 617\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><text x=\"592\" y=\"94\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">OoO Issue</text><path d=\"M 712 94 H 763\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><path d=\"M 712 142 H 763\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><path d=\"M 812 120 H 838 V 44 H 666 V 69\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#darr)\"/><text x=\"752\" y=\"39\" text-anchor=\"middle\" font-size=\"11.8\" style=\"fill:var(--ink)\">Complete 写回结果 → P_rd</text><circle cx=\"838\" cy=\"120\" r=\"3.4\" style=\"fill:var(--r-causes)\"/><path d=\"M 838 120 V 212 H 479 V 189\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#carr)\"/><circle cx=\"479\" cy=\"212\" r=\"3.2\" style=\"fill:var(--r-causes)\"/><path d=\"M 479 212 V 235\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#carr)\"/><text x=\"672\" y=\"205\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Wakeup 广播：P_rd Ready=1（立刻唤醒等待指令 + 标 ROB Done=1）</text><path d=\"M 479 336 V 366 H 184 V 311\" style=\"fill:none;stroke:var(--ok);stroke-width:2;stroke-dasharray:6,3\" marker-end=\"url(#garr)\"/><text x=\"334\" y=\"360\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">按序 Commit：把 old_P_rd 归还 Free List 队尾</text><rect x=\"10\" y=\"390\" width=\"840\" height=\"26\" rx=\"5\" style=\"fill:var(--code-bg)\"/><text x=\"430\" y=\"408\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">图例：黑色实线 = Datapath 数据通路（/5、/7 为位宽） · 橙色虚线 = Complete 唤醒与完成信号 · 绿色虚线 = Commit 回收信号 · ▷ = 时钟边沿寄存器</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "用一句话把整条链路收起来：**现代乱序 CPU 就像高速公路收费站——按序进站（Fetch/Decode/Rename/Dispatch，用 RAT 建好依赖并排进 ROB），场内只要操作数 `Ready=1` 就自由超车（OoO Issue / Execute / Complete），最后按序出站（ROB In-Order Commit 并归还 `old_P_rd`）。**"
+    }
+  ],
+  "marks": [
+    {
+      "start": 31,
+      "end": 107,
+      "text": "前端（Fetch → Decode → Rename → Dispatch）确实全部严格按程序顺序（即使 Core i7 / Apple M 也是如此）"
+    },
+    {
+      "start": 143,
+      "end": 196,
+      "text": "表 1（RAT / Map Table，寄存器映射表）必须看「包含在途未 commit 指令的最新映射」："
+    },
+    {
+      "start": 202,
+      "end": 237,
+      "text": "如果只看已 commit 的值，后续指令就会错过前面在途指令的新结果。"
+    },
+    {
+      "start": 239,
+      "end": 299,
+      "text": "旧指令 I0 一通过 Rename 拿到新物理格 P10，表 1 立刻把 R1 改成 P10（不等它算完，更不等它提交）"
+    },
+    {
+      "start": 324,
+      "end": 369,
+      "text": "表 2 不是每次遍历 0/1 位图，而是用 Free List（空闲列表，FIFO 队列）"
+    },
+    {
+      "start": 393,
+      "end": 455,
+      "text": "它记录的也不是「是否正在被写」，而是「当前有没有任何架构寄存器或未提交指令还指着它」（直到覆写者 Commit 才归还队尾）"
+    },
+    {
+      "start": 486,
+      "end": 511,
+      "text": "而是 Complete / Ready（算完就行）"
+    },
+    {
+      "start": 513,
+      "end": 526,
+      "text": "Commit 是严格按序的"
+    },
+    {
+      "start": 527,
+      "end": 606,
+      "text": "如果每条指令都等前面 Commit 才发射，队头一条 Cache Miss 就会把整个乱序引擎堵死。真实硬件给每个物理寄存器配一个 1-bit Ready 位"
+    }
+  ]
+}
