@@ -1,0 +1,35 @@
+{
+  "id": "mxiurph6cu9s",
+  "at": "2026-12-11T10:38:19.578Z",
+  "q": "一般来说 jalr 的使用场景是什么？\n你说 调用时 jal 把 PC+4 存进 ra 寄存器，返回时用 jalr x0, 0(ra)（常写成 ret）。目标取自寄存器，才能每次不同 -> 什么意思？",
+  "thread": "mxitbxgbppt9",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**`jalr` 用在「目标地址要到运行时才知道」的场合：** 函数返回、函数指针和虚函数调用、`switch` 跳转表，还有 `auipc + jalr` 这对组合，用来跳到 `jal` 偏移量够不到的远处。它的写法是 `jalr rd, imm(rs1)`：跳到 `rs1 + imm`，同时把 PC+4 存进 `rd`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "同一条 ret 指令，两次返回到不同的地方",
+      "alt": "左边两个不同的调用处，中间是函数 f 末尾同一条 ret 指令，右边是两次不同的返回位置",
+      "svg": "<svg viewBox=\"0 0 720 300\"><defs><marker id=\"m\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"15\" y=\"30\" width=\"225\" height=\"85\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"27\" y=\"55\" font-size=\"15\" font-weight=\"bold\">调用处 A，地址 0x100</text><text x=\"27\" y=\"79\" font-size=\"15\">执行 jal ra, f</text><text x=\"27\" y=\"101\" font-size=\"14\">于是寄存器 ra 里存入 0x104</text><rect x=\"15\" y=\"165\" width=\"225\" height=\"85\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"27\" y=\"190\" font-size=\"15\" font-weight=\"bold\">调用处 B，地址 0x200</text><text x=\"27\" y=\"214\" font-size=\"15\">执行 jal ra, f</text><text x=\"27\" y=\"236\" font-size=\"14\">于是寄存器 ra 里存入 0x204</text><rect x=\"285\" y=\"85\" width=\"150\" height=\"110\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--accent)\"/><text x=\"297\" y=\"110\" font-size=\"15\" font-weight=\"bold\">函数 f 的末尾</text><text x=\"297\" y=\"135\" font-size=\"15\">ret</text><text x=\"297\" y=\"157\" font-size=\"14\">就是 jalr x0, 0(ra)</text><text x=\"297\" y=\"180\" font-size=\"14\">两次是同一条指令</text><rect x=\"480\" y=\"30\" width=\"225\" height=\"85\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok)\"/><text x=\"492\" y=\"55\" font-size=\"15\" font-weight=\"bold\">这次读到 ra 是 0x104</text><text x=\"492\" y=\"79\" font-size=\"14\">跳回 A 的下一条指令，</text><text x=\"492\" y=\"101\" font-size=\"14\">A 就能接着往下执行。</text><rect x=\"480\" y=\"165\" width=\"225\" height=\"85\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok)\"/><text x=\"492\" y=\"190\" font-size=\"15\" font-weight=\"bold\">这次读到 ra 是 0x204</text><text x=\"492\" y=\"214\" font-size=\"14\">跳回 B 的下一条指令，</text><text x=\"492\" y=\"236\" font-size=\"14\">B 也能接着往下执行。</text><line x1=\"240\" y1=\"85\" x2=\"283\" y2=\"115\" style=\"stroke:var(--accent)\" stroke-width=\"2\" marker-end=\"url(#m)\"/><line x1=\"240\" y1=\"195\" x2=\"283\" y2=\"165\" style=\"stroke:var(--accent)\" stroke-width=\"2\" marker-end=\"url(#m)\"/><line x1=\"435\" y1=\"115\" x2=\"478\" y2=\"85\" style=\"stroke:var(--ok)\" stroke-width=\"2\" marker-end=\"url(#m)\"/><line x1=\"435\" y1=\"165\" x2=\"478\" y2=\"195\" style=\"stroke:var(--ok)\" stroke-width=\"2\" marker-end=\"url(#m)\"/><text x=\"15\" y=\"283\" font-size=\"15\">目标地址不写在 ret 指令里，而是读寄存器 ra，所以同一条指令每次可以跳到不同的地方。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**这就是「目标取自寄存器，才能每次不同」的意思：** 指令本身一个字节都不变，变的是 `ra` 里存的值。而 PC-relative 的偏移量写在指令里，同一条指令永远跳到同一个地方，所以做不了「回到调用者」。\n\n这也解释了前面 BTB 为什么记不住：同一条 `ret` 的地址不变，但它的目标每次不同，上次的记录这次就错了，这个问题要靠 RAS 解决。"
+    },
+    {
+      "t": "fold",
+      "title": "jalr 的其他常见用法（点击展开）",
+      "md": "| 场景 | 为什么目标要放在寄存器里 |\n|---|---|\n| 函数指针、C++ 虚函数 | 调用哪个函数要到运行时才决定 |\n| `switch` 跳转表 | 用下标去表里取地址，取出来放在寄存器里再跳 |\n| 远距离调用（`auipc` + `jalr`） | `jal` 的偏移量范围有限，先把高位加到 PC 上，再用 `jalr` 补低位 |\n| `jr rs`（伪指令） | 就是 `jalr x0, 0(rs)`，只跳转，不保存返回地址 |\n\n`rd` 写成 `x0` 表示丢弃 PC+4：`ret` 不需要再记返回地址，所以写 `x0`。函数指针调用则写 `ra`，因为被调用的函数还要能返回。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 0,
+      "end": 24,
+      "text": "jalr 用在「目标地址要到运行时才知道」的场合"
+    }
+  ]
+}
