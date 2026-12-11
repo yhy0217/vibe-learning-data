@@ -1,0 +1,40 @@
+{
+  "id": "mxitgf3o6c2c",
+  "at": "2026-12-11T10:01:33.300Z",
+  "q": "我不太明白这个部分；首先你说 direct target 应该是说 PC relative：那些直接 PC = PC + some immediate 的对吗？\n然后你说 indirect target 是不是只有 jalr? jalr 为什么常用来做函数返回，PC = rs1 + some immediate 这个看起来不如 之前说的 PC relative 好用啊\n还有你后面说的 RAS - 没有太明白，用直观易懂的方式讲解，覆盖整体思路是如何推进的",
+  "thread": "mxitbxgbppt9",
+  "anchor": {
+    "qa": "mxigj11mch44",
+    "start": 5849,
+    "end": 6285,
+    "text": "Slide 99 · 为什么 BTB 有效：大多数控制指令是 direct target（直接目标），目标编码在指令里，每次『跳』去的都是同一个地方，值得记。indirect target（间接目标）的目标放在寄存器里，每次可能不同，BTB 记不住，只能认罚。但 jalr 常用来做函数返回，这一类太常见了，不能不管。\nSlide 100 · RAS（Return Address Stack，返回地址栈）：函数返回的地址取决于是谁调用的，但调用和返回成对出现，像栈：\n\n遇到 jal（调用）：RAS[TOS++] = PC+4（压入返回地址）。\n遇到 jalr（返回）：PredictedTarget = RAS[--TOS]（弹出栈顶）。\n问题：取指时还没译码，怎么知道这条是调用还是返回？每条指令都像 BTB 那样查 RAS 行不通（会乱压乱弹）。答案是 Pre-decode bits（预解码位）：指令从内存/Cache 取进来时，附带几位标记『这是调用/返回』。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**对，direct target 就是 PC-relative，目标 = PC + immediate，写死在指令里。** 在 RISC-V 里是 `beq/bne` 这类条件分支和 `jal`。**indirect target 不只有 `jalr`**，但在这份课件的指令集里，目标取自寄存器的跳转就是 `jalr`。我没有逐页核对课件原文，这一点请以原页为准。"
+    },
+    {
+      "t": "text",
+      "md": "**为什么返回要用 `jalr`：** PC-relative 的偏移量在编译时就固定了，而函数返回要回到「谁调用我就回谁那里」。同一个函数可能被几十处调用，返回地址是运行时才知道的，所以调用时 `jal` 把 PC+4 存进 `ra` 寄存器，返回时用 `jalr x0, 0(ra)`（常写成 `ret`）。目标取自寄存器，才能每次不同。\n\n`jalr` 的 `rs1 + imm` 不是在和 PC-relative 比好用，它们解决的是不同问题：目标固定用 PC-relative，目标运行时才定用寄存器。`jalr` 还用于函数指针和 `switch` 跳转表。\n\n**BTB 为什么对它没用：** BTB 记的是「上次这条指令跳去了哪」。同一条 `ret` 每次从不同地方返回，上次的答案这次不对，所以需要 RAS。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "RAS 像一摞盘子：调用时压入，返回时弹出",
+      "alt": "右边画一摞盘子形式的栈，上面有一个空位；左边用箭头标出调用时压入、返回时弹出",
+      "svg": "<svg viewBox=\"0 0 300 230\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"8\" y=\"16\" font-size=\"13\" font-weight=\"bold\">Return Address Stack（返回地址栈）</text><rect x=\"165\" y=\"28\" width=\"125\" height=\"36\" rx=\"4\" style=\"fill:none;stroke:var(--ink-3);stroke-dasharray:4 3\"/><text x=\"180\" y=\"51\" font-size=\"13\" style=\"fill:var(--ink-3)\">下一个空位</text><rect x=\"165\" y=\"64\" width=\"125\" height=\"36\" style=\"fill:var(--marker);stroke:var(--accent)\"/><text x=\"175\" y=\"87\" font-size=\"13\">回到 f 的地址</text><rect x=\"165\" y=\"100\" width=\"125\" height=\"36\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"175\" y=\"123\" font-size=\"13\">回到 main 的地址</text><text x=\"8\" y=\"42\" font-size=\"13\">调用 jal：</text><text x=\"8\" y=\"60\" font-size=\"13\">压入 PC+4</text><line x1=\"100\" y1=\"46\" x2=\"162\" y2=\"46\" style=\"stroke:var(--accent)\" stroke-width=\"2\" marker-end=\"url(#a)\"/><text x=\"8\" y=\"92\" font-size=\"13\">返回 jalr：</text><text x=\"8\" y=\"110\" font-size=\"13\">弹出栈顶</text><line x1=\"162\" y1=\"82\" x2=\"108\" y2=\"82\" style=\"stroke:var(--accent)\" stroke-width=\"2\" marker-end=\"url(#a)\"/><text x=\"8\" y=\"165\" font-size=\"13\">取指时还没译码，不知道这条</text><text x=\"8\" y=\"183\" font-size=\"13\">是调用还是返回。靠指令取进</text><text x=\"8\" y=\"201\" font-size=\"13\">来时附带的 Pre-decode bits</text><text x=\"8\" y=\"219\" font-size=\"13\">（预解码位）来认出它们。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**整体思路：** 调用和返回成对嵌套，最近一次调用最先返回，天然是栈（LIFO，后进先出）。遇到调用就压入返回地址，遇到返回就弹出栈顶当预测，嵌套多深都对得上。如果每条指令都查 RAS，普通指令也会乱压乱弹，所以先用预解码位筛出调用和返回，只有这两类才动栈。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 169,
+      "end": 431,
+      "text": "为什么返回要用 jalr： PC-relative 的偏移量在编译时就固定了，而函数返回要回到「谁调用我就回谁那里」。同一个函数可能被几十处调用，返回地址是运行时才知道的，所以调用时 jal 把 PC+4 存进 ra 寄存器，返回时用 jalr x0, 0(ra)（常写成 ret）。目标取自寄存器，才能每次不同。\njalr 的 rs1 + imm 不是在和 PC-relative 比好用，它们解决的是不同问题：目标固定用 PC-relative，目标运行时才定用寄存器。jalr 还用于函数指针和 switch 跳转表。"
+    }
+  ]
+}
