@@ -63,5 +63,37 @@
       "title": "细节彩蛋：Slide 64 最后一行 `add x10, x4, x6` 为什么在第 8 拍也有一个 `D*`？& 两条 `mul` 连续写 `x4` 会触发 WAW 吗？",
       "md": "1. **Slide 64 最后一行的隐藏彩蛋（第 8 拍的 `D*`）**：\n   - 细看 Slide 64 表格：第 8 拍时，`addi x4, x1, 1` 正处于 **`W`**，而 `add x10, x4, x6` 恰好处于 **`D`**！\n   - 记住本课件 Slide 29 的铁律（`not in our case`，无同拍写后读且此处未画 `WD` 旁路）：所以 `add` 撞上了 **W/D 同拍交接盲区**，被迫在第 8 拍标了一个 `D*`，等到第 9 拍 `addi` 写进 RegFile 后再读 `x4`！\n   - 如果你的硬件没做 `WD` 旁路，上面 `Stall_Total` 末尾还要再 `||` 一条 `Stall_NoWD = M/W.RegWrite && (M/W.rd != 0) && match_RAW(F/D, M/W.rd)`。\n2. **为什么 `Stall_WAW` 里专门写了 `F/D.Op != MUL`？**\n   - 因为 4 拍乘法器本身是**流水化（Pipelined）**的（见 Slide 59）：如果 `mul x4, ...` 后面紧跟另一条 `mul x4, ...`，年轻 `mul` 的 `need_W = 5`，而老 `mul` 在 `P0` 时的 `rem_W = 4`——满足 $5 > 4$，年轻 `mul` 天然比老 `mul` 晚 1 拍到 `W`，既不会 WAW 也不会抢写口，完全不需要停顿！"
     }
+  ],
+  "marks": [
+    {
+      "start": 41,
+      "end": 56,
+      "text": "站在前端闸门 D 级（F/D）"
+    },
+    {
+      "start": 128,
+      "end": 156,
+      "text": "老指令从当前级 SSS 到「数据产出可供前递」还剩几拍；"
+    },
+    {
+      "start": 166,
+      "end": 194,
+      "text": "老指令从当前级 SSS 到「进入 W 级写回」还剩几拍；"
+    },
+    {
+      "start": 209,
+      "end": 261,
+      "text": "年轻指令放行后，到「消费操作数」还剩几拍（常规 X 初 = 1，sw 的 rs2 在 M 初 = 2）；"
+    },
+    {
+      "start": 274,
+      "end": 324,
+      "text": "年轻指令放行后，到「进入 W 级写回」还剩几拍（普通 5 级指令 = 3，4 拍 mul = 5）。"
+    },
+    {
+      "start": 382,
+      "end": 576,
+      "text": "RAW 停顿：rem_prod(S) > need_use(F/D) 且 S.rd == F/D.rs1/rs2\nWAW 停顿：need_W(F/D) <= rem_W(S) 且 S.rd == F/D.rd（用 <= 是因为 < 会写回超车，= 会撞写口）\nStructural 写口停顿：need_W(F/D) == rem_W(S) 且两边都要写寄存器（RegWrite == 1）"
+    }
   ]
 }
