@@ -1,0 +1,199 @@
+{
+  "id": "mxji1gphujjb",
+  "at": "2026-12-11T21:29:45.941Z",
+  "q": "怎么理解 base cpi for N-way superscalar pipeline is 1/N\nCPI 的 计算公式是什么，它和 latency 和 throughput 的关系是什么，什么公式在 scalar pipeline 的情况下 hold 但是在 superscalar 的情况下不会 hold\n我应该怎么理解 superscalar pipeline 和 multiple-issue 之间的关系 - 他们两者可以认为是同一概念吗？对于一个 pipeline / 如果我们要评估一个 pipeline 微架构实现, 我们 主要关注的属性 / 维度有哪些 or 我们可以大致怎样做心智模型分类，是不是总结下来 1. superscalar (是否等于 multiple-issue?) / scalar 2. 前端：是否 in-order issue (in-order issue 是否等于 dynamic scheduling？) 3. 后端：是否 out-of-order completion?  但是那我应该怎么判断这个 pipeline 是否会引入 WAW （我理解是只要有 out-of-order completion and no register renaming -> 没有足够的物理寄存器就会产生 WAW）和 WAR（我理解这个要取决于是否允许 pipeline 内部“超车” - 是否每个 insn 都必须进过相同的阶段还是某些指令可以跳过某些阶段?) \n怎么理解你说的 very long instruction word, explicitly parallel instruction computing, dynamically-scheduled superscalar (slide 24)?\n请你用直观易懂的语言结合微架构流水线图讲解 \n/hardware-diagram",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**CPI 是 总周期数 ÷ 总指令数，它是吞吐量（Throughput）的倒数，不是延迟（Latency）。N-way 的 Base CPI = 1/N，是因为稳态下每个周期完成 N 条指令，平均每条只占 1/N 个周期。** 在 Slide 4，Superscalar 和 multiple-issue 是同义词。Slide 24 则把 multiple-issue 当作总称，再按“谁来找并行”分成四条路线。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "同样 2 个周期的气泡，在 Scalar 和 4-wide 上的代价（按周期数画长度）",
+      "alt": "上下两条时间轴：Scalar 每周期 1 个发射槽，24 条指令加 2 周期气泡共 26 周期；4-wide 每周期 4 个发射槽，同样 24 条指令加 2 周期气泡共 8 周期。橙色是被气泡浪费的槽，底部再画 5 级流水线说明 Latency 不变。",
+      "svg": "<svg viewBox=\"0 0 880 545\"><text x=\"20\" y=\"26\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">同样的 2 个周期气泡，24 条指令在 Scalar 和 4-wide 上跑完（长度按真实周期数画）</text><rect x=\"20\" y=\"40\" width=\"16\" height=\"12\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"42\" y=\"51\" font-size=\"13\" style=\"fill:var(--ink-2)\">有用指令占用的 Issue Slot（发射槽）</text><rect x=\"400\" y=\"40\" width=\"16\" height=\"12\" style=\"fill:var(--r-causes);fill-opacity:0.4;stroke:var(--r-causes)\"/><text x=\"422\" y=\"51\" font-size=\"13\" style=\"fill:var(--ink-2)\">Pipeline Bubble（气泡）：停顿时白白空着的槽</text><text x=\"20\" y=\"84\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Scalar（N=1）：每个周期只有 1 个发射槽</text><rect x=\"20\" y=\"94\" width=\"264\" height=\"28\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"284\" y=\"94\" width=\"44\" height=\"28\" style=\"fill:var(--r-causes);fill-opacity:0.4;stroke:var(--r-causes);stroke-width:1.6\"/><rect x=\"328\" y=\"94\" width=\"264\" height=\"28\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><path d=\"M42,94V122M64,94V122M86,94V122M108,94V122M130,94V122M152,94V122M174,94V122M196,94V122M218,94V122M240,94V122M262,94V122M306,94V122M350,94V122M372,94V122M394,94V122M416,94V122M438,94V122M460,94V122M482,94V122M504,94V122M526,94V122M548,94V122M570,94V122\" style=\"fill:none;stroke:var(--accent);stroke-width:1\"/><path d=\"M20,138H592M20,132V144M592,132V144\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"306\" y=\"158\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">共 24 + 2 = 26 个周期</text><text x=\"306\" y=\"178\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">只比没有气泡慢 2 ÷ 24 ≈ 8%</text><text x=\"20\" y=\"214\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">4-wide（N=4）：每个周期有 4 个发射槽</text><rect x=\"20\" y=\"224\" width=\"66\" height=\"104\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"86\" y=\"224\" width=\"44\" height=\"104\" style=\"fill:var(--r-causes);fill-opacity:0.4;stroke:var(--r-causes);stroke-width:1.6\"/><rect x=\"130\" y=\"224\" width=\"66\" height=\"104\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><path d=\"M20,250H196M20,276H196M20,302H196M42,224V328M64,224V328M108,224V328M152,224V328M174,224V328\" style=\"fill:none;stroke:var(--accent);stroke-width:1\"/><path d=\"M20,342H196M20,336V348M196,336V348\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"20\" y=\"364\" font-size=\"13\" style=\"fill:var(--ink)\">共 6 + 2 = 8 个周期</text><text x=\"20\" y=\"384\" font-size=\"13\" style=\"fill:var(--ink-2)\">只比没有气泡慢 2 ÷ 6 ≈ 33%</text><text x=\"216\" y=\"244\" font-size=\"14\" style=\"fill:var(--ink)\">同样 2 个周期的气泡，Scalar 只浪费 2 个槽，</text><text x=\"216\" y=\"264\" font-size=\"14\" style=\"fill:var(--ink)\">4-wide 要浪费 2 × 4 = 8 个槽。</text><text x=\"216\" y=\"284\" font-size=\"14\" style=\"fill:var(--ink-2)\">每个停顿周期的“价格”涨到 N 倍，所以相对减速也被放大。</text><rect x=\"216\" y=\"298\" width=\"640\" height=\"68\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--marker);stroke-width:1.6\"/><text x=\"232\" y=\"322\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">减速比 =（1/N + s）÷（1/N）= 1 + N × s</text><text x=\"232\" y=\"342\" font-size=\"13\" style=\"fill:var(--ink-2)\">s：平均每条指令摊到的停顿周期数（本图 s = 2 ÷ 24 ≈ 0.083）</text><text x=\"232\" y=\"358\" font-size=\"13\" style=\"fill:var(--ink-2)\">Slide 9 里 s = 0.3，N = 1、2、4 依次得到 1.3、1.6、2.2</text><path d=\"M20,398H860\" style=\"fill:none;stroke:var(--rule);stroke-width:1.4\"/><text x=\"20\" y=\"420\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Latency（延迟）与 Throughput（吞吐）：加宽只改吞吐，不改延迟</text><rect x=\"20\" y=\"432\" width=\"52\" height=\"26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"84\" y=\"432\" width=\"52\" height=\"26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"148\" y=\"432\" width=\"52\" height=\"26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"212\" y=\"432\" width=\"52\" height=\"26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"276\" y=\"432\" width=\"52\" height=\"26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><path d=\"M72,445H84M136,445H148M200,445H212M264,445H276\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><text x=\"46\" y=\"451\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">F</text><text x=\"110\" y=\"451\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">D</text><text x=\"174\" y=\"451\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">X</text><text x=\"238\" y=\"451\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">M</text><text x=\"302\" y=\"451\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">W</text><text x=\"46\" y=\"476\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">取指</text><text x=\"110\" y=\"476\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">译码</text><text x=\"174\" y=\"476\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">执行</text><text x=\"238\" y=\"476\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">访存</text><text x=\"302\" y=\"476\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">写回</text><text x=\"350\" y=\"449\" font-size=\"14\" style=\"fill:var(--ink)\">一条指令走完这 5 级仍要 5 个周期，加宽没有让单条指令更快</text><text x=\"20\" y=\"506\" font-size=\"14\" style=\"fill:var(--ink)\">同一时刻在飞的指令数 = Throughput（每周期完成几条）× Latency（几个周期）</text><text x=\"20\" y=\"526\" font-size=\"14\" style=\"fill:var(--ink-2)\">Scalar：1 × 5 = 5 条；4-wide：4 × 5 = 20 条。这就是 Little’s Law（利特尔法则）。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 1. CPI、Latency、Throughput 的关系\n\n$$\\text{CPI}=\\frac{\\text{Cycles}}{\\text{Instructions}},\\qquad \\text{IPC}=\\frac{1}{\\text{CPI}},\\qquad T_{\\text{exec}}=IC\\times\\text{CPI}\\times T_{clk}$$\n\n- **CPI（Cycles Per Instruction）**：平均每条指令花几个周期。**IPC（Instructions Per Cycle）**：每周期完成几条，和 CPI 互为倒数。\n- **Latency（延迟）**：*一条*指令从进入流水线到完成要多久，理想情况是级数 $k\\times T_{clk}$。\n- **Throughput（吞吐）**：单位时间完成多少条，等于 $\\text{IPC}/T_{clk}$。\n- 两者靠 **Little’s Law（利特尔法则）** 连起来：在飞指令数 = Throughput × Latency。流水线不缩短 Latency，它靠同时在飞多条来提高 Throughput。Superscalar 再把“同时在飞”在宽度方向乘以 N。\n- **所以 1/N 不是某条指令的耗时。** 每条指令仍要走满 $k$ 级，1/N 是平均值，而且是没有任何停顿的理想下界（Slide 8 自己也说这个假设“过于乐观”）。真实情况是 $\\text{CPI}=\\frac1N+s$，$s$ 是每条指令平均摊到的停顿周期。\n\n### 2. 哪些关系 Scalar 成立、Superscalar 不再成立\n\n| 说法 | Scalar | N-way Superscalar |\n|---|---|---|\n| $\\text{CPI}\\ge 1$，$\\text{IPC}\\le 1$（Flynn Bottleneck） | 成立 | **不成立**：IPC 上限变成 N，这正是 superscalar 要打破的 |\n| $\\text{CPI}=1+\\text{每条指令的停顿周期}$ | 成立 | **不成立**：改成 $\\frac1N+s$ |\n| 1 个停顿周期 = 丢 1 条指令的工作；惩罚 $d$ 周期 = 丢 $d$ 条 | 成立 | **不成立**：丢 $d\\times N$ 个发射槽 |\n| 停顿造成的相对减速 = $1+s$ | 成立 | **不成立**：$1+N\\cdot s$（Slide 9：1.3 / 1.6 / 2.2） |\n| 同时在飞的指令数 = 流水线级数 $k$ | 成立 | **不成立**：$N\\times k$ |\n| 同一周期完成的指令彼此无关 | 成立（每周期只完成 1 条） | **不成立**：同组的 N 条可以相互依赖，要做交叉检查（Slide 17 补的 `D/X2.rs1==D/X1.rd`） |\n| $\\text{IPC}=1/\\text{CPI}$，$T=IC\\times\\text{CPI}\\times T_{clk}$ | 成立 | 仍成立（这是定义） |\n| 单条指令 Latency = $k\\times T_{clk}$ | 成立 | 仍成立（加宽不缩短它） |"
+    },
+    {
+      "t": "text",
+      "md": "### 3. Superscalar 和 Multiple-Issue 是不是同一个概念\n\n- **窄义上是同义词。** Slide 4 写的是 “multiple issue, also called superscalar”，指每周期发射多条指令，并由硬件在运行时判断哪些能同拍走，程序还是普通的顺序程序。\n- **广义上 multiple-issue 是总称。** Slide 24 把它当作目标，下面列了 Superscalar、VLIW、EPIC、Dynamically-scheduled superscalar 四条实现路线。教科书（Hennessy & Patterson）也是这样分：multiple-issue 分成“编译器排好”（VLIW 一类）和“硬件动态决定”（superscalar）。\n- 建议这样记：**Multiple-Issue = 每周期发射多条（宽度 N>1）这个属性；Superscalar / VLIW / EPIC = 谁来负责找出哪些指令能并行。** 口语里单说 superscalar，一般指硬件做决定的那一种。\n\n### 4. 评估一个 pipeline 微架构，看哪几个“旋钮”\n\n你的三分法（宽度、issue 顺序、completion 顺序）方向对，但它们是流水线里互相独立的几个开关，不是前端/后端的分工。我建议这样列：\n\n| 维度 | 取值 | 它决定什么 |\n|---|---|---|\n| ① 宽度 $N$（以及每一级各自的宽度） | Scalar（$N=1$）或 Multiple-issue（$N>1$） | 理想 CPI = $1/N$。最窄的那一级是瓶颈 |\n| ② 谁发现并行 | 硬件（Superscalar）、编译器（VLIW）、两者分工（EPIC） | 硬件复杂度，以及二进制是否兼容 |\n| ③ **Issue 顺序** | In-order issue 或 Out-of-order issue | 前面的指令被卡住时，后面能不能越过它先走 |\n| ④ **Completion / Commit 顺序** | In-order 或 Out-of-order completion；commit（提交）通常按序 | 会不会出现 WAW、WAR，以及异常能不能精确恢复 |\n| ⑤ 其他 | 功能单元的延迟差异、Register Renaming、取指宽度、D$ 端口数 | 决定 ①–④ 是否真能发挥作用 |\n\n**In-order issue 不等于 dynamic scheduling。**\n- **In-order issue**：指令必须按程序顺序离开 Issue 阶段，队头被卡住，后面全部陪着等。Slide 7 里 `add x7` 排在被卡住的 `add x6` 后面就是这样。\n- **Dynamic scheduling（动态调度）**：硬件在运行时重排执行顺序，让后面已经就绪的指令越过被卡住的指令，也就是 Out-of-order issue/execute。Slide 2 的 “Next: dynamic scheduling … out-of-order processing” 说的就是它。\n- 顺序 superscalar 的硬件也在“动态”检查同组指令能不能同拍走，但那只是检查依赖，不改变顺序，所以不算 dynamic scheduling。\n\n### 5. 怎么判断一个 pipeline 会不会出现 WAW、WAR\n\n先分清三种依赖：\n- **RAW（Read After Write，真依赖）**：后一条要读前一条写的值，任何流水线都有，靠 forwarding 和 stall 解决。\n- **WAR（Write After Read，反依赖）**：后一条要写 R，而前面某条还没读 R。危险是后写者抢先，旧读者读到新值。\n- **WAW（Write After Write，输出依赖）**：两条都写 R。危险是后一条先写完，前一条后写完覆盖它，最终值错了。\n\nWAR 和 WAW 都只是“同名寄存器”造成的假依赖（name dependence），值本身不需要传递。判断规则是看读和写发生的**时刻**能不能被打乱：\n\n| 流水线配置 | RAW | WAW | WAR |\n|---|---|---|---|\n| 经典 5 级，所有指令都走相同的级，在 D 读、在 W 写 | 有 | **不可能** | **不可能** |\n| In-order issue + in-order completion 的 superscalar（Slide 6–7） | 有，且同组内也要查 | 不可能 | 不可能 |\n| In-order issue + **out-of-order completion**（如慢速的 `fdiv` 和快速的 `fadd`） | 有 | **可能** | 通常不可能（操作数在 issue 时就读走了） |\n| **Out-of-order issue** 且没有 renaming（scoreboard 一类） | 有 | **可能** | **可能** |\n| Out-of-order issue + **Register Renaming**，按序 commit（Pentium Pro、Core i7 一类） | 只剩真依赖 | 被消除 | 被消除 |\n\n你的两个理解，我这样校正：\n- **WAW**：成因是“两条指令写同一个寄存器名，并且写入顺序可能和程序顺序不同”，也就是 out-of-order completion。它和物理寄存器够不够**无关**。Renaming 的作用是给每次写分配不同的物理寄存器，使 WAW 和 WAR 都消失。物理寄存器不够时，后果是 rename 阶段停顿，不是出现 WAW。没有 renaming 的乱序机器必须靠检查并 stall 来避免它们。\n- **WAR**：你说的“超车”是对的，更准确的说法是“后面的写，早于前面的读”。有两种途径：一是乱序 issue，前面的指令因为 RAW 卡在队列里还没读源寄存器，后面的已经执行并写回；二是读写位置不对称，比如有的指令读操作数很晚，而后面的指令写得很早。如果所有指令都在同一级读、同一个更晚的级写，又不能互相超车，WAR 就不会发生。\n\n> 这一节（WAW、WAR、Renaming）不在这份 slide 里，是下一单元 dynamic scheduling 的内容，上面是我的补充。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Slide 24 的四条路线：流水线骨架一样，区别只在“谁来决定哪些指令同拍走”",
+      "alt": "四条横向的微架构流水线，每条从程序源头经过 Fetch、Decode、Issue、两个 ALU 到寄存器堆。黄色标出做决定的地方：Superscalar 在 Issue Logic，VLIW 和 EPIC 在编译器，Dynamically-Scheduled Superscalar 在 Scheduler。",
+      "svg": "<svg viewBox=\"0 0 880 548\"><text x=\"20\" y=\"22\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">四种 Multiple-Issue 实现：流水线骨架一样，区别只在“谁来发现并行”</text><rect x=\"20\" y=\"36\" width=\"16\" height=\"12\" style=\"fill:var(--marker);fill-opacity:0.55;stroke:var(--ink)\"/><text x=\"42\" y=\"47\" font-size=\"13\" style=\"fill:var(--ink-2)\">黄色：谁来决定哪些指令能同拍并行</text><rect x=\"380\" y=\"36\" width=\"16\" height=\"12\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-dasharray:4,3\"/><text x=\"402\" y=\"47\" font-size=\"13\" style=\"fill:var(--ink-2)\">虚线框：硬件里没有这一步检查</text><text x=\"20\" y=\"76\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Superscalar（Slide 24 第一项）：硬件边跑边找并行</text><rect x=\"20\" y=\"88\" width=\"116\" height=\"66\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"78\" y=\"112\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Sequential</text><text x=\"78\" y=\"130\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Program</text><text x=\"78\" y=\"147\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">（一条接一条）</text><rect x=\"156\" y=\"88\" width=\"50\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"181\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Fetch</text><rect x=\"214\" y=\"82\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"230\" y=\"88\" width=\"58\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"259\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Decode</text><rect x=\"296\" y=\"82\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"312\" y=\"88\" width=\"84\" height=\"66\" style=\"fill:var(--marker);fill-opacity:0.55;stroke:var(--ink);stroke-width:1.6\"/><text x=\"354\" y=\"110\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Issue</text><text x=\"354\" y=\"127\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Logic</text><text x=\"354\" y=\"146\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">硬件检查</text><rect x=\"404\" y=\"82\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><polygon points=\"420,90 456,98 456,112 420,120 420,109 428,105 420,101\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"109\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><polygon points=\"420,124 456,132 456,146 420,154 420,143 428,139 420,135\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"143\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><rect x=\"468\" y=\"82\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"484\" y=\"88\" width=\"72\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"520\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">RegFile</text><path d=\"M136,121H154M206,121H214M222,121H230M288,121H296M304,121H312M396,121H404M412,97H420M412,131H420M456,105H468M456,139H468M476,105H484M476,139H484\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M214,144L221,148L214,152M296,144L303,148L296,152M404,144L411,148L404,152M468,144L475,148L468,152\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"576\" y=\"100\" font-size=\"14\" style=\"fill:var(--ink)\">硬件运行时检查这一组指令</text><text x=\"576\" y=\"120\" font-size=\"14\" style=\"fill:var(--ink)\">能不能同拍发射；</text><text x=\"576\" y=\"140\" font-size=\"14\" style=\"fill:var(--ink)\">旧二进制照跑不用改，</text><text x=\"576\" y=\"160\" font-size=\"14\" style=\"fill:var(--ink)\">代价是 N² 的比较电路。</text><path d=\"M20,174H860\" style=\"fill:none;stroke:var(--rule);stroke-width:1.4\"/><text x=\"20\" y=\"196\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">VLIW（Very Long Instruction Word）：编译器事先排好并行</text><rect x=\"20\" y=\"208\" width=\"116\" height=\"66\" style=\"fill:var(--marker);fill-opacity:0.55;stroke:var(--ink);stroke-width:1.6\"/><text x=\"78\" y=\"233\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Compiler</text><text x=\"78\" y=\"251\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">排好并行操作</text><text x=\"78\" y=\"268\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">写进长指令字</text><rect x=\"156\" y=\"208\" width=\"50\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"181\" y=\"246\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Fetch</text><rect x=\"214\" y=\"202\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"230\" y=\"208\" width=\"58\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"259\" y=\"246\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Decode</text><rect x=\"296\" y=\"202\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"312\" y=\"208\" width=\"84\" height=\"66\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:5,3\"/><text x=\"354\" y=\"232\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">Issue</text><text x=\"354\" y=\"250\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">无依赖检查</text><text x=\"354\" y=\"267\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">硬件很简单</text><rect x=\"404\" y=\"202\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><polygon points=\"420,210 456,218 456,232 420,240 420,229 428,225 420,221\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"229\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><polygon points=\"420,244 456,252 456,266 420,274 420,263 428,259 420,255\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"263\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><rect x=\"468\" y=\"202\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"484\" y=\"208\" width=\"72\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"520\" y=\"246\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">RegFile</text><path d=\"M136,241H154M206,241H214M222,241H230M288,241H296M304,241H312M396,241H404M412,217H420M412,251H420M456,225H468M456,259H468M476,225H484M476,259H484\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M214,264L221,268L214,272M296,264L303,268L296,272M404,264L411,268L404,272M468,264L475,268L468,272\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"576\" y=\"220\" font-size=\"14\" style=\"fill:var(--ink)\">一个长指令字里有多个操作槽，</text><text x=\"576\" y=\"240\" font-size=\"14\" style=\"fill:var(--ink)\">由编译器填好；</text><text x=\"576\" y=\"260\" font-size=\"14\" style=\"fill:var(--ink)\">硬件不查依赖，简单省电，</text><text x=\"576\" y=\"280\" font-size=\"14\" style=\"fill:var(--ink)\">但必须重新编译成新二进制。</text><path d=\"M20,294H860\" style=\"fill:none;stroke:var(--rule);stroke-width:1.4\"/><text x=\"20\" y=\"316\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">EPIC（Explicitly Parallel Instruction Computing）：编译器和硬件分工</text><rect x=\"20\" y=\"328\" width=\"116\" height=\"66\" style=\"fill:var(--marker);fill-opacity:0.55;stroke:var(--ink);stroke-width:1.6\"/><text x=\"78\" y=\"353\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Compiler</text><text x=\"78\" y=\"371\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">标出哪些能</text><text x=\"78\" y=\"388\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">并行（显式）</text><rect x=\"156\" y=\"328\" width=\"50\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"181\" y=\"366\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Fetch</text><rect x=\"214\" y=\"322\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"230\" y=\"328\" width=\"58\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"259\" y=\"366\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Decode</text><rect x=\"296\" y=\"322\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"312\" y=\"328\" width=\"84\" height=\"66\" style=\"fill:var(--marker);fill-opacity:0.2;stroke:var(--ink);stroke-width:1.6\"/><text x=\"354\" y=\"352\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Issue</text><text x=\"354\" y=\"370\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">硬件补做</text><text x=\"354\" y=\"387\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">剩余检查</text><rect x=\"404\" y=\"322\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><polygon points=\"420,330 456,338 456,352 420,360 420,349 428,345 420,341\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"349\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><polygon points=\"420,364 456,372 456,386 420,394 420,383 428,379 420,375\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"383\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><rect x=\"468\" y=\"322\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"484\" y=\"328\" width=\"72\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"520\" y=\"366\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">RegFile</text><path d=\"M136,361H154M206,361H214M222,361H230M288,361H296M304,361H312M396,361H404M412,337H420M412,371H420M456,345H468M456,379H468M476,345H484M476,379H484\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M214,384L221,388L214,392M296,384L303,388L296,392M404,384L411,388L404,392M468,384L475,388L468,392\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"576\" y=\"340\" font-size=\"14\" style=\"fill:var(--ink)\">编译器把能并行的部分</text><text x=\"576\" y=\"360\" font-size=\"14\" style=\"fill:var(--ink)\">明确写进指令里，</text><text x=\"576\" y=\"380\" font-size=\"14\" style=\"fill:var(--ink)\">硬件接着做剩下的部分，</text><text x=\"576\" y=\"400\" font-size=\"14\" style=\"fill:var(--ink)\">是前两者的折中。</text><path d=\"M20,414H860\" style=\"fill:none;stroke:var(--rule);stroke-width:1.4\"/><text x=\"20\" y=\"436\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Dynamically-Scheduled Superscalar：硬件乱序调度</text><rect x=\"20\" y=\"448\" width=\"116\" height=\"66\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"78\" y=\"472\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Sequential</text><text x=\"78\" y=\"490\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Program</text><text x=\"78\" y=\"507\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">（一条接一条）</text><rect x=\"156\" y=\"448\" width=\"50\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"181\" y=\"486\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Fetch</text><rect x=\"214\" y=\"442\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"230\" y=\"448\" width=\"58\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"259\" y=\"486\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Decode</text><rect x=\"296\" y=\"442\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"312\" y=\"448\" width=\"84\" height=\"66\" style=\"fill:var(--marker);fill-opacity:0.55;stroke:var(--ink);stroke-width:1.6\"/><text x=\"354\" y=\"472\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Scheduler</text><text x=\"354\" y=\"490\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">能算的先走</text><text x=\"354\" y=\"507\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">（乱序）</text><rect x=\"404\" y=\"442\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><polygon points=\"420,450 456,458 456,472 420,480 420,469 428,465 420,461\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"469\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><polygon points=\"420,484 456,492 456,506 420,514 420,503 428,499 420,495\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"442\" y=\"503\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">ALU</text><rect x=\"468\" y=\"442\" width=\"8\" height=\"78\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"484\" y=\"448\" width=\"72\" height=\"66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"520\" y=\"470\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Reorder</text><text x=\"520\" y=\"487\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Buffer</text><text x=\"520\" y=\"505\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">按序提交</text><path d=\"M136,481H154M206,481H214M222,481H230M288,481H296M304,481H312M396,481H404M412,457H420M412,491H420M456,465H468M456,499H468M476,465H484M476,499H484\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><path d=\"M214,504L221,508L214,512M296,504L303,508L296,512M404,504L411,508L404,512M468,504L475,508L468,512\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"576\" y=\"460\" font-size=\"14\" style=\"fill:var(--ink)\">硬件在运行时重排指令，</text><text x=\"576\" y=\"480\" font-size=\"14\" style=\"fill:var(--ink)\">被卡住的不挡后面能算的，</text><text x=\"576\" y=\"500\" font-size=\"14\" style=\"fill:var(--ink)\">结果仍按程序顺序提交。</text><text x=\"576\" y=\"520\" font-size=\"14\" style=\"fill:var(--ink)\">例：Pentium Pro、Core i7。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 6. 怎么理解 Slide 24 的四条路线\n\n四条路线回答的是同一个问题：**谁来决定哪几条指令同拍走？**\n\n- **Superscalar**：程序是普通顺序程序（unmodified sequential programs，旧二进制能直接跑），硬件在 Issue 阶段检查依赖，决定一组指令能不能同拍发射。代价是 Slide 12、17 讲的 N² 检查逻辑。Slide 没明说它是顺序还是乱序，和最后一项并列看，这里应当指顺序发射的版本（这是我的解读）。\n- **VLIW（Very Long Instruction Word）**：编译器把互相独立的操作放进同一个“长指令字”，每个槽对应一个执行单元，硬件照单全收，不再检查依赖，所以 “hardware can be dumb and low power”。代价是编译器负担重，而且指令格式和具体的宽度、延迟绑在一起，换硬件就要重新编译（requires new binaries）。找不到足够多的并行操作时槽里只能填 NOP，这一点是我补充的常识。\n- **EPIC（Explicitly Parallel Instruction Computing）**：编译器把“哪些指令可以并行”显式写进指令里，硬件负责剩下的部分，是前两者的折中（Slide 原文：compiler does some, hardware does the rest）。\n- **Dynamically-Scheduled Superscalar**：硬件再往前走一步，在运行时重排执行顺序（dynamic scheduling），被卡住的指令不挡后面已就绪的指令，结果仍按程序顺序提交。Slide 举的例子是 Pentium Pro/II/III（3-wide）和 Core-i7。它是下一单元的主题。\n\n**所以，如果**把宽度 N 从 1 加到 4 却不改变“谁来找并行”，那么每个停顿周期要浪费 4 个槽，N² 的检查和旁路布线也会拖慢时钟。这就是为什么工业界在这四条路线中选了最后一条。"
+    },
+    {
+      "t": "fold",
+      "title": "补充与更正（点击展开）：WAW / WAR 具体时间线、同组内依赖、我上一轮回答里需要修正的地方",
+      "md": "#### 1. WAW 例子：in-order issue，但 out-of-order completion\n\n```\nfdiv f2,f4,f6     F D X X X X X X X X X X W      ← 慢，最后才写 f2\nfadd f2,f8,f10      F D X X W                    ← 快，先写 f2\n```\n\n按程序顺序，最终 `f2` 应该是 `fadd` 的结果。但 `fadd` 先写、`fdiv` 后写，最终 `f2` 变成了 `fdiv` 的结果，所以错了。\n\n在 in-order completion 的流水线里，两次写入按程序顺序发生，不会出这个问题。\n\n#### 2. WAR 例子：out-of-order issue\n\n```\ndiv x4,x1,x2      ← 很慢\nadd x5,x4,x3      ← 要等 x4（RAW），卡在队列里，x3 还没读\nsub x3,x6,x7      ← 完全独立，乱序先发射并写回 x3\n```\n\n`add` 后来才去读 `x3`，读到的是 `sub` 写的新值，这就是 WAR。\n\n如果所有指令都在同一级（比如 D）读操作数，又只能按序走，这种情况不会发生。\n\n#### 3. 同一个发射组内部的检查\n\nSlide 17 里 `D/X2.rs1==D/X1.rd || D/X2.rs2==D/X1.rd` 查的是同组内的 RAW。同样的思路也可以用来查同组内的 WAW（`D/X2.rd==D/X1.rd`）。这一点 slide 没提，是我补充的。\n\n#### 4. 为什么 completion 乱序，commit 仍要按序\n\n现代乱序处理器允许 completion 乱序，但用 Reorder Buffer 让 commit（提交、真正更新架构状态）按程序顺序，这样异常和分支预测失败时能恢复到精确的程序状态（precise exceptions）。这是下一单元的内容，这里只需要知道“completion 顺序”和“commit 顺序”是两件事。\n\n#### 5. EPIC 的真实例子（slide 没提）\n\n最典型的 EPIC 处理器是 Intel Itanium（IA-64）。它把若干条指令打包成 bundle，并用标记告诉硬件哪些可以并行。细节我没有在 slide 里核对，只作背景参考。\n\n#### 6. 对我上一轮回答的修正\n\n- 上一轮对比表里，我把 Superscalar 写成“静态超标量”，这个称呼不准确。更准确的说法是：Slide 24 第一项是硬件在 Issue 阶段检查依赖的版本，通常顺序发射。教科书里把“顺序发射 + 硬件检查”的 superscalar 也叫 statically scheduled superscalar，意思是顺序由编译器排好。不必纠结名字，看 issue 顺序能否被硬件改变就够了。\n- 上一轮我在 Slide 7 的表里，给每个 `D*` 写了具体原因（例如“结构冒险”“load 端口被占用”）。Slide 只标了 `D*`，没有写原因，其中除了 `add x6` 的 load-use stall 能从依赖关系直接看出，其余原因是我推断的，不是 slide 明写的。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 18,
+      "end": 53,
+      "text": "它是吞吐量（Throughput）的倒数，不是延迟（Latency）。"
+    },
+    {
+      "start": 79,
+      "end": 110,
+      "text": "稳态下每个周期完成 N 条指令，平均每条只占 1/N 个周期。"
+    },
+    {
+      "start": 165,
+      "end": 203,
+      "text": "把 multiple-issue 当作总称，再按“谁来找并行”分成四条路线。"
+    },
+    {
+      "start": 663,
+      "end": 702,
+      "text": "Latency（延迟）与 Throughput（吞吐）：加宽只改吞吐，不改延迟"
+    },
+    {
+      "start": 748,
+      "end": 795,
+      "text": "同一时刻在飞的指令数 = Throughput（每周期完成几条）× Latency（几个周期）"
+    },
+    {
+      "start": 1240,
+      "end": 1242,
+      "text": "一条"
+    },
+    {
+      "start": 1257,
+      "end": 1261,
+      "text": "理想情况"
+    },
+    {
+      "start": 1265,
+      "end": 1293,
+      "text": "k×Tclkk\\times T_{clk}k×Tclk​"
+    },
+    {
+      "start": 1531,
+      "end": 1542,
+      "text": "没有任何停顿的理想下界"
+    },
+    {
+      "start": 1613,
+      "end": 1630,
+      "text": "s 是每条指令平均摊到的停顿周期。"
+    },
+    {
+      "start": 2369,
+      "end": 2406,
+      "text": "Superscalar 和 Multiple-Issue 是不是同一个概念"
+    },
+    {
+      "start": 2408,
+      "end": 2416,
+      "text": "窄义上是同义词。"
+    },
+    {
+      "start": 2430,
+      "end": 2469,
+      "text": "multiple issue, also called superscalar"
+    },
+    {
+      "start": 2472,
+      "end": 2511,
+      "text": "每周期发射多条指令，并由硬件在运行时判断哪些能同拍走，程序还是普通的顺序程序。"
+    },
+    {
+      "start": 2512,
+      "end": 2534,
+      "text": "广义上 multiple-issue 是总称"
+    },
+    {
+      "start": 2557,
+      "end": 2619,
+      "text": "Superscalar、VLIW、EPIC、Dynamically-scheduled superscalar 四条实现路线"
+    },
+    {
+      "start": 2651,
+      "end": 2707,
+      "text": "multiple-issue 分成“编译器排好”（VLIW 一类）和“硬件动态决定”（superscalar）。"
+    },
+    {
+      "start": 2751,
+      "end": 2793,
+      "text": "Superscalar / VLIW / EPIC = 谁来负责找出哪些指令能并行。"
+    },
+    {
+      "start": 2896,
+      "end": 2910,
+      "text": "是流水线里互相独立的几个开关"
+    },
+    {
+      "start": 2950,
+      "end": 2967,
+      "text": "宽度 NNN（以及每一级各自的宽度"
+    },
+    {
+      "start": 3033,
+      "end": 3042,
+      "text": "最窄的那一级是瓶颈"
+    },
+    {
+      "start": 3047,
+      "end": 3052,
+      "text": "谁发现并行"
+    },
+    {
+      "start": 3053,
+      "end": 3089,
+      "text": "硬件（Superscalar）、编译器（VLIW）、两者分工（EPIC）"
+    },
+    {
+      "start": 3098,
+      "end": 3105,
+      "text": "二进制是否兼容"
+    },
+    {
+      "start": 3110,
+      "end": 3118,
+      "text": "Issue 顺序"
+    },
+    {
+      "start": 3155,
+      "end": 3175,
+      "text": "前面的指令被卡住时，后面能不能越过它先走"
+    },
+    {
+      "start": 3180,
+      "end": 3202,
+      "text": "Completion / Commit 顺序"
+    },
+    {
+      "start": 3238,
+      "end": 3252,
+      "text": "commit（提交）通常按序"
+    },
+    {
+      "start": 3253,
+      "end": 3278,
+      "text": "会不会出现 WAW、WAR，以及异常能不能精确恢复"
+    },
+    {
+      "start": 4090,
+      "end": 4151,
+      "text": "In-order issue + in-order completion 的 superscalar（Slide 6–7）"
+    },
+    {
+      "start": 4172,
+      "end": 4233,
+      "text": "In-order issue + out-of-order completion（如慢速的 fdiv 和快速的 fadd）"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": "mxjjfovg47yk",
+  "at": "2026-12-11T22:08:49.324Z",
+  "q": "所以是不是其实应该分为：\n1. out of order issue 乱序发射（前端发送给后端之前做了 scheduling 而不是 follow program order)  \n2. out of order execution 乱序执行 (因为我理解里面这个乱序是针对程序原本的顺序，所以分两种情况：a. 前端发送的时候就是乱序（out of order issue）b. 后端接收指令后没有 follow 前端的 in order 顺序 -> 因为使用了不同的 HW 所以进入了不同的阶段 / 允许跳过某些阶段，比如说一个用乘法器一个用 ALU，ALU 的指令比乘法器的后来但是先 process 好，于是就继续流动到下游的共享硬件) \n3. out of order completion 乱序完成 (我的理解是 “完成” == 提交 所以 completion == commit, 但是不知道 slides 里 / 常规是怎么理解这两者之间的概念的？是不是 out of order commit 还需要单独作为一维)：分成两种情况 a. out of order 执行 + 提交；b. 后端 out of order 执行，但是最后提交顺序提交\n \n所以除了以下 constraints：\n1. 如果乱序发射则必然有乱序执行：毕竟发出的时候就已经乱序了，除非是 magically 前面发射的都更长后面发射的都更短然后恰好保持了正确的顺序 => 基本不可能；即便是 指令延迟全相同时 不是也是因为发射顺序就乱序了就不可能在指令延迟顺序着回来，一点可能性都没有吧？\n2. 如果乱序完成则必然有乱序执行\n之外，是不是可以说这三者是可以相交出现的，即一个 pipeline 出现的**运行结果**必然落入：{out of order issue (y/n) x out of order execution (y/n) x out of order completion (y/n)} - 以上两个特例？",
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**拆成三维是对的，但中间那维（\"out of order execution\"）不是独立的一维。** 标准做法是看一条指令生命里三个事件各自的顺序：**Issue（发射，指令开始上执行单元）**、**Completion（完成，结果算出来）**、**Commit / Retire（提交，结果正式写进程序可见状态）**。你的约束 1 里有一处要纠正：乱序发射**不必然**导致乱序完成。我上一条说\"几乎必然\"，说得过头了。这一页我没对照 slide 核实，以原片为准。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "同样两条指令，三个事件的先后可以不一样",
+      "alt": "三条横带，分别是发射、完成、提交的先后顺序，完成那条被黄色标出",
+      "svg": "<svg viewBox=\"0 0 300 300\"><rect x=\"10\" y=\"10\" width=\"280\" height=\"280\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"20\" y=\"32\" font-size=\"13\">程序顺序：A 在前（乘法，慢），B 在后（加法，快）</text><text x=\"20\" y=\"62\" font-size=\"13\">Issue（发射）：按序，A 先 B 后</text><rect x=\"20\" y=\"72\" width=\"120\" height=\"30\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"30\" y=\"92\" font-size=\"13\">A 先出发</text><rect x=\"160\" y=\"72\" width=\"120\" height=\"30\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"170\" y=\"92\" font-size=\"13\">B 后出发</text><text x=\"20\" y=\"132\" font-size=\"13\">Completion（完成）：B 先算完</text><rect x=\"20\" y=\"142\" width=\"120\" height=\"30\" style=\"fill:var(--marker);stroke:var(--accent)\"/><text x=\"30\" y=\"162\" font-size=\"13\">B 先算出结果</text><rect x=\"160\" y=\"142\" width=\"120\" height=\"30\" style=\"fill:var(--marker);stroke:var(--accent)\"/><text x=\"170\" y=\"162\" font-size=\"13\">A 后算出结果</text><text x=\"20\" y=\"202\" font-size=\"13\">Commit（提交）：靠 Reorder Buffer 摆回</text><rect x=\"20\" y=\"212\" width=\"120\" height=\"30\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"30\" y=\"232\" font-size=\"13\">A 先正式生效</text><rect x=\"160\" y=\"212\" width=\"120\" height=\"30\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"170\" y=\"232\" font-size=\"13\">B 后正式生效</text><text x=\"20\" y=\"270\" font-size=\"13\" style=\"fill:var(--ink-2)\">发射按序，完成却乱了，提交又按序。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果你把 Issue、Completion、Commit 各当一维，每维选按序或乱序，就得到 2×2×2 = 8 种组合。真正要排除的只有几种逻辑上或工程上不合理的，不是只排除你说的那两个。"
+    },
+    {
+      "t": "fold",
+      "title": "逐条核对你的三点和约束（点击展开）",
+      "md": "**1. \"乱序执行\"为什么不是独立一维**\n- 你的 2a（前端发射就乱序）就是 out-of-order issue，不用另立一项。\n- 你的 2b（按序发射，但乘法器慢、ALU 快，ALU 指令先算完）本质是**乱序完成**，也就是 Completion 这一维。所谓\"超车\"，就是完成顺序和发射顺序不同。\n- 所以\"乱序执行\"是描述现象的统称，可以指前两者之一，不是第三个独立维度。\n\n**2. Completion 和 Commit 常规上是两件事**\n- **Completion**：结果算出来了，可以走旁路（Forwarding）给后面的指令，或写进 Reorder Buffer。\n- **Commit / Retire**：结果写进架构寄存器、内存，真正生效，不能再撤销。\n- 老教材（如 Hennessy-Patterson 的 Scoreboard）里的 \"completion\" 常指写回寄存器，那时没有 Reorder Buffer，写回就等于生效，两者才合一。你说的 \"completion == commit\" 在那种机器上成立，现代带 Reorder Buffer 的机器上不成立。\n- 所以 Commit 值得单独作为一维，它决定能不能做到 **Precise Exceptions（精确异常）**，也就是出异常时，该点之前的指令全生效，之后的都没生效。\n\n**3. 你的两个约束**\n- 约束 1 \"乱序发射 ⇒ 乱序执行\"：如果\"执行\"指开始执行的顺序，这是定义，永远成立。如果指\"完成顺序\"，则**不成立**。例：B（4 周期乘法）先发射，A（1 周期加法）后发射。A 在 B 前面完成，反而和程序顺序一致。这不需要什么奇迹，只要延迟恰好不同即可，只是实际中不常见。\n- 约束 2 \"乱序完成 ⇒ 乱序执行\"：成立，但要看清方向。乱序完成的来源有两个：乱序发射，或按序发射加延迟不同。所以乱序完成**不蕴含**乱序发射。\n- 你问\"延迟全相同时，乱序发射一点可能性都没有按序完成吗\"：对，延迟全相同时，发射顺序就是完成顺序，乱序发射必然乱序完成。\n\n**4. 八种组合（Issue / Completion / Commit，按序记 I，乱序记 O）**\n\n| Issue | Completion | Commit | 是否常见 | 例子 |\n|---|---|---|---|---|\n| I | I | I | 常见 | 经典五级流水线、按序双发射 superscalar |\n| I | O | I | 常见 | 按序发射加 Reorder Buffer，乘法和加法延迟不同 |\n| I | O | O | 老机器 | 早期不保证精确异常的处理器 |\n| O | O | I | 最常见 | 现代乱序 CPU（Tomasulo 加 Reorder Buffer） |\n| O | O | O | 少见 | 不保证精确异常的乱序机器 |\n| O | I | I | 理论可能 | 长指令先发射、短指令后发射，结果恰好按序 |\n| 其余 | | | 一般不合理 | Completion 按序而 Commit 乱序，没有实际意义，Commit 总在 Completion 之后 |\n\n**5. 回到你原先的问题：WAW 和 WAR**\n- **WAW（写后写）**：来源是乱序 **Completion**，且没有 Register Renaming。\n- **WAR（读后写）**：来源是乱序 **Issue**，后面的写指令跑到前面的读指令之前。纯按序发射下，读寄存器发生在发射或译码阶段，WAR 一般不会出现。\n- 所以判断一条流水线会不会引入 WAW / WAR，就看它的 Issue 和 Completion 是否乱序，再看有没有 Register Renaming。\n\n**6. 修正上一条回答**：我上一条说 \"乱序发射几乎必然导致乱序完成\"，更准确的说法是\"延迟相同时必然，延迟不同时不必然\"。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 8,
+      "end": 46,
+      "text": "但中间那维（\"out of order execution\"）不是独立的一维"
+    },
+    {
+      "start": 53,
+      "end": 144,
+      "text": "看一条指令生命里三个事件各自的顺序：Issue（发射，指令开始上执行单元）、Completion（完成，结果算出来）、Commit / Retire（提交，结果正式写进程序可见状态）"
+    }
+  ]
+}
