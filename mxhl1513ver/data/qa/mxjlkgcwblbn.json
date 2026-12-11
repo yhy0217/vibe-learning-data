@@ -1,0 +1,49 @@
+{
+  "id": "mxjlkgcwblbn",
+  "at": "2026-12-11T23:08:30.800Z",
+  "q": "所以 register renaming 记录哪些 物理寄存器现在正在被使用就是靠 只要 assign 出去，不管是给这个指令用来写还是读，只要没有真的 RAW 也就是后面的指令真的需要读取这个写入的寄存器本身，都不能再次被使用直到对应指令 commit 对吗",
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**有两个关键地方刚好反过来：第一，只有「写」才分配新物理寄存器，「读」只查表不分配；第二，物理寄存器不是在「写它的指令提交时」回收，而是要等到「下一条覆写同一架构寄存器的指令提交时」才能回收。**"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "一个物理寄存器 P10 从分配到回收的完整一生",
+      "alt": "4步流程图：从上到下展示 I0 分配 P10、I0 提交但 P10 不能回收、I2 覆写 R1 分配 P25 但 P10 仍需暂留、直到 I2 提交才把 P10 归还 Free List",
+      "steps": [
+        {
+          "say": "只有写操作才分配新格：I0 写 R1 分到 P10；读 R1 的 I1 只查表读 P10，不另分配。"
+        },
+        {
+          "say": "I0 提交时绝不能回收 P10：P10 正存着 R1 的最新架构值，后续 I1 还要读它（真 RAW）。"
+        },
+        {
+          "say": "I2 写 R1 拿到新格 P25，但 I1 可能还没读完 P10；且一旦异常回滚，R1 还得恢复成 P10。"
+        },
+        {
+          "say": "等覆写者 I2 提交才回收 P10：旧指令全已提交、不会再回滚，P10 彻底死亡，安全还给空闲池。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 386\"><defs><marker id=\"sa\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker></defs><g><rect x=\"16\" y=\"16\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><rect x=\"12\" y=\"12\" width=\"284\" height=\"84\" rx=\"10\" data-step=\"1-1\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><text x=\"30\" y=\"39\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">I0: add R1, ...（写入 R1）</text><text x=\"30\" y=\"59\" font-size=\"13\" style=\"fill:var(--ink)\">从 Free List 拨出新物理格 P10</text><text x=\"30\" y=\"78\" font-size=\"13\" style=\"fill:var(--accent)\">Map Table 更新：R1 → P10</text><g data-say=\"1\"><text x=\"310\" y=\"38\" font-size=\"15\" style=\"fill:var(--ink)\">只有<tspan font-weight=\"bold\">写操作</tspan>才分配新格：</text><text x=\"310\" y=\"60\" font-size=\"15\" style=\"fill:var(--ink)\">I0 写 R1 分到 P10；读 R1 的</text><text x=\"310\" y=\"82\" font-size=\"15\" style=\"fill:var(--ink)\">I1 只查表读 P10，不另分配。</text></g></g><g data-step=\"2\"><path d=\"M 154 92 L 154 105\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#sa)\"/><rect x=\"16\" y=\"108\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><rect x=\"12\" y=\"104\" width=\"284\" height=\"84\" rx=\"10\" data-step=\"2-2\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><text x=\"30\" y=\"131\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">I0 Commit（按序提交）</text><text x=\"30\" y=\"151\" font-size=\"13\" style=\"fill:var(--ink)\">P10 成为 R1 的正式架构值</text><text x=\"30\" y=\"170\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">状态：使用中（绝不能回收）</text><g data-say=\"2\"><text x=\"310\" y=\"130\" font-size=\"15\" style=\"fill:var(--ink)\">I0 提交时<tspan font-weight=\"bold\">绝不能</tspan>回收 P10：</text><text x=\"310\" y=\"152\" font-size=\"15\" style=\"fill:var(--ink)\">P10 正存着 R1 的最新架构值，</text><text x=\"310\" y=\"174\" font-size=\"15\" style=\"fill:var(--ink)\">后续 I1 还要读它（真 RAW）。</text></g></g><g data-step=\"3\"><path d=\"M 154 184 L 154 197\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#sa)\"/><rect x=\"16\" y=\"200\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.6\"/><rect x=\"12\" y=\"196\" width=\"284\" height=\"84\" rx=\"10\" data-step=\"3-3\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><text x=\"30\" y=\"223\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">I2: sub R1, ...（新指令覆写 R1）</text><text x=\"30\" y=\"243\" font-size=\"13\" style=\"fill:var(--ink)\">拨出新格 P25 · 表改 R1 → P25</text><text x=\"30\" y=\"262\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">P10 暂留（记下旧映射 P10）</text><g data-say=\"3\"><text x=\"310\" y=\"222\" font-size=\"15\" style=\"fill:var(--ink)\">I2 写 R1 拿到新格 P25，但</text><text x=\"310\" y=\"244\" font-size=\"15\" style=\"fill:var(--ink)\">I1 可能还没读完 P10；且一旦</text><text x=\"310\" y=\"266\" font-size=\"15\" style=\"fill:var(--ink)\">异常回滚，R1 还得恢复成 P10。</text></g></g><g data-step=\"4\"><path d=\"M 154 276 L 154 289\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#sa)\"/><rect x=\"16\" y=\"292\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><rect x=\"12\" y=\"288\" width=\"284\" height=\"84\" rx=\"10\" data-step=\"4-4\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><text x=\"30\" y=\"315\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">I2 Commit（覆写者提交）</text><text x=\"30\" y=\"335\" font-size=\"13\" style=\"fill:var(--ink)\">P25 正式接班成为 R1</text><text x=\"30\" y=\"354\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">P10 安全归还 Free List ✓</text><g data-say=\"4\"><text x=\"310\" y=\"314\" font-size=\"15\" style=\"fill:var(--ink)\">等<tspan font-weight=\"bold\">覆写者 I2 提交</tspan>才回收 P10：</text><text x=\"310\" y=\"336\" font-size=\"15\" style=\"fill:var(--ink)\">旧指令全已提交、不会再回滚，</text><text x=\"310\" y=\"358\" font-size=\"15\" style=\"fill:var(--ink)\">P10 彻底死亡，安全还给空闲池。</text></g></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以硬件记录「哪些物理寄存器正在被用」靠的不是去数每条指令有没有 RAW，而是极简的一对结构：**Free List（空闲列表）**管分配与归还，**Map Table / RAT（寄存器映射表）**管「现在哪个架构寄存器指着哪个物理格」——只要 `I2` 在 **ROB** 里顺手记下「我顶替掉的旧物理格是 `P10`」，等 `I2` 提交那一拍直接把 `P10` 扔回 Free List，既不用追踪读者数量，又天然保证所有 **RAW** 和回滚都万无一失。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 16,
+      "end": 40,
+      "text": "只有「写」才分配新物理寄存器，「读」只查表不分配"
+    },
+    {
+      "start": 67,
+      "end": 95,
+      "text": "要等到「下一条覆写同一架构寄存器的指令提交时」才能回收。"
+    }
+  ]
+}
