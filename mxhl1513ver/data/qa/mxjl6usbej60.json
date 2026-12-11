@@ -1,0 +1,124 @@
+{
+  "id": "mxjl6usbej60",
+  "at": "2026-12-11T22:57:56.315Z",
+  "q": "怎么理解 “精确异常”？对于类似于 3 那样的情况，长指令要怎么识别到有 WAW 需要报错？\n怎么理解 若在发射时就读完源操作数则通常无 WAR？是因为发射的时候是 in order  吗，但是为什么只要是 in-order 就能解决问题呢\n所以 WAW 只要是 OoO 提交就会出现（除非有 register renaming)? 那 WAR 呢，为什么 WAR 也是可以靠 register renaming 解决？\n我记得我们之前说 WAW，WAR 这种伪 dependence 造成的 hazards 当且仅当 OoO commit AND 物理寄存器不够导致在途指令需要共用写入寄存器的时候 才会触发？我可以理解 WAW；但是我感觉 WAR 我还是串不起来",
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你把几个问题问到点子上了，之所以 **WAR** 串不起来，是因为有两个地方之前混在了一起：**第一，精确异常（Precise Exceptions）和 WAW 不是一回事；第二，WAW 和 WAR 的触发时机并不相同**（WAW 卡在「乱序写」，WAR 卡在「写跑到了读前面」）。\n\n### 1. 什么是「精确异常」？（不是 WAW 报错）\n- **Exception（异常）** 是某条指令**自己**跑出的运行时意外，比如除以 0、**Page Fault（缺页）**、访问非法内存地址，和 WAW 没关系。\n- **Precise Exceptions（精确异常）** 的要求是：假如旧指令 `I1` 触发异常，操作系统接管时，CPU 的状态必须和「严格按程序顺序一条条执行」一模一样——`I1` 之前的指令全生效，`I1` 之后的所有指令（`I2, I3...`）**不能留下任何修改痕迹**。\n- 组合 ③（无 ROB）之所以没有精确异常：旧指令 `I1`（比如 10 拍浮点除法）算到一半才发现除以 0，但后面的 `I2`（1 拍加法）早就先算完并把别的寄存器改掉了，没有 ROB 就撤不回。\n- 至于 **WAW**，硬件不会等出事再「报错」，而是在发射前直接**预防**（检测到目标寄存器已被在途指令占用就 **stall 停顿**，或者用 **Register Renaming** 避开）。\n\n### 2. 为什么「按序发射 + 发射时读完源操作数」就不会有 WAR？\n- **WAR（Write-After-Read，写后读冒险）** 只有在一种情况下才会出错：**新指令 `I2` 写 `R1` 的时间，早于旧指令 `I1` 读 `R1` 的时间**，导致 `I1` 读到了被覆盖后的新值。\n- 如果发射是 **In-Order（按序）** 且指令一发射就立刻从寄存器堆把源操作数抄走：`I1` 在第 $t$ 拍就已经把 `R1` 的旧值拿到手里了；`I2` 最早也要第 $t+1$ 拍才发射、更晚才写回。哪怕 `I2` 后面在执行单元里超车先写完，`I1` 早就读完了，时间上**不可能**发生「写早于读」。\n\n### 3. 为什么你的「OoO Commit」条件只解释了 WAW、串不起 WAR？\n- **WAW** 冲突的是「旧写 vs 新写」，所以它由 **无重命名的 OoO Writeback / OoO Commit** 触发。\n- **WAR** 冲突的是「旧读 vs 新写」，所以它主要由 **无重命名的 OoO Issue** 触发（旧指令 `I1` 卡在等待队列里还没读 `R1`，新指令 `I2` 提前发射算完并把 `R1` 覆写了）。\n- 顺便修正一个小前提：在带 **Register Renaming（寄存器重命名）** 的现代 CPU 里，如果物理寄存器临时用光了，前端会直接**暂停派发（stall）**等旧指令提交归还物理格，**不会**放任新指令去覆盖旧格。所以触发 WAW/WAR 的前提是「**没有重命名**，迫使多条指令共用同一个物理位置」。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 Register Renaming 能把 WAR 彻底消除",
+      "alt": "左右对比图：左边无重命名时 I1 和 I2 共用唯一物理格 R1，I2 提前写入 99 导致晚读的 I1 读错；右边有重命名时 I1 绑定旧物理格 P10、I2 分配新物理格 P25，互不干扰",
+      "svg": "<svg viewBox=\"0 0 720 330\"><defs><marker id=\"a1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"a2\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker></defs><rect x=\"14\" y=\"10\" width=\"336\" height=\"310\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.3\"/><text x=\"182\" y=\"34\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">无重命名：共用 1 个物理格（触发 WAR）</text><rect x=\"28\" y=\"48\" width=\"308\" height=\"56\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"38\" y=\"70\" font-size=\"12.5\" style=\"fill:var(--ink)\">I1(旧): mul R3, R1, R2  ← 等 R2，还没读 R1</text><text x=\"38\" y=\"92\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">I2(新): add R1, R4, R5  ← 提前发射，先写 R1</text><rect x=\"72\" y=\"138\" width=\"220\" height=\"50\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"182\" y=\"159\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">唯一物理格 R1</text><text x=\"182\" y=\"178\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">旧值 10 被 I2 提前覆写成 99</text><path d=\"M 182 104 L 182 135\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#a1)\"/><text x=\"190\" y=\"124\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">① I2 先写 99</text><rect x=\"48\" y=\"222\" width=\"268\" height=\"46\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.4;stroke-dasharray:5,3\"/><text x=\"182\" y=\"242\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">② I1 后来才来读 R1</text><text x=\"182\" y=\"260\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">读到错的新值 99 → 发生 WAR 冒险！</text><path d=\"M 182 188 L 182 219\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#a1)\"/><rect x=\"28\" y=\"280\" width=\"308\" height=\"28\" rx=\"6\" style=\"fill:var(--code-bg)\"/><text x=\"182\" y=\"299\" text-anchor=\"middle\" font-size=\"12.2\" style=\"fill:var(--ink-2)\">根因：新指令的写，抢在旧指令的读之前改了同一格</text><rect x=\"370\" y=\"10\" width=\"336\" height=\"310\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.3\"/><text x=\"538\" y=\"34\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">有 Register Renaming：分 2 格（消除 WAR）</text><rect x=\"384\" y=\"48\" width=\"308\" height=\"56\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"394\" y=\"70\" font-size=\"12.5\" style=\"fill:var(--ink)\">I1(旧): mul P30, P10, P12  ← 绑定读 P10</text><text x=\"394\" y=\"92\" font-size=\"12.5\" style=\"fill:var(--accent)\">I2(新): add P25, P14, P15  ← 新分配 P25</text><rect x=\"384\" y=\"138\" width=\"144\" height=\"50\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"456\" y=\"159\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">物理格 P10（旧 R1）</text><text x=\"456\" y=\"178\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">旧值 10 原封不动</text><rect x=\"548\" y=\"138\" width=\"144\" height=\"50\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.6\"/><text x=\"620\" y=\"159\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">物理格 P25（新 R1）</text><text x=\"620\" y=\"178\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">① I2 提前写入 99</text><path d=\"M 620 104 L 620 135\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#a2)\"/><rect x=\"384\" y=\"222\" width=\"144\" height=\"46\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"456\" y=\"242\" text-anchor=\"middle\" font-size=\"12.8\" font-weight=\"bold\" style=\"fill:var(--ok)\">② I1 随时来读 P10</text><text x=\"456\" y=\"260\" text-anchor=\"middle\" font-size=\"12.2\" style=\"fill:var(--ink)\">稳拿旧值 10 ✓</text><rect x=\"548\" y=\"222\" width=\"144\" height=\"46\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"620\" y=\"242\" text-anchor=\"middle\" font-size=\"12.8\" font-weight=\"bold\" style=\"fill:var(--ok)\">后续 I3 读 P25</text><text x=\"620\" y=\"260\" text-anchor=\"middle\" font-size=\"12.2\" style=\"fill:var(--ink)\">拿到新值 99 ✓</text><path d=\"M 456 188 L 456 219\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#a2)\"/><path d=\"M 620 188 L 620 219\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#a2)\"/><rect x=\"384\" y=\"280\" width=\"308\" height=\"28\" rx=\"6\" style=\"fill:var(--code-bg)\"/><text x=\"538\" y=\"299\" text-anchor=\"middle\" font-size=\"12.2\" style=\"fill:var(--ink-2)\">旧读看 P10、新写进 P25，井水不犯河水（WAW 同理）</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "WAW（Write-After-Write）"
+        },
+        {
+          "name": "WAR（Write-After-Read）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "冲突的双方",
+          "values": [
+            "旧指令写 R1 vs 新指令写 R1",
+            "旧指令读 R1 vs 新指令写 R1"
+          ]
+        },
+        {
+          "aspect": "真正触发的条件",
+          "values": [
+            "无重命名 + 新指令比旧指令先写回（OoO Writeback / Commit）",
+            "无重命名 + 新指令写回早于旧指令读取（典型是 OoO Issue）"
+          ]
+        },
+        {
+          "aspect": "按序发射能否避免？",
+          "values": [
+            "不能（只要后端有快慢单元导致乱序写回就会出现）",
+            "能（前提是发射时立刻把源操作数读走）"
+          ]
+        },
+        {
+          "aspect": "Register Renaming 怎么破？",
+          "values": [
+            "旧写进 P20、新写进 P25，互不覆盖，后续指令看 P25",
+            "旧读锁死旧格 P10、新写进新格 P25，提前写也不破坏旧值"
+          ]
+        }
+      ],
+      "bottom": "一句话串起来：WAW 和 WAR 都是「多条指令抢同一个寄存器名字」的 False Dependence（伪依赖），Register Renaming 给每次写入都发新物理格，所以一招同时消灭两者。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 175,
+      "end": 189,
+      "text": "某条指令自己跑出的运行时意外"
+    },
+    {
+      "start": 262,
+      "end": 312,
+      "text": "假如旧指令 I1 触发异常，操作系统接管时，CPU 的状态必须和「严格按程序顺序一条条执行」一模一样"
+    },
+    {
+      "start": 314,
+      "end": 358,
+      "text": "I1 之前的指令全生效，I1 之后的所有指令（I2, I3...）不能留下任何修改痕迹。"
+    },
+    {
+      "start": 454,
+      "end": 538,
+      "text": "至于 WAW，硬件不会等出事再「报错」，而是在发射前直接预防（检测到目标寄存器已被在途指令占用就 stall 停顿，或者用 Register Renaming 避开）。"
+    },
+    {
+      "start": 616,
+      "end": 667,
+      "text": "新指令 I2 写 R1 的时间，早于旧指令 I1 读 R1 的时间，导致 I1 读到了被覆盖后的新值。"
+    },
+    {
+      "start": 668,
+      "end": 737,
+      "text": "如果发射是 In-Order（按序） 且指令一发射就立刻从寄存器堆把源操作数抄走：I1 在第 ttt 拍就已经把 R1 的旧值拿到手里了；"
+    },
+    {
+      "start": 937,
+      "end": 959,
+      "text": "主要由 无重命名的 OoO Issue 触发"
+    },
+    {
+      "start": 1115,
+      "end": 1153,
+      "text": "触发 WAW/WAR 的前提是「没有重命名，迫使多条指令共用同一个物理位置」"
+    },
+    {
+      "start": 1156,
+      "end": 1189,
+      "text": "为什么 Register Renaming 能把 WAR 彻底消除"
+    },
+    {
+      "start": 1236,
+      "end": 1247,
+      "text": "等 R2，还没读 R1"
+    },
+    {
+      "start": 1272,
+      "end": 1282,
+      "text": "提前发射，先写 R1"
+    },
+    {
+      "start": 1354,
+      "end": 1377,
+      "text": "根因：新指令的写，抢在旧指令的读之前改了同一格"
+    }
+  ]
+}
