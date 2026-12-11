@@ -1,0 +1,90 @@
+{
+  "id": "mxit6citvm7b",
+  "at": "2026-12-11T09:53:43.397Z",
+  "q": "啊你说 tag 是完整 PC 是指 tag 用了 index 剩下的所有位数是吧？\n我应该怎么理解缓存 - 你说 BTB 属于缓存的结构；但是结构应该不能判定它是不是缓存吧，缓存不是主要取决于功能吗？还说所有这种 key-val pair 的形式我都能叫做缓存？那肯定也不是吧？",
+  "thread": "mxiswwvrwffz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**对，你说的是更省的写法。** 课件写的是 `BTB[PC].tag = PC`，存的是完整 PC，其中的下标位是重复存的。查表时“在第几行”已经决定了下标位，所以只存剩下的高位，比较结果完全一样。这是硬件上的省位优化，不是课件的说法（slide 98）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "PC 的三段：下标选行，tag 用来核对",
+      "alt": "一条 PC 横条，分成高位、下标位、最低两位三段，下面用两条横线对比课件写法（tag 存整条 PC）和省位写法（tag 只存高位）。",
+      "svg": "<svg viewBox=\"0 0 720 230\"><text x=\"510\" y=\"26\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">index：选第几行</text><text x=\"630\" y=\"26\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">恒为 0</text><rect x=\"60\" y=\"36\" width=\"360\" height=\"44\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><rect x=\"420\" y=\"36\" width=\"180\" height=\"44\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><rect x=\"600\" y=\"36\" width=\"60\" height=\"44\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"240\" y=\"63\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">高位 [31:10]</text><text x=\"510\" y=\"63\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">[9:2]</text><text x=\"630\" y=\"63\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">[1:0]</text><text x=\"60\" y=\"102\" font-size=\"14\" style=\"fill:var(--ink-3)\">以 256 行的表为例（和 slide 86 的 BHT 一样的切法）</text><line x1=\"60\" y1=\"118\" x2=\"660\" y2=\"118\" style=\"stroke:var(--ink-2);stroke-width:3\"/><text x=\"60\" y=\"142\" font-size=\"15\" style=\"fill:var(--ink)\">课件写法：tag 存完整 PC，三段全存</text><line x1=\"60\" y1=\"168\" x2=\"420\" y2=\"168\" style=\"stroke:var(--marker);stroke-width:6\"/><text x=\"60\" y=\"192\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">更省的写法：tag 只存这一段高位</text><text x=\"60\" y=\"214\" font-size=\"14\" style=\"fill:var(--ink-2)\">下标那几位已由“在第几行”决定，不必重复存；最低两位恒为 0，指令按 4 字节对齐。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**你的质疑是对的：是不是 cache 看功能和用法，不看形状，key-value 表也不都是 cache。** 判断标准是下面这几条，缺一条就更像“普通的表”。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "数据 Cache"
+        },
+        {
+          "name": "BTB"
+        },
+        {
+          "name": "Register File（寄存器堆）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "有没有“慢的正本”",
+          "values": [
+            "有，内存里有一份完整数据",
+            "有，真正的 target 在 Decode / Execute 阶段能算出来",
+            "没有，它自己就是唯一的正本"
+          ]
+        },
+        {
+          "aspect": "存在的目的",
+          "values": [
+            "不用每次都等慢速内存",
+            "取指时就拿到 target，不等算出来",
+            "程序要读写的架构状态本身"
+          ]
+        },
+        {
+          "aspect": "没存或被丢掉会怎样",
+          "values": [
+            "miss，去内存取，结果不变",
+            "miss，取 PC+4，之后靠 Flush 纠正",
+            "数据丢了，程序就错了"
+          ]
+        },
+        {
+          "aspect": "命中时一定对吗",
+          "values": [
+            "对，否则要保证一致",
+            "不一定，是猜测，可能过期",
+            "不涉及命中"
+          ]
+        }
+      ],
+      "bottom": "cache 是“正本在别处，我只是放一份近的、快的副本或结果，丢了能从正本重来”。BTB 满足前三条，所以算 cache，更准确地说是缓存了“过去的分支结果”的预测 cache。"
+    },
+    {
+      "t": "fold",
+      "title": "补充：什么时候“表”不算 cache（点击展开）",
+      "md": "**判断一个结构是不是 cache，问四个问题：**\n\n1. 它里面的信息，**别处有权威来源**吗？（有 → 副本；没有 → 它自己就是正本）\n2. 目的是**为了更快**拿到这个信息吗？\n3. **没命中**时，有**回退路径**去拿正确结果吗？\n4. 把一项**丢掉**，系统的**正确性**会不会受影响？（不会，只是变慢）\n\n**对照例子：**\n\n- **Register File**：第 1 条就不满足，不是 cache。\n- **BHT（slide 86，没有 tag）**：它是“学出来的状态表”，没有 hit / miss 的概念，每次都用某一格的值去猜，所以更像 predictor table 而不是 cache。\n- **BTB（slide 98，有 tag）**：tag 比较产生 hit / miss，miss 有回退（PC+4），丢项只损失性能，所以像 cache。\n- **程序里的 `dict`**：如果它是数据的唯一存放处，就不是 cache。如果是为了避免重复计算而保存算过的结果（memoization），才是 cache。\n\n**BTB 和数据 cache 最大的不同：** 数据 cache 的 hit 一定给出正确数据，BTB 的 hit 可能给出过期的 target（比如 `jalr` 每次目标不同，slide 99）。所以它靠 Flush 兜底，而数据 cache 靠一致性保证。\n\n**这是我对“cache”的通用定义，课件没有给 BTB 下这个定义。** 课件只说 BTB 是 “learn from past, predict the future” 的结构（slide 97）。“BTB 像 cache”是类比，用它来理解 tag、index、miss、覆盖这些概念就够了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 401,
+      "end": 410,
+      "text": "有没有“慢的正本”"
+    },
+    {
+      "start": 1455,
+      "end": 1560,
+      "text": "数据 cache 的 hit 一定给出正确数据，BTB 的 hit 可能给出过期的 target（比如 jalr 每次目标不同，slide 99）。所以它靠 Flush 兜底，而数据 cache 靠一致性保证。"
+    }
+  ]
+}

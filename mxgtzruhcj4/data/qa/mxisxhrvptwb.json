@@ -1,0 +1,66 @@
+{
+  "id": "mxisxhrvptwb",
+  "at": "2026-12-11T09:46:50.299Z",
+  "q": "可以理解为 BTB 就是 cache 吗？如果是，它是什么的 cache？\n那如果 BTB miss 是就按照“不是分支”处理吗\n如果发现当前是分支，但是 BTB 满了，是和 cache 一样做淘汰处理吗",
+  "thread": "mxiswwvrwffz",
+  "anchor": {
+    "qa": "mxigj11mch44",
+    "start": 5592,
+    "end": 5727,
+    "text": "关键巧思：用 BTB 来预测『哪些指令是分支』。给每项加 tag（存对应的完整 PC），每条指令都查 BTB，tag 匹配就说明这个 PC 是一条分支。只在跳转的分支上更新 BTB：BTB[PC].tag = PC; BTB[PC].target = targetPC。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**BTB 本质上就是一块 cache，但缓存的不是内存数据，而是“过去的分支行为”：键是分支的 PC，值是它上次跳到的 target PC。** 未命中（miss）就当“不是分支”，顺着取 PC+4。表项冲突时，课件只给了“直接用新内容覆盖”这一种做法，它没讲 LRU 之类的淘汰策略（slides 97–98）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "BTB 取指时怎么查表：命中就跳，没命中就当普通指令",
+      "alt": "左边是当前 PC，中间是一张带 tag 的 BTB 表，右边是比较器，下面分成命中和未命中两种结果。",
+      "svg": "<svg viewBox=\"0 0 720 330\"><defs><marker id=\"ar\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0 0L10 5L0 10z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"20\" y=\"96\" width=\"140\" height=\"50\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"90\" y=\"117\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC</text><text x=\"90\" y=\"137\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">这次要取的指令地址</text><text x=\"90\" y=\"168\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">用低位当下标选一行</text><rect x=\"230\" y=\"40\" width=\"260\" height=\"166\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink-3)\"/><rect x=\"230\" y=\"40\" width=\"260\" height=\"30\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"290\" y=\"61\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">tag</text><text x=\"420\" y=\"61\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">target</text><line x1=\"350\" y1=\"40\" x2=\"350\" y2=\"206\" style=\"stroke:var(--ink-3)\"/><rect x=\"230\" y=\"104\" width=\"260\" height=\"34\" style=\"fill:var(--marker);stroke:var(--ink-3);opacity:0.85\"/><text x=\"290\" y=\"126\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">分支 A 的 PC</text><text x=\"420\" y=\"126\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">分支 A 的目标</text><line x1=\"230\" y1=\"70\" x2=\"490\" y2=\"70\" style=\"stroke:var(--ink-3)\"/><line x1=\"230\" y1=\"104\" x2=\"490\" y2=\"104\" style=\"stroke:var(--ink-3)\"/><line x1=\"230\" y1=\"138\" x2=\"490\" y2=\"138\" style=\"stroke:var(--ink-3)\"/><line x1=\"230\" y1=\"172\" x2=\"490\" y2=\"172\" style=\"stroke:var(--ink-3)\"/><text x=\"420\" y=\"92\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">…</text><text x=\"420\" y=\"160\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">…</text><text x=\"420\" y=\"194\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-3)\">…</text><line x1=\"160\" y1=\"121\" x2=\"228\" y2=\"121\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#ar)\"/><path d=\"M90 96 L90 28 L600 28 L600 98\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#ar)\"/><text x=\"240\" y=\"21\" font-size=\"14\" style=\"fill:var(--ink-2)\">PC 本身也送去和 tag 比较</text><rect x=\"500\" y=\"100\" width=\"210\" height=\"60\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"605\" y=\"125\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">比较器：行里的 tag</text><text x=\"605\" y=\"146\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">和 PC 完全一样吗？</text><line x1=\"490\" y1=\"121\" x2=\"498\" y2=\"121\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#ar)\"/><path d=\"M550 160 L550 226 L360 226 L360 252\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#ar)\"/><text x=\"558\" y=\"190\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">一样</text><line x1=\"660\" y1=\"160\" x2=\"660\" y2=\"252\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#ar)\"/><text x=\"668\" y=\"190\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">不一样</text><rect x=\"230\" y=\"254\" width=\"250\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"355\" y=\"278\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">命中：这是一条分支</text><text x=\"355\" y=\"299\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">下一条改取 target</text><rect x=\"500\" y=\"254\" width=\"210\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"605\" y=\"278\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">未命中：当作不是分支</text><text x=\"605\" y=\"299\" text-anchor=\"middle\" font-size=\"15\" style=\"fill:var(--ink)\">下一条取 PC 加 4</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果一条**从没跳过**或**刚被挤掉**的分支真的要跳，它在取指时查不到，会被当成普通指令。到 X 阶段才发现猜错，于是 Flush，并把它写进 BTB。下一次它就能命中。"
+    },
+    {
+      "t": "fold",
+      "title": "逐个回答你的三个问题（点击展开）",
+      "md": "## 1. BTB 是 cache 吗？是什么的 cache？\n\n**是，结构上就是 cache。** 它的特征和 cache 一样：\n\n- 用 PC 的几位当 **index（下标）** 选一行（slide 79–80）。\n- 每行存一个 **tag**（这里是完整 PC），用 `==` 比较判断命中（slide 98）。\n- 它缓存的是 **“这个 PC 的分支上次跳到哪”**，也就是 PC → target PC 的映射。它不缓存指令，指令在 I$ / IMem 里。\n- 查表在 **Fetch 阶段、和取指并行** 做（slide 97–98）。这正是它的价值：取指的同一拍就能知道下一个 PC。\n\n它和普通 cache 有一个重要区别：**答错不要紧。** BTB 只是在 *猜*，猜错有 Flush 兜底（slide 81：“That’s OK, it’s only a guess. As long as recovery mechanism exists”）。所以它不需要像数据 cache 那样保证内容绝对正确。\n\n> 注意 slide 97 的第一版 BTB **没有 tag**（`predictedTarget = BTB[PC]`）。这时冲突（**aliasing**，别名冲突）会给出“别的 PC 的目标”这种无意义结果。slide 98 加上 tag，才让它多了一个功能：判断 **这条指令是不是分支**。\n\n## 2. BTB miss 就当“不是分支”吗？\n\n**对。** slide 98 的公式：\n\n$$\\text{Predicted PC} = (\\text{BTB[PC].tag} == \\text{PC})\\ ?\\ \\text{BTB[PC].target} : \\text{PC}+4$$\n\nmiss 时走 `PC+4`，也就是当成非分支或 not-taken。分几种情况：\n\n| 实际情况 | BTB 结果 | 后果 |\n|---|---|---|\n| 不是分支 | miss | 猜对，PC+4 本来就对 |\n| 分支但 not-taken | miss（因为只在 taken 时更新） | 猜对 |\n| 分支且 taken，**第一次见** | miss | 猜错，Flush，然后写入 BTB |\n| 分支且 taken，已在表里 | hit | 猜对，没有 taken 分支惩罚（slide 101） |\n| hit 但 target 变了（如 `jalr`） | hit，target 旧 | 猜错，更新 target（slide 99：间接跳转“accept penalty”） |\n\n**hit 之后还要问方向。** 条件分支命中 BTB，只说明“它是分支、跳的话去哪”。到底跳不跳，还要看 **Direction Predictor（方向预测器，如 BHT）**（slide 96、101）。\n\n这也解释了为什么“只在 taken 的分支上更新 BTB”：not-taken 分支用 PC+4 就是对的，没必要占表项。\n\n## 3. 分支存在但 BTB 满了，像 cache 一样淘汰吗？\n\n**课件没讲具体的替换策略，我不编。** 能从课件推出的只有：\n\n- slide 98 的更新语句是 `BTB[PC].tag = PC; BTB[PC].target = targetPC`。它直接写下标 `[PC]` 指到的那一行，**覆盖原来的内容**。\n- 结合 slide 80 的“用 PC 的低位当下标”，这相当于 **direct-mapped（直接映射）**：每个 PC 只能去一个固定位置，没有“选谁淘汰”的余地，新来的直接顶掉旧的。\n- 被顶掉的分支下次取指会 miss，被当成非分支。如果它是 taken，就多一次 mis-prediction，然后再把自己写回去。代价只是性能，不影响正确性。\n\n**课件范围之外（我的补充，不在 slides 里）：** 真实处理器的 BTB 常做成 **set-associative（组相联）**，同一组里有多个位置可以放，满了才按 LRU（最近最少使用）之类的策略挑一个淘汰。这条和 cache 的做法才是同一类，但课件没讲，考试以课件为准。\n\n## 小结\n\n| 问题 | 课件内的答案 |\n|---|---|\n| BTB 是 cache 吗 | 是带 tag 的 PC → target 表，Fetch 时并行查（97–98） |\n| miss 怎么办 | 取 PC+4，当非分支（98） |\n| 满了怎么办 | 课件只写“覆盖更新”，没讲淘汰策略 |"
+    }
+  ],
+  "marks": [
+    {
+      "start": 0,
+      "end": 69,
+      "text": "BTB 本质上就是一块 cache，但缓存的不是内存数据，而是“过去的分支行为”：键是分支的 PC，值是它上次跳到的 target PC。"
+    },
+    {
+      "start": 446,
+      "end": 457,
+      "text": "结构上就是 cache"
+    },
+    {
+      "start": 476,
+      "end": 499,
+      "text": "用 PC 的几位当 index（下标） 选一行"
+    },
+    {
+      "start": 520,
+      "end": 533,
+      "text": "tag（这里是完整 PC）"
+    },
+    {
+      "start": 564,
+      "end": 579,
+      "text": "这个 PC 的分支上次跳到哪”"
+    },
+    {
+      "start": 866,
+      "end": 940,
+      "text": "没有 tag（predictedTarget = BTB[PC]）。这时冲突（aliasing，别名冲突）会给出“别的 PC 的目标”这种无意义结果"
+    }
+  ]
+}

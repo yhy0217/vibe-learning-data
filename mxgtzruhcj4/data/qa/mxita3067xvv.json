@@ -1,0 +1,17 @@
+{
+  "id": "mxita3067xvv",
+  "at": "2026-12-11T09:56:37.686Z",
+  "q": "那 BTB 的常见实现，如果一个 target PC 变了，它是直接淘汰原来记录的旧值吗？",
+  "thread": "mxiswwvrwffz",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**课件里是的：同一个 PC 的 target 变了，就直接覆盖旧值，没有任何保留或淘汰的判断。** slide 97 写的是 `Updated at X whenever target != predictedTarget`，然后 `BTB[PC] = target`。这叫原地更新（update），不是淘汰（eviction）。"
+    },
+    {
+      "t": "fold",
+      "title": "拆开讲：什么时候 target 会变、覆盖和淘汰的区别、课件之外的常见做法（点击展开）",
+      "md": "## 1. 课件的做法\n\n- **何时更新：** 分支在 Execute 阶段（X）算出真实 target，和取指时预测的 `predictedTarget` 比较。不一样才写，一样就不用动（slide 97）。\n- **怎么写：** 直接覆盖，`BTB[PC] = target`。slide 98 带 tag 的版本是 `BTB[PC].tag = PC, BTB[PC].target = targetPC`，也是整行覆盖。\n- **只在 taken 的分支上写**（slide 98）。\n\n## 2. 覆盖和淘汰是两件事\n\n| | 原地更新（update） | 淘汰（eviction） |\n|---|---|---|\n| 谁在写 | **同一个** PC 的新 target | **另一个** PC 抢到这一行 |\n| 原因 | 同一条分支这次跳到了别处 | 两个 PC 的下标位相同（aliasing） |\n| 结果 | 旧 target 被新 target 替换 | 旧 PC 的整条记录被顶掉 |\n\n## 3. 一个关键事实：target 真的会变吗？\n\nslide 99 说，BTB 管用是因为**大多数控制指令的目标是 direct target**：目标编码在指令里，每次 taken 都去同一个地方。所以对直接分支，同一个 PC 的 target 几乎不会变，原地更新基本用不上。\n\n会变的是 **indirect target**（目标放在寄存器里，如 `jalr`）。slide 99 的态度是 “Accept penalty in this case”：每次猜错就覆盖，接受代价。`jalr` 里最常见的**函数返回**，课件另外用 RAS 解决（slide 100），不靠 BTB。\n\n## 4. 课件之外的补充（我的一般性知识，不在 slides 里，也不确定哪家具体怎么做）\n\n有些设计不会“错一次就改”，而是给每个 target 配一个小的**置信度计数器**（类似 slide 88 的 2-bit counter）：连续错几次才替换，免得目标偶尔变一次就把一个本来很稳的记录冲掉。另外，处理间接跳转的预测器还可能存多个 target，或结合分支历史选 target。这些都比课件复杂，考试以课件为准：**直接覆盖**。"
+    }
+  ]
+}
