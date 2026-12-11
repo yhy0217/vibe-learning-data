@@ -1,0 +1,62 @@
+{
+  "id": "mxif759igq89",
+  "at": "2026-12-11T03:22:26.022Z",
+  "q": "那 WAW 是只要 in-order completion 就不会产生吗，in-order completion 可以理解为在后端顺序执行吗，是否存在 outof order issue but in-order complete 的情况",
+  "thread": "mxh3q4vo57sx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "三个问题环环相扣，逐个给你精准定调：\n\n1. **「WAW 是只要 In-Order Completion 就不会产生吗？」→ 完全正确！**\n   WAW 翻车的唯一条件是 $t_{\\text{write}}(I_2) < t_{\\text{write}}(I_1)$。**In-Order Completion（顺序写回/完成）** 强制要求 $t_{\\text{write}}(I_1) < t_{\\text{write}}(I_2)$，直接从定义上把 WAW 彻底封死。\n2. **「In-Order Completion 可以理解为在后端顺序执行吗？」→ 不完全等价！**\n   - **Execution（执行）** 是指令在 ALU / 乘法器里「做运算」，**Completion（完成/写回）** 是把结果「写进寄存器」。\n   - 两条指令完全可以**乱序执行**（短指令在后端先算完），但算完后先拿着结果在出口排队，等老指令写回后再依次写回（**顺序提交/顺序完成**）。所以「顺序完成」管的是**出口排队顺序**，不要求后端必须串行执行。\n3. **「是否存在 Out-of-Order Issue，但 In-Order Complete 的情况？」→ 存在，而且这正是现代高性能 CPU 的核心设计（精确叫法是 `Out-of-Order Issue/Execute, In-Order Commit`）！**\n   - 现代乱序核把「写回」拆成了两步：指令乱序发射、乱序算完后，先把结果乱序写进**物理寄存器 PRF / ROB 缓冲区**（Out-of-Order Complete），最后在 **ROB 出口严格按程序顺序 Commit（In-Order Commit）** 更新对外可见的架构状态。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "经典 5 级流水线 (Slide 12)"
+        },
+        {
+          "name": "5 级 + 4 拍乘法器 (Slide 64)"
+        },
+        {
+          "name": "现代乱序核 (OoO + ROB)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "Issue (进执行级)",
+          "values": [
+            "In-Order (顺序)",
+            "In-Order (顺序)",
+            "Out-of-Order (乱序超车)"
+          ]
+        },
+        {
+          "aspect": "Execute (后端运算)",
+          "values": [
+            "同长 1 拍 (顺序)",
+            "长短不一 (1 拍 vs 4 拍)",
+            "Out-of-Order (并行乱序)"
+          ]
+        },
+        {
+          "aspect": "写回 / 提交顺序",
+          "values": [
+            "In-Order Complete",
+            "Out-of-Order Complete",
+            "OoO 写 PRF → In-Order Commit"
+          ]
+        },
+        {
+          "aspect": "会冒出哪些数据冒险",
+          "values": [
+            "仅 RAW",
+            "RAW + WAW (靠 Stall 压住)",
+            "RAW + WAR + WAW (靠改名消灭后两者)"
+          ]
+        }
+      ],
+      "bottom": "记住这套全景坐标：In-Order Issue 封死了 WAR，In-Order Completion/Commit 封死了架构状态的 WAW；现代核用「乱序发射执行」榨干性能，用「Register Renaming + ROB 顺序提交」保住正确性。"
+    }
+  ]
+}
