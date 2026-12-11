@@ -1,0 +1,51 @@
+{
+  "id": "mxisg5i4d956",
+  "at": "2026-12-11T09:33:21.244Z",
+  "q": "我们说 “一条分支” 的意思就是当前 PC 只会指向一个 branching 指令是吗\nslides 中整体思路的推进是什么样的，slides 中是以什么逻辑来逐步分析和推进优化的\n你说 「local in our example, but still applicable」是什么意思？你意思是说 correlating predictor 本身是针对全局维护 GHR，索引方式是 PC xor GHR，但是因为给定的例子简化成整个程序就只有一个分支 => 只有一个 branching 指令，所以在这个例子特化下变成了 local BHR? 且因为 PC 在这种情况下当且仅当指向这个 branching 指令的时候才需要考虑预测跳转结果，所以 PC 作为一个不变量不考虑？",
+  "thread": "mxis07dezp7t",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**1. 「一条分支」的意思：** 是整个程序里只有一条分支指令，也就是只有一个固定的 PC 值对应分支。不是「当前 PC 只指向一个」，PC 一直在变。这条分支可以在循环里被执行很多次，每次预测时的 PC 都是同一个值。\n\n**2. 你对 Slide 91 的理解基本全对。** **Correlating Predictor** 的通用设计是「按（PC，历史）这一对查表」。真实用法里历史是 **global history（全局历史）**，也就是 Slide 94 的 BHSR，所有分支共用一个，索引是 PC 异或历史。Slide 92 的例子只有一条分支，所以全局历史恰好就是它自己的历史，也就是 local（每条分支各记各的）。这就是「local in our example, but still applicable」的意思。\n\n**PC 在例子里是常数，对区分表项没有贡献，不是被「忽略」。** 真实程序有很多分支时，PC 用来区分不同分支，不能省。\n\n**3. 整份 Slides 的推进逻辑：每一步都在修上一步留下的毛病。** 下图按页码排出这条链。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Slides 68–105：每一步修上一步留下的毛病",
+      "alt": "九个方框从上到下排成一条链，每个方框右边写做法和留下的问题，关联预测器一行用黄色标出",
+      "svg": "<svg viewBox=\"0 0 720 460\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0L10,5L0,10z\" style=\"fill:var(--ink-2)\"/></marker></defs><g style=\"fill:none;stroke:var(--ink-2)\"><path d=\"M125 50V60M125 100V110M125 150V160M125 200V210M125 250V260M125 300V310M125 350V360M125 400V410\" marker-end=\"url(#a)\"/></g><rect x=\"10\" y=\"10\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"27\" font-size=\"15\" font-weight=\"bold\">Control Hazard</text><text x=\"22\" y=\"44\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 68–75 页</text><text x=\"262\" y=\"27\" font-size=\"14\">分支结果要到 X 阶段才知道</text><text x=\"262\" y=\"45\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：停等两拍，CPI 变成 1.3</text><rect x=\"10\" y=\"60\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"77\" font-size=\"15\" font-weight=\"bold\">Speculation and Flush</text><text x=\"22\" y=\"94\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 76–77 页</text><text x=\"262\" y=\"77\" font-size=\"14\">先猜着取指，猜错就把指令冲掉</text><text x=\"262\" y=\"95\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：收益全看猜得准不准</text><rect x=\"10\" y=\"110\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"127\" font-size=\"15\" font-weight=\"bold\">Dynamic Branch Predictor</text><text x=\"22\" y=\"144\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 78–83 页</text><text x=\"262\" y=\"127\" font-size=\"14\">硬件按 PC 查表，从历史里学习</text><text x=\"262\" y=\"145\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：75% 准确率还不够高</text><rect x=\"10\" y=\"160\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"177\" font-size=\"15\" font-weight=\"bold\">BHT（1 位）</text><text x=\"22\" y=\"194\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 85–87 页</text><text x=\"262\" y=\"177\" font-size=\"14\">只记 1 位，这次跟上次一样</text><text x=\"262\" y=\"195\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：内层循环每轮错两次</text><rect x=\"10\" y=\"210\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"227\" font-size=\"15\" font-weight=\"bold\">2-bit Counter</text><text x=\"22\" y=\"244\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 88–89 页</text><text x=\"262\" y=\"227\" font-size=\"14\">连续猜错两次才改主意</text><text x=\"262\" y=\"245\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：看不见分支之间的关联</text><rect x=\"10\" y=\"260\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--ink-2)\"/><text x=\"22\" y=\"277\" font-size=\"15\" font-weight=\"bold\">Correlated Predictor</text><text x=\"22\" y=\"294\" font-size=\"13\">第 90–93 页</text><text x=\"262\" y=\"277\" font-size=\"14\">加上历史 BHR，2 位不够，3 位学会</text><text x=\"262\" y=\"295\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：历史每加一位，表翻一倍</text><rect x=\"10\" y=\"310\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"327\" font-size=\"15\" font-weight=\"bold\">Hybrid Predictor</text><text x=\"22\" y=\"344\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 94 页</text><text x=\"262\" y=\"327\" font-size=\"14\">简单表、关联预测器、Chooser 分工</text><text x=\"262\" y=\"345\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：取指时还不知道目标地址</text><rect x=\"10\" y=\"360\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"377\" font-size=\"15\" font-weight=\"bold\">BTB and RAS</text><text x=\"22\" y=\"394\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 95–102 页</text><text x=\"262\" y=\"377\" font-size=\"14\">在 Fetch 阶段就猜出目标地址</text><text x=\"262\" y=\"395\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：猜错仍要损失 10 多拍</text><rect x=\"10\" y=\"410\" width=\"230\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"22\" y=\"427\" font-size=\"15\" font-weight=\"bold\">Predication</text><text x=\"22\" y=\"444\" font-size=\"13\" style=\"fill:var(--ink-2)\">第 103–105 页</text><text x=\"262\" y=\"427\" font-size=\"14\">干脆不要分支，用指令控制是否生效</text><text x=\"262\" y=\"445\" font-size=\"14\" style=\"fill:var(--r-causes)\">留下的问题：多出被作废的指令</text></svg>"
+    },
+    {
+      "t": "fold",
+      "title": "补充：local 与 global history 的区别，以及 Slide 91–94 的对应（点击展开）",
+      "md": "- **Local history（局部历史）：** 每条分支各有一个自己的历史寄存器，只记自己最近的结果。**Global history（全局历史）：** 全程序只有一个历史寄存器，按执行顺序记下所有分支最近的结果。\n- 这两个词是业界通用说法。Slides 里只有 Slide 91 的括号和 Slide 94 的「Global branch history shift register」用到它们，没有给出定义。\n- 为什么要全局历史：Slide 90 的例子里，第三个分支 `aa != bb` 的结果取决于**前两个不同分支**的结果。只记自己历史的 local 版本看不到这种关联，所以 Slide 94 用的是全局版。\n- **关联预测器每个分支需要多少表项：** 有 k 位历史，每个 PC 对应 $2^k$ 个预测项。Slide 92 用 k=2，有 4 个；Slide 93 用 k=3，有 8 个。\n- **Slide 94 的「异或」：** 只出现在图里，文字只写了「combination of PC and BHR」。异或的作用是把 PC 和全局历史揉成一个索引，使表不必随「PC 位数 × 历史位数」膨胀。这是我对图的解读，原稿文字没有展开。\n- **「一条分支」的限定：** Slide 92 的例子里一个 PC 对应的是循环里的同一条分支，历史是它自己前几次的结果。这个例子并没有展示多条分支如何共用历史。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 15,
+      "end": 28,
+      "text": "整个程序里只有一条分支指令"
+    },
+    {
+      "start": 32,
+      "end": 49,
+      "text": "只有一个固定的 PC 值对应分支。"
+    },
+    {
+      "start": 90,
+      "end": 107,
+      "text": "每次预测时的 PC 都是同一个值。"
+    },
+    {
+      "start": 355,
+      "end": 412,
+      "text": "PC 在例子里是常数，对区分表项没有贡献，不是被「忽略」。 真实程序有很多分支时，PC 用来区分不同分支，不能省。"
+    },
+    {
+      "start": 818,
+      "end": 829,
+      "text": "历史每加一位，表翻一倍"
+    }
+  ]
+}
