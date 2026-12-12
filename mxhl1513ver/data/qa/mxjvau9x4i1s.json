@@ -1,0 +1,86 @@
+{
+  "id": "mxjvau9x4i1s",
+  "at": "2026-12-12T03:40:58.437Z",
+  "q": "这个部分是在这个 slides 中讲的吗",
+  "attachments": [
+    {
+      "id": "umxjv9w67rej4",
+      "name": "06_pipeline_interrupts.pdf",
+      "file": "umxjv9w67rej4-06_pipeline_interrupts.pdf",
+      "relPath": "files/uploads/umxjv9w67rej4-06_pipeline_interrupts.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxhl1513ver/files/uploads/umxjv9w67rej4-06_pipeline_interrupts.pdf",
+      "url": "upload/umxjv9w67rej4-06_pipeline_interrupts.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 394618,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（385KB）",
+      "thread": "mxjubn074r4j",
+      "uploadedAt": 1797046814243
+    }
+  ],
+  "thread": "mxjubn074r4j",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**对，完全就是这份 `06_pipeline_interrupts.pdf`（Unit 6: Interrupts and exceptions）讲的核心内容！** 特别是 **Slide 10–16（PDF 第 4–10 页）**，直接把刚才我们讨论的「为什么 `EX/MEM` 和 `MEM/WB` 也要 Flush」画成了完整的微架构电路——只不过这份课件里把 Flush 叫做 **`Kill`**。\n\n### 这份课件比「当场 Flush」更进一步：统一 Commit Point（提交点）设计\n\n对照 **Slide 12–13** 和 **Slide 15–16**，你会发现真实 5 级流水线处理异常时，并不是哪个阶段出错就当场拉 Flush，而是采用了一套更严谨的统一机制：\n\n1. **所有阶段先「记账」，不立刻冲刷（Slide 12 & 15）**\n   - `F`（**PC address Exception**）、`D`（**Illegal Opcode**）、`E`（**Overflow**）里一旦查出异常，硬件**不马上 Kill 流水线**，而是把异常标记塞进随指令流动的 **`Exc D → Exc E → Exc M`**，同时把这条指令的地址沿着 **`PC D → PC E → PC M`** 一路带下去。\n   - 同一条指令如果在多个阶段先后报错，**早阶段异常覆盖晚阶段异常（Priority）**（Slide 12 链路上的浅蓝圆圈就是优先级选择逻辑：比如 `F` 取指地址就错了，后面译出的乱码报 `Illegal Opcode` 不能覆盖它）。\n2. **全部汇集到 `M` 阶段的 Commit Point（提交点）统一判定（Slide 12、15、16）**\n   - **Commit Point** 故意选在 **`M` 阶段、改写 `Data Mem` 和进入 `W` 写回寄存器之前**——也就是机器架构状态（Memory & RegFile）被真正修改前的最后一道闸门。\n   - 外部的 **Asynchronous Interrupts（异步中断）** 也直接接在 Commit Point 统一检查（Slide 16）。\n3. **一旦 Commit Point 发现异常或中断，一根红线全管线一起 Kill（Slide 13）**\n   - 立刻把出错原因写进 **`Cause`** 寄存器，把出错指令的 PC 写进 **`EPC（Exception PC）`** 寄存器（Slide 14），好让异常处理完能准确返回。\n   - 同时拉起底部红线，一口气执行 5 个动作：**`Kill M`**、**`Kill E Stage`**、**`Kill D Stage`**、**`Kill F Stage`**、**`Select Handler PC`**（把 PC 切去异常处理程序）。\n\n### 为什么必须「忍到 `M` 阶段的 Commit Point 才统一 Kill」？\n\n- **避免年轻指令「抢跑」破坏 Precise Exception（Slide 11）**：如果老指令 `i1` 在 `M` 报缺页，同一拍年轻指令 `i2` 在 `D` 报 `Illegal Opcode`，要是 `D` 当场就 Flush，年轻的 `i2` 会抢先触发异常（甚至万一 `i1` 是个跳转分支，`i2` 根本就不该被执行）。全都忍到 `M` 的 Commit Point，**老指令永远先到达 `M`**，天然保证按程序顺序精确报错。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Slide 13 信号名"
+        },
+        {
+          "name": "对应的流水线寄存器 Flush"
+        },
+        {
+          "name": "它到底在拦什么？"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "Kill F Stage",
+          "values": [
+            "Kill F Stage",
+            "Flush IF/ID",
+            "冲掉刚取进来、最年轻的指令"
+          ]
+        },
+        {
+          "aspect": "Kill D Stage",
+          "values": [
+            "Kill D Stage",
+            "Flush ID/EX",
+            "冲掉正在译码的年轻指令"
+          ]
+        },
+        {
+          "aspect": "Kill E Stage",
+          "values": [
+            "Kill E Stage",
+            "Flush EX/MEM",
+            "冲掉正在 ALU 执行的年轻指令"
+          ]
+        },
+        {
+          "aspect": "Kill M",
+          "values": [
+            "Kill M",
+            "阻止写 Data Mem + Flush MEM/WB",
+            "拦住出错指令自己，绝不让它改内存或写回寄存器"
+          ]
+        }
+      ],
+      "bottom": "这就是为什么 4 个流水线寄存器全都要有 Flush / Kill 能力：只要支持精确异常，从 F 到 M 每一级都可能在这一拍被一锅端。"
+    },
+    {
+      "t": "fold",
+      "title": "整份 06_pipeline_interrupts.pdf 逐页要点核对（Slide 2 ~ 18）",
+      "md": "- **Slide 2（PDF p.2）· Interrupt Control Transfer**：中断本质是一次「计划外」的函数调用，跳转到第三方处理程序后再 `restart` 回到断点；难点在于被中断的程序无法提前预料或做准备。\n- **Slide 6（PDF p.3）· Terminology（三类术语辨析）**：\n  - **Synchronous interrupt（同步中断，即 Exception 异常）**：绑定到某一条具体指令（如非法指令、溢出、缺页），出错指令无法完成，必须立刻处理。\n  - **Asynchronous interrupt（异步中断，即 Interrupt 中断）**：来自外部事件（如 I/O、时钟），不绑定特定指令，处理时机有一定弹性，但不能无限推迟。\n  - **Trap（陷阱 / System Call 系统调用）**：软件故意执行一条指令触发异常。*（原片提问：Why can't we use JAL instead? 因为 `JAL` 是用户态普通跳转，既无法把 CPU 权限切换到内核特权态，也不应该让用户程序写死内核函数地址；`Trap` 能原子地提权并跳转到操作系统固定的处理入口。）*\n- **Slide 10（PDF p.4）· 5-Stage Pipeline 里的异常来源**：列出 `F`（PC address）、`D`（Illegal Opcode）、`E`（Overflow）、`M`（Data address）以及 `Asynchronous Interrupts`，并抛出两大设计问题：多级同时异常怎么办？外部异步中断在哪处理？\n- **Slide 11（PDF p.5）· Precise Interrupt/Exception（精确异常定义）**：哪怕流水线里多条指令重叠执行（Overlapped Execution），对异常处理程序来说，中断也必须看起来像是精准发生在两条指令之间——老指令全部做完，年轻指令像从未发生过。\n- **Slide 12–14（PDF p.6–8）· 硬件数据通路与寄存器**：引入 `Commit Point`、`Exc D/E/M`、`PC D/E/M`、`Cause`（记录原因）、`EPC`（记录被中断的指令地址，防止覆写 PC 后回不去），并在 Slide 13 画出 `Kill M / E / D / F` 与 `Select Handler PC`。\n- **Slide 15–16 & 18（PDF p.9–11）· 核心设计原则总结**：\n  1. Commit Point 必须选在**任何架构状态被更新之前**（写回 RegFile 和写入 Data Mem 之前）；\n  2. 异常标记随流水线传到 Commit Point（`M`），同条指令遵循**早阶段覆盖晚阶段**的优先级；\n  3. 外部异步中断统一在 Commit Point 检查。"
+    }
+  ]
+}
