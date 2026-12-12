@@ -1,13 +1,140 @@
 {
   "id": "mxl06zu49i3f",
   "at": "2026-12-12T22:45:43.276Z",
-  "q": "怎么理解 scoreboard？为什么记 busy 要叫做计分牌；为什么 R2 hit 也需要记录？\n是不是正是因为你说的 WAW 写冲突与精确异常，所以只要我们的访存是正常多级不定延迟访存且 non-blocking，我们就应该要么\n1. 要么引入 extra stall: ID 级查 Scoreboard 时，除了为了防止 RAW 查源寄存器 Rs1/Rs2 的 Busy 位（rs1 / rs2 如果在之前未完成的访存指令（且指令必须是 load, 如果是 store 可以不需要 stall）为 rd, 就必须等待它 load 结束后 busy = 0 forwarding / WB 写回）之外，也查目标寄存器 Rd 的 Busy 位（防止当前的 rd 是之前未完成的访存指令的 rd 导致 WAW -> 同样只需要考虑 load）\n2. 要么引入 register renaming 来防止 WAW，以上 RAW 还是省不掉（是不是在现代乱序核也是如此？现代乱序核防止 RAW 的手段是不是就是在译码阶段找到 data dependence 然后把操作数作为 issue 的条件，只有操作数都齐了才可以 issue，所以本质上和这个 scoreboard 很类似，也就是其实 IQ 某种意义上就是一个 scoreboard?\n为了确保 Precise Exception（精确异常）：\n对哦，我其实还没有想在乱序核里应该怎么处理精确异常，在会引发架构改变的 patj",
+  "q": "怎么理解 scoreboard？为什么记 busy 要叫做计分牌；为什么 R2 hit 也需要记录？\n是不是正是因为你说的 WAW 写冲突与精确异常，所以只要我们的访存是正常多级不定延迟访存且 non-blocking，我们就应该要么\n1. 要么引入 extra stall: ID 级查 Scoreboard 时，除了为了防止 RAW 查源寄存器 Rs1/Rs2 的 Busy 位（rs1 / rs2 如果在之前未完成的访存指令（且指令必须是 load, 如果是 store 可以不需要 stall）为 rd, 就必须等待它 load 结束后 busy = 0 forwarding / WB 写回）之外，也查目标寄存器 Rd 的 Busy 位（防止当前的 rd 是之前未完成的访存指令的 rd 导致 WAW -> 同样只需要考虑 load）\n2. 要么引入 register renaming 来防止 WAW，以上 RAW 还是省不掉（是不是在现代乱序核也是如此？现代乱序核防止 RAW 的手段是不是就是在译码阶段找到 data dependence 然后把操作数作为 issue 的条件，只有操作数都齐了才可以 issue，所以本质上和这个 scoreboard 很类似，也就是其实 IQ 某种意义上就是一个 scoreboard?\n为了确保 Precise Exception（精确异常）：\n对哦，我其实还没有想在乱序核里应该怎么处理精确异常，在会引发架构改变的 path 上比如访存 path (在五级标准流水线上还有一个改动点是写回阶段对吗， 对应乱序核就是 commit 阶段？我们之前有结论说 WB 是不会有 exception 的，但是现在 commit 阶段这个结论依然成立吗？），硬件是怎么处理来确保精准异常 precise exception 的？\n我记得你说 store 和 branch 没有 rd 所以会直接作出改动然后在 ROB 写 done = 1? 所以如果这样的话是不是 commit point 就变成了任何访存指令 access memory 前，但是乱序核有多个 ports 多个数据路径的情况下这个东西应该怎么处理？\n我感觉我有点 confused, 很难从标准五级的一些处理对应到现代两种乱序流水线的处理",
   "thread": "mxktwsw3z2vs",
   "blocks": [
     {
       "t": "text",
-      "md": "*已停止生成*"
+      "md": "你把 5 级流水线往现代乱序核推导的直觉**非常准**，下面先顺着你的前两个问题把 **Scoreboard** 和 **WAW/RAW** 钉死，再解开你在 **Store 与 Precise Exception（精确异常）** 上最关键的那个卡点。\n\n### 1. 为什么记 `Busy` 位要叫 Scoreboard（记分牌）？`R2` Hit 需要记吗？\n- **为什么叫 Scoreboard**：这个词来自 1964 年世界上第一台乱序超标量计算机 **CDC 6600**。它在硬件里做了一张全核共享的「大公示牌」（就像体育馆墙上的记分牌），实时记录三件事：① 哪条指令在哪一步、② 哪个功能单元正忙、③ **每个寄存器当前正等着谁写回（`Busy`）**。上个例子里的 1-bit `Busy` 位表，就是把这张公示牌砍到只剩「寄存器忙闲状态」的极简版。\n- **`R2` Hit 需不需要记 `Busy`？取决于硬件什么时候把 `Busy` 置 1**：\n  - 如果采用**事后登记（Miss 时才置 1）**：`I2 (LD R2)` 在 `MEM` 命中 L1 时，1 拍就拿到数据并走常规 Forwarding / WB，**完全不需要置 `Busy=1`**，也不占 MSHR。\n  - 如果采用**事前统一登记（在 `ID` 级一译码就先把目标寄存器 `Rd` 置 `Busy=1`）**：因为 `ID` 阶段还不知道后面会 Hit 还是 Miss，所以 `R1` 和 `R2` 都会先记上 `Busy=1`；只不过 `R2` 命中后很快在 `WB` 把 `Busy` 清 0，而 `R1` Miss 后要一直挂着 `Busy=1` 直到 MSHR 回填。\n\n### 2. 你的两条路推论：完全正确，IQ 本质上就是「超级 Scoreboard」\n在多级不定延迟 + Non-Blocking 访存下，为了防 **WAW** 和 **RAW**，硬件确实只有你说的这两条路：\n1. **不重命名 → 加 Extra Stall**：在 `ID` 级查 Scoreboard 时，既查 `Rs1/Rs2` 的 `Busy` 防 **RAW**，也查 `Rd` 的 `Busy` 防 **WAW**。而且正如你发现的，寄存器侧的 WAW/RAW 只针对**有 `Rd` 的指令**（`Load` 以及多周期长延迟算术指令如 `DIV`/`MUL`）；`Store` 没有 `Rd`，不会引发寄存器 WAW（但 `Store` 和后面读同一地址的 `Load` 之间有**内存地址 RAW**，由访存队列单独处理）。\n2. **引入 Register Renaming（寄存器重命名）**：把 `WAW`（和 `WAR`）彻底消灭，因为两条写 `R1` 的指令会分到不同物理寄存器 `P10`、`P11`；但 **RAW（真数据依赖）永远省不掉**。\n3. **现代乱序核的 IQ（Issue Queue，发射队列）确实就是升级版 Scoreboard**：它在 Rename 阶段把依赖翻译成物理寄存器标签（如 `P10`），填进 IQ；只有操作数对应的 `Ready` 位全变 1 才能被 Select 发射——本质上就是把「前端卡死等 Scoreboard」升级成了「带重命名的分布式乱序记分牌」。"
+    },
+    {
+      "t": "text",
+      "md": "### 3. 核心纠偏：现代乱序核怎么守住 Precise Exception（精确异常）？\n你刚才感到困惑的根源，正好卡在下面这一句误解上：\n> 「Store 和 Branch 没有 `Rd`，所以会直接作出改动然后在 ROB 写 `Done = 1`？」\n\n**错！现代乱序核里，Store 算完地址和数据后，绝对不会直接写进 L1 Cache / 内存！** 一旦它提前改了内存，万一排在它前面的老指令发生异常（如除零、缺页）或分支预测失败，内存已经被污染、根本收不回来了。\n\n理解乱序核精确异常，只需抓住一条铁律：**把「推测暂存态（Speculative State）」和「不可逆架构态（Architectural State）」彻底切开**——不管后端有多少端口并行乱序跑，**全核唯一允许修改正式架构态、也唯一上报异常的裁判点，只有 ROB 队头的 In-Order Commit（按序提交）**：\n- **寄存器改动怎么隔离？** `ALU` / `Load` 算完乱序写进新分配的物理寄存器（如 `P12`），老寄存器里的旧值纹丝不动；直到排到 **ROB 队头 Commit** 时，才把正式架构映射表（**aRAT**）切换过去并回收旧物理寄存器。\n- **内存改动怎么隔离？** `Store` 算完地址和数据后，只把 `(Addr, Data)` 放进自己专属的 **Store Buffer（也叫 Store Queue，写暂存队列）**里，然后向 ROB 汇报 `Done = 1`；直到这条 `Store` 熬到 **ROB 队头正式 Commit**，ROB 才发出一根 `Commit_Store` 放行信号，Store Buffer 这才把数据真正写入 **L1 Data Cache / 内存**。\n- **异常什么时候报？** 指令在 `EX` 或 `MEM` 撞到异常时，**绝不当场中断**，只是在自己的 ROB 表项里把 `Exc` 置 1。和 5 级流水线的 `WB` 一样，**Commit 阶段本身不会产生新异常，但它是全核统一「兑现异常」的唯一出口**：只有异常指令走到 ROB 队头时，硬件才真正拉响异常、冲刷掉它后面的所有年轻指令（作废它们的新物理寄存器和 Store Buffer 条目）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "现代多端口乱序核如何用 ROB + Store Buffer 守住 Precise Exception",
+      "alt": "L1微架构原理图：左侧多条并行乱序执行流水线（ALU、Load、Store）将结果写入中间虚线框内的推测暂存区（Unified PRF、ROB、Store Buffer），Store不直接写L1；右侧实线框内由ROB队头In-Order Commit统一裁判，无异常时才更新aRAT并发送Commit_Store控制线放行Store Buffer写入L1，有异常则走底部红虚线Flush_All清空年轻推测态。",
+      "svg": "<svg viewBox=\"0 0 880 460\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-d\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-c\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><text x=\"20\" y=\"28\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">多端口乱序核的精确异常隔离：推测暂存态 vs 不可逆架构态</text><line x1=\"540\" y1=\"22\" x2=\"568\" y2=\"22\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"574\" y=\"26\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">数据通路</text><line x1=\"638\" y1=\"22\" x2=\"666\" y2=\"22\" stroke-dasharray=\"5,4\" style=\"stroke:var(--accent);stroke-width:1.6\"/><text x=\"672\" y=\"26\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">状态/提交控制</text><line x1=\"766\" y1=\"22\" x2=\"794\" y2=\"22\" stroke-dasharray=\"5,4\" style=\"stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"800\" y=\"26\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">异常冲刷</text><text x=\"24\" y=\"56\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">1. 多端口乱序执行 (OoO Execute)</text><rect x=\"20\" y=\"68\" width=\"215\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><polygon points=\"32,78 60,90 60,118 32,130 32,110 42,104 32,98\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"72\" y=\"95\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ALU Pipes (多端口)</text><text x=\"72\" y=\"114\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">算出结果 + 检测除零等异常</text><text x=\"72\" y=\"131\" font-size=\"12\" style=\"fill:var(--ink-3)\">乱序完成，谁先算完谁输出</text><rect x=\"20\" y=\"158\" width=\"215\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"34\" y=\"184\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load Pipe (AGU + 读 L1)</text><text x=\"34\" y=\"203\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">读数据不改内存；若缺页</text><text x=\"34\" y=\"220\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">仅给 ROB 记 Exc=1，不中断</text><rect x=\"20\" y=\"248\" width=\"215\" height=\"76\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"34\" y=\"273\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Store Pipe (AGU 算地址)</text><text x=\"34\" y=\"292\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">算出 (Addr, Data) 查页表权限</text><text x=\"34\" y=\"311\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">绝不在此处直接写进 L1！</text><rect x=\"292\" y=\"44\" width=\"278\" height=\"304\" rx=\"8\" stroke-dasharray=\"6,4\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.6\"/><text x=\"306\" y=\"63\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">2. 推测暂存区 (随时可作废，零污染)</text><rect x=\"308\" y=\"74\" width=\"246\" height=\"66\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"320\" y=\"96\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Unified PRF (新分配物理寄存器)</text><text x=\"320\" y=\"115\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">ALU/Load 乱序写入新 P_dst</text><text x=\"320\" y=\"131\" font-size=\"12\" style=\"fill:var(--ink-3)\">老寄存器里的旧值完整保留</text><rect x=\"308\" y=\"154\" width=\"246\" height=\"90\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"320\" y=\"174\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">ROB (Reorder Buffer · 按程序排序)</text><line x1=\"308\" y1=\"182\" x2=\"554\" y2=\"182\" style=\"stroke:var(--rule);stroke-width:1\"/><rect x=\"312\" y=\"185\" width=\"238\" height=\"18\" rx=\"2\" style=\"fill:var(--marker);opacity:0.45\"/><text x=\"318\" y=\"198\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Head ▶ I1(ST)  Done=1  Exc=0</text><text x=\"318\" y=\"216\" font-size=\"12\" style=\"fill:var(--ink-2)\">      I2(ADD) Done=1  Exc=0</text><text x=\"318\" y=\"234\" font-size=\"12\" style=\"fill:var(--r-contrast)\">      I3(LD)  Done=1  Exc=1 (缺页)</text><polygon points=\"308,230 318,236 308,242\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><rect x=\"308\" y=\"258\" width=\"246\" height=\"78\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"320\" y=\"280\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Store Buffer (SQ · 写暂存队列)</text><text x=\"320\" y=\"299\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">暂存未提交 Store 的 (Addr, Data)</text><text x=\"320\" y=\"317\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">收到 Commit_Store 前不碰 L1 内存</text><rect x=\"618\" y=\"44\" width=\"246\" height=\"304\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"632\" y=\"63\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">3. 正式架构态 (唯一按序提交点)</text><rect x=\"632\" y=\"74\" width=\"218\" height=\"74\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:2\"/><rect x=\"635\" y=\"77\" width=\"212\" height=\"22\" rx=\"3\" style=\"fill:var(--marker);opacity:0.55\"/><text x=\"644\" y=\"93\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">In-Order Commit (ROB 队头)</text><text x=\"642\" y=\"115\" font-size=\"12.5\" style=\"fill:var(--ink)\">检查队头: Done=1 且 Exc=0?</text><text x=\"642\" y=\"134\" font-size=\"12\" style=\"fill:var(--ink-2)\">可同拍提交连续 N 条无异常指令</text><rect x=\"632\" y=\"166\" width=\"218\" height=\"72\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"644\" y=\"188\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">aRAT (架构映射) + Free List</text><text x=\"644\" y=\"207\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Exc=0 才把 P_dst 转为正式值</text><text x=\"644\" y=\"225\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">并释放旧物理寄存器 P_old</text><rect x=\"632\" y=\"258\" width=\"218\" height=\"78\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"644\" y=\"280\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 Data Cache / Memory</text><text x=\"644\" y=\"299\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">只有收到 Commit_Store 放行条</text><text x=\"644\" y=\"317\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">才把 Store 数据真正落盘！</text><path d=\"M 235,96 H 308\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-d)\"/><circle cx=\"266\" cy=\"96\" r=\"3.2\" style=\"fill:var(--accent)\"/><path d=\"M 266,96 V 188 H 308\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr-c)\"/><path d=\"M 235,176 H 252 V 120 H 308\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-d)\"/><path d=\"M 235,204 H 308\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr-c)\"/><path d=\"M 235,296 H 308\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-d)\"/><circle cx=\"266\" cy=\"296\" r=\"3.2\" style=\"fill:var(--accent)\"/><path d=\"M 266,296 V 222 H 308\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#arr-c)\"/><text x=\"240\" y=\"88\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">P_dst</text><text x=\"240\" y=\"245\" font-size=\"11.5\" style=\"fill:var(--accent)\">Done,Exc</text><path d=\"M 554,194 H 584 V 108 H 632\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr-c)\"/><text x=\"558\" y=\"100\" font-size=\"11.5\" style=\"fill:var(--accent)\">队头裁决</text><path d=\"M 741,148 V 166\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr-c)\"/><text x=\"748\" y=\"161\" font-size=\"11.5\" style=\"fill:var(--accent)\">Commit_Reg</text><path d=\"M 632,130 H 596 V 278 H 554\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr-c)\"/><text x=\"564\" y=\"270\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Commit_Store</text><path d=\"M 554,308 H 632\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#arr-d)\"/><text x=\"562\" y=\"301\" font-size=\"11.5\" style=\"fill:var(--ink)\">正式写入</text><path d=\"M 850,112 H 870 V 386 H 282 V 108 H 308\" stroke-dasharray=\"6,4\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-r)\"/><circle cx=\"430\" cy=\"386\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 430,386 V 336\" stroke-dasharray=\"6,4\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-r)\"/><circle cx=\"282\" cy=\"236\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 282,236 H 308\" stroke-dasharray=\"6,4\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#arr-r)\"/><rect x=\"20\" y=\"398\" width=\"844\" height=\"48\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"36\" y=\"418\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">当队头遇到 Exc = 1（如 I3 缺页）→ 触发红色 Flush_All（精确异常恢复）：</text><text x=\"36\" y=\"437\" font-size=\"13\" style=\"fill:var(--ink)\">I1、I2 已按序 Commit 生效；I3 及之后所有年轻指令在 ROB、Store Buffer 与新 PRF 中的推测态瞬间作废，aRAT 恢复前端映射，完美守住精确异常。</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "5 级按序 (+Non-Blocking MSHR)"
+        },
+        {
+          "name": "ROB-based 乱序 (P6-style)"
+        },
+        {
+          "name": "Unified PRF 乱序 (R10K-style)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "怎么防 RAW / WAW",
+          "values": [
+            "ID 查 Scoreboard Busy 位，撞到就 Stall（无重命名）",
+            "ROB 条目号当重命名 Tag 消 WAW；IQ/RS 等操作数 Ready 防 RAW",
+            "Free List 分配物理寄存器消 WAW；IQ 等操作数 Ready 防 RAW"
+          ]
+        },
+        {
+          "aspect": "算完但未提交的结果放哪",
+          "values": [
+            "无专门暂存区，靠按序推进或 Stall 兜底",
+            "暂存在 ROB 表项的 Value 字段里（架构寄存器 ARF 尚未更新）",
+            "直接写入新分配的 Unified PRF（架构映射表 aRAT 尚未切换）"
+          ]
+        },
+        {
+          "aspect": "Store 什么时候真正写内存",
+          "values": [
+            "流到 MEM 级确认前面无异常时直接写内存",
+            "算完先停在 Store Buffer；等 ROB 队头 Commit 才写 L1",
+            "算完先停在 Store Buffer；等 ROB 队头 Commit 才写 L1"
+          ]
+        },
+        {
+          "aspect": "Precise Exception 怎么守住",
+          "values": [
+            "各阶段记录异常，统一在 MEM 级拦截并冲刷年轻指令",
+            "异常记在 ROB 表项，排到 ROB 队头再触发；直接丢弃 ROB + Store Buffer",
+            "异常记在 ROB 表项，排到 ROB 队头再触发；用 aRAT 还原映射 + 丢弃 Store Buffer"
+          ]
+        }
+      ],
+      "bottom": "从 5 级按序到两种现代乱序核，核心演进只有一句话：把「执行完成」与「架构提交」彻底脱钩，所有多端口乱序结果先锁进推测区，全核只认 ROB 队头这一个按序提交关口。"
+    },
+    {
+      "t": "fold",
+      "title": "深入核对：多端口怎么并发 Commit？Branch 与 Store-to-Load Forwarding 怎么配合？（点击展开）",
+      "md": "1. **多端口同时执行，Commit 阶段会变成单通道瓶颈吗？**\n   - **不会！** 现代超标量核（如 4-wide / 6-wide）的 ROB 队头每拍可以**同时检查并提交连续的 $N$ 条指令**（比如同时看 `Head, Head+1, Head+2, Head+3`）。\n   - 只要它们全都 `Done == 1` 且 `Exc == 0`，一拍就能全部退休；如果第 3 条有 `Exc == 1`，硬件就只提交前 2 条，在第 3 条停住并触发异常。\n2. **Store 停在 Store Buffer 里不写 L1，那紧跟在后面的 Load 读同一个地址怎么办？**\n   - 靠 **Store-to-Load Forwarding（存储到加载前递）**：任何年轻的 `Load` 在查 L1 Cache 的同时，也会拿地址去比对 **Store Buffer** 里比自己老的未提交 `Store`；一旦地址命中，直接把 Store Buffer 里的新数据递给 `Load`！这样既保证了程序语义正确，又完全不用提前污染 L1 Cache。\n3. **Branch（分支指令）在 ROB 里怎么处理？**\n   - 分支指令同样没有 `Rd`，也不会改内存，它唯一要改的是 **PC（程序计数器）**。\n   - 当分支在执行阶段算完发现预测错（Misprediction）时，硬件不需要等到它走到 ROB 队头才行动（太慢了），通常会立刻借助 **Checkpoint（分支快照）** 冲刷掉它后面的所有年轻指令、把 PC 拉回正确路径；它自己在 ROB 标上 `Done=1`，等前面老指令都无异常后正常退休即可。\n4. **回扣 5 级流水线的 `WB` 结论**：\n   - 在标准 5 级流水线里，`WB` 只是把结果写进寄存器堆，本身不会产生新异常；\n   - 在现代乱序核里，**`Commit` 阶段同样不会产生新异常**（地址翻译、页表权限、除零等所有异常早在 `EX / AGU` 阶段就已经检测完并写进 ROB 的 `Exc` 位了），`Commit` 只是**唯一合法的「异常宣判与回滚点」**。"
     }
   ],
-  "interrupted": "stopped"
+  "marks": [
+    {
+      "start": 210,
+      "end": 296,
+      "text": "它在硬件里做了一张全核共享的「大公示牌」（就像体育馆墙上的记分牌），实时记录三件事：① 哪条指令在哪一步、② 哪个功能单元正忙、③ 每个寄存器当前正等着谁写回（Busy）。"
+    },
+    {
+      "start": 309,
+      "end": 342,
+      "text": "Busy 位表，就是把这张公示牌砍到只剩「寄存器忙闲状态」的极简版"
+    },
+    {
+      "start": 387,
+      "end": 403,
+      "text": "事后登记（Miss 时才置 1）"
+    },
+    {
+      "start": 486,
+      "end": 523,
+      "text": "事前统一登记（在 ID 级一译码就先把目标寄存器 Rd 置 Busy=1）"
+    },
+    {
+      "start": 912,
+      "end": 956,
+      "text": "但 Store 和后面读同一地址的 Load 之间有内存地址 RAW，由访存队列单独处理"
+    },
+    {
+      "start": 1346,
+      "end": 1390,
+      "text": "现代乱序核里，Store 算完地址和数据后，绝对不会直接写进 L1 Cache / 内存"
+    },
+    {
+      "start": 1392,
+      "end": 1449,
+      "text": "一旦它提前改了内存，万一排在它前面的老指令发生异常（如除零、缺页）或分支预测失败，内存已经被污染、根本收不回来了。"
+    },
+    {
+      "start": 1469,
+      "end": 1530,
+      "text": "把「推测暂存态（Speculative State）」和「不可逆架构态（Architectural State）」彻底切开"
+    },
+    {
+      "start": 1547,
+      "end": 1606,
+      "text": "全核唯一允许修改正式架构态、也唯一上报异常的裁判点，只有 ROB 队头的 In-Order Commit（按序提交）："
+    },
+    {
+      "start": 1608,
+      "end": 1613,
+      "text": "寄存器改动"
+    },
+    {
+      "start": 1717,
+      "end": 1721,
+      "text": "内存改动"
+    },
+    {
+      "start": 1742,
+      "end": 1826,
+      "text": "只把 (Addr, Data) 放进自己专属的 **Store Buffer（也叫 Store Queue，写暂存队列）**里，然后向 ROB 汇报 Done = 1；"
+    }
+  ]
 }
