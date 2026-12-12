@@ -20,5 +20,92 @@
       "title": "延伸与关联：从通电到跑起第一个 App 的完整接力顺序（点击展开）",
       "md": "1. **上电复位（Reset）**：CPU 硬件把 `priv` 设为 `M-mode (11)`，`PC` 指向片上 **Mask ROM**。\n2. **第 1 级引导（Mask ROM）**：初始化最基本时钟，从片外 **SPI Flash** 把主 Firmware 读进片上 SRAM。\n3. **主 Firmware（OpenSBI / UEFI，仍在 M-mode）**：\n   - 把 `mtvec` 指向固件自己的 Handler；\n   - 初始化 **DRAM** 内存控制器；\n   - 配置 **PMP（Physical Memory Protection，物理内存保护）**，锁住固件自己驻留的那一小块内存，防止以后 OS 误写；\n   - 设置 **`medeleg` / `mideleg`**，把日常异常/中断委托给未来的 OS；\n   - 从磁盘把 OS 内核镜像搬进 DRAM。\n4. **交棒给 OS（`mret`）**：Firmware 写好 `mepc = OS 入口`、`mstatus.MPP = S`，执行 `mret` 原子降权进入 **S-mode**。\n5. **OS 初始化（S-mode）**：执行 `csrw stvec, <os_handler>` 接管日常中断与系统调用，随后加载用户程序并用 `sret` 降权到 **U-mode** 跑起第一个 App。\n6. **运行期共存**：Firmware 并没有消失，它的一小段代码常驻在受 PMP 保护的物理内存里，平时完全隐身，只有 OS 遇到板级特权操作（如关机、跨核唤醒）发 `ecall` 时，才从 `mtvec` 醒来帮一把再 `mret` 返回 OS。"
     }
+  ],
+  "marks": [
+    {
+      "start": 114,
+      "end": 160,
+      "text": "开机时住在哪块存储芯片里，以及执行时 CPU 内部那颗 2-bit 特权级寄存器处于哪一档。"
+    },
+    {
+      "start": 221,
+      "end": 287,
+      "text": "On-Chip Mask ROM（片上掩膜只读存储器）：你猜对了！它直接刻在 SoC 硅片里，容量极小（几十 KB），出厂锁死改不了"
+    },
+    {
+      "start": 288,
+      "end": 339,
+      "text": "CPU 上电复位（Reset）那一拍，硬件把 PC 硬连线指向它的起始地址（Reset Vector）"
+    },
+    {
+      "start": 349,
+      "end": 376,
+      "text": "初始化基础时钟，把片外 Flash 里的主固件读进来。"
+    },
+    {
+      "start": 404,
+      "end": 443,
+      "text": "就是主板上单独焊的那颗小芯片（比如 PC 主板上的 UEFI/BIOS 芯片）"
+    },
+    {
+      "start": 455,
+      "end": 514,
+      "text": "真正干大活的主 Firmware（如 RISC-V 的 OpenSBI + U-Boot、PC 的 UEFI）住在这里"
+    },
+    {
+      "start": 515,
+      "end": 544,
+      "text": "负责初始化 DRAM（内存条）、探测硬件，再去加载 OS。"
+    },
+    {
+      "start": 594,
+      "end": 654,
+      "text": "Firmware 先把 DRAM 唤醒，再通过磁盘控制器把 OS 镜像从 SSD / Disk（磁盘） 搬进 DRAM。"
+    },
+    {
+      "start": 655,
+      "end": 702,
+      "text": "最后跳去 OS 不是用 jal，而是用特权返回指令 mret（Machine Return）："
+    },
+    {
+      "start": 704,
+      "end": 746,
+      "text": "为了安全，架构不允许软件直接用普通指令改当前特权级（防止「先降权再跳转」中间裂开）。"
+    },
+    {
+      "start": 809,
+      "end": 818,
+      "text": "执行一条 mret"
+    },
+    {
+      "start": 823,
+      "end": 833,
+      "text": "同一个时钟沿里原子化"
+    },
+    {
+      "start": 839,
+      "end": 891,
+      "text": "PC ← mepc（跳进 OS）且 priv ← S-mode（降权）。这一拍过后，OS 就正式接管了。"
+    },
+    {
+      "start": 975,
+      "end": 1032,
+      "text": "2-bit 硬件触发器（常叫 priv：11 = M-mode，01 = S-mode，00 = U-mode），"
+    },
+    {
+      "start": 1067,
+      "end": 1100,
+      "text": "当前 priv 刻意不暴露成可直接读写的 CSR（为虚拟化留余地）"
+    },
+    {
+      "start": 1176,
+      "end": 1215,
+      "text": "初始化代码立刻执行 csrw stvec, <os_handler_addr>"
+    },
+    {
+      "start": 1216,
+      "end": 1255,
+      "text": "把自家写好的中断总入口填进 stvec（OS 没权限动 M 级的 mtvec）"
+    }
   ]
 }
