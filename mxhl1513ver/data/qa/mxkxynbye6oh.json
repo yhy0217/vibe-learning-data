@@ -63,5 +63,17 @@
       "title": "延伸与工程权衡：为什么高频核偏爱「本地移位状态」胜过「传 Index 回写」？（点击展开）",
       "md": "### 1. 如果想不误杀无辜指令（Selective Replay），硬件要多花多大代价？\n如果你想只重放真正依赖这个 Load 的 `I2`、`I3`，放过同拍的 `I_indep`，硬件就必须维护一套 **Dependency Matrix（依赖追踪矩阵）** 或 **Poison Bit（毒药位）**：\n- `Load` 发射时给自己打一个 `Poison_ID`，它唤醒 `I2` 时，`I2` 继承这个 `Poison_ID`，`I2` 唤醒 `I3` 时，`I3` 也继承这个 `Poison_ID`（沿唤醒链传染）；\n- 一旦 `L1_Miss_Cancel` 带着这个 `Poison_ID` 广播出来，只有身上沾了同款 `Poison_ID` 的指令才会被冲刷复活，无辜指令继续畅通无阻。\n- **代价**：每个 IQ 表项、每条唤醒广播线、每级流水线寄存器都要多背一组 `Poison_ID` 位宽和比较器，面积和功耗显著上升。早期 Alpha 21264 用过全量冲刷（Non-Selective），而现代超大窗口乱序核（如 Intel / AMD / Apple 旗舰核）因为每拍发射宽度高达 8~10 条、误杀成本变高，普遍升级成了带 **Poison Bit / Replay Queue** 的 **Selective Replay**。\n\n### 2. 一个通用的芯片微架构直觉\n你刚才在 `IQ_Idx` 传播和 `IQ` 本地移位之间自然撞上的，其实是后端电路设计里一条非常经典的规律：**只要回滚规则是「按固定拍数一刀切」，把状态留在原地用移位寄存器计数，永远比把编号送出去再拉长线绕回来写更便宜、更快**——这和你上一轮猜中用 **Tag 移位链** 代替倒计时器，本质上是同一种「用极简本地时序换全局布线复杂度」的硬件美学。"
     }
+  ],
+  "marks": [
+    {
+      "start": 258,
+      "end": 348,
+      "text": "Cascading Replay（连锁重放）一定只带起两代、只影响 IS 和 RF 吗？ 不是写死的两代，而是由「Replay Shadow（重放阴影窗口）」的拍数 kkk 决定的"
+    },
+    {
+      "start": 353,
+      "end": 439,
+      "text": "从 Load 提前做 Speculative Wakeup（推测唤醒），到 L1 Tag Check 算出结果并把 L1_Miss_Cancel 广播回后端，中间隔了几拍。"
+    }
   ]
 }
