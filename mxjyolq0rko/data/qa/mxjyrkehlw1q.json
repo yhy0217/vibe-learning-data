@@ -1,0 +1,174 @@
+{
+  "id": "mxjyrkehlw1q",
+  "at": "2026-12-12T05:17:57.641Z",
+  "q": "按照 整个 slides 的逻辑推进思路，给我详细讲解这个 slide 需要了解的所有知识，确认和 sides 覆盖的部分完整和精确。使用递进的，直观易懂的方式呈现。",
+  "attachments": [
+    {
+      "id": "umxjyolqlw2xx",
+      "name": "06_pipeline_interrupts.pdf",
+      "file": "umxjyolqlw2xx-06_pipeline_interrupts.pdf",
+      "relPath": "files/uploads/umxjyolqlw2xx-06_pipeline_interrupts.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxjyolq0rko/files/uploads/umxjyolqlw2xx-06_pipeline_interrupts.pdf",
+      "url": "upload/umxjyolqlw2xx-06_pipeline_interrupts.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 394618,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（385KB）",
+      "thread": "",
+      "uploadedAt": 1797052539405
+    }
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "### 第二步：把「打断」分成三类，理清术语（Slide 6）\n\n**Interrupt（中断）**是总称，按「是谁引起的、能不能等」分成三类："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Synchronous Interrupt（同步中断 / Exception 异常）"
+        },
+        {
+          "name": "Asynchronous Interrupt（异步中断 / 狭义 Interrupt）"
+        },
+        {
+          "name": "Trap（陷阱 / System Call 系统调用）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "谁触发的？",
+          "values": [
+            "绑定在某一条具体指令上（如除零、算术溢出、非法指令）",
+            "来自 CPU 外部，和当前正在跑哪条指令无关（如键盘、网卡、定时器）",
+            "程序故意执行一条特殊指令（如 ECALL / SYSCALL）主动触发异常"
+          ]
+        },
+        {
+          "aspect": "当前指令还能做完吗？",
+          "values": [
+            "不能（Faulting instruction 无法完成）",
+            "当前指令本身没毛病，只是被外部事件叫停",
+            "作为请求入口，转交操作系统处理"
+          ]
+        },
+        {
+          "aspect": "什么时候必须处理？",
+          "values": [
+            "必须立刻处理（否则后面算的全是错的）",
+            "有一定弹性，可以稍等几拍挑个好时机，但不能无限拖延",
+            "执行到这条指令时立刻陷入内核"
+          ]
+        }
+      ],
+      "bottom": "一句话记法：指令自己出事叫 Exception，外面来敲门叫 Async Interrupt，程序主动敲门找操作系统办事叫 Trap。"
+    },
+    {
+      "t": "text",
+      "md": "> **Slide 6 灵魂拷问：既然 Trap 也是跳去执行操作系统代码，为什么不能直接用普通跳转指令 `JAL`（Jump and Link，跳转并保存返回地址）代替？**\n> 1. **权限升不上去**：普通程序跑在低权限的 **User Mode（用户态）**，操作系统跑在高权限的 **Kernel/Supervisor Mode（内核态）**。`JAL` 只是普通跳转，没法切换特权级；而 `Trap` 会由硬件原子化地提权进入内核。\n> 2. **安全与解耦**：如果用 `JAL`，用户程序就得硬编码操作系统的内部函数地址——操作系统一更新地址变了程序就崩，而且恶意程序还能直接跳进内核任意位置搞破坏。`Trap` 强制所有人只能走硬件写死的唯一安全入口（Handler 入口）。"
+    },
+    {
+      "t": "text",
+      "md": "### 第三步：搬进 5-Stage Pipeline 后为什么会乱套？我们的底线是什么？（Slides 10–11）\n\n如果 CPU 是一条指令彻底做完再做下一条，处理中断很简单；但现代 CPU 用的是 **5-Stage Pipeline（五级流水线）**——把一条指令拆成 **IF（取指）→ ID（译码）→ EX（执行）→ MEM（访存）→ WB（写回）** 五个工位，同一时刻有 5 条指令重叠着往前推进（**Overlapped Execution**）。\n\n这立刻引出 **Slide 10 的两大核心难题**：\n1. **多个工位同时报错怎么办？** 比如：第 1 条老指令走到 MEM 才发现内存地址非法，但比它年轻的第 4 条指令早在 IF 取指时就报了 PC 地址错误——按真实时间是年轻指令先报错，按程序顺序却是老指令先出事，听谁的？\n2. **外部的 Asynchronous Interrupt（异步中断）该插在流水线哪个工位处理？**\n\n**Slide 11 给出了硬件必须守住的黄金契约——Precise Interrupt / Exception（精确中断/异常）**：\n哪怕底层是 5 条指令重叠执行，在 Handler 看来，中断也必须像在串行执行（**Serialized ISA Semantics**）里那样，**干干净净地切在两条指令之间**——\n- **所有更老的指令（Older instructions）**：已经彻底执行完毕，结果全部生效。\n- **所有更年轻的指令（Younger instructions）**：像从未发生过一样，不能对寄存器或内存留下任何痕迹。"
+    },
+    {
+      "t": "text",
+      "md": "### 第四步：硬件微架构怎么破局？（Slides 12–16 一步步拆解）\n\n下面这张 L1 级微架构电路图，按 Slide 12 → 16 的推进顺序，一步步搭出 5 级流水线实现 Precise Interrupt 的完整硬件通路："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "5-Stage Pipeline 精确中断/异常的硬件实现（Slides 12–16）",
+      "alt": "5-Stage Pipeline L1 微架构原理图：包含 PC 前的梯形 MUX、带时钟三角的 PC/D/E/M/W 流水线寄存器、V 型凹口 ALU、下方的 Exc 与 PC 传递寄存器、Prio 优先级圆圈、M 阶段 Commit Point 虚线、Cause/EPC 寄存器，以及 Kill F/D/E/M 和 Select Handler PC 回绕控制线",
+      "steps": [
+        {
+          "say": "5-Stage Pipeline 前四个工位都可能报同步异常（PC 地址错、非法指令、ALU 溢出、数据地址错），但发现时不能当场打断——因为前面还有老指令没做完。"
+        },
+        {
+          "say": "硬件在 M 阶段「写内存与写回之前」划出 Commit Point（提交点），并新增 Exc 和 PC 两排流水线寄存器把异常和地址一路往下传；同一条指令若多处报错，Prio 逻辑让早阶段异常覆盖晚阶段异常。"
+        },
+        {
+          "say": "外部 Asynchronous Interrupts（异步中断）不塞在前面，而是直接接入 Commit Point（M 阶段）统一检查，和同步异常共用同一套收尾机制。"
+        },
+        {
+          "say": "一旦有异常或中断抵达 Commit Point：硬件把 PC M 存入 EPC、原因存入 Cause，同时拉高 Kill M/E/D/F，清空出错指令和后面所有年轻指令。"
+        },
+        {
+          "say": "同一拍里，Select Handler PC 切开 PC 前的梯形 MUX 跳转到处理程序；已在 W 阶段的老指令照常完成写回——干干净净达成 Precise Interrupt！"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 840 505\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><g font-family=\"system-ui,-apple-system,sans-serif\"><line x1=\"20\" y1=\"20\" x2=\"44\" y2=\"20\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"50\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Datapath 数据通路</text><line x1=\"185\" y1=\"20\" x2=\"212\" y2=\"20\" style=\"stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"218\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Exception / Kill 控制线</text><line x1=\"380\" y1=\"20\" x2=\"408\" y2=\"20\" style=\"stroke:var(--accent);stroke-width:2;stroke-dasharray:4,3\"/><text x=\"414\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Commit Point（状态更新前的底线）</text><polygon points=\"22,72 44,82 44,118 22,128\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"28\" y=\"91\" font-size=\"11\" style=\"fill:var(--ink-2)\">0</text><text x=\"28\" y=\"117\" font-size=\"11\" style=\"fill:var(--ink-2)\">1</text><line x1=\"4\" y1=\"86\" x2=\"22\" y2=\"86\" style=\"stroke:var(--ink);stroke-width:1.8\"/><text x=\"4\" y=\"79\" font-size=\"11\" style=\"fill:var(--ink-2)\">PC+4</text><line x1=\"44\" y1=\"100\" x2=\"62\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"64\" y=\"60\" width=\"24\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"76\" y=\"103\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">PC</text><polygon points=\"70,140 76,130 82,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><line x1=\"88\" y1=\"100\" x2=\"120\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"122\" y=\"66\" width=\"72\" height=\"68\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"158\" y=\"96\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Inst.</text><text x=\"158\" y=\"114\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Mem</text><line x1=\"194\" y1=\"100\" x2=\"218\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"220\" y=\"60\" width=\"24\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"232\" y=\"103\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">D</text><polygon points=\"226,140 232,130 238,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><line x1=\"244\" y1=\"100\" x2=\"268\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"270\" y=\"66\" width=\"74\" height=\"68\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"307\" y=\"104\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Decode</text><line x1=\"344\" y1=\"100\" x2=\"368\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"370\" y=\"60\" width=\"24\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"382\" y=\"103\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">E</text><polygon points=\"376,140 382,130 388,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><line x1=\"394\" y1=\"80\" x2=\"416\" y2=\"80\" style=\"stroke:var(--ink);stroke-width:2\"/><line x1=\"394\" y1=\"120\" x2=\"416\" y2=\"120\" style=\"stroke:var(--ink);stroke-width:2\"/><polygon points=\"416,58 458,76 458,124 416,142 416,110 430,100 416,90\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"440\" y=\"104\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">ALU</text><line x1=\"458\" y1=\"100\" x2=\"486\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"488\" y=\"60\" width=\"24\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"500\" y=\"103\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">M</text><polygon points=\"494,140 500,130 506,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><line x1=\"512\" y1=\"100\" x2=\"558\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"560\" y=\"66\" width=\"82\" height=\"68\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"592\" y=\"96\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Data</text><text x=\"592\" y=\"114\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Mem</text><line x1=\"642\" y1=\"100\" x2=\"676\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"678\" y=\"60\" width=\"24\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"690\" y=\"103\" font-size=\"13.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">W</text><polygon points=\"684,140 690,130 696,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><line x1=\"702\" y1=\"100\" x2=\"744\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><text x=\"750\" y=\"96\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Writeback</text><text x=\"750\" y=\"112\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">写回寄存器</text><circle cx=\"104\" cy=\"100\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 104,100 V 158\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><text x=\"108\" y=\"152\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">PC Addr Exc</text><path d=\"M 307,134 V 158\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><text x=\"312\" y=\"154\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">Illegal Op</text><path d=\"M 440,132 V 158\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><text x=\"445\" y=\"154\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">Overflow</text><circle cx=\"534\" cy=\"100\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 534,100 V 158\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><text x=\"538\" y=\"152\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">Data Addr Exc</text><g data-step=\"2\"><line x1=\"626\" y1=\"42\" x2=\"626\" y2=\"314\" style=\"stroke:var(--accent);stroke-width:2.2;stroke-dasharray:6,4\"/><text x=\"626\" y=\"36\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--accent)\">Commit Point</text><path d=\"M 104,158 V 198 H 218\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><rect x=\"220\" y=\"178\" width=\"24\" height=\"42\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"232\" y=\"196\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Exc</text><text x=\"232\" y=\"210\" font-size=\"11\" text-anchor=\"middle\" style=\"fill:var(--ink)\">D</text><line x1=\"244\" y1=\"198\" x2=\"289\" y2=\"198\" style=\"stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><circle cx=\"307\" cy=\"198\" r=\"16\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"307\" y=\"202\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Prio</text><path d=\"M 307,158 V 180\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><line x1=\"323\" y1=\"198\" x2=\"368\" y2=\"198\" style=\"stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><rect x=\"370\" y=\"178\" width=\"24\" height=\"42\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"382\" y=\"196\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Exc</text><text x=\"382\" y=\"210\" font-size=\"11\" text-anchor=\"middle\" style=\"fill:var(--ink)\">E</text><line x1=\"394\" y1=\"198\" x2=\"422\" y2=\"198\" style=\"stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><circle cx=\"440\" cy=\"198\" r=\"16\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"440\" y=\"202\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Prio</text><path d=\"M 440,158 V 180\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><line x1=\"456\" y1=\"198\" x2=\"486\" y2=\"198\" style=\"stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><rect x=\"488\" y=\"178\" width=\"24\" height=\"42\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"500\" y=\"196\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Exc</text><text x=\"500\" y=\"210\" font-size=\"11\" text-anchor=\"middle\" style=\"fill:var(--ink)\">M</text><line x1=\"512\" y1=\"198\" x2=\"558\" y2=\"198\" style=\"stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><circle cx=\"576\" cy=\"198\" r=\"16\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"576\" y=\"202\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Prio</text><path d=\"M 534,158 V 170 H 576 V 180\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6\" marker-end=\"url(#arr-red)\"/><circle cx=\"94\" cy=\"100\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 94,100 V 278 H 218\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#arr-ink)\"/><rect x=\"220\" y=\"258\" width=\"24\" height=\"40\" rx=\"2\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><text x=\"232\" y=\"275\" font-size=\"11\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">PC</text><text x=\"232\" y=\"289\" font-size=\"11\" text-anchor=\"middle\" style=\"fill:var(--ink)\">D</text><line x1=\"244\" y1=\"278\" x2=\"368\" y2=\"278\" style=\"stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#arr-ink)\"/><rect x=\"370\" y=\"258\" width=\"24\" height=\"40\" rx=\"2\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><text x=\"382\" y=\"275\" font-size=\"11\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">PC</text><text x=\"382\" y=\"289\" font-size=\"11\" text-anchor=\"middle\" style=\"fill:var(--ink)\">E</text><line x1=\"394\" y1=\"278\" x2=\"486\" y2=\"278\" style=\"stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#arr-ink)\"/><rect x=\"488\" y=\"258\" width=\"24\" height=\"40\" rx=\"2\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><text x=\"500\" y=\"275\" font-size=\"11\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">PC</text><text x=\"500\" y=\"289\" font-size=\"11\" text-anchor=\"middle\" style=\"fill:var(--ink)\">M</text></g><g data-step=\"2-2\"><rect x=\"214\" y=\"172\" width=\"390\" height=\"132\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"3\"><rect x=\"452\" y=\"228\" width=\"158\" height=\"24\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"531\" y=\"244\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Async Interrupts 外部中断</text><path d=\"M 576,228 V 216\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#arr-red)\"/></g><g data-step=\"3-3\"><circle cx=\"576\" cy=\"198\" r=\"21\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"4\"><line x1=\"592\" y1=\"198\" x2=\"676\" y2=\"198\" style=\"stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#arr-red)\"/><rect x=\"678\" y=\"178\" width=\"46\" height=\"42\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"701\" y=\"203\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Cause</text><line x1=\"512\" y1=\"278\" x2=\"676\" y2=\"278\" style=\"stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#arr-ink)\"/><rect x=\"678\" y=\"258\" width=\"46\" height=\"40\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.8\"/><text x=\"701\" y=\"282\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">EPC</text><text x=\"730\" y=\"196\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">存中断原因</text><text x=\"730\" y=\"282\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">存返回地址</text><circle cx=\"606\" cy=\"198\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 606,198 V 136\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-red)\"/><text x=\"632\" y=\"158\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill M</text><path d=\"M 606,198 V 326 H 196\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\"/><circle cx=\"474\" cy=\"326\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 474,326 V 300\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-red)\"/><text x=\"446\" y=\"318\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill E</text><circle cx=\"356\" cy=\"326\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 356,326 V 300\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-red)\"/><text x=\"328\" y=\"318\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill D</text><circle cx=\"206\" cy=\"326\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 206,326 V 300\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#arr-red)\"/><text x=\"178\" y=\"318\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill F</text></g><g data-step=\"4-4\"><rect x=\"672\" y=\"172\" width=\"58\" height=\"132\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"5\"><path d=\"M 196,326 H 33 V 126\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#arr-red)\"/><text x=\"40\" y=\"318\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Select Handler PC</text><line x1=\"4\" y1=\"114\" x2=\"22\" y2=\"114\" style=\"stroke:var(--r-contrast);stroke-width:2\"/><text x=\"4\" y=\"144\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Handler PC</text><rect x=\"674\" y=\"54\" width=\"136\" height=\"92\" rx=\"6\" style=\"fill:none;stroke:var(--ok);stroke-width:2.5\"/><text x=\"742\" y=\"48\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ok)\">老指令照常完成！</text></g><g data-step=\"5-5\"><rect x=\"16\" y=\"66\" width=\"34\" height=\"68\" rx=\"5\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><line x1=\"20\" y1=\"346\" x2=\"820\" y2=\"346\" style=\"stroke:var(--rule);stroke-width:1\"/><g data-say=\"1\"><text x=\"24\" y=\"370\" font-size=\"14.5\" style=\"fill:var(--ink)\">① 前四个工位都可能报 <tspan font-weight=\"bold\">Synchronous Exception</tspan>（地址错/非法指令/溢出），但不能当场跳走，因为前面还有老指令没做完。</text></g><g data-say=\"2\"><text x=\"24\" y=\"398\" font-size=\"14.5\" style=\"fill:var(--ink)\">② 在 M 阶段「写状态前」划定 <tspan font-weight=\"bold\">Commit Point</tspan>，用 Exc / PC 寄存器把异常和地址一路下传；同指令多报错时 <tspan font-weight=\"bold\">Prio</tspan> 让早阶段优先。</text></g><g data-say=\"3\"><text x=\"24\" y=\"426\" font-size=\"14.5\" style=\"fill:var(--ink)\">③ 外部 <tspan font-weight=\"bold\">Asynchronous Interrupts</tspan> 不挂在前面，而是直接接入 M 阶段的 Commit Point 统一检查，复用同一套逻辑。</text></g><g data-say=\"4\"><text x=\"24\" y=\"454\" font-size=\"14.5\" style=\"fill:var(--ink)\">④ 抵达提交点后，硬件把地址写入 <tspan font-weight=\"bold\">EPC</tspan>、原因写入 <tspan font-weight=\"bold\">Cause</tspan>，同时发出 <tspan font-weight=\"bold\">Kill M/E/D/F</tspan> 清空出错指令和所有年轻指令。</text></g><g data-say=\"5\"><text x=\"24\" y=\"482\" font-size=\"14.5\" style=\"fill:var(--ink)\">⑤ 同时 <tspan font-weight=\"bold\">Select Handler PC</tspan> 切开 PC 前的 MUX 跳去处理程序；已在 W 的老指令照常写回——达成 <tspan font-weight=\"bold\">Precise Interrupt</tspan>。</text></g></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 第五步：把 Slides 14–18 的关键设计权衡与答案彻底锁死\n\n1. **为什么需要专门的 `EPC` 和 `Cause` 寄存器？（Slide 14）**\n   - **`EPC` (Exception PC)**：硬件跳去执行 Handler 时必须改写 `PC`；如果不提前把被打断指令的地址存进 `EPC`，原来的 `PC` 被覆盖后，处理完就再也找不回原来的断点继续执行了。\n   - **`Cause`**：所有异常和中断往往跳进同一个或少数几个 Handler 入口，操作系统必须读 `Cause` 才知道「这次到底是溢出了、地址非法了，还是外部时钟敲门了」。\n2. **为什么 Commit Point 必须选在 M 阶段「写内存和写回之前」？（Slides 15 & 18）**\n   - CPU 里真正改变程序永久状态的动作（**Updating Architectural State**）只有两处：M 阶段写 **Data Memory**，以及 W 阶段写回 **Register File**。\n   - 只有把底线划在这两步之前，发现异常时才能通过 `Kill M` 及时刹车，保证出错指令和年轻指令「像从未发生过一样」；一旦写进内存或寄存器，泼出去的水就收不回来了。\n3. **正式回答 Slide 10 的两大难题（Slides 15–16）**：\n   - **难题 1（多个阶段同时异常怎么办？）**：靠**两层优先级**搞定——\n     - **不同指令之间**：异常旗帜（Exception flags）先憋在流水线里一路传到 Commit Point（M 阶段）。因为指令是**严格按程序顺序**流过 M 阶段的，**最老的那条出错指令一定最先到达 M**，抢先触发处理并把后面所有年轻指令全部 `Kill` 掉（哪怕年轻指令在 IF 早就报错了，也会被顺手抹掉）。\n     - **同一条指令内部**：**Earlier stages override later exceptions（早阶段覆盖晚阶段）**。比如一条指令在 IF 取指时就发生了 `PC address Exception`，那取出来的二进制位本来就是垃圾，送到 Decode 肯定又会报 `Illegal Opcode`——后面的报错只是连锁假象，必须以最早的 `PC address Exception` 为准。\n   - **难题 2（外部异步中断在哪处理？）**：直接放在 **Commit Point（M 阶段）**检查。这样硬件只需要维护一套 `EPC / Cause / Kill / Handler PC` 电路，天然满足 Precise Interrupt。"
+    },
+    {
+      "t": "fold",
+      "title": "完整算例演练 + 硬件跳进 Handler 之后怎么收尾 + 全 Slide 核对清单（点击展开）",
+      "md": "### 1. 算例演练：为什么「年轻指令先报错」不会抢老指令的风头？\n假设程序顺序是 `i1`（老）→ `i2` → `i3` → `i4`（新）：\n- **第 $T$ 拍**：`i1` 正在 **MEM** 阶段，`i4` 正在 **IF** 阶段。\n- **同时出事**：`i1` 算出的访存地址越界（报 `Data address Exception`）；`i4` 的 PC 地址没对齐（报 `PC address Exception`）。\n- **如果当场处理会怎样？** 如果 CPU 在 IF 看到 `i4` 报错就立刻跳走，那还没来得及报错的 `i1` 就被忽略了，程序顺序彻底乱套（破坏了 Precise Exception）。\n- **憋到 Commit Point 会怎样？** `i4` 只把异常旗帜记进 `Exc D` 继续往下走；而 `i1` 此时正好就在 **Commit Point（M 阶段）**！于是 `i1` 立刻触发中断：`EPC = PC(i1)`、`Cause = Data Addr Exc`，同时拉高 `Kill M / E / D / F`，把 `i1, i2, i3, i4` 全部清空——`i4` 的异常随之消失（等 Handler 修完 `i1` 返回重跑后，如果还会执行到 `i4`，届时再自然触发即可）。\n\n---\n\n### 2. Slide 18 最后一句：跳进 Handler 之后干什么？（Undergraduate Interrupt Handling）\n硬件把 `PC` 切到 Handler 地址、存好 `EPC` 和 `Cause` 后，剩下的交接由**软件（操作系统 Handler）**完成：\n1. **保存现场（Save Context）**：把通用寄存器压入内核栈（因为刚才提到，被打断的程序没法提前自保）。\n2. **查因处理（Dispatch & Service）**：读 `Cause` 寄存器，分派对应的处理函数（比如缺页就从硬盘把页调进内存，时钟中断就做进程调度）。\n3. **恢复现场并返回（Restore & Return）**：从内核栈恢复通用寄存器，执行特权返回指令（如 `ERET` / `MRET`），硬件把 `EPC` 写回 `PC` 并降权回 User Mode，程序从断点无缝恢复。\n\n---\n\n### 3. 与 PDF 全篇 Slide 逐页核对清单\n| PDF 页码 (Slide 编号) | 对应知识点 | 覆盖状态 |\n|---|---|---|\n| P2 (Slide 2) | Interrupt Control Transfer：Basic Part（计划外调用+返回）与 Tricky Part（被中断线程无法预知） | 已完整覆盖 |\n| P3 (Slide 6) | Interrupt 总称、Synchronous (Exception)、Asynchronous (Interrupt)、Trap (System Call) 及「为何不能用 JAL」 | 已完整覆盖 |\n| P4 (Slide 10) | 5 级流水线 4 处同步异常 + 外部异步中断 + 两大核心问题 | 已完整覆盖 |\n| P5 (Slide 11) | Precise Interrupt/Exception：Serialized ISA Semantics vs Overlapped Execution，老指令全完、新指令如未发生 | 已完整覆盖 |\n| P6–7 (Slides 12–13) | 5 级流水线微架构解法：Commit Point、`Exc/PC` 传递、`Prio`、`Async Interrupts` 接入、`Cause/EPC`、`Kill M/E/D/F`、`Select Handler PC` | 已在 L1 微架构步骤图中 1:1 完整覆盖 |\n| P8 (Slide 14) | `EPC`（防止覆盖 `PC` 导致无法返回）与 `Cause` 寄存器定义 | 已完整覆盖 |\n| P9–10 (Slides 15–16) | Commit Point 选址（写回与访存前）、两大问题的标准答案（Hold flags until M + 早阶段优先 + 外部中断在提交点检查） | 已完整覆盖 |\n| P11 (Slide 18) | 总结：Commit Point 状态未改原则、异常优先级、本科阶段学过的软件中断处理收尾 | 已完整覆盖 |"
+    }
+  ],
+  "marks": [
+    {
+      "start": 185,
+      "end": 211,
+      "text": "绑定在某一条具体指令上（如除零、算术溢出、非法指令）"
+    },
+    {
+      "start": 245,
+      "end": 282,
+      "text": "程序故意执行一条特殊指令（如 ECALL / SYSCALL）主动触发异常"
+    },
+    {
+      "start": 828,
+      "end": 888,
+      "text": "指令自己出事叫 Exception，外面来敲门叫 Async Interrupt，程序主动敲门找操作系统办事叫 Trap"
+    },
+    {
+      "start": 1100,
+      "end": 1120,
+      "text": "用户程序就得硬编码操作系统的内部函数地址"
+    },
+    {
+      "start": 1122,
+      "end": 1159,
+      "text": "操作系统一更新地址变了程序就崩，而且恶意程序还能直接跳进内核任意位置搞破坏"
+    },
+    {
+      "start": 1160,
+      "end": 1197,
+      "text": "Trap 强制所有人只能走硬件写死的唯一安全入口（Handler 入口）。"
+    },
+    {
+      "start": 1624,
+      "end": 1663,
+      "text": "Precise Interrupt / Exception（精确中断/异常）："
+    },
+    {
+      "start": 1679,
+      "end": 1746,
+      "text": "在 Handler 看来，中断也必须像在串行执行（Serialized ISA Semantics）里那样，干干净净地切在两条指令之间"
+    },
+    {
+      "start": 1750,
+      "end": 1851,
+      "text": "所有更老的指令（Older instructions）：已经彻底执行完毕，结果全部生效。\n所有更年轻的指令（Younger instructions）：像从未发生过一样，不能对寄存器或内存留下任何痕迹。"
+    },
+    {
+      "start": 2348,
+      "end": 2368,
+      "text": "但不能当场跳走，因为前面还有老指令没做完"
+    },
+    {
+      "start": 2371,
+      "end": 2398,
+      "text": "在 M 阶段「写状态前」划定 Commit Point"
+    }
+  ]
+}
