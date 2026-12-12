@@ -1,0 +1,61 @@
+{
+  "id": "mxklnxxrpsku",
+  "at": "2026-12-12T15:58:59.727Z",
+  "q": "所以如果要处理 async interrupt，os 对应的 handler 必须先访问 PLIC 来获取什么信息？是比如 NIC 通过 DMA 把数据写到 DRAM 哪里了之类的这样的信息吗？话说这些网络信息接收之类的都必须要走内核态处理吗",
+  "thread": "mxklksa2igmv",
+  "anchor": {
+    "qa": "mxkkzu6x72dd",
+    "start": 1406,
+    "end": 1440,
+    "text": "PLIC（MMIO）锁存 #10 网卡中断⑥ OS 读 ID 并清位"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**PLIC 只告诉操作系统「是谁敲门」，不传数据地址。**OS 读 PLIC 的 **Claim Register（认领寄存器）**，拿到的只是一个 **IRQ ID（中断号，比如 `#10`）**，用来分辨是网卡、硬盘还是键盘响了；至于网卡通过 DMA 把包写到 DRAM 哪儿了，是操作系统网卡驱动在开机初始化时早就划好一块 **DMA Ring Buffer（环形收包队列）**并把首地址写进网卡寄存器的，驱动认出是网卡中断后直接去那个约好的队列里取包就行。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "OS 处理异步中断时的分工",
+      "alt": "三层纵向流程图：PLIC 只负责报中断号给内核网卡驱动，驱动再按早已约好的地址去 DRAM 的 DMA Ring Buffer 取包",
+      "svg": "<svg viewBox=\"0 0 300 268\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"60\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"150\" y=\"32\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PLIC（平台级中断控制器）</text><text x=\"150\" y=\"53\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">只报是谁敲门：中断号 #10 是网卡</text><line x1=\"62\" y1=\"70\" x2=\"62\" y2=\"100\" marker-end=\"url(#arr)\" style=\"stroke:var(--accent);stroke-width:1.8\"/><text x=\"74\" y=\"90\" font-size=\"13\" style=\"fill:var(--accent)\">读 Claim 寄存器拿中断号</text><rect x=\"12\" y=\"104\" width=\"276\" height=\"60\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"150\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">OS NIC Driver（内核网卡驱动）</text><text x=\"150\" y=\"147\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">认出是网卡后，按约定地址直接收包</text><line x1=\"62\" y1=\"164\" x2=\"62\" y2=\"194\" marker-end=\"url(#arr)\" style=\"stroke:var(--accent);stroke-width:1.8\"/><text x=\"74\" y=\"184\" font-size=\"13\" style=\"fill:var(--accent)\">去查预先约好的收包队列</text><rect x=\"12\" y=\"198\" width=\"276\" height=\"60\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--marker);stroke-width:2\"/><text x=\"150\" y=\"220\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">DRAM 中的 DMA Ring Buffer</text><text x=\"150\" y=\"241\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">驱动早把地址给了网卡，不靠 PLIC 传</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "**平时必须走内核态，但超高性能场景可以绕开。**常规电脑里所有软件共用一张网卡，如果允许用户态程序直接碰网卡和物理内存，恶意软件就能偷看别的软件流量甚至把机器搞崩，所以默认由 **Kernel Mode（内核态）**统一收包、解协议再分发；但在高频交易、云网关等嫌进出内核太慢的场景，会用 **Kernel Bypass（内核旁路，如 DPDK、RDMA）**技术，借助硬件隔离把网卡的一条专用队列直接映射给某个用户态程序，让它自己轮询收包、不触发中断也不进内核。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 108,
+      "end": 223,
+      "text": "至于网卡通过 DMA 把包写到 DRAM 哪儿了，是操作系统网卡驱动在开机初始化时早就划好一块 **DMA Ring Buffer（环形收包队列）**并把首地址写进网卡寄存器的，驱动认出是网卡中断后直接去那个约好的队列里取包就行。"
+    },
+    {
+      "start": 312,
+      "end": 321,
+      "text": "按约定地址直接收包"
+    },
+    {
+      "start": 355,
+      "end": 365,
+      "text": "驱动早把地址给了网卡"
+    },
+    {
+      "start": 461,
+      "end": 497,
+      "text": "默认由 **Kernel Mode（内核态）**统一收包、解协议再分发；"
+    },
+    {
+      "start": 498,
+      "end": 588,
+      "text": "在高频交易、云网关等嫌进出内核太慢的场景，会用 **Kernel Bypass（内核旁路，如 DPDK、RDMA）**技术，借助硬件隔离把网卡的一条专用队列直接映射给某个用户态程序"
+    },
+    {
+      "start": 589,
+      "end": 609,
+      "text": "让它自己轮询收包、不触发中断也不进内核。"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "id": "mxklht0hd9t8",
+  "at": "2026-12-12T15:54:13.409Z",
+  "q": "我在想为什么需要把数据物理意义上搬运到 DRAM 而不能直接走 address decoder 然后路由到 NIC 来读取它的内存，是因为有可能这个外部 device 根本没有自己的内存吗",
+  "thread": "mxklf5jn6gdq",
+  "anchor": {
+    "qa": "mxkkzu6x72dd",
+    "start": 1766,
+    "end": 1810,
+    "text": "w 读 PLIC 查出 #10 网卡 → 读 DRAM 取包 → 写 PLIC 清中断！"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "不是因为网卡没内存——NIC 自己其实有一小块片上缓存，早期电脑也真用过你说的办法，叫 **PIO（Programmed I/O，程序控制 I/O）**，让 CPU 走 Address Decoder 直接去读 NIC。现在必须靠 **DMA（Direct Memory Access，直接内存访问）** 先搬进 DRAM，是因为三个硬伤：**网卡缓存太小**（不赶紧腾空，新包进来就会把旧包挤丢）、**别让 CPU 干等搬砖**（走外设总线读 NIC 奇慢，PIO 会把 CPU 活活卡死），以及通过 Address Decoder 读外设属于 **MMIO（Memory-Mapped I/O，内存映射 I/O）**、**禁止走 Cache（高速缓存）**，而搬进 DRAM 后 CPU 既解放了双手，又能走高速 Cache 批量处理。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么不让 CPU 直接读 NIC，而要先 DMA 进 DRAM",
+      "alt": "上下对比图：上排是 PIO 模式，CPU 走慢速外设总线直接读 NIC 导致卡死且易丢包；下排是 DMA 模式，DMA 后台搬进 DRAM 腾空网卡，CPU 照常干活且能走 Cache 高速读",
+      "svg": "<svg viewBox=\"0 0 300 242\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"a-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><text x=\"10\" y=\"20\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">直接读 NIC（PIO 模式）</text><rect x=\"10\" y=\"30\" width=\"68\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"44\" y=\"56\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">CPU</text><rect x=\"198\" y=\"30\" width=\"92\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"244\" y=\"49\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">NIC 缓存</text><text x=\"244\" y=\"65\" font-size=\"12\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">容量极小</text><path d=\"M 198 51 H 82\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#a-red)\"/><text x=\"140\" y=\"44\" font-size=\"12.5\" text-anchor=\"middle\" style=\"fill:var(--r-contrast)\">慢速外设总线</text><text x=\"140\" y=\"67\" font-size=\"12\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">MMIO 无缓存</text><text x=\"10\" y=\"94\" font-size=\"13\" style=\"fill:var(--ink)\">CPU 搬运时被卡死，网卡慢了会丢包</text><line x1=\"10\" y1=\"108\" x2=\"290\" y2=\"108\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,3\"/><text x=\"10\" y=\"128\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">先搬进主存（DMA 模式）</text><rect x=\"10\" y=\"138\" width=\"56\" height=\"44\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"38\" y=\"165\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">CPU</text><rect x=\"114\" y=\"138\" width=\"68\" height=\"44\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"148\" y=\"158\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">DRAM</text><text x=\"148\" y=\"174\" font-size=\"12\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">大主存</text><rect x=\"232\" y=\"138\" width=\"58\" height=\"44\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"261\" y=\"165\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">NIC</text><path d=\"M 232 160 H 186\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#a-blue)\"/><text x=\"209\" y=\"152\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--accent)\">DMA</text><path d=\"M 114 160 H 70\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#a-ok)\"/><text x=\"92\" y=\"152\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ok)\">Cache</text><text x=\"10\" y=\"206\" font-size=\"13\" style=\"fill:var(--ink)\">DMA 后台搬进大主存，网卡腾空不丢包</text><text x=\"10\" y=\"227\" font-size=\"13\" style=\"fill:var(--ink)\">CPU 全程照常干活，读主存还能用 Cache</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 73,
+      "end": 105,
+      "text": "让 CPU 走 Address Decoder 直接去读 NIC"
+    },
+    {
+      "start": 162,
+      "end": 187,
+      "text": "网卡缓存太小（不赶紧腾空，新包进来就会把旧包挤丢）"
+    },
+    {
+      "start": 188,
+      "end": 230,
+      "text": "别让 CPU 干等搬砖（走外设总线读 NIC 奇慢，PIO 会把 CPU 活活卡死）"
+    },
+    {
+      "start": 233,
+      "end": 346,
+      "text": "通过 Address Decoder 读外设属于 MMIO（Memory-Mapped I/O，内存映射 I/O）、禁止走 Cache（高速缓存），而搬进 DRAM 后 CPU 既解放了双手，又能走高速 Cache 批量处理。"
+    }
+  ]
+}
