@@ -1,0 +1,71 @@
+{
+  "id": "mxkz0tqbpcnh",
+  "at": "2026-12-12T22:12:55.811Z",
+  "q": "那教科书的标准五级 pipeline 也是使用了 MSHR 的么，还是他的假设就是 M 可以一拍出",
+  "thread": "mxktwsw3z2vs",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**不用 MSHR！** 教科书的标准五级按序流水线（`IF / ID / EX / MEM / WB`）默认假设 **`MEM` 级 1 拍就能出结果**（也就是 L1 Cache 命中只要 1 拍）；如果真的接上真实缓存并发生了 **L1 Miss**，它用的也不是 MSHR，而是最简单粗暴的 **Blocking Cache（阻塞式缓存）**——直接把整条流水线原地冻结（Global Stall），全员干等几百拍直到数据回来再解冻。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "标准五级 In-Order 流水线"
+        },
+        {
+          "name": "现代乱序超标量核（OoO）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "L1 Hit（命中）",
+          "values": [
+            "MEM 级 1 拍直接出数据，流顺往前走",
+            "按 L1 Hit 延迟提前做 Speculative Wakeup，无缝接力"
+          ]
+        },
+        {
+          "aspect": "L1 Miss（缺失）",
+          "values": [
+            "拉高全局 Stall，关掉所有流水级寄存器使能，全线冻结干等",
+            "挂号进 MSHR，Cancel 误发射的消费者，主干道立刻让出来"
+          ]
+        },
+        {
+          "aspect": "要不要 MSHR？",
+          "values": [
+            "不要！同一时间最多只处理 1 个 Miss，一个小状态机就够了",
+            "必须有！要同时记十几条在飞的 Miss 分别对应哪个物理寄存器"
+          ]
+        },
+        {
+          "aspect": "访存通路状态",
+          "values": [
+            "Stay Idle（彻底发呆，后面所有指令全被堵死）",
+            "永不发呆（Hit-under-Miss / Miss-under-Miss 并发跑）"
+          ]
+        }
+      ],
+      "bottom": "正是因为乱序核允许后面的指令「超车」继续执行，才必须把 Blocking Cache 升级成带 MSHR 的 Non-Blocking Cache，不然一遇 Miss 全核白瞎。"
+    },
+    {
+      "t": "text",
+      "md": "所以你刚才问「访存通路是不是 stay idle」，**在教科书五级按序流水线里，答案还真是「对，就是全线发呆干等」**；但到了现代乱序核，为了不让一条 200 拍的内存访问把整个 6-wide/8-wide 后端全卡死，才专门发明了 **Non-Blocking Cache + MSHR** 来把等待和继续干活解耦开。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 125,
+      "end": 201,
+      "text": "而是最简单粗暴的 Blocking Cache（阻塞式缓存）——直接把整条流水线原地冻结（Global Stall），全员干等几百拍直到数据回来再解冻。"
+    },
+    {
+      "start": 1017,
+      "end": 1112,
+      "text": "到了现代乱序核，为了不让一条 200 拍的内存访问把整个 6-wide/8-wide 后端全卡死，才专门发明了 Non-Blocking Cache + MSHR 来把等待和继续干活解耦开。"
+    }
+  ]
+}

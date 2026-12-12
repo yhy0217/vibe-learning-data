@@ -27,5 +27,22 @@
       "title": "延伸：L1 → L2 → L3 → DRAM 这条长链路上，每一级怎么接力、为什么不会张冠李戴？（点击展开）",
       "md": "每一级缓存其实都长着一套类似的 **Tag Check + MSHR（或 Transaction ID）** 机制，像接力赛一样一层层往下递：\n\n1. **L1 Miss**：L1 分配 `L1_MSHR #0`，发请求给 L2，顺带贴上标签 `src_id = #0`。\n2. **L2 查表**：\n   - 如果 **L2 Hit**（~12 拍）：L2 根本不用找 L3，直接把 64B 数据贴回原标签 `#0` 送回 L1，拉高 `Fill_Valid = 1`。\n   - 如果 **L2 Miss**：L2 在自己的 MSHR 里登记（记住「这份数据拿到后要还给 L1 的 `#0`」），再发往 L3；L3 Miss 再发往内存控制器（Memory Controller）去读 DRAM。\n3. **为什么同时飞几十条请求也不会张冠李戴？**\n   - 因为每条内存返回包都带着**地址 + 事务编号（Transaction ID / MSHR_ID）**，哪怕先发的 `Load A` 去了 DRAM（200 拍）、后发的 `Load C` 命中 L2（12 拍）先回来了，L1 也只会按 `Load C` 的 `#1` 号牌精准唤醒 `Load C` 的消费者，完全不会错配到 `P12`。\n4. **合并优化（Secondary Miss Merging）**：如果 `Load A` 正在等 `0x4000` 这条 64B 缓存行回来，中途 `Load D` 也来读同一行里的 `0x4008`（也 Miss 了），MSHR 会直接把 `Load D` 合并挂到 `#0` 下面，**不重复向 L2 发第二次请求**，等 64B 回来时一口气同时唤醒 `Load A` 和 `Load D`！"
     }
+  ],
+  "marks": [
+    {
+      "start": 97,
+      "end": 235,
+      "text": "CPU 是在 Load 刚算出地址（AGU 拍）、还没查 L1 时就先「盲猜肯定命中」，提前把 P12 广播出去让消费者 I2 起跑；下一拍 Load 才进 L1 做 Tag Check。如果等到 Tag Check 完再广播，I2 每次都会白等 2 拍，L1 命中也会变慢。"
+    },
+    {
+      "start": 551,
+      "end": 707,
+      "text": "现代 CPU 用的全是 Non-Blocking Cache（非阻塞缓存）：Load A Miss 后挂进 MSHR 就让开主干道了，下一拍 Load B 照样冲进 L1——命中就直接拿数据走（Hit-under-Miss），再 Miss 就领第二张 MSHR 号并发去查内存（Miss-under-Miss）。"
+    },
+    {
+      "start": 1660,
+      "end": 1785,
+      "text": "当连续发生太多 Miss、把 MSHR 登记簿的所有号牌全部占满（比如 16 个槽全用光）时，第 17 条 Miss 的 Load 才会被迫卡住（Stall）等前面某条内存返回释放号牌；在这之前，整个访存流水线和 L1 Cache 一直都在全速运转。"
+    }
   ]
 }
