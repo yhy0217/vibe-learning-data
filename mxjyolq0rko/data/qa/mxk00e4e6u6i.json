@@ -1,0 +1,29 @@
+{
+  "id": "mxk00e4e6u6i",
+  "at": "2026-12-12T05:52:49.022Z",
+  "q": "handler 入口地址这个部分和 firmware (固件） 的概念之间的联系是什么来着",
+  "thread": "mxjz1zjdb9rp",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "核心联系就一句话：**OS 还没启动前，是 Firmware（固件，固化在芯片 ROM/Flash 里的最底层软件，如 RISC-V 的 OpenSBI、PC 的 UEFI/BIOS）最先跑起来，并且永远握着最高特权级的 Handler 入口。**\n\n所以 Handler 入口不是只能给 OS 用，而是**按特权级分层的**：Firmware 管最高层的硬件兜底入口（如 RISC-V 的 **`mtvec`**），OS 管日常的内核入口（如 **`stvec`**）。"
+    },
+    {
+      "t": "fold",
+      "title": "从开机到运行：Firmware 和 OS 怎么交接 Handler 入口？",
+      "md": "1. **开机瞬间（OS 还没影）**：CPU 通电后先从 ROM 跑 **Firmware**（处于最高权限的 **M-Mode / Machine Mode，机器态**）。Firmware 会第一时间把 **`mtvec`** 指向**固件自己写的 Handler**，防止启动过程中出异常直接死机。\n2. **加载 OS 后（分层接管）**：Firmware 把 OS 内核搬进内存并启动（OS 跑在次一级的 **S-Mode / Supervisor Mode，监管态**）。OS 把自己的处理程序地址填进 **`stvec`**。\n3. **日常运行（Delegation，异常委托）**：\n   - **日常异常/系统调用**（如缺页、用户态 `ecall`）：Firmware 通过委托寄存器（`medeleg`/`mideleg`）直接下放给 OS，硬件直接跳进 **`stvec`**，不用绕道固件。\n   - **最底层硬件操作**（如关机、核间通信、固件级硬件错误）：OS 权限不够，必须跳进 **`mtvec`** 由 **Firmware**（如 OpenSBI）处理；OS 自己甚至也会发 `ecall` 叫 Firmware 帮忙干活。\n4. **无 OS 的单片机/嵌入式场景**：没有操作系统，**Firmware 就是全部程序**，芯片出厂约定的固定地址上直接烧着一张 **Interrupt Vector Table（中断向量表）**，所有 Handler 入口全指向 Firmware 里的函数。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 9,
+      "end": 120,
+      "text": "OS 还没启动前，是 Firmware（固件，固化在芯片 ROM/Flash 里的最底层软件，如 RISC-V 的 OpenSBI、PC 的 UEFI/BIOS）最先跑起来，并且永远握着最高特权级的 Handler 入口。"
+    },
+    {
+      "start": 267,
+      "end": 326,
+      "text": "CPU 通电后先从 ROM 跑 Firmware（处于最高权限的 M-Mode / Machine Mode，机器态）"
+    }
+  ]
+}

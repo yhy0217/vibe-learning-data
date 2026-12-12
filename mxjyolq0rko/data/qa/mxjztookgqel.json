@@ -1,0 +1,40 @@
+{
+  "id": "mxjztookgqel",
+  "at": "2026-12-12T05:47:36.116Z",
+  "q": "这个应该怎么理解？\n你的意思是说我们在流水线中处理 sync exception 在 handler 介入的时刻要和在单指令 / 周期无流水线中处理一样？这个 handler 是 os 提供的吗还是 HW 提供的？这个要求是只针对 exception 还是 trap, async interrupt 都需要 follow 这个 rule？\n所以只要是在 data mem 之前正常写入之前都有可能产生异常，也有可能在写入一半产生异常。如果是前者的话那可直接 flush（整个 pipeline 在 WB 之前不可逆的改动只有 DMEM？这就是你为什么说它是 commit point 吗？），后者的话是否需要保存现场？你说 sync exception 的话指令不能继续做完必须马上处理，处理是 os 来处理吗？和 trap handler 一个入口？\n我们如果要处理 sync exception，难道不是只需要有一个 register / 多个 registers save 最老的抛出异常的指令所在的阶段（错误处理后自动清 0 拉低 valid，如果 pipeline 中任意更年轻指令看到 register 已经有 valid == 1 则不再写入，反正他们都会在这个指令被处理后清除掉？还是说我们必须 handle 每一个 exception?)，在 exception 当拍把更年轻的指令全部 flush （这里全局 flush 好像叫 kill？也就是拉低所有 prev stage / 最老异常 stage 以及之前的所有 stage pipeline 保存的控制逻辑 / 拉低 valid）然后 stall 所有上游阶段及当前阶段直到下游排空，再处理 sync exception?",
+  "thread": "mxjz1zjdb9rp",
+  "anchor": {
+    "qa": "mxjyrkehlw1q",
+    "start": 2301,
+    "end": 2661,
+    "text": "① 前四个工位都可能报 Synchronous Exception（地址错/非法指令/溢出），但不能当场跳走，因为前面还有老指令没做完。② 在 M 阶段「写状态前」划定 Commit Point，用 Exc / PC 寄存器把异常和地址一路下传；同指令多报错时 Prio 让早阶段优先。③ 外部 Asynchronous Interrupts 不挂在前面，而是直接接入 M 阶段的 Commit Point 统一检查，复用同一套逻辑。④ 抵达提交点后，硬件把地址写入 EPC、原因写入 Cause，同时发出 Kill M/E/D/F 清空出错指令和所有年轻指令。⑤ 同时 Select Handler PC 切开 PC 前的 MUX 跳去处理程序；已在 W 的老指令照常写回——达成 Precise Interrupt。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的直觉抓得非常准！**Precise Interrupt（精确中断/异常）**的意思正是：不管流水线里几条指令混在一起跑，**OS Handler（操作系统处理程序）**接手那一刻看到的现场，必须和「单周期一条条顺序执行」一模一样——**Synchronous Exception（同步异常）**、**Trap（系统调用）**、**Asynchronous Interrupt（异步中断）**三者全都要遵守这条底线。\n\nHandler 代码是 **OS（操作系统）**提供的，三类事件通常共用同一个（或同一张向量表里的）内核入口；硬件只负责切特权态、把出错地址记进 **EPC**、把原因记进 **Cause**，然后把 PC 切过去，OS 靠读 **Cause** 决定怎么处理。"
+    },
+    {
+      "t": "fold",
+      "title": "① 为什么 Commit Point 卡在 DMEM 前？「写到一半」怎么办？",
+      "md": "- **只有两处不可逆改动**：在这条五级流水线里，会真正改写 **Architectural State（架构状态，软件看得见的永久状态）**的地方只有 **M 阶段写 Data Memory** 和 **W 阶段写 Register File**。把 **Commit Point（提交点）**设在「写 DMEM 之前」，意味着此前出任何错都没留下永久痕迹，直接 **Kill / Flush（冲刷清空）**就行，不用回滚。\n- **不会出现「写到一半出错」**：硬件在 M 阶段会**先做完**地址对齐、权限和缺页检查，确认 100% 合法才拉高内存写使能真正落盘；一旦检查不通过，当拍直接 `Kill M` 禁止写入，根本不会写到一半。\n- **谁来保存现场**：硬件只自动存最关键的 **EPC** 和 **Cause**；至于通用寄存器等完整现场，由 **OS Handler** 开头的代码自己压栈保存，处理完（如补好缺页）再恢复。"
+    },
+    {
+      "t": "fold",
+      "title": "② 你提的「当场 Kill 年轻指令 + Stall 等老指令排空」行不行？",
+      "md": "先答你的括号问题：**不需要处理每一个异常**，硬件只处理**最老那条出错指令的第一个异常**，后面年轻指令的异常全直接丢弃（因为修好后重跑会重新执行，进程被杀就更不用管了）。\n\n你设计的「当场记下异常、Kill 年轻指令、Stall 上游等下游老指令排空」**逻辑上能跑通，而且已经抓住了『必须等老指令做完』的本质**！但硬件实战里大家选课件的「顺水推舟到 M 阶段再统一处理」，是因为有三个工程痛点：\n\n1. **下游老指令可能半路也报错**：比如 E 阶段指令报错后你刚记下它并 Stall 上游，结果下一拍 M 阶段更老的指令也报了访存异常——你必须加一套跨级比较逻辑，把刚才记的年轻异常覆盖掉。\n2. **控制电路和布线太复杂**：你要为 F/D/E/M 每一级单独做「只杀比我年轻的、停住我自己和上游、放行比我老的」的局部 Kill + 排空状态机，还得兼顾排空期间突然来的 **Asynchronous Interrupt**。\n3. **Commit Point 方案以零代价换极简**：异常本来就是极低概率事件，让 `Exc` 标志和 `PC` 顺着流水线多流 1~2 拍到 M 阶段，**几乎不损性能**，却天然实现了「老指令先到、自动覆盖新指令」，连外部异步中断也能一起在 M 阶段**一刀切 `Kill M/E/D/F`**，完全省掉了 Stall 和排空状态机。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 46,
+      "end": 201,
+      "text": "不管流水线里几条指令混在一起跑，**OS Handler（操作系统处理程序）**接手那一刻看到的现场，必须和「单周期一条条顺序执行」一模一样——Synchronous Exception（同步异常）、Trap（系统调用）、**Asynchronous Interrupt（异步中断）**三者全都要遵守这条底线。"
+    },
+    {
+      "start": 202,
+      "end": 257,
+      "text": "Handler 代码是 **OS（操作系统）**提供的，三类事件通常共用同一个（或同一张向量表里的）内核入口；"
+    }
+  ]
+}
