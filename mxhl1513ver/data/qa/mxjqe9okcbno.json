@@ -1,0 +1,25 @@
+{
+  "id": "mxjqe9okcbno",
+  "at": "2026-12-12T01:23:40.292Z",
+  "q": "你认为这边的说法准确吗\n所以 superscalar 是一个 multiple issue 具体实现？然后 multiple issue 对于不同实现的分类的划分方式是根据“谁来发现并行”划分的？但是这个难道不是 dynamic scheduling 的概念吗，为什么要把 multiple-issue 和 dynamic scheduling 的概念混在一起",
+  "thread": "mxjq883k9z2h",
+  "anchor": {
+    "qa": "mxji1gphujjb",
+    "start": 2827,
+    "end": 3707,
+    "text": "4. 评估一个 pipeline 微架构，看哪几个“旋钮”\n你的三分法（宽度、issue 顺序、completion 顺序）方向对，但它们是流水线里互相独立的几个开关，不是前端/后端的分工。我建议这样列：\n\n\n\n维度\n取值\n它决定什么\n\n\n\n① 宽度 NNN（以及每一级各自的宽度）\nScalar（N=1N=1N=1）或 Multiple-issue（N>1N>1N>1）\n理想 CPI = 1/N1/N1/N。最窄的那一级是瓶颈\n\n\n② 谁发现并行\n硬件（Superscalar）、编译器（VLIW）、两者分工（EPIC）\n硬件复杂度，以及二进制是否兼容\n\n\n③ Issue 顺序\nIn-order issue 或 Out-of-order issue\n前面的指令被卡住时，后面能不能越过它先走\n\n\n④ Completion / Commit 顺序\nIn-order 或 Out-of-order completion；commit（提交）通常按序\n会不会出现 WAW、WAR，以及异常能不能精确恢复\n\n\n⑤ 其他\n功能单元的延迟差异、Register Renaming、取指宽度、D$ 端口数\n决定 ①–④ 是否真能发挥作用\n\n\nIn-order issue 不等于 dynamic scheduling。\n\nIn-order issue：指令必须按程序顺序离开 Issue 阶段，队头被卡住，后面全部陪着等。Slide 7 里 add x7 排在被卡住的 add x6 后面就是这样。\nDynamic scheduling（动态调度）：硬件在运行时重排执行顺序，让后面已经就绪的指令越过被卡住的指令，也就是 Out-of-order issue/execute。Slide 2 的 “Next: dynamic scheduling … out-of-order processing” 说的就是它。\n顺序 superscalar 的硬件也在“动态”检查同组指令能不能同拍走，但那只是检查依赖，不改变顺序，所以不算 dynamic scheduling。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "准确，这正是 Slide 24 的划分：**Multiple-issue（多发射，一拍发多条）**是总称，**Superscalar（超标量）**、**VLIW**、**EPIC** 都是它的具体实现，区别在于由硬件还是编译器来发现并行。\n\n这并没有把 **Dynamic Scheduling（动态调度，硬件打乱顺序让就绪指令超车）** 混在一起：顺序 Superscalar 里硬件只按原顺序检查队头几条能否同拍发走，绝不超车；把「硬件多发射」和「动态调度」两个独立开关叠加在一起，才是 Slide 24 第四项的 **Dynamically-scheduled superscalar**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "多发射与动态调度的关系",
+      "alt": "三张纵向卡片区分 VLIW 与 EPIC、顺序 Superscalar，以及叠加了动态调度的 Dynamically-scheduled Superscalar",
+      "svg": "<svg viewBox=\"0 0 300 256\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L10,5 L0,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"150\" y=\"20\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Multiple-issue（一拍发多条）的常见路线</text><rect x=\"12\" y=\"32\" width=\"276\" height=\"56\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"24\" y=\"53\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">VLIW 与 EPIC</text><text x=\"24\" y=\"74\" font-size=\"13\" style=\"fill:var(--ink-2)\">由编译器提前挑出可并行的指令打包</text><rect x=\"12\" y=\"100\" width=\"276\" height=\"56\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"121\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">In-order Superscalar（顺序超标量）</text><text x=\"24\" y=\"142\" font-size=\"13\" style=\"fill:var(--ink-2)\">硬件只检查队头能否同拍发，不改顺序</text><line x1=\"150\" y1=\"156\" x2=\"150\" y2=\"182\" marker-end=\"url(#arr)\" style=\"stroke:var(--r-causes);stroke-width:2\"/><text x=\"160\" y=\"174\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">再叠加动态调度</text><rect x=\"12\" y=\"186\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:2\"/><text x=\"24\" y=\"208\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Dynamically-scheduled Superscalar</text><text x=\"24\" y=\"229\" font-size=\"13\" style=\"fill:var(--ink-2)\">硬件既找并行，又允许就绪指令先执行</text></svg>"
+    }
+  ]
+}
