@@ -1,0 +1,93 @@
+{
+  "id": "mxkqx35071wz",
+  "at": "2026-12-12T18:26:04.452Z",
+  "q": "一般有哪些独立功能单元流水线？\n如果多个独立功能单元流水线需要同样的硬件怎么办？比如 ALU 和 FPU 都需要 DMEM？",
+  "quotes": [
+    "长度各异的独立功能单元流水线（Execution Pipes）"
+  ],
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先纠正一个非常关键的直觉：**在现代 CPU 里，ALU 和 FPU 根本不直接访问 DMEM（L1 D-Cache）！** 算术/浮点流水线只负责「读寄存器 → 算 → 写回寄存器」，所有读写内存的活（哪怕是浮点加载指令 `FLD`）全部统一交给专门的 **Memory Pipe（访存流水线）** 去干。\n\n但你顺着问出来的核心问题——**「如果多条独立流水线真的要抢同一块昂贵硬件（比如 2 条 Load + 1 条 Store 同时抢 L1 D-Cache，或两条算术管线抢同一个写回端口）怎么办？」**——正是微架构里最经典的 **Structural Hazard（结构冒险）** 处理艺术。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "L1 微架构原理图：现代超标量后端的独立 Execution Pipes 与共享硬件（L1 D-Cache / 写回口）仲裁",
+      "alt": "L1 微架构原理图：左侧 Issue Queue & Select Arbiter 分发到 6 条执行端口——Port 0 共享给 Int ALU 0 与 Branch、Port 1 共享给 Int ALU 1 与 3 拍 Int Mul、Port 2 接 4 拍 FP FMA/Add（标注 ALU 与 FPU 只算寄存器不碰 DMEM）、Port 3/4/5 接 2 个 Load AGU 与 1 个 Store AGU；这 3 条访存流水线共同接入黄色高亮的共享 L1 D-Cache（内部画梯形 Bank Arbiter MUX 与 4 个独立 Bank 实现 2R1W 多端口与分 Bank 并发），Load 读出的数据经右侧实线统一写回 Int/FP Unified PRF；上方算术与浮点结果经梯形 Write Port Arbiter MUX 写回 Unified PRF",
+      "svg": "<svg viewBox=\"0 0 880 436\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"p-ink\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"p-acc\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"p-ok\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"880\" height=\"436\" style=\"fill:var(--sheet)\"/><rect x=\"14\" y=\"8\" width=\"852\" height=\"26\" rx=\"4\" style=\"fill:var(--paper)\"/><text x=\"26\" y=\"26\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">现代乱序超标量后端：独立 Execution Pipes 分工，以及多管线共享硬件的 4 种仲裁方式</text><rect x=\"18\" y=\"46\" width=\"118\" height=\"344\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><polygon points=\"18,370 28,376 18,382\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"77\" y=\"196\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Issue Queue</text><text x=\"77\" y=\"216\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">&amp; Select</text><text x=\"77\" y=\"238\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">按端口仲裁发射</text><text x=\"77\" y=\"256\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">同端口每拍只放1条</text><rect x=\"194\" y=\"46\" width=\"186\" height=\"50\" rx=\"4\" style=\"fill:var(--paper);fill-opacity:0.5;stroke:var(--accent);stroke-width:1.3;stroke-dasharray:4,3\"/><polygon points=\"204,52 246,60 246,82 204,90 204,76 214,71 204,66\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"228\" y=\"75\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ALU 0</text><rect x=\"264\" y=\"55\" width=\"106\" height=\"32\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"317\" y=\"75\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Branch (1拍)</text><path d=\"M 136,71 H 192\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"164\" y=\"64\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--accent)\">Port 0</text><path d=\"M 380,71 H 674\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"527\" y=\"64\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">简单整数 (1拍) 与分支共享 Port 0（Select 互斥）</text><rect x=\"194\" y=\"106\" width=\"232\" height=\"50\" rx=\"4\" style=\"fill:var(--paper);fill-opacity:0.5;stroke:var(--accent);stroke-width:1.3;stroke-dasharray:4,3\"/><polygon points=\"204,112 246,120 246,142 204,150 204,136 214,131 204,126\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"228\" y=\"135\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ALU 1</text><rect x=\"264\" y=\"115\" width=\"50\" height=\"32\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"264,137 271,141 264,145\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"289\" y=\"135\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">Mul1</text><rect x=\"314\" y=\"115\" width=\"50\" height=\"32\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"314,137 321,141 314,145\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"339\" y=\"135\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">Mul2</text><rect x=\"364\" y=\"115\" width=\"50\" height=\"32\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"364,137 371,141 364,145\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"389\" y=\"135\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">Mul3</text><path d=\"M 136,131 H 192\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"164\" y=\"124\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--accent)\">Port 1</text><path d=\"M 426,131 H 674\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"550\" y=\"124\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">复杂整数 Mul (3拍) / Div</text><rect x=\"194\" y=\"170\" width=\"46\" height=\"34\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"194,194 201,198 194,202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"217\" y=\"191\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">FP1</text><rect x=\"240\" y=\"170\" width=\"46\" height=\"34\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"240,194 247,198 240,202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"263\" y=\"191\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">FP2</text><rect x=\"286\" y=\"170\" width=\"46\" height=\"34\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"286,194 293,198 286,202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"309\" y=\"191\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">FP3</text><rect x=\"332\" y=\"170\" width=\"46\" height=\"34\" rx=\"2\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"332,194 339,198 332,202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.2\"/><text x=\"355\" y=\"191\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink)\">FP4</text><path d=\"M 136,187 H 192\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"164\" y=\"180\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--accent)\">Port 2</text><path d=\"M 378,187 H 674\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><rect x=\"398\" y=\"160\" width=\"256\" height=\"22\" rx=\"4\" style=\"fill:var(--accent-soft)\"/><text x=\"526\" y=\"175\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">ALU 与 FPU 只算寄存器，永远不碰 DMEM！</text><polygon points=\"204,242 246,250 246,272 204,280 204,266 214,261 204,256\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"228\" y=\"265\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">AGU 0</text><path d=\"M 136,261 H 202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"164\" y=\"254\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">Port 3</text><path d=\"M 246,261 H 460\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#p-ink)\"/><text x=\"353\" y=\"254\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink)\">Load 0 地址（含浮点 FLD）</text><polygon points=\"204,296 246,304 246,326 204,334 204,320 214,315 204,310\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"228\" y=\"319\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">AGU 1</text><path d=\"M 136,315 H 202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"164\" y=\"308\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">Port 4</text><path d=\"M 246,315 H 460\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#p-ink)\"/><text x=\"353\" y=\"308\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink)\">Load 1 地址</text><polygon points=\"204,350 246,358 246,380 204,388 204,374 214,369 204,364\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"228\" y=\"373\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">AGU 2</text><path d=\"M 136,369 H 202\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#p-ink)\"/><text x=\"164\" y=\"362\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">Port 5</text><path d=\"M 246,369 H 460\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#p-ink)\"/><text x=\"353\" y=\"362\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink)\">Store 地址 + 写入数据</text><rect x=\"462\" y=\"236\" width=\"236\" height=\"156\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.2;stroke:var(--r-causes);stroke-width:2\"/><text x=\"580\" y=\"256\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">共享硬件：L1 D-Cache (DMEM)</text><polygon points=\"474,268 510,282 510,352 474,366\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"492\" y=\"314\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Bank</text><text x=\"492\" y=\"328\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">仲裁</text><rect x=\"534\" y=\"268\" width=\"70\" height=\"38\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"569\" y=\"291\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 0</text><rect x=\"614\" y=\"268\" width=\"70\" height=\"38\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"649\" y=\"291\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 1</text><rect x=\"534\" y=\"316\" width=\"70\" height=\"38\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"569\" y=\"339\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 2</text><rect x=\"614\" y=\"316\" width=\"70\" height=\"38\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"649\" y=\"339\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Bank 3</text><path d=\"M 510,295 H 532\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\" marker-end=\"url(#p-ink)\"/><path d=\"M 510,335 H 532\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\" marker-end=\"url(#p-ink)\"/><text x=\"580\" y=\"378\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">多端口(2R1W) + 分 Bank 并发；撞同 Bank 才排队</text><polygon points=\"676,54 710,70 710,188 676,204\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"693\" y=\"126\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">WB</text><text x=\"693\" y=\"141\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">仲裁</text><rect x=\"736\" y=\"52\" width=\"126\" height=\"154\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><polygon points=\"736,186 746,192 736,198\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"799\" y=\"108\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Int / FP</text><text x=\"799\" y=\"128\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">Unified PRF</text><text x=\"799\" y=\"152\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">多写口 + Bypass</text><text x=\"799\" y=\"170\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">接住所有管线结果</text><path d=\"M 710,129 H 734\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#p-ink)\"/><path d=\"M 698,314 H 799 V 208\" style=\"fill:none;stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#p-ok)\"/><text x=\"799\" y=\"334\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">Load 读回数据</text><text x=\"799\" y=\"352\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">直写 Int 或 FP PRF</text><text x=\"799\" y=\"368\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">（绝不绕路进 FPU）</text><rect x=\"14\" y=\"402\" width=\"852\" height=\"26\" rx=\"4\" style=\"fill:var(--paper)\"/><text x=\"440\" y=\"420\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">解决「抢硬件」四大法宝：① 便宜单元直接复制（多 ALU） ② 端口共享由 Select 互斥 ③ 大块存储分 Bank / 多端口（L1 D$） ④ 出口加 Arbiter 仲裁或提前预订写回口</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 1. 现代超标量 CPU 一般有哪些独立功能单元流水线？\n\n拿主流高性能核心（如 Intel Core、AMD Zen、Apple M 系列）来说，后端一般按 **Issue Port（发射端口）** 划分成五大类流水线：\n\n- **Simple Int ALU Pipes（简单整数流水线，通常 2~4 条）**：延迟 **1 拍**，干加减、位运算、移位——因为程序里最常见、电路又小，直接复制多份。\n- **Complex Int Pipe（复杂整数流水线，通常 1 条）**：流水化的 **Int Mul（3 拍）** + 非流水化的 **Int Div（10~20 拍）**。\n- **Branch Unit（分支单元，1~2 条）**：延迟 **1 拍**，专门算跳转条件和目标地址，通常和 Simple Int ALU 挂在同一个发射端口上省面积。\n- **FP / SIMD / Vector Pipes（浮点与向量流水线，2~3 条）**：流水化的 **FP Add / Mul / FMA（3~4 拍）**、**SIMD 向量运算**，以及独立的 **FP Div / Sqrt**。\n- **Memory / Load-Store Pipes（访存流水线，通常 2 条 Load + 1~2 条 Store）**：由 **AGU（地址生成单元，1 拍）** 算有效地址，再送进 **L1 D-Cache（Hit 约 3~4 拍）**；**无论是整数 `LD` 还是浮点 `FLD`，全走这里！**\n\n---\n\n### 2. 多个独立流水线真的要抢同一块硬件时，怎么解决？\n\n当多条流水线不得不共享一块昂贵资源（最典型的是 **L1 D-Cache**、**Unified PRF 读写端口**、**CDB 总线**）时，芯片架构师有 4 招标准解法：\n\n1. **多端口 + 分 Bank 并发（Multi-Porting & Banking）——专治 L1 D-Cache（DMEM）**\n   - 2 条 Load 和 1 条 Store 都要访问同一块 L1 D-Cache，不可能只做成 1R/1W 每次单行通行，也不可能复制 3 份 Cache（一致性会爆炸）。\n   - 做法是把 L1 D-Cache 切成 **8~16 个独立 Bank**（按地址低位交错映射）或做成 **2R1W 真多端口 SRAM**。只要同一拍两条 Load 访问的地址落在不同 Bank，就能**零冲突并发读出**；只有运气不好撞到同一个 Bank（**Bank Conflict**）时，Bank 仲裁器才放行一条、另一条延迟 1 拍重放。\n2. **便宜的直接复制（Replication）——专治 Int ALU / AGU**\n   - 一个 64-bit 整数加法器面积极小，与其让多条指令排队抢 1 个 ALU，不如直接摆 4 个 ALU，从物理上消灭争抢。\n3. **同端口互斥调度（Port Sharing + Select Arbiter）——专治低频单元**\n   - 像 `Int Mul`、`Int Div`、`Branch` 这些不会每拍都出现的单元，和 `Int ALU` 共享同一个 **Issue Port**，由 **Select 仲裁器**在发射前保证「每拍只放 1 条进这个端口」，绝不会在端口入口撞车。\n4. **写回口提前预订或出口仲裁（Writeback Reservation / Arbiter MUX）——专治共享写回口 / CDB**\n   - 如果一条 1 拍 `ADD` 和一条 3 拍 `MUL` 共享同一个 **PRF 写回端口**，它们在不同拍发射却可能在同一拍算完撞车。\n   - 现代 CPU 通常用一张极小的 **Writeback Reservation Shift Register（写回端口预订移位表）**：当 3 拍 `MUL` 在第 T 拍发射时，顺手把「第 T+3 拍的写回口」标成已预订；到了第 T+2 拍，Select 仲裁器看到下一拍的写回口已被预订，就会故意把 1 拍 `ADD` 推迟 1 拍发射（或者换个空闲端口发射），从而**保证流水线尾部永不堵车**！"
+    },
+    {
+      "t": "fold",
+      "title": "点击展开：顺带一提——x86 里明明有 `ADD eax, [rbx]` 这种「边读内存边做加法」的指令，它怎么走？",
+      "md": "你之所以会想到「ALU 和 FPU 会不会也需要 DMEM」，很可能联想到经典 5 级教学流水线（每条指令机械地走 `IF-ID-EX-MEM-WB`）或者 x86 里的 **Memory-Operand 指令**（如 `FADD xmm0, [rax]`）。\n\n在现代乱序超标量 CPU（包括所有现代 Intel / AMD x86 处理器）里，前端的 **Decoder（译码器）** 会直接把这类复杂指令拆成两条标准的 **RISC-like μops（微操作）**：\n1. `μop 1`：`Load tmp_reg, [rax]` → 派发到 **Memory Pipe**（走 `AGU → L1 D-Cache`），读出数据写进临时物理寄存器 `tmp_reg`；\n2. `μop 2`：`FADD xmm0, xmm0, tmp_reg` → 派发到 **FP Pipe**，在 IQ 里等着 `tmp_reg` 的 Wakeup Tag，一唤醒就进 **FPU** 算！\n\n这样一来，后端的 **ALU / FPU 就永远干干净净只碰寄存器**，而 **DMEM 永远只归 Memory Pipe 统一管辖**，极大简化了流水线控制和异常精确恢复！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 13,
+      "end": 144,
+      "text": "在现代 CPU 里，ALU 和 FPU 根本不直接访问 DMEM（L1 D-Cache）！ 算术/浮点流水线只负责「读寄存器 → 算 → 写回寄存器」，所有读写内存的活（哪怕是浮点加载指令 FLD）全部统一交给专门的 Memory Pipe（访存流水线） 去干。"
+    },
+    {
+      "start": 982,
+      "end": 1015,
+      "text": "后端一般按 Issue Port（发射端口） 划分成五大类流水线："
+    },
+    {
+      "start": 1017,
+      "end": 1096,
+      "text": "Simple Int ALU Pipes（简单整数流水线，通常 2~4 条）：延迟 1 拍，干加减、位运算、移位——因为程序里最常见、电路又小，直接复制多份。"
+    },
+    {
+      "start": 1097,
+      "end": 1173,
+      "text": "Complex Int Pipe（复杂整数流水线，通常 1 条）：流水化的 Int Mul（3 拍） + 非流水化的 Int Div（10~20 拍）。"
+    },
+    {
+      "start": 1174,
+      "end": 1197,
+      "text": "Branch Unit（分支单元，1~2 条）"
+    },
+    {
+      "start": 1252,
+      "end": 1292,
+      "text": "FP / SIMD / Vector Pipes（浮点与向量流水线，2~3 条）"
+    },
+    {
+      "start": 1355,
+      "end": 1414,
+      "text": "Memory / Load-Store Pipes（访存流水线，通常 2 条 Load + 1~2 条 Store）："
+    },
+    {
+      "start": 1416,
+      "end": 1437,
+      "text": "AGU（地址生成单元，1 拍） 算有效地址"
+    },
+    {
+      "start": 1519,
+      "end": 1579,
+      "text": "当多条流水线不得不共享一块昂贵资源（最典型的是 L1 D-Cache、Unified PRF 读写端口、CDB 总线）时"
+    },
+    {
+      "start": 1597,
+      "end": 1637,
+      "text": "多端口 + 分 Bank 并发（Multi-Porting & Banking）"
+    },
+    {
+      "start": 2713,
+      "end": 2768,
+      "text": "前端的 Decoder（译码器） 会直接把这类复杂指令拆成两条标准的 RISC-like μops（微操作）："
+    },
+    {
+      "start": 2770,
+      "end": 2944,
+      "text": "μop 1：Load tmp_reg, [rax] → 派发到 Memory Pipe（走 AGU → L1 D-Cache），读出数据写进临时物理寄存器 tmp_reg；\nμop 2：FADD xmm0, xmm0, tmp_reg → 派发到 FP Pipe，在 IQ 里等着 tmp_reg 的 Wakeup Tag，一唤醒就进 FPU 算！"
+    }
+  ]
+}
