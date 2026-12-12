@@ -1,0 +1,83 @@
+{
+  "id": "mxkpdh712vag",
+  "at": "2026-12-12T17:42:49.933Z",
+  "q": "那为什么不使用方法 A，在进入 Dispatch 的时候当场读取 PRF 然后带走数值呢\n哦是不是因为这样就必须按顺序读取，如果需要的依赖还在途，这样做会 block 后面所有的指令？所以时序性能很差？\n那你说的 data-capture 是怎么在这个基础上进行进一步优化的？你说 I1 入队时发现 R1 已就绪，立刻把旧值抄进自己的保留站里；没就绪则记下生产者的 Tag -> 所以没就绪的时候就只是记下 tag 然后就不 blocking 等待吗，这个是怎么 work 的？\n现代乱序 CPU 又是怎么在这个基础上解决了 Tomasulo 的什么痛点进行进一步优化的？",
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**先纠正一个直觉：Data-Capture（Tomasulo）在依赖还在途时其实「完全不会阻塞」前端！** 现代乱序 CPU 放弃 Data-Capture、改用 **Unified PRF（统一物理寄存器堆）+ 发射后晚读**，不是因为它会卡顿，而是因为把 64 位甚至 512 位的宽数据到处抄进保留站和广播总线，会导致**芯片面积、布线电容和功耗直接爆炸**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Tomasulo Data-Capture vs 现代 Unified PRF：都不阻塞，但「数据放哪」天差地别",
+      "alt": "左右对比图：左边展示 Tomasulo Data-Capture 如何在 Dispatch 时不阻塞（就绪抄值、未就绪记生产者 Tag，后续靠 CDB 宽总线广播 Tag+大数值让保留站抓取），并标出多份抄写、宽总线广播、Commit搬运三大痛点；右边展示现代 Unified PRF 架构如何在 IQ 里只存 8-bit 短 Tag、Wakeup 只广播短 Tag、大数值全局只在 PRF 存一份且 Commit 零数据搬运",
+      "svg": "<svg viewBox='0 0 720 380' xmlns='http://www.w3.org/2000/svg'><defs><marker id='t-ink' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M 0 1.5 L 9 5 L 0 8.5 z' style='fill:var(--ink)'/></marker><marker id='t-ok' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M 0 1.5 L 9 5 L 0 8.5 z' style='fill:var(--ok)'/></marker></defs><rect x='10' y='10' width='342' height='360' rx='10' style='fill:var(--paper);stroke:var(--r-causes);stroke-width:1.6'/><text x='181' y='34' text-anchor='middle' font-size='15' font-weight='bold' style='fill:var(--r-causes)'>Tomasulo Data-Capture（数值抄进队列）</text><rect x='24' y='46' width='314' height='94' rx='6' style='fill:var(--sheet);stroke:var(--rule);stroke-width:1.4'/><text x='36' y='66' font-size='13.5' font-weight='bold' style='fill:var(--ink)'>① Dispatch 按序入队（不阻塞！）</text><rect x='36' y='74' width='290' height='26' rx='4' style='fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2'/><text x='181' y='92' text-anchor='middle' font-size='12' font-weight='bold' style='fill:var(--ink)'>保留站条目: ADD | V1=10 (Q1=0) | Q2=RS#3 (等)</text><text x='36' y='118' font-size='12' style='fill:var(--ink-2)'>R1 就绪 → 当场抄走旧值 10；R2 在途 → 只记</text><text x='36' y='134' font-size='12' style='fill:var(--ink-2)'>生产者标签 RS#3，立刻放行下一条指令进队！</text><path d='M 181,140 V 156' style='fill:none;stroke:var(--ink);stroke-width:1.8' marker-end='url(#t-ink)'/><rect x='24' y='158' width='314' height='84' rx='6' style='fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5'/><text x='36' y='178' font-size='13.5' font-weight='bold' style='fill:var(--ink)'>② 算完：CDB 广播「Tag + 完整宽数据」</text><rect x='36' y='186' width='290' height='24' rx='4' style='fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:1.3'/><text x='181' y='202' text-anchor='middle' font-size='12' font-weight='bold' style='fill:var(--ink)'>CDB 宽总线广播: (Tag = RS#3 , Value = 42)</text><text x='36' y='228' font-size='12' style='fill:var(--ink-2)'>所有保留站每拍监听，撞上 RS#3 就把 42 抓进 V2</text><path d='M 181,242 V 258' style='fill:none;stroke:var(--ink);stroke-width:1.8' marker-end='url(#t-ink)'/><rect x='24' y='260' width='314' height='98' rx='6' style='fill:var(--r-contrast);fill-opacity:0.08;stroke:var(--r-contrast);stroke-width:1.5'/><text x='36' y='281' font-size='13.5' font-weight='bold' style='fill:var(--r-contrast)'>③ 现代超标量扛不住的 3 个硬伤</text><text x='36' y='302' font-size='12.5' style='fill:var(--ink)'>• 大数值(64~512位)在多条 RS 和 ROB 里重复存</text><text x='36' y='322' font-size='12.5' style='fill:var(--ink)'>• CDB 宽数据全队列广播，布线电容与功耗爆炸</text><text x='36' y='342' font-size='12.5' style='fill:var(--ink)'>• Commit 时还得把数据从 ROB 再搬进 RegFile</text><rect x='368' y='10' width='342' height='360' rx='10' style='fill:var(--paper);stroke:var(--ok);stroke-width:1.6'/><text x='539' y='34' text-anchor='middle' font-size='15' font-weight='bold' style='fill:var(--ok)'>现代 Unified PRF（队列只存短 Tag）</text><rect x='382' y='46' width='314' height='94' rx='6' style='fill:var(--sheet);stroke:var(--rule);stroke-width:1.4'/><text x='394' y='66' font-size='13.5' font-weight='bold' style='fill:var(--ink)'>① Dispatch 按序入队（同样不阻塞！）</text><rect x='394' y='74' width='290' height='26' rx='4' style='fill:var(--accent-soft);stroke:var(--ok);stroke-width:1.2'/><text x='539' y='92' text-anchor='middle' font-size='12' font-weight='bold' style='fill:var(--ink)'>IQ 条目: ADD | P10 (Rdy=1) | P14 (Rdy=0)</text><text x='394' y='118' font-size='12' style='fill:var(--ink-2)'>绝不把大数值抄进队列！IQ 里只存 7~8 bit 的</text><text x='394' y='134' font-size='12' style='fill:var(--ink-2)'>物理寄存器编号（Tag）和 1 bit 就绪位</text><path d='M 539,140 V 156' style='fill:none;stroke:var(--ok);stroke-width:1.8' marker-end='url(#t-ok)'/><rect x='382' y='158' width='314' height='84' rx='6' style='fill:var(--sheet);stroke:var(--ok);stroke-width:1.5'/><text x='394' y='178' font-size='13.5' font-weight='bold' style='fill:var(--ink)'>② 算完：Wakeup 只广播「8-bit 短 Tag」</text><rect x='394' y='186' width='290' height='24' rx='4' style='fill:var(--ok);fill-opacity:0.15;stroke:var(--ok);stroke-width:1.3'/><text x='539' y='202' text-anchor='middle' font-size='12' font-weight='bold' style='fill:var(--ok)'>Wakeup 细线: 仅喊「P14 好了」(数据直写 PRF)</text><text x='394' y='228' font-size='12' style='fill:var(--ink-2)'>IQ 命中 P14 只改 Rdy=1；真正发射才去 PRF 读数</text><path d='M 539,242 V 258' style='fill:none;stroke:var(--ok);stroke-width:1.8' marker-end='url(#t-ok)'/><rect x='382' y='260' width='314' height='98' rx='6' style='fill:var(--ok);fill-opacity:0.08;stroke:var(--ok);stroke-width:1.5'/><text x='394' y='281' font-size='13.5' font-weight='bold' style='fill:var(--ok)'>③ 精准击破 Tomasulo 全部痛点</text><text x='394' y='302' font-size='12.5' style='fill:var(--ink)'>• 大数值全局只在 PRF 存 1 份，彻底消灭重复</text><text x='394' y='322' font-size='12.5' style='fill:var(--ink)'>• IQ 极度瘦身 → 能塞上百条指令、主频拉更高</text><text x='394' y='342' font-size='12.5' style='fill:var(--ink)'>• Commit 零数据搬运：只改 Arch RAT 指针</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Tomasulo Data-Capture（保留站存值）"
+        },
+        {
+          "name": "现代 Unified PRF（非数据抓取）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "依赖未就绪时会不会阻塞前端？",
+          "values": [
+            "不会：只记下生产者 Tag（如 RS#3），立刻继续 Dispatch 下一条",
+            "不会：只记下目标物理寄存器 Tag（如 P14）并标 Rdy=0，立刻放行"
+          ]
+        },
+        {
+          "aspect": "等待队列里存什么？",
+          "values": [
+            "存「完整数值 V + 标签 Q」，每条指令都要带两个大口袋（64~512 位）",
+            "只存极短的物理寄存器编号（如 8-bit 的 P10、P14），队列极瘦"
+          ]
+        },
+        {
+          "aspect": "唤醒广播传什么？",
+          "values": [
+            "CDB 同时广播 Tag + 完整大数值，发给所有等待者去「抓数」",
+            "Wakeup 只广播 8-bit 短 Tag（叫醒），大数值单独写进 PRF / Bypass"
+          ]
+        },
+        {
+          "aspect": "Commit 提交时干什么？",
+          "values": [
+            "必须把结果数据从 ROB 物理搬运抄写进 Arch RegFile",
+            "零数据搬运！只把 Arch RAT 指针改指向新物理格，并归还旧物理格"
+          ]
+        }
+      ],
+      "bottom": "进化逻辑：Tomasulo 用「抄值+记Tag」解决了不阻塞和 WAR；现代 CPU 把「大数值」全部剥离回中央 PRF，让队列和广播彻底瘦身。"
+    },
+    {
+      "t": "text",
+      "md": "用大白话把这两步演进串起来：\n\n1. **Data-Capture 怎么做到「没就绪也不阻塞」？** 你可以把 **Reservation Station（保留站）** 想象成一张带「取餐号」的餐桌：每个源操作数都有两格——**`V`（放真菜）** 和 **`Q`（放取餐号 Tag）**。指令按序入座时，如果 `R1` 的菜已经做好，直接端走放进 `V1`；如果 `R2` 还在厨房炒（比如是 `RS#3` 在做），它绝不会堵在门口等，而是往 `Q2` 写上「等 `RS#3` 号菜」就坐下，让后面的人继续进门。等厨房做好了，大喇叭 **CDB（Common Data Bus，公共数据总线）** 往大厅里喊一声「`RS#3` 号菜 = 42！」并把菜端出来，大厅里所有写了 `Q == RS#3` 的桌子同时把 `42` 抄进自己兜里，凑齐两道菜就开吃。\n2. **现代乱序 CPU 为什么还要从 Data-Capture 升级成 Unified PRF？** 因为现代 CPU 早就不是当年 IBM 360 那样只有几个 64 位寄存器了——现在随便一条向量指令（AVX/NEON）就是 **256 位甚至 512 位**，而且等待队列里同时蹲着上百条指令。如果还照 Tomasulo 那样，5 条指令都要用同一个 512 位数据，保留站里就得**存 5 份一模一样的 512 位大块头**，而且 CDB 还得拖着几百根数据线满大厅广播，芯片根本扛不住面积和功耗。于是现代架构（如 Intel Sandy Bridge 以后、AMD Zen、Apple M）把「菜」全部统一锁在中央仓库 **PRF** 里只存一份，等待队列 `IQ` 里只留一张 **8-bit 提货单（Tag）**，唤醒只喊编号、发射才去仓库提货、提交时连搬都不用搬——这就是现代乱序超标量能把窗口越做越大、主频越拉越高的关键。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 121,
+      "end": 172,
+      "text": "把 64 位甚至 512 位的宽数据到处抄进保留站和广播总线，会导致芯片面积、布线电容和功耗直接爆炸。"
+    },
+    {
+      "start": 326,
+      "end": 369,
+      "text": "当场抄走旧值 10；R2 在途 → 只记生产者标签 RS#3，立刻放行下一条指令进队！"
+    },
+    {
+      "start": 374,
+      "end": 393,
+      "text": "CDB 广播「Tag + 完整宽数据」"
+    }
+  ]
+}
