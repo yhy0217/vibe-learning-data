@@ -1,0 +1,74 @@
+{
+  "id": "mxkqc32fp3im",
+  "at": "2026-12-12T18:09:44.583Z",
+  "q": "所以 tomasulo 和 现代 Unified PRF 他们怎么 track 一个生产者 是否 ready 呢，他们运用的是同一种机制吗",
+  "thread": "mxji9bdfpkej",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**底层核心机制是同宗同源的——两者都靠「入队（Dispatch）时查表记状态 + 队内等待时靠 CAM 监听广播 Tag」来追踪生产者是否 Ready；但现代 Unified PRF 把「唤醒信号（Wakeup）」和「数据传递（Data）」彻底拆开了，带来了 3 个关键升级：**\n\n1. **谁来记录全局 Ready 状态**：Tomasulo 要翻 **RAT (`Busy`) + ROB (`Done`)** 两张表；现代 Unified PRF 统一维护一张极轻量的 **PRF Ready-Bit Table（物理寄存器就绪位表）**，每个物理寄存器只占 `1 bit`。\n2. **队列里怎么表示 Ready**：Tomasulo 的 RS 里没有独立就绪位，靠 **`Qj == 0`** 隐式表示就绪；现代 IQ 里给每个操作数配了一个显式的 **`R` (Ready) 位**（`1` 就绪、`0` 等待），同时始终保留 7~8 bit 的物理寄存器号 `Ps`（因为发射后还要凭它去读 PRF）。\n3. **什么时候触发唤醒（最核心的性能差距）**：Tomasulo 必须等算完、抢到宽 **CDB** 把 `Tag + 64位值` 一起广播出来才唤醒；现代 CPU 只要广播 **`7~8 bit` 短 Tag**，甚至可以在生产者**刚发射、还没算完时就提前唤醒（Early / Back-to-Back Wakeup）**，让依赖指令下一拍无缝接力。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Tomasulo Data-Capture vs 现代 Unified PRF：如何追踪生产者 Ready？",
+      "alt": "左右对比架构图：左边展示 Tomasulo Data-Capture 在 Dispatch 时查 RAT.Busy 与 ROB.Done 两张表并在 RS 用 Qj==0 隐式标记就绪，等待时必须等执行单元算完经宽 CDB 广播 Tag+64位值触发 RS CAM 抄值并清零 Qj；右边展示现代 Unified PRF 在 Dispatch 时经 RAT 拿到物理寄存器号后直接查全局 1-bit Ready-Bit Table 并写入 IQ 的显式 R 位，等待时仅通过窄 Wakeup Bus 提前广播 7~8 bit 短 Tag 触发 IQ CAM 将 R 翻为 1 并置位 Ready[Pd]=1，彻底解耦唤醒与数据搬运",
+      "svg": "<svg viewBox=\"0 0 720 392\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"m-ink\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"m-acc\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"m-cdb\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"720\" height=\"392\" style=\"fill:var(--sheet)\"/><rect x=\"14\" y=\"10\" width=\"338\" height=\"30\" rx=\"5\" style=\"fill:var(--paper)\"/><text x=\"183\" y=\"30\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Tomasulo Data-Capture</text><rect x=\"368\" y=\"10\" width=\"338\" height=\"30\" rx=\"5\" style=\"fill:var(--accent-soft)\"/><text x=\"537\" y=\"30\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">现代 Unified PRF（R10K / Intel / ARM）</text><rect x=\"14\" y=\"48\" width=\"338\" height=\"124\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"26\" y=\"68\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">① Dispatch 入队时：查 RAT + ROB 两张表</text><rect x=\"24\" y=\"80\" width=\"96\" height=\"42\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"72\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">RAT</text><text x=\"72\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">查 Busy 与 ROB#</text><rect x=\"138\" y=\"80\" width=\"96\" height=\"42\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"186\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ROB</text><text x=\"186\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">查 Done 是否=1</text><rect x=\"252\" y=\"80\" width=\"90\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"297\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">RS 槽位</text><text x=\"297\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">Q=0 隐式就绪</text><path d=\"M 120,101 H 136\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#m-ink)\"/><path d=\"M 234,101 H 250\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#m-ink)\"/><text x=\"26\" y=\"143\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• Busy=0(在ARF) 或 Done=1(在ROB)：抄值置 Q=0</text><text x=\"26\" y=\"161\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• 否则记下 Q=ROB#，用 Q≠0 隐式表示未就绪</text><rect x=\"368\" y=\"48\" width=\"338\" height=\"124\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"380\" y=\"68\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">① Dispatch 入队时：查全局 Ready-Bit Table</text><rect x=\"378\" y=\"80\" width=\"82\" height=\"42\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"419\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">RAT</text><text x=\"419\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">映射出 Ps</text><rect x=\"476\" y=\"80\" width=\"122\" height=\"42\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"537\" y=\"98\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">Ready-Bit Table</text><text x=\"537\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">查 Ready[Ps] (1b)</text><rect x=\"614\" y=\"80\" width=\"82\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"655\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">IQ 槽位</text><text x=\"655\" y=\"114\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--accent)\">存 Ps + R位</text><path d=\"M 460,101 H 474\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#m-ink)\"/><path d=\"M 598,101 H 612\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#m-acc)\"/><text x=\"380\" y=\"143\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• 每个物理寄存器配 1 bit Ready（新分配 Pd 时清 0）</text><text x=\"380\" y=\"161\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• 入队直接把 Ready[Ps] 抄进 IQ 的 R 位，不碰数值</text><rect x=\"14\" y=\"184\" width=\"338\" height=\"160\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"26\" y=\"205\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">② 队内等待时：算完后靠宽 CDB 广播唤醒</text><rect x=\"24\" y=\"222\" width=\"104\" height=\"42\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"76\" y=\"240\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">功能单元算完</text><text x=\"76\" y=\"256\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">抢到 CDB 总线</text><rect x=\"218\" y=\"222\" width=\"124\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"280\" y=\"240\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">RS CAM 比较器</text><text x=\"280\" y=\"256\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">抓 64b 值 + 清 Qj</text><path d=\"M 128,243 H 214\" style=\"fill:none;stroke:var(--r-causes);stroke-width:2.6\" marker-end=\"url(#m-cdb)\"/><text x=\"171\" y=\"235\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Tag + 64b Val</text><text x=\"26\" y=\"288\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• 必须等指令真正算完，才广播 Tag 与 64 位真值</text><text x=\"26\" y=\"308\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• CAM 命中后：锁存 64 位 Vj 并把 Qj 清零</text><text x=\"26\" y=\"328\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">• 唤醒与数据强绑定，难以做零气泡背靠背发射</text><rect x=\"368\" y=\"184\" width=\"338\" height=\"160\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.18;stroke:var(--accent);stroke-width:1.6\"/><text x=\"380\" y=\"205\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">② 队内等待时：纯 Tag 提前唤醒（核心升级）</text><rect x=\"378\" y=\"222\" width=\"110\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"433\" y=\"240\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Select / 计时器</text><text x=\"433\" y=\"256\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">算完前提前广播</text><rect x=\"572\" y=\"222\" width=\"124\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.6\"/><text x=\"634\" y=\"240\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">IQ CAM 比较器</text><text x=\"634\" y=\"256\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">只把 R 翻 1，不抄值</text><path d=\"M 488,243 H 568\" style=\"fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#m-acc)\"/><text x=\"528\" y=\"235\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">仅 7b Pd Tag</text><text x=\"380\" y=\"288\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 只广播 7~8 bit 物理寄存器号，完全不广播数据</text><text x=\"380\" y=\"308\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 命中只翻亮 IQ 的 R=1，并置 Ready[Pd]=1</text><text x=\"380\" y=\"328\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 定长指令发射即提前广播，实现背靠背零气泡</text><rect x=\"14\" y=\"354\" width=\"692\" height=\"28\" rx=\"4\" style=\"fill:var(--paper)\"/><text x=\"360\" y=\"373\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">共同基因：入队查表 + 队内靠 CAM 听 Tag 广播；核心升级：把「唤醒信号」与「64位大数值」彻底解耦</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Tomasulo Data-Capture（含 ROB）"
+        },
+        {
+          "name": "现代 Unified PRF"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "全局 Ready 存哪",
+          "values": [
+            "分散在 RAT.Busy 和 ROB.Done 两处",
+            "统一集中在 1-bit/项的 PRF Ready-Bit Table"
+          ]
+        },
+        {
+          "aspect": "新指令分配时",
+          "values": [
+            "RAT[Rd] 设为 Busy=1，指向新 ROB#",
+            "分配空闲 Pd，把 Ready[Pd] 清零，RAT[Rd] 指向 Pd"
+          ]
+        },
+        {
+          "aspect": "队列内 Ready 标记",
+          "values": [
+            "隐式标记：RS 里的标签 Qj == 0 即就绪",
+            "显式标记：IQ 里有独立 R 位（1=就绪），且始终保留 Ps 标签"
+          ]
+        },
+        {
+          "aspect": "广播总线内容",
+          "values": [
+            "宽 CDB：广播 Tag + 64-bit 完整数值",
+            "窄 Wakeup Bus：只广播 7~8 bit 的 Pd 短 Tag"
+          ]
+        },
+        {
+          "aspect": "唤醒时机",
+          "values": [
+            "必须等执行完毕产出结果后，才能经 CDB 唤醒",
+            "可提前到发射时/算完前 1 拍广播（Early Wakeup），支持 Back-to-Back 零气泡"
+          ]
+        }
+      ],
+      "bottom": "一句话总结：都是「查表 + CAM 听广播」，但 Unified PRF 用 1-bit Ready 表 + 纯 Tag 提前唤醒，把延迟和功耗同时打下来了。"
+    },
+    {
+      "t": "fold",
+      "title": "点击展开：深入机制——为什么现代 CPU 敢「没算完就提前唤醒」？（Back-to-Back 与 Speculative Wakeup）",
+      "md": "### 1. 为什么非得「提前唤醒」才能实现 Back-to-Back（背靠背连续执行）？\n假设两条有 RAW 依赖的 1 拍整数指令：\n- `I1: ADD R1, R2, R3`（目标重命名为 `P20`）\n- `I2: SUB R4, R1, R5`（源操作数重命名为 `P20`）\n\n在现代 Unified PRF 流水线里，指令被选中后还要经过好几拍才真正进 ALU：\n`Wakeup（唤醒）→ Select（仲裁）→ Reg Read（读 PRF）→ Execute（ALU 运算）`\n\n如果等 `I1` 在 **Execute** 结束才广播 `P20`，`I2` 中间就会白白空出 2~3 个气泡（Bubble）！\n**现代 CPU 的解法**：因为硬件早就知道 `ADD` 的执行延迟确定是 **1 拍**，所以在 `I1` 刚通过 **Select** 准备发射的那一拍，控制逻辑就**立刻把 `P20` 广播到 IQ 的 Wakeup Bus 上**！\n- 第 T 拍：`I1` 在 **Reg Read** 读 PRF；与此同时，`I2` 已被提前唤醒并通过 **Select**。\n- 第 T+1 拍：`I1` 在 **Execute (ALU)** 算出结果；`I2` 在 **Reg Read**（此时 PRF 里其实还没写入 `P20` 的新值，没关系！）。\n- 第 T+2 拍：`I2` 进入 **Execute (ALU)**，直接通过 **Bypass / Forwarding Network（旁路前递网络）** 把 `I1` 刚从 ALU 吐出来的热乎结果接过来算，**中间 0 气泡**！\n\n### 2. 那可变延迟指令（比如 `Load`）怎么办？——Speculative Wakeup（赌博式唤醒）\n`Load` 指令在发射前，CPU 根本不知道它到底会 **L1 Cache Hit（比如 4 拍）** 还是 **Cache Miss（几十到几百拍）**。\n- 现代高性能 CPU 会直接**赌它 L1 Hit**：在 `Load` 发射后的固定拍数（比如提前到第 3 拍）就广播它的 `Pd`，把后面依赖它的消费者提前唤醒发射出去。\n- 如果真的 Hit 了，完美零气泡；\n- 如果不幸 **L1 Cache Miss**，硬件会触发 **Replay（重放机制）**：把那条已经被误发射出去、还没拿到真数据的消费者作废退回（或留在 Replay Queue 里），等内存数据真正回来时再重新唤醒发射。"
+    }
+  ]
+}

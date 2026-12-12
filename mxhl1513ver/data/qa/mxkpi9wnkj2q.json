@@ -35,5 +35,22 @@
       "title": "点击展开：4 个关键边界细节 & 与原始 IBM 360/91 Tomasulo 的区别",
       "md": "### 1. Dispatch 时的三种数据源（容易漏掉的边界！）\n在带 ROB 的 Tomasulo Data-Capture 里，Dispatch 查 `RAT[Rs]` 发现 `Busy=1`（指向 `ROB#k`）时，其实有两种细分情况：\n- **情况 A（生产者还在算，`ROB[k].Done == 0`）**：除非同一拍正好在 CDB 上广播 `ROB#k`（走图 1 里的 **CDB Bypass** 直接抄值），否则只把 `Q = #k` 抄进 RS，等未来 CDB 唤醒。\n- **情况 B（生产者已经算完写进了 ROB，但还没轮到它 Commit，`ROB[k].Done == 1`）**：此时值已经躺在 `ROB[k].Val` 里了！所以 Dispatch 的 Capture MUX 还要能**直接从 ROB 读出 `ROB[k].Val`** 抄进 RS（并置 `Q = 0`），绝不能傻等一个已经广播过的 CDB——否则这条指令会永远死锁在 RS 里！\n\n### 2. Commit 释放 RAT 的防误删条件\n当 `ROB Head`（比如 `#3`，写 `R1`）按序提交把 `Val` 写入 `ARF[R1]` 时，**不能无条件把 `RAT[R1].Busy` 清零**！必须先比较：\n$$\\text{if } (\\text{RAT}[R_d].\\text{Tag} == \\text{ROB\\_Head}) \\implies \\text{RAT}[R_d].\\text{Busy} \\leftarrow 0$$\n因为如果后面已经有更年轻的指令 `#7` 也写 `R1`，此时 `RAT[R1]` 已经指向 `#7` 了；如果 `#3` 提交时把 `RAT[R1]` 清零，后续指令就会错误地去读 `ARF` 里的旧值 `#3`。\n\n### 3. 原始 IBM 360/91 Tomasulo（无 ROB）vs 现代 ROB-based Tomasulo\n| 对比维度 | 原始 Tomasulo（无 ROB） | 带 ROB 的 Tomasulo（上图） |\n| :--- | :--- | :--- |\n| **Tag 来源** | 保留站编号 `RS#` | 重排序缓冲编号 `ROB#` |\n| **写回 ARF 时机** | CDB 广播时**乱序直接写回 ARF** | 先写进 ROB，等 **ROB Head 按序 Commit** 再写 ARF |\n| **精确异常 / 猜测执行** | **不支持**（ARF 已被年轻指令污染，无法回滚） | **支持**（误预测/异常时直接 Flush ROB/RS/RAT，ARF 完好无损） |\n| **与现代 Unified PRF 的差距** | 都有宽数据多份拷贝与 CDB 宽总线功耗痛点 | 仍需把 64b 数值抄进 RS、ROB，再在 Commit 时搬去 ARF；现代 CPU 改为全局唯一 PRF + 仅广播短 Tag |"
     }
+  ],
+  "marks": [
+    {
+      "start": 26,
+      "end": 36,
+      "text": "数据捕获型乱序流水线"
+    },
+    {
+      "start": 139,
+      "end": 188,
+      "text": "在 Dispatch（派发） 时当场抄走已就绪的 64 位数值（或只记下生产者的 ROB# 标签）"
+    },
+    {
+      "start": 229,
+      "end": 283,
+      "text": "宽 Common Data Bus (CDB，公共数据总线) 把 (Tag, Value) 广播给全芯片抓取"
+    }
   ]
 }
