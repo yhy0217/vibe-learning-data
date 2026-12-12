@@ -1,0 +1,33 @@
+{
+  "id": "mxkhfktughzi",
+  "at": "2026-12-12T14:00:31.026Z",
+  "q": "那这样做的话如果在修复异常期间有外部中断触发怎么办",
+  "quotes": [
+    "若让 Sync Exception / Trap 优先：先跳进异常处理程序（硬件自动关中断）；因为外部中断请求会一直锁存在 Interrupt Pending（中断挂起位） 上，等异常办完重新开中断，硬件立刻就会接着响应外部中断，同样不丢。"
+  ],
+  "thread": "mxjz1zjdb9rp",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**不会丢，也不会把当前现场搞砸**——硬件靠两颗状态位配合一个 **AND 门**，把「记录有中断来了」和「此刻允不允许打断我」拆成了两回事：\n\n- **Interrupt Pending（中断挂起位，如 `mip`/`sip`）= 门外按亮的门铃灯**：修复异常期间只要有外部中断触发，硬件照样把对应的 `Pending` 位置 `1` 锁住，绝不会弄丢。\n- **Interrupt Enable（全局中断使能位，如 `mstatus.MIE`/`sstatus.SIE`）= 门卫总开关**：刚跳进异常 Handler 的那一拍，硬件会自动把 `IE` 清 `0`（关中断）。**为什么要先关门？** 因为刚进 Handler 时，OS 还没来得及把旧的 `EPC`、`Cause` 和通用寄存器存进内存栈；如果这时让外部中断硬闯进来，硬件一覆盖 `EPC`，原来的异常现场就彻底毁了。\n\n接下来具体什么时候开门响应门外等着的外部中断，取决于修复这个异常要花多久：\n1. **短平快异常（几条指令就修完）**：全程保持 `IE = 0`，修完直接 `mret`/`sret`——返回指令会顺手把旧开关恢复成 `IE = 1`，**开门那一拍硬件立刻看见 `Pending == 1`，马上切去处理那个外部中断**。\n2. **耗时长的异常（比如缺页 Page Fault 要去读磁盘）**：OS 先趁着 `IE = 0` 把 `sepc`、`scause` 和寄存器全部压栈保命，然后**软件手动把 `IE` 重新置 `1`（开中断）**——这就允许 **Nested Interrupt（中断嵌套）**：外部中断可以先插队处理完，再返回继续把缺页修完。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "硬件门控（Pending 与 Enable）与修复期间的两种处理策略",
+      "alt": "L2 门级与策略对照图：左侧画出 Pending 位与 Enable 位接入一个 IEEE AND 门决定是否触发中断响应（强调 IE=0 时 Pending 照常置 1 不丢失）；右侧对照短异常（sret 返回时自动恢复 IE=1 再响应）与长异常（压栈保命后手动开 IE=1 允许中断嵌套）。",
+      "svg": "<svg viewBox=\"0 0 720 268\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"6.5\" markerHeight=\"6.5\" orient=\"auto-start-reverse\"><path d=\"M 1,1.5 L 9,5 L 1,8.5 Z\" style=\"fill:var(--ink)\"/></marker></defs><text x=\"18\" y=\"25\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">修复异常期间来了外部中断：门外亮灯（Pending）+ 门卫开关（Enable）</text><rect x=\"18\" y=\"42\" width=\"302\" height=\"212\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"30\" y=\"63\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">硬件门控电路（CPU 内部）</text><rect x=\"28\" y=\"76\" width=\"144\" height=\"50\" rx=\"5\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"38\" y=\"97\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Pending (mip / sip)</text><text x=\"38\" y=\"116\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">门外铃灯：来了就置 1</text><rect x=\"28\" y=\"148\" width=\"144\" height=\"50\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"38\" y=\"169\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Enable (MIE / SIE)</text><text x=\"38\" y=\"188\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">进 Handler 自动清 0</text><path d=\"M 172,101 H 188 V 126 H 204\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.8\"/><path d=\"M 172,173 H 188 V 148 H 204\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:4,3\"/><path d=\"M 204,116 L 226,116 A 21,21 0 0,1 226,158 L 204,158 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"222\" y=\"142\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">AND</text><line x1=\"247\" y1=\"137\" x2=\"304\" y2=\"137\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr)\"/><text x=\"276\" y=\"127\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">响应中断</text><text x=\"30\" y=\"230\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">IE = 0 时只是暂时拦门，Pending 一直亮着不丢！</text><rect x=\"334\" y=\"42\" width=\"368\" height=\"212\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"348\" y=\"63\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">OS Handler 什么时候开门（IE ← 1）？</text><rect x=\"348\" y=\"76\" width=\"340\" height=\"76\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.6\"/><text x=\"360\" y=\"97\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">① 短异常（几条指令就能修完）</text><text x=\"360\" y=\"118\" font-size=\"12\" style=\"fill:var(--ink)\">全程关门（IE=0），修完执行 sret 自动恢复 IE=1</text><text x=\"360\" y=\"138\" font-size=\"12\" style=\"fill:var(--ink-2)\">→ 开门瞬间见 Pending=1，立刻响应门外中断</text><rect x=\"348\" y=\"166\" width=\"340\" height=\"76\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.6\"/><text x=\"360\" y=\"187\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">② 长异常（如缺页读磁盘，耗时久）</text><text x=\"360\" y=\"208\" font-size=\"12\" style=\"fill:var(--ink)\">趁 IE=0 先把 sepc/寄存器压栈保命，再手动开 IE=1</text><text x=\"360\" y=\"228\" font-size=\"12\" style=\"fill:var(--ink-2)\">→ 允许外部中断嵌套进来先办，办完再回来接着修</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以记住一个小细节：真正危险的不是「等几微秒再响应」，而是**同一类设备在关中断期间连续敲门太多次导致覆盖**（比如网卡收包来不及取）——这也是为什么 OS 只要遇到耗时长的异常处理，存完现场就会立刻把中断重新打开。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 856,
+      "end": 999,
+      "text": "① 短异常（几条指令就能修完）全程关门（IE=0），修完执行 sret 自动恢复 IE=1→ 开门瞬间见 Pending=1，立刻响应门外中断② 长异常（如缺页读磁盘，耗时久）趁 IE=0 先把 sepc/寄存器压栈保命，再手动开 IE=1→ 允许外部中断嵌套进来先办，办完再回来接着修"
+    }
+  ]
+}
