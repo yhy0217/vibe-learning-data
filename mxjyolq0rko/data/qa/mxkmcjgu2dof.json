@@ -1,0 +1,89 @@
+{
+  "id": "mxkmcjgu2dof",
+  "at": "2026-12-12T16:18:07.374Z",
+  "q": "所以这里的 kill 和我们在流水线遇到 hazards 的时候需要的 flush 应该是属于两套控制信号（或者用 or 连接），但是两者的功能或者说做出的行为是一样的即都是 either 拉低 pipeline register valid or 拉低所有当前阶段对应的控制信号？ 但是他们的作用 scope 不一样，kill 作用于 IF/ID，ID/EX，EX/MEM，MEM/WB，flush 作用于 IF/ID，ID/EX（因为 flush 有两种情况，一种是 data hazards 和 structural hazards，那 stall 只会发生在 F / D（对于 结构性冒险这个结论成立吗？），所以只需要 flush ID/EX；还有一种情况是 control hazard（假设是在 EX 阶段发现 branch 错误），则需要 flush IF/ID，ID/EX？）？是这样吗",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的直觉**抓到了 90% 的核心本质**！先给你吃颗定心丸，再帮你把其中**两处非常关键的硬件细节**修精准：\n\n1. **控制来源与动作——完全正确**：`Kill`（异常/中断触发）和 `Flush`（冒险/分支预测错触发）确实是**两套触发源**，在硬件里就是用 **OR Gate（或门）**并到一起去驱动同一个**插气泡（Bubble Insertion）**动作——要么把流水线寄存器的 **`valid` 位清 0**，要么用 MUX 把该级所有会产生副作用的控制信号（`RegWrite`、`MemWrite`、`Branch`、`Exc`）全部清 0。\n2. **唯一多出来的动作——`Kill M` 要「当拍截断内存写」**：`F / D / E` 阶段的指令还没碰到永久状态，清掉下一道流水线寄存器就够了；但 `Kill M` 针对的是**正在 M 阶段执行 `Store` 的指令**，如果只等时钟沿去清 `MEM/WB`，这拍结束时脏数据已经写进 `Data Mem` 了！所以 `Kill M` 还必须在 **M 拍组合逻辑里**用与非门（`MemWrite & ~Kill_M`）当场关掉 `Data Mem` 的写使能（`WE`）。\n3. **作用范围（Scope）——大方向全对，但「结构性冒险（Structural Hazard）只卡在 F/D、只清 `ID/EX`」这个结论不成立！** 下面先看硬件连线图，再把冒险的规律一网打尽。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Kill 与 Flush 在硬件里的真实连线：OR 门合并 + M 级当拍截断 MemWrite",
+      "alt": "L1/L2 微架构与门级混合图：上方是 PC、IF/ID、ID/EX、EX/MEM、MEM/WB 流水线寄存器与 Data Mem，下方用蓝色虚线表示 Hazard/Branch Flush 总线、红色虚线表示 Exception Kill 总线，在 IF/ID 和 ID/EX 处用标准 IEEE OR 门合并输入 CLR，EX/MEM 和 MEM/WB 仅由 Kill E/M 驱动，Data Mem 的 WE 脚用 AND+INV 门被 Kill M 当拍截断",
+      "svg": "<svg viewBox=\"0 0 860 400\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"a-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><g font-family=\"system-ui,-apple-system,sans-serif\"><line x1=\"20\" y1=\"18\" x2=\"44\" y2=\"18\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"50\" y=\"22\" font-size=\"12\" style=\"fill:var(--ink-2)\">Datapath</text><line x1=\"125\" y1=\"18\" x2=\"152\" y2=\"18\" style=\"stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"158\" y=\"22\" font-size=\"12\" style=\"fill:var(--ink-2)\">Hazard / Branch 控制线（Flush / Stall）</text><line x1=\"402\" y1=\"18\" x2=\"429\" y2=\"18\" style=\"stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"435\" y=\"22\" font-size=\"12\" style=\"fill:var(--ink-2)\">Exception / Interrupt 控制线（Kill）</text><path d=\"M 49,38 H 188\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,3\"/><path d=\"M 49,38 V 58\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,3\" marker-end=\"url(#a-acc)\"/><path d=\"M 188,38 V 58\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,3\" marker-end=\"url(#a-acc)\"/><text x=\"118\" y=\"34\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--accent)\">Stall 时冻结 (EN=0)</text><rect x=\"36\" y=\"60\" width=\"26\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"49\" y=\"103\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">PC</text><polygon points=\"43,140 49,130 55,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><line x1=\"62\" y1=\"100\" x2=\"84\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"86\" y=\"70\" width=\"62\" height=\"60\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"117\" y=\"96\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Inst.</text><text x=\"117\" y=\"113\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Mem</text><line x1=\"148\" y1=\"100\" x2=\"170\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"172\" y=\"60\" width=\"32\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"188\" y=\"96\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">IF/ID</text><text x=\"188\" y=\"122\" font-size=\"10.5\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">CLR</text><polygon points=\"176,140 182,131 188,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.3\"/><line x1=\"204\" y1=\"100\" x2=\"226\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"228\" y=\"70\" width=\"64\" height=\"60\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"260\" y=\"104\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Decode</text><line x1=\"292\" y1=\"100\" x2=\"314\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"316\" y=\"60\" width=\"32\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"332\" y=\"96\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">ID/EX</text><text x=\"332\" y=\"122\" font-size=\"10.5\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">CLR</text><polygon points=\"320,140 326,131 332,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.3\"/><line x1=\"348\" y1=\"82\" x2=\"374\" y2=\"82\" style=\"stroke:var(--ink);stroke-width:2\"/><line x1=\"348\" y1=\"118\" x2=\"374\" y2=\"118\" style=\"stroke:var(--ink);stroke-width:2\"/><polygon points=\"376,60 418,76 418,124 376,140 376,109 390,100 376,91\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"400\" y=\"104\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">ALU</text><line x1=\"418\" y1=\"100\" x2=\"448\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"450\" y=\"60\" width=\"36\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"468\" y=\"96\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">EX/M</text><text x=\"468\" y=\"122\" font-size=\"10.5\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">CLR</text><polygon points=\"454,140 460,131 466,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.3\"/><line x1=\"486\" y1=\"100\" x2=\"522\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"524\" y=\"70\" width=\"82\" height=\"60\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"565\" y=\"95\" font-size=\"12.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">Data Mem</text><text x=\"565\" y=\"122\" font-size=\"10.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--r-contrast)\">WE (写使能)</text><line x1=\"606\" y1=\"100\" x2=\"644\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><rect x=\"646\" y=\"60\" width=\"36\" height=\"80\" rx=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"664\" y=\"96\" font-size=\"11.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">M/WB</text><text x=\"664\" y=\"122\" font-size=\"10.5\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">CLR</text><polygon points=\"650,140 656,131 662,140\" style=\"fill:none;stroke:var(--ink);stroke-width:1.3\"/><line x1=\"682\" y1=\"100\" x2=\"730\" y2=\"100\" style=\"stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><text x=\"736\" y=\"104\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Writeback</text><path d=\"M 172,228 Q 188,218 204,228 L 204,214 Q 204,200 188,192 Q 172,200 172,214 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"188\" y=\"216\" font-size=\"10.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">OR</text><line x1=\"188\" y1=\"192\" x2=\"188\" y2=\"142\" style=\"stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#a-ink)\"/><path d=\"M 316,228 Q 332,218 348,228 L 348,214 Q 348,200 332,192 Q 316,200 316,214 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"332\" y=\"216\" font-size=\"10.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">OR</text><line x1=\"332\" y1=\"192\" x2=\"332\" y2=\"142\" style=\"stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#a-ink)\"/><rect x=\"512\" y=\"166\" width=\"118\" height=\"86\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--marker);stroke-width:2;stroke-dasharray:4,3\"/><path d=\"M 549,226 L 549,210 A 16,16 0 0,1 581,210 L 581,226 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"565\" y=\"216\" font-size=\"10.5\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">AND</text><circle cx=\"573\" cy=\"231\" r=\"4\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.6\"/><line x1=\"565\" y1=\"194\" x2=\"565\" y2=\"132\" style=\"stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#a-red)\"/><path d=\"M 500,152 H 557 V 226\" style=\"fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4,3\"/><text x=\"528\" y=\"148\" font-size=\"10.5\" text-anchor=\"middle\" style=\"fill:var(--accent)\">MemWrite</text><text x=\"571\" y=\"182\" font-size=\"11\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--r-contrast)\">当拍截断写内存！</text><path d=\"M 179,276 H 323\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5,3\"/><circle cx=\"179\" cy=\"276\" r=\"3.2\" style=\"fill:var(--accent)\"/><path d=\"M 179,276 V 224\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5,3\"/><circle cx=\"323\" cy=\"276\" r=\"3.2\" style=\"fill:var(--accent)\"/><path d=\"M 323,276 V 224\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"164\" y=\"270\" font-size=\"11\" text-anchor=\"end\" style=\"fill:var(--accent)\">Branch / Struct Flush</text><text x=\"316\" y=\"266\" font-size=\"11\" text-anchor=\"end\" style=\"fill:var(--accent)\">Branch / Load-Use</text><text x=\"252\" y=\"294\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--accent)\">Hazard / Branch Flush 总线（仅作用于前两级）</text><path d=\"M 197,322 H 664\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,3\"/><circle cx=\"197\" cy=\"322\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 197,322 V 224\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"202\" y=\"315\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill F</text><circle cx=\"341\" cy=\"322\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 341,322 V 224\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"346\" y=\"315\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill D</text><circle cx=\"468\" cy=\"322\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 468,322 V 142\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#a-red)\"/><text x=\"473\" y=\"315\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill E</text><circle cx=\"573\" cy=\"322\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><path d=\"M 573,322 V 235\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\"/><text x=\"578\" y=\"315\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill M</text><path d=\"M 664,322 V 142\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,3\" marker-end=\"url(#a-red)\"/><text x=\"669\" y=\"315\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Kill M</text><text x=\"430\" y=\"342\" font-size=\"12\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--r-contrast)\">Exception / Interrupt Kill 总线（从 M 级 Commit Point 向左横扫全部 4 级 + 截断 Data Mem）</text><rect x=\"20\" y=\"356\" width=\"820\" height=\"32\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.2\"/><text x=\"430\" y=\"377\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">CLR = 1（插气泡）统一动作：</tspan>把该流水线寄存器的 valid 清 0，或用 MUX 将 RegWrite / MemWrite / Branch / Exc 全部置 0。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 专门回答你的两个细分追问\n\n#### 1. 「对于 Structural Hazard（结构性冒险），Stall 只会发生在 F / D，所以只需要清 `ID/EX`」——成立吗？\n**不成立！** Structural Hazard 是「两条指令在同一拍抢同一个硬件资源」，**谁抢输了、谁就原地 Stall，气泡就插在它右边那道寄存器里**：\n- **反例 A（最经典的统一内存冲突：Unified Memory）**：如果 `Inst. Mem` 和 `Data Mem` 合二为一只有一个读写口，老指令在 **MEM** 读写数据，新指令在 **IF** 取指，两者撞车！硬件一定让老指令先走，于是 **IF 被迫 Stall**——此时 `PC` 冻结（`EN=0`），气泡插在 **`IF/ID`**（而不是 `ID/EX`！因为 D、E、M 里的老指令全都照常往前走）。\n- **反例 B（多周期非流水线部件 / 共享写回口）**：如果一条除法指令占着非流水线的除法器在 **EX** 卡了 10 拍，后面的指令会卡在 **D**（冻结 `PC` 和 `IF/ID`，往 `ID/EX` 插气泡）；如果不同延迟的指令抢同一个 **Writeback 写口**，甚至可能卡在 **EX** 或 **MEM**。\n\n#### 2. 顺便区分一个高频混淆：**Stall + Bubble（停顿插气泡）** vs **Flush / Kill（彻底清空）**\n- **Data / Structural Hazard（冒险停顿）**：被卡住的指令**本身没做错**，只是等数据或等硬件，所以它和它后面的指令**不能扔掉**——要把它们所在的寄存器**冻结（`EN = 0`）**，只在卡住位置的右边**塞一个气泡（`CLR = 1`）**。\n- **Control Hazard / Exception（猜错或报错）**：后面的年轻指令**根本不该执行**，所以不能冻结，必须直接**全部清空扔掉（`CLR = 1`）**，同时把 `PC` 切到正确目标地址（Branch Target 或 Handler PC）。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Data / Structural Hazard（冒险停顿）"
+        },
+        {
+          "name": "Control Hazard（EX 级发现分支猜错）"
+        },
+        {
+          "name": "Exception / Interrupt（M 级提交点触发）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "左侧年轻指令怎么处理？",
+          "values": [
+            "冻结保持（EN=0），指令不能丢",
+            "全部丢弃（CLR=1）",
+            "全部丢弃（CLR=1）"
+          ]
+        },
+        {
+          "aspect": "需要清零（插气泡）的寄存器 Scope",
+          "values": [
+            "仅卡住工位右边那 1 道（Load-Use 清 ID/EX；统一内存冲突清 IF/ID）",
+            "IF/ID、ID/EX（共 2 道）",
+            "IF/ID、ID/EX、EX/MEM、MEM/WB（全部 4 道）"
+          ]
+        },
+        {
+          "aspect": "是否需要当拍截断 Data Mem 写使能？",
+          "values": [
+            "不需要（老指令在 M 照常完成）",
+            "不需要（老指令在 M 照常完成）",
+            "必须！组合逻辑截断 MemWrite & ~Kill_M"
+          ]
+        },
+        {
+          "aspect": "PC 怎么走？",
+          "values": [
+            "冻结（保持当前 PC）",
+            "MUX 切到 Branch Target PC",
+            "MUX 切到 Handler PC（原 PC M 存进 EPC）"
+          ]
+        }
+      ],
+      "bottom": "一句话万能口诀：卡住了就「左冻右插泡」，错了/断了就「全清切 PC」；谁在越靠右的工位发现问题，要清的 Scope 就越宽！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 64,
+      "end": 161,
+      "text": "Kill（异常/中断触发）和 Flush（冒险/分支预测错触发）确实是两套触发源，在硬件里就是用 **OR Gate（或门）并到一起去驱动同一个插气泡（Bubble Insertion）**动作"
+    },
+    {
+      "start": 163,
+      "end": 245,
+      "text": "要么把流水线寄存器的 valid 位清 0，要么用 MUX 把该级所有会产生副作用的控制信号（RegWrite、MemWrite、Branch、Exc）全部清 0。"
+    },
+    {
+      "start": 478,
+      "end": 528,
+      "text": "「结构性冒险（Structural Hazard）只卡在 F/D、只清 ID/EX」这个结论不成立！"
+    }
+  ]
+}
