@@ -1,0 +1,37 @@
+{
+  "id": "mxkuv90a9sqs",
+  "at": "2026-12-12T20:16:37.210Z",
+  "q": "为什么要设计成移位 P12 啊..? 没明白这个部分\n哦哦你是说有个 reg [preg_len-1:0] P12_shift [delay-1:0] 这样的格式是吗",
+  "thread": "mxktwsw3z2vs",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你写的 Verilog 几乎完全猜中了真实 RTL！** 只微调一个小细节：这条移位链不是专门给 `P12` 建的，而是**按执行端口（比如整个 `Mul Pipe`）建一条**，外加一个 1-bit 的 `valid` 位标记这一拍有没有指令发射。\n\n之所以要做成「移位（Shift）」而不是倒计时器（Counter），原因非常直接：**执行单元是流水线化的（Pipelined），每拍都能塞进一条新指令**——比如第 1 拍发 `P12`、第 2 拍发 `P19`、第 3 拍发 `P27`，移位链就像一条和乘法器同步的**影子传送带**，每个时钟沿把所有在飞的 Tag 一起右移一格，既能同时管住多条在飞指令，又省掉了计数器里的减法器电路（纯 DFF 线连线，最快最省面积）。"
+    },
+    {
+      "t": "view",
+      "kind": "instance",
+      "title": "Mul Pipe 对应的 Tag 移位链 RTL（概念示意）",
+      "lang": "verilog",
+      "code": "// 按端口建一条（不是按 P12 建），宽度 = 物理寄存器号位宽\nreg [PREG_W-1:0] tag_pipe   [0:DELAY-1];\nreg              valid_pipe [0:DELAY-1];\n\nalways @(posedge clk) begin\n  tag_pipe[0]   <= issue_dst_tag;   valid_pipe[0] <= issue_mul;\n  for (i = 1; i < DELAY; i = i + 1) begin\n    tag_pipe[i] <= tag_pipe[i-1];   valid_pipe[i] <= valid_pipe[i-1];\n  end\nend",
+      "marks": [
+        {
+          "line": 2,
+          "note": "你猜中的结构：每格存 1 个在飞的 Dst_Tag"
+        },
+        {
+          "line": 3,
+          "note": "某拍没发乘法时 valid=0，链尾就不广播"
+        },
+        {
+          "line": 8,
+          "note": "每个时钟沿整条链一起右移一格，链尾 tag_pipe[DELAY-1] 直接接 Wakeup 广播总线"
+        }
+      ]
+    },
+    {
+      "t": "text",
+      "md": "所以，如果 `Cycle 1` 发了 `MUL P12`、`Cycle 2` 紧接着又发了 `MUL P19`，`Cycle 4` 链尾会先弹出 `P12` 唤醒等 `P12` 的人，紧接着 `Cycle 5` 链尾就会自动弹出 `P19` 唤醒等 `P19` 的人——**每拍一个，永不打架。**"
+    }
+  ]
+}
