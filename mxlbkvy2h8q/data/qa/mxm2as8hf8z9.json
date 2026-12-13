@@ -1,0 +1,94 @@
+{
+  "id": "mxm2as8hf8z9",
+  "at": "2026-12-13T16:32:25.457Z",
+  "q": "那么对于没有 in-order commit 且 OOO read + OOO WB 的 scoreboard 和 tomasulo，他们分别是怎么处理访存指令的？这两者所面临的情况好像在访存这一块因为 tomasulo 不再有寄存器重命名的优势所以变得一样了？",
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你的直觉命中了一半的真相——而且是最容易被教材忽略的那一半！**\n\n（先顺手校准一个小细节：原始 Tomasulo 是 **In-Order Read**，不是 OoO Read，它是在顺序派发时就把就绪的寄存器值抄进保留站和 Load/Store Buffer 的。）\n\n把一条访存指令（比如课件 SAX 里的 `ldf f0, X(x1)` 和 `stf f4, Z(x1)`）拆成**「内存地址那一头」**和**「寄存器那一头」**来看，两者的异同瞬间一清二楚：\n\n### 1. 在「内存地址那一头」：你说得完全对，两者确实变得几乎一样！\n因为**原始 Tomasulo 也没法重命名内存地址**，而且两者都没有 **ROB（In-Order Commit）** 来隔离草稿区：\n- **怎么防 Memory RAW / WAR / WAW？** 两者都只能走「**保守路线**」：\n  - 最简单的做法是让所有 `Load` 和 `Store` **严格按顺序访问内存（In-Order Memory）**；\n  - 稍微聪明一点的做法（比如历史上的 **IBM 360/91 Tomasulo** 和 **CDC 6600 Scoreboard**）是允许互不冲突的 `Load` 之间乱序，但只要涉及 `Store`，就拿地址去和前面未完成的访存比对——**一旦地址撞车（或老访存地址还没算出来），直接 Stall（停顿）死等老访存完成**。\n- **都不能撤销 Store**：因为没有 ROB，只要一条 `Store` 确认不撞地址且数据齐了，就直接改写主存，泼出去的水收不回来——所以**在分支推测和精确异常上，两者在访存这一块一样束手无策**。\n\n### 2. 但在「寄存器那一头」：Tomasulo 依然把 Scoreboard 甩开一大截！\n别忘了，`Load` 和 `Store` 本身也要读写大量寄存器（地址寄存器 `x1`、数据寄存器 `f0` / `f4`）。在这一点上，**Tomasulo 的 Load Buffer（加载缓冲）和 Store Buffer（存储缓冲）本质上就是访存专用的保留站，照样享受 Register Renaming（寄存器重命名）的红利**：\n- **看 `stf f4, Z(x1)` 和后面的 `addi x1, x1, #4`**：\n  - **Scoreboard（课件 Cycle 7–8）**：`stf` 要等 `f4` 齐了才在 IS 阶段读 `x1`，直接把 `addi x1` 卡死在 **寄存器 WAR 冒险** 上，连带把第二轮 `ldf` 也拖慢了。\n  - **Tomasulo**：`stf` 顺序进 **Store Buffer** 时，直接把旧 `x1` 抄走（顺手算出地址），至于还没算好的 `f4` 只记下 Tag 等 CDB 广播。`addi x1` 根本不撞 WAR，立刻写回新 `x1`，第二轮 `ldf` 马上就能开工！\n- **看两轮循环的 `ldf f0, X(x1)`**：\n  - **Scoreboard**：两轮都写同一个 `f0`，老的没写完、或老的 `mulf` 还没读走 `f0`，新的 `ldf f0` 就会撞 **寄存器 WAW / WAR** 被卡住。\n  - **Tomasulo**：第一轮占 `Load1`、第二轮占 `Load2`，重命名表（RAT）把两轮的 `f0` 彻底隔开——**只要内存地址不撞车，多条写同一个 `f0` 的 `Load` 可以同时在路上并行飞！**"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Scoreboard（无 ROB）"
+        },
+        {
+          "name": "经典 Tomasulo（无 ROB）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "访存硬件结构",
+          "values": [
+            "独立的 Load / Store 功能单元（无多槽缓冲）",
+            "多槽位 Load Buffer 与 Store Buffer（访存版保留站）"
+          ]
+        },
+        {
+          "aspect": "内存地址冲突（Memory RAW/WAR/WAW）",
+          "values": [
+            "无内存重命名，靠按序访存或地址冲突时 Stall",
+            "同样无内存重命名，靠按序或地址比对冲突时 Stall"
+          ]
+        },
+        {
+          "aspect": "Store 写内存与撤销能力",
+          "values": [
+            "算完不冲突就直接写内存，无法撤销",
+            "算完不冲突就直接写内存，同样无法撤销"
+          ]
+        },
+        {
+          "aspect": "访存指令的寄存器 WAR/WAW（如 x1, f0）",
+          "values": [
+            "无法消除！stf 会卡死 addi x1，两轮 ldf 会互卡",
+            "彻底消除！Buffer 抄走旧值并用 Load1/Load2 重命名 f0"
+          ]
+        },
+        {
+          "aspect": "Load 拿到数据后怎么给下一条指令",
+          "values": [
+            "必须先写回 RegFile，不能旁路转发",
+            "直接上 CDB（公共数据总线）广播给等待的保留站"
+          ]
+        }
+      ],
+      "bottom": "一句话总结：在「内存地址」层面两者确实打成平手（都没法重命名内存、都没 ROB）；但在「访存指令用到的寄存器」层面，Tomasulo 依然靠 Load/Store Buffer 重命名赢麻了。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：后来怎么把「内存地址侧」这个共同瓶颈也打通的？",
+      "md": "你把时间线连起来看，就能看到现代乱序 CPU 访存演进的完整三部曲：\n1. **Scoreboard（1964）**：寄存器侧卡在 WAR/WAW，内存侧卡在按序/冲突停顿。\n2. **原始 Tomasulo（1967）**：用 **Load/Store Buffer + CDB** 把访存指令的**寄存器侧**彻底解放了，但**内存侧**依然停在「地址冲突就干等 + Store 直接改主存无法撤销」。\n3. **现代乱序 CPU（LSQ + ROB）**：把 Tomasulo 的 Load/Store Buffer 升级成了按程序顺序排队的 **LSQ（Load-Store Queue）** 并接入 **ROB（In-Order Commit）**——\n   - `Store` 算完只留在 Store Queue 草稿区，等 ROB 队头才真正写内存（**解决精确异常与分支推测**）；\n   - 年轻 `Load` 撞上草稿区里的老 `Store` 时不再死等落盘，直接 **Store-to-Load Forwarding** 抄近道拿新值；\n   - 遇到老 `Store` 地址还没算出来的盲盒，还能靠 **Speculative Memory Disambiguation** 先大胆猜不撞车提前读，猜错了再冲刷重放——这才把内存侧的性能也彻底榨干。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 222,
+      "end": 233,
+      "text": "在「内存地址那一头」："
+    },
+    {
+      "start": 343,
+      "end": 355,
+      "text": "两者都只能走「保守路线」"
+    },
+    {
+      "start": 357,
+      "end": 408,
+      "text": "最简单的做法是让所有 Load 和 Store 严格按顺序访问内存（In-Order Memory）；"
+    },
+    {
+      "start": 469,
+      "end": 515,
+      "text": "允许互不冲突的 Load 之间乱序，但只要涉及 Store，就拿地址去和前面未完成的访存比对"
+    },
+    {
+      "start": 2348,
+      "end": 2376,
+      "text": "寄存器侧卡在 WAR/WAW，内存侧卡在按序/冲突停顿。"
+    }
+  ]
+}
