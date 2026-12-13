@@ -1,0 +1,86 @@
+{
+  "id": "mxl66o59ndax",
+  "at": "2026-12-13T01:33:25.821Z",
+  "q": "所以你的意思是说 branch mask 是在 fetch 阶段 append 到这个投机指令上的（branch 指令本身也会有），然后一个指令会有不定长个 branch bit 代表 branch 了几次，0 / 1 分别代表这些 branch 是否被 taken。然后这个信息会在流水线剩下的部分一直跟着这个 insn 直到 commit（即 IS -> IQ，EX -> multiple 执行流水线，CM -> ROB 都会有）; 当某一个 branching 指令在 EX 阶段预测错误，根据这个 branch 指令本身的 branch mask 长度和对应的数字可以看出 1. 它是第几个 branch, 2. 它之前的预测结果是怎样的，所以根据这个可以在 ROB 中找到所有有这个 bit 的指令（branch bit length >= branch 指令的 branch bit length)，这些指令：1. 全部比这个 branch 年轻 2. 属于这个 branch 的投机指令，而且现在由于 mispredict 它们根本不应该被取指，然后把带这个 branch bit 的除了这个 branch insn 之外从 IS -> IQ 中 invalidate / 清除，EX -> multiple 执行流水线 flush，CM -> ROB invalidate / 清除\n这个意思？",
+  "thread": "mxl5mpb45tfx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "大方向你抓得很准——**每条投机指令确实都随身带着 `Branch Mask`（分支掩码）穿过乱序后端，猜错时靠它把年轻的错路指令从 `IQ`、`Execution Pipes` 和 `ROB` 里清掉，同时留住猜错的那条分支自己**。不过有 **4 个关键的硬件实现细节** 和你刚才的理解刚好相反，把这 4 处拧正，整个电路就严丝合缝了："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "你刚才的理解"
+        },
+        {
+          "name": "真实硬件怎么做"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "长度与编号",
+          "values": [
+            "不定长，每遇到分支就追加 1 位，靠长度判断是第几个分支",
+            "定长位向量（Fixed-Width，如 8 位/16 位），每位对应一个 Checkpoint 槽；分支算完就归还该位循环复用，槽全占满时前端 Stall"
+          ]
+        },
+        {
+          "aspect": "0 和 1 的含义",
+          "values": [
+            "0 代表 Not-Taken，1 代表 Taken（记录分支方向）",
+            "和跳不跳完全无关！1 = 我依赖第 k 号未决分支（不管它猜跳还是不跳，只要猜错我就得死）；0 = 我不依赖它（比它老，或它已算完猜对）"
+          ]
+        },
+        {
+          "aspect": "何时分配",
+          "values": [
+            "在 Fetch 阶段追加到指令上",
+            "在顺序 Rename 阶段连同 Checkpoint 槽一起分配（因为此时才拍 RAT/Free List 快照，槽满就在这里停住）"
+          ]
+        },
+        {
+          "aspect": "猜错时怎么清",
+          "values": [
+            "比较 mask 长度 ≥ 该分支长度，去 ROB 里找并清除",
+            "IQ 和执行级（无序）：广播 bit k，靠 1 个与门查 mask[k]==1 同拍作废；ROB（严格顺序环形队列）：直接把 ROB_Tail 指针退回 B2 位置，根本不用查 mask"
+          ]
+        }
+      ],
+      "bottom": "一句话记住：Branch Mask 不是「分支历史记录」，而是固定宽度的「未决分支依赖清单」；谁依赖谁，看对应那 1 位是不是 1 就行。"
+    },
+    {
+      "t": "text",
+      "md": "再补一个很巧妙的电路细节，正好解释你说的「**除了这个 branch 自己之外全都清掉**」是怎么零成本做到的：\n- `B2` 在 Rename 阶段拍快照、认领 `bit 2` 时，**`B2` 自己身上带的 `Branch Mask` 里，`bit 2` 是 `0`**（它只继承了比它老的 `B1` 的 `bit 1 = 1`），另外单独记着自己的编号 `Own_Bit = 2`。\n- 从 `B2` 之后的下一条指令 `I2` 开始，前端才把当前活跃掩码的第 `2` 位置 `1`。\n- 所以当 `B2` 在 EX 阶段发现猜错、广播 `Kill bit 2` 时：所有比 `B2` 年轻的指令在 `IQ` 和 `Execution Pipes` 里都会因为 `mask[2] == 1` 被同拍拍死，而 **`B2` 自己因为 `mask[2] == 0`，天然不会被误杀**——连「排除自己」的比较电路都省了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 10,
+      "end": 106,
+      "text": "每条投机指令确实都随身带着 Branch Mask（分支掩码）穿过乱序后端，猜错时靠它把年轻的错路指令从 IQ、Execution Pipes 和 ROB 里清掉，同时留住猜错的那条分支自己。"
+    },
+    {
+      "start": 202,
+      "end": 279,
+      "text": "定长位向量（Fixed-Width，如 8 位/16 位），每位对应一个 Checkpoint 槽；分支算完就归还该位循环复用，槽全占满时前端 Stall"
+    },
+    {
+      "start": 330,
+      "end": 389,
+      "text": "1 = 我依赖第 k 号未决分支（不管它猜跳还是不跳，只要猜错我就得死）；0 = 我不依赖它（比它老，或它已算完猜对）"
+    },
+    {
+      "start": 409,
+      "end": 475,
+      "text": "在顺序 Rename 阶段连同 Checkpoint 槽一起分配（因为此时才拍 RAT/Free List 快照，槽满就在这里停住）"
+    },
+    {
+      "start": 557,
+      "end": 605,
+      "text": "ROB（严格顺序环形队列）：直接把 ROB_Tail 指针退回 B2 位置，根本不用查 mask"
+    }
+  ]
+}
