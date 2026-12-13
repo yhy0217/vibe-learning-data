@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "slug": "mxmdtkrzm0x",
+  "title": "多核处理器与共享内存架构",
+  "scope": "按课件逻辑从头理清多核共享内存系统的五大板块：为何做多核、共享内存实现方式、锁与同步、缓存一致性协议（监听与目录）及内存一致性模型。",
+  "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
+  "sources": [
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxmdtkrzm0x/files/uploads/umxmdtks9wad0-13_multicore1.pdf",
+      "note": "本次学习的主课件（Computer Architecture Unit 12: Multicore / Shared Memory Multiprocessors，Hiren Patel，共154页PDF/页码至168），按逻辑递进覆盖多核动机、共享内存、同步锁、缓存一致性与内存一致性模型。"
+    },
+    {
+      "url": "https://pages.cs.wisc.edu/~markhill/papers/primer2020_2nd_edition.pdf",
+      "note": "《A Primer on Memory Consistency and Cache Coherence》(第2版)，系统讲解 SWMR、DVI、监听/目录一致性协议及 SC/TSO 内存模型的权威开源教材。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/MESI_protocol",
+      "note": "MESI 协议的状态定义与状态迁移说明，可对照课件中的状态机与总线/目录示例。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/Memory_ordering",
+      "note": "各处理器架构（SC、TSO、弱序）的内存重排规则与内存屏障（Fence）速查。"
+    }
+  ],
+  "brief": "【定位与主线逻辑】本课件（Hiren Patel《Computer Architecture》Unit 12，154页PDF/编号1-168）围绕“多核共享内存多处理器（Shared Memory Multiprocessors）”展开，按“为什么做多核 -> 共享内存如何实现 -> 三大核心难题逐个击破（同步 -> 缓存一致性 -> 内存一致性模型）”严格递进。\n\n【五大板块结构与关键细节】\n1. 动机与并行模型（PDF p1-12，编号1-14）：做多核的5大理由：①性能（单核指令级并行 ILP 有上限，受分支预测与缓存缺失限制）；②能效（多核降频提吞吐，但单任务延迟可能变差）；③成本效益（用通用普通核心拼大系统，晶体管足够多）；④平滑升级路径；⑤容错（坏1个还有N-1个）。两种通信模型：消息传递（Message-passing，如集群显式发消息）vs 共享内存（Shared memory，通过共享地址空间的 load/store 通信，课件重点）。三种共享内存实现：①单核分时复用（Multiplexed uniprocessor，OS靠硬件时钟中断做上下文切换，线程私有PC/寄存器/栈、共享全局变量与堆，只是交错并发无真正并行）；②多处理器（Multiprocessing，复制整条流水线）；③硬件多线程（Hardware Multithreading/MT，复制PC和Regfile，动态共享单条流水线，单线程常利用不足50%流水线，MT提吞吐但不提单线程速度）。\n2. 同步与锁实现（PDF p11-25，编号13-27）：引出银行账户 #241 余额 500 美元、两台 ATM 各取 100 美元的 RISC-V 汇编例子（addi/lw/blt/sub/sw）。无同步时中途发生中断会导致两线程都读到 500，最终写回 400（丢了一次扣款）。引入临界区（critical section）与 acquire/release 锁原语。锁的演进：①纯软件自旋锁（Spin lock，while(lock!=0){} lock=1）错误，因 lw 与 sw 之间可被打断，不具备原子性；②SYSCALL 锁（进内核关中断实现原子）正确但系统调用开销太大；③硬件原子指令 Atomic Swap（amoswap x1, 0(&lock)，把读旧值与写1合为原子操作），即 Test-and-Set 锁；④因为单条指令同时做 load+store 不够 RISC，拆成 Load-Reserved / Store-Conditional（LR/SC）指令对：LR 读值并保留地址，SC 检查期间是否被别核改过，改过返回1失败、没改写回并返回0成功；⑤Test-and-Set 性能问题：3核竞争时，等锁的核疯狂执行 amoswap/SC，反复写操作产生大量无用互联流量；⑥优化为 Test-and-Test-and-Set（TTAS）：先用普通 lw 在本地缓存里自旋读，看到变0后再执行 amoswap 抢锁，大幅减少总线流量（纯软件改写，非新指令）。\n3. 缓存一致性 Cache Coherence（PDF p26-113，编号28-121）：若所有核共享 L1 缓存，会出现带宽/延迟瓶颈与缓存抖动（thrashing），必须加每核私有缓存。演示银行例子：无缓存没问题；共享写回缓存没问题但成瓶颈；加私有写回（WB）缓存后，P1 把 A 改为 400（标 Dirty），P0 读 A 从共享缓存拿到旧值 500（不一致）；换成私有写直达（WT）缓存也不行：P0 写 A=300 同步更新了共享缓存和内存，但 P1 私有缓存里还留着旧值 A=400，P1 再读还是错的！不缓存或每次写清空全网缓存都太慢，正解是硬件缓存一致性协议。两大核心不变量：①SWMR（Single-Writer-Multiple-Reader，任意逻辑时刻同一地址要么只有1个核可读写，要么多个核只读）；②DVI（Data-Value Invariant，读到的值必须等于最近一次写入的值）。\n- 总线监听协议（Snooping，PDF p56-89）：总线天然保证所有核按同一顺序同时看到所有请求，每个核配一致性控制器（CC）监听总线。本地事件：Load(OwnGetS)、Store(OwnGetM)、Repl(PutS/PutM)；远程事件：OtherGetS、OtherGetM。协议演进：①VI/MI（Valid-Invalid）两态无效化协议：全系统只允许1份缓存副本，连只读共享都不行，效率低；②MSI（Modified-Shared-Invalid）三态：把 V 拆成 M（独占脏副本）和 S（多核共享干净副本），S 态本地写需发 Upgrade(GetM) 无效化他核（课件用 P0/P1/P2 和 A=1000->500->400 分10步演示）；③MESI 四态：增加 E（Exclusive，独占干净副本），首次读若无他核共享则直接进 E，之后本地写直接静默升级为 M，免去一次 GetM 总线事务，显著加速单线程/私有数据（课件用 A=500->600 分9步演示）；④MOESI 五态：解决 MSI/MESI 中 M/E 态遇到 OtherGetS 必须同时写回共享缓存的浪费，引入 O（Owned）态，把数据直接发给请求核后自己转 O 并负责未来驱逐时写回，不必立刻写共享缓存。\n- 目录协议（Directory，PDF p90-113）：核数多时共享总线无法扩展，改用片上网络（NoC）/点对点互联和分布式共享内存（DSM/NUMA）。每个地址有固定的 Home 节点目录，记录该块的 Owner（M态）和 Sharers（S态）集合，只在需要时点对点发 GetSForward / Invalidate / Ack / Unblock，不广播（课件分别用 MSI 目录 10 步与 MESI 目录 7 步完整推演）。\n4. 内存一致性模型 Memory Consistency Models（PDF p114-154，编号123-168）：核心区别：Coherence（一致性）管“单个地址的更新怎么被别人看到”（对软件不可见，是手段）；Consistency（内存序/一致性模型）管“所有地址的读写操作以什么顺序被看到”（软硬件契约，类比 ISA，对软件可见）。即使有缓存一致性，现代 CPU 为隐藏写缺失延迟会加 Store Buffer（位于 CPU 与 L1 D$ 之间，区别于 D$ 后面的 Writeback Buffer）并做乱序执行（OoO）。经典例子：初始 A=0, flag=0；P0 执行 A=1; flag=1；P1 执行 while(!flag){} print A。若 P0 写 A 缺失进 Store Buffer，写 flag 命中先完成，P1 会跳出循环打印出 A=0！四大模型对比：①Strict Consistency（严格一致性）：读必见全局时间最近一次写，需全局时钟与瞬时传播，现实不可实现；②Sequential Consistency（SC，Lamport 1979）：所有核操作等价于某种全局顺序交错，且每核内部保持程序顺序（Program order），通过 Visibility order（V-order）验证，经典双核 X=1;u=Y 与 Y=1;v=X 在 SC 下绝不可能出现 (u,v)=(0,0)；但 SC 禁止 Store Buffer 等优化；③IBM 370：放宽 W->R 程序序（不同地址读可越过先前的写），允许 Store Buffer 但禁止读自己 Store Buffer 里尚未全局可见的同地址写，因此在 X=1;u=Y / Y=1;v=X 可得 (0,0)，但在 X=1;u=X;w=Y / Y=1;v=Y;x=X 中不能得 (u,v,w,x)=(1,1,0,0)；④TSO（Total Store Order）：在 IBM 370 基础上允许 Store Buffer 转发（读自己刚写的值，read own write early），因此 (1,1,0,0) 合法（V-order: b1,b2,c1,c2,a1,a2）。最后讲恢复顺序的手段：Fence（内存屏障指令，排空 Store Buffer，夹在 acquire 与 release 周围保护临界区），给出 Dekker (1965) 互斥算法在 IBM 370 下失效的例子，并强调工程原则：永远用成熟同步库，别自己手写锁。\n\n【核心术语大白话】\n- TLP（线程级并行）：把不同任务交给多个线程同时跑，比单线程里抠指令并行空间大得多。\n- Critical Section（临界区）：同一时间只允许一个线程进入的“敏感代码段”。\n- Atomicity（原子性）：一串操作像一个不可切分的整体，要么全做完要么没做，绝不允许半路插队。\n- LR/SC（加载保留/条件存储）：乐观锁的硬件版，先读并盯住地址，写的时候看别人动没动过，动过就作废重试。\n- Snooping（总线监听）：所有核心都趴在同一根广播总线上偷听别人要读/写什么地址，随时调整自己缓存状态。\n- Directory（目录协议）：不搞全员广播，由总管家（Home节点）记账谁拿了副本，只私信通知相关核心。\n- Store Buffer（写缓冲区）：CPU 写数据遇到缓存缺失时先丢进草稿箱继续往下跑，后台慢慢写入缓存，但会让别人看到的写入顺序乱套。\n- Fence / Memory Barrier（内存屏障）：给 CPU 下死命令“把前面草稿箱里的写操作全落盘，再执行后面的读写”。\n\n【常见误解】\n1. 误以为私有缓存改成 Write-Through（写直达）就能解决一致性：错！WT 只保证了写核把新值更新到共享缓存/内存，但其他核私有缓存里已经缓存的旧副本不会被自动作废，照样读出脏旧数据。\n2. 混淆 Cache Coherence 与 Memory Consistency：前者只管单个内存地址的副本统一（底层实现机制），后者管多个不同地址之间的读写先后顺序（写并发程序必须遵守的软硬件契约）。\n3. 误以为 Test-and-Test-and-Set（TTAS）是新发明的硬件指令：错，它只是用普通 load 先自旋检查，再用已有原子指令抢锁的软件写法。\n4. 误以为只要单核乱序满足数据/控制依赖，多核下语义就一定不变：错，单核看不到别核的重排与 Store Buffer，必须靠内存模型与 Fence 约束。\n\n【动手验证】\n- 查看本机多核与缓存层级（macOS）：`sysctl -a | grep -E 'hw.ncpu|hw.physicalcpu|hw.l1dcachesize|hw.l2cachesize|hw.cachelinesize'`。\n- 验证 Store Buffer 重排（x86 TSO 下复现 `(u,v)=(0,0)`）：用 C++ 写双线程循环测试 `X=1; u=Y;` 与 `Y=1; v=X;`，不加 `std::atomic_thread_fence(std::memory_order_seq_cst)` 时高频跑即可观测到 `(0,0)`，加上屏障后消失。",
+  "starters": [
+    "为什么给每个核心换成 Write-Through 私有缓存还是会读到旧的银行余额，Write-Through 不是已经同步更新内存了吗？",
+    "从 VI 到 MSI、MESI 再到 MOESI，每多加一个状态到底分别省掉了哪一步总线或共享缓存开销？",
+    "既然硬件已经用 MESI 保证了缓存一致性，为什么写 A=1; flag=1 时另一个核还是可能读到 flag=1 却打印出 A=0？"
+  ],
+  "createdAt": "2026-12-13T21:54:58.032Z"
+}
