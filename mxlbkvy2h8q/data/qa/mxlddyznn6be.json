@@ -1,0 +1,67 @@
+{
+  "id": "mxlddyznn6be",
+  "at": "2026-12-13T04:55:03.779Z",
+  "q": "为什么要这么设计？这样好像完全是从 FU 视角出发，为什么是记录生产源寄存器的 FU 而不是生产源寄存器的 寄存器？是为了方便做 structural 判断吗\nFU 和 stage 一样吗，比如说 WB 是一个 FU 吗？\n那当一个 insn 的数据 ready 时（i guess 因为 CDC 这个架构没有 bypassing 所以数据 ready 只在离开流水线后，所以在 WB 阶段处理？），相当于他要时序地修改寄存器状态表把 WB 执行的指令的 rd 改成 WB，然后在 FU status CAM 找到所有 T1 == WB or T2 == WB 的指令，然后把它们清空（表示可以去 reg file 读取）？\n然后并行的 CAM 在比较 + 修改之后还会 check 是不是两个操作数对应的 FU 都已经清空或者修改成 Reg file，如果是就 issue（这里还需要仲裁逻辑因为一次只能 issue 一条，即 CDC 的架构实现还没有实现 superscalar?",
+  "thread": "mxld0xygr0ve",
+  "anchor": {
+    "qa": "mxlboz1soozz",
+    "start": 3972,
+    "end": 4469,
+    "text": "它内部维护 三张核心数据表（Slide 12）：\n\nInstruction Status（指令状态表）：每条还在流水线里的「活跃指令」占 1 行，记录它分别在哪一拍完成了 DS、IS、EX、WB（只要出现在表里就说明已 DS）。\nFunctional Unit (FU) Status（功能单元状态表）：每个 FU 占 1 行，记着：\nBusy（忙不忙）、op（正在做什么运算）；\nR（目的寄存器）、R1, R2（两个源寄存器）；\nT（本 FU 自己的标签）、T1, T2（正在生产源寄存器 R1, R2 的那个 FU 的标签）。\n\n\nRegister Status（寄存器状态表）：每个架构寄存器（如 f0, f2, f4, x1）占 1 行，只记一个字段 T——当前是哪个 FU 即将往它里面写新结果。\n\n\n最巧妙的设计：Tag 字段直接兼任 Ready Bit（就绪位）。\n\ntag == 0（表里留空）：说明寄存器里的数已经就绪，直接去 Register File 读就行；\ntag != 0（写着某个 FU 名字，比如 load、FP1）：说明数还没算好，记下「债主」名字等着它写回。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你抓住了 Scoreboard 硬件实现最核心的几个机制，逐个直接回答：\n\n1. **为什么存「生产者 FU 的 Tag」而不是源寄存器名？** 不是为了判结构冒险（Structural Hazard 在 **DS** 阶段查 `Busy` 位就够了）。真正原因是：**每个 FU（Functional Unit，功能单元）本身就是指令的实体工位**；算完时只需广播这个 FU 的工牌号（Tag，如 `FP1`），等待它的指令就能精准对号入座，而且把「等谁」和「好了没（`Tag == 0`）」合二为一。至于为什么不会搞混，是因为 **DS** 阶段已经挡住了 WAW，同一时刻最多只有一个 FU 在写同一个寄存器。\n2. **FU 和 Stage 一样吗？** 不一样。**Stage（流水线阶段）**是指令走的时间工序（`IF、DS、IS、EX、WB`），**FU** 是 `EX` 阶段里的实体运算硬件（如 `ALU`、`load`、`FP1`）。所以 **WB 不是 FU**，而是算完的那个 FU 带着结果来写回寄存器堆的阶段。\n3. **WB 唤醒与 CAM 比较**：你的直觉基本全对！因为没有 **Bypassing（旁路转发）**，数据必须写进 **Register File（寄存器堆）**才算就绪，所以唤醒放在 **WB** 阶段。只纠正两处细节：广播和比对的不是 `WB`，而是**刚算完的那个 FU 的 Tag**（如 `FP1`）；更新 **Register Status** 和 **FU Status** 时，都是把对应 Tag **清空置 0**（代表值已在寄存器堆里就绪）。\n4. **清空后触发 Issue 与仲裁**：完全需要 **Arbitration（仲裁逻辑，如选最老指令）**！硬件用 **CAM（内容寻址比较器）**并行清零 `T1`、`T2` 后，可能同时有多条指令满足 `T1` 和 `T2` 全为 0；但课件的 Simple Scoreboard 和历史上的 **CDC 6600** 都不是现代多发射的 **Superscalar（超标量）**，而是单宽（1-wide）派发/控制，所以必须靠仲裁每拍挑一条送去 **IS**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "WB 广播唤醒与单宽仲裁发射流程",
+      "alt": "画出 WB 阶段由算完的 FU 广播自己的 Tag，同时清空 Register Status 表和 FU Status 的 CAM 比较器里的对应标签，最后经仲裁逻辑挑一条就绪指令进入 IS 阶段",
+      "svg": "<svg viewBox=\"0 0 300 304\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"54\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"31\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">WB 阶段（写回工序，不是 FU）</text><text x=\"24\" y=\"51\" font-size=\"13\" style=\"fill:var(--ink-2)\">算完的 FU 写回寄存器堆并广播标签</text><path d=\"M 26 64 L 26 170\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\"/><path d=\"M 26 104 L 41 104\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr)\"/><path d=\"M 26 170 L 41 170\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"44\" y=\"78\" width=\"244\" height=\"52\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"56\" y=\"99\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Register Status 表清空</text><text x=\"56\" y=\"119\" font-size=\"13\" style=\"fill:var(--ink-2)\">目的寄存器标签置 0，值已就绪</text><rect x=\"44\" y=\"144\" width=\"244\" height=\"52\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"56\" y=\"165\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">FU Status 比较器 (CAM)</text><text x=\"56\" y=\"185\" font-size=\"13\" style=\"fill:var(--ink-2)\">匹配广播标签的 T1 或 T2 置 0</text><path d=\"M 166 196 L 166 220\" style=\"fill:none;stroke:var(--ok);stroke-width:1.8\" marker-end=\"url(#arr-ok)\"/><rect x=\"12\" y=\"224\" width=\"276\" height=\"68\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"24\" y=\"245\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">仲裁逻辑 (Arbitration) 选一条发射</text><text x=\"24\" y=\"265\" font-size=\"13\" style=\"fill:var(--ink-2)\">检查哪些指令的 T1 和 T2 都已清零</text><text x=\"24\" y=\"283\" font-size=\"13\" style=\"fill:var(--ink-2)\">单宽架构每拍挑 1 条送进 IS 阶段</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 41,
+      "end": 64,
+      "text": "存「生产者 FU 的 Tag」而不是源寄存器名"
+    },
+    {
+      "start": 76,
+      "end": 112,
+      "text": "Structural Hazard 在 DS 阶段查 Busy 位就够了"
+    },
+    {
+      "start": 120,
+      "end": 158,
+      "text": "每个 FU（Functional Unit，功能单元）本身就是指令的实体工位"
+    },
+    {
+      "start": 176,
+      "end": 187,
+      "text": "（Tag，如 FP1）"
+    },
+    {
+      "start": 205,
+      "end": 230,
+      "text": "把「等谁」和「好了没（Tag == 0）」合二为一"
+    },
+    {
+      "start": 245,
+      "end": 283,
+      "text": "DS 阶段已经挡住了 WAW，同一时刻最多只有一个 FU 在写同一个寄存器。"
+    },
+    {
+      "start": 443,
+      "end": 508,
+      "text": "因为没有 Bypassing（旁路转发），数据必须写进 Register File（寄存器堆）才算就绪，所以唤醒放在 WB 阶段。"
+    },
+    {
+      "start": 759,
+      "end": 822,
+      "text": "都不是现代多发射的 Superscalar（超标量），而是单宽（1-wide）派发/控制，所以必须靠仲裁每拍挑一条送去 IS。"
+    }
+  ]
+}

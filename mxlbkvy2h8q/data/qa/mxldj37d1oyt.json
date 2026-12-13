@@ -1,0 +1,38 @@
+{
+  "id": "mxldj37d1oyt",
+  "at": "2026-12-13T04:59:02.521Z",
+  "q": "为什么？\n为什么“DS 阶段已经挡住了 WAW，同一时刻最多只有一个 FU 在写同一个寄存器”？\n请你用直观易懂的方式说明",
+  "quotes": [
+    "Structural Hazard 在 DS 阶段查 Busy 位就够了"
+  ],
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "把 **Dispatch（DS，派发阶段）**想象成记分牌唯一的一道**「按顺序排队的入场登记台」**，这两件事就一下通了：\n\n1. **为什么 Structural Hazard（结构冒险）在 DS 查 `Busy` 位就够了？**\n   在 Scoreboard 里，每个 **FU（Functional Unit，功能单元）**本身就是指令的「专属工位」——一条指令在 DS 进场时领走一个 FU，就把它的 `Busy` 置为 `1`，**从头到尾（DS → IS → EX → WB）一直占着不撒手，直到 WB 写回完成才把 `Busy` 清 0 腾位**。既然「工位有没有被占」完全等价于 `Busy` 位，那新指令想用某类 FU 时，只要在进门（DS）看一眼 `Busy` 是 `0` 还是 `1` 就一锤定音了，进场之后再也不会和别人抢这个 FU。\n\n2. **为什么「DS 挡住 WAW，同一时刻最多只有一个 FU 在写同一个寄存器」？**\n   **Register Status（寄存器状态表）**就像一张「写权限登记簿」，每个寄存器（比如 `f4`）后面**只留一个格子**。因为所有指令都是**按顺序（In-Order）**挨个过 DS 登记台的：老指令先到，看到 `f4` 格子是空的，就填上自己的工牌（比如 `FP1`）进场；后面再来一条也要写 `f4` 的新指令，就算别的运算器（比如 `FP2`）明明空着，前台一看 `f4` 格子已经被 `FP1` 占了，就直接把新指令**拦在 DS 门外**，绝不发第二张写牌——直到 `FP1` 写回并清空格子才放行。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "DS 入场登记台的两道安检：Busy 位与 Register Status",
+      "alt": "用安检门比喻画出新指令 mulf f4, f0, f2 到达 DS 阶段时，先查 FU Status 表的 Busy 位发现 FP2 空闲通过第一关，再查 Register Status 表发现 f4 已被 FP1 占用而被拦在门外，从而保证同一时刻最多只有一个 FU 在写 f4",
+      "svg": "<svg viewBox=\"0 0 720 360\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"a-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"16\" y=\"115\" width=\"164\" height=\"130\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"28\" y=\"142\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">新指令到达 DS</text><text x=\"28\" y=\"168\" font-size=\"14\" font-family=\"monospace\" style=\"fill:var(--accent)\">mulf f4, f0, f2</text><text x=\"28\" y=\"196\" font-size=\"14\" style=\"fill:var(--ink-2)\">想申请一个 FP 单元</text><text x=\"28\" y=\"218\" font-size=\"14\" style=\"fill:var(--ink-2)\">并且要往 f4 写结果</text><path d=\"M 180 165 L 198 165 L 198 94 L 216 94\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#a-blue)\"/><path d=\"M 180 195 L 198 195 L 198 266 L 216 266\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#a-blue)\"/><rect x=\"220\" y=\"18\" width=\"264\" height=\"150\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"234\" y=\"42\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第一关：查 FU Status 表</text><text x=\"234\" y=\"64\" font-size=\"14\" style=\"fill:var(--ink-2)\">看所需功能单元的 Busy 位</text><rect x=\"234\" y=\"76\" width=\"236\" height=\"26\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"244\" y=\"94\" font-size=\"14\" style=\"fill:var(--ink-2)\">FP1：Busy 为 1（老指令占着）</text><rect x=\"234\" y=\"107\" width=\"236\" height=\"26\" rx=\"5\" style=\"fill:var(--ok);fill-opacity:0.14;stroke:var(--ok);stroke-width:1\"/><text x=\"244\" y=\"125\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">FP2：Busy 为 0（工位空闲）</text><text x=\"234\" y=\"155\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">有空工位，无结构冒险，通过</text><rect x=\"220\" y=\"190\" width=\"264\" height=\"152\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"234\" y=\"214\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第二关：查 Register Status 表</text><text x=\"234\" y=\"236\" font-size=\"14\" style=\"fill:var(--ink-2)\">看目的寄存器 f4 有没有人在写</text><rect x=\"234\" y=\"248\" width=\"236\" height=\"26\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"244\" y=\"266\" font-size=\"14\" style=\"fill:var(--ink-2)\">f0：标签为 0（没人要写它）</text><rect x=\"234\" y=\"279\" width=\"236\" height=\"26\" rx=\"5\" style=\"fill:var(--r-contrast);fill-opacity:0.14;stroke:var(--r-contrast);stroke-width:1\"/><text x=\"244\" y=\"297\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">f4：标签为 FP1（已被占用）</text><text x=\"234\" y=\"328\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">发生 WAW 冒险，拦在门外！</text><path d=\"M 484 94 L 503 94 L 503 155 L 518 155\" style=\"fill:none;stroke:var(--ok);stroke-width:1.6;stroke-dasharray:4 3\" marker-end=\"url(#a-ok)\"/><path d=\"M 484 266 L 503 266 L 503 195 L 518 195\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#a-red)\"/><rect x=\"522\" y=\"78\" width=\"182\" height=\"204\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"534\" y=\"104\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">结果：停在 DS 等待</text><text x=\"534\" y=\"132\" font-size=\"14\" style=\"fill:var(--ink)\">虽然 FP2 空着，</text><text x=\"534\" y=\"154\" font-size=\"14\" style=\"fill:var(--ink)\">但新指令不准进场。</text><text x=\"534\" y=\"182\" font-size=\"14\" style=\"fill:var(--ink-2)\">必须等 FP1 做完 WB、</text><text x=\"534\" y=\"204\" font-size=\"14\" style=\"fill:var(--ink-2)\">清空 f4 标签后才放行。</text><rect x=\"532\" y=\"222\" width=\"162\" height=\"46\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:1.2\"/><text x=\"542\" y=\"242\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">因此同一时刻最多</text><text x=\"542\" y=\"260\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">只有 1 个 FU 写 f4</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "这就和刚才的问题接上了：正因为 DS 前台保证了对同一个寄存器同一时刻只有**唯一一个**生产者 FU，所以 `Register Status` 每个寄存器只存一个标签就绝对够用；等它 WB 写完把标签清 0 时，也绝不会误伤别的新指令。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 277,
+      "end": 342,
+      "text": "新指令想用某类 FU 时，只要在进门（DS）看一眼 Busy 是 0 还是 1 就一锤定音了，进场之后再也不会和别人抢这个 FU。"
+    },
+    {
+      "start": 439,
+      "end": 471,
+      "text": "因为所有指令都是按顺序（In-Order）挨个过 DS 登记台的"
+    }
+  ]
+}

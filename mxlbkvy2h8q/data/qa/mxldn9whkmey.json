@@ -1,0 +1,43 @@
+{
+  "id": "mxldn9whkmey",
+  "at": "2026-12-13T05:02:17.825Z",
+  "q": "但是你在 DS 阶段看和真正进场之后不是有时延吗...?",
+  "quotes": [
+    "既然「工位有没有被占」完全等价于 Busy 位，那新指令想用某类 FU 时，只要在"
+  ],
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你问到了点子上！这里分两层看，把「会不会被抢」和「时延有没有代价」彻底拆开：\n\n1. **不会出现「看的时候空、用的时候被抢」**：在 Scoreboard 里，**DS 阶段查到 `Busy == 0` 的同一拍，硬件就立刻把 `Busy` 改成 `1` 把这个 FU 提前锁死了**（就像进餐厅前先拿号把 3 号桌订死）。后面不管你在 IS 等数据等了几拍，这期间 `Busy` 都是 `1`，绝不会有别人插队抢走你的 FU；而且单宽（1-wide）每拍只有 1 条指令在 DS，也不存在两条指令同时查到 `0` 去抢的情况。\n2. **但你敏锐地察觉到了一个真代价——「占着工位等数据」**：正因为 DS 到真正 EX 之间有等待时延（比如卡在 RAW 等操作数），提前把 FU 锁死就会导致硬件空转：算术器明明还没开工，却因为 `Busy == 1` 挡住了后面别的指令。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "DS 提前锁死 FU：既防抢位，也带来空转代价",
+      "alt": "用时间轴画出课件里的第三条指令 stf 从 c3 的 DS 阶段就把 store 单元的 Busy 置为 1 锁死，c4 到 c7 卡在 RAW 等数据时工位一直被占，直到 c8-c9 执行、c10 的 WB 才把 Busy 清 0 腾出位置",
+      "svg": "<svg viewBox=\"0 0 720 212\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-gray\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><text x=\"18\" y=\"26\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">以课件里的 ③ stf 占用 store 单元为例：</text><rect x=\"18\" y=\"42\" width=\"150\" height=\"92\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"30\" y=\"66\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">c3 · DS 阶段</text><text x=\"30\" y=\"92\" font-size=\"14\" style=\"fill:var(--ink)\">查到 Busy 为 0</text><text x=\"30\" y=\"114\" font-size=\"14\" style=\"fill:var(--ink)\">当拍置 1 锁死</text><path d=\"M 168 88 L 186 88\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#a-gray)\"/><rect x=\"190\" y=\"42\" width=\"206\" height=\"92\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.28;stroke:var(--r-causes);stroke-width:1.6;stroke-dasharray:5 3\"/><text x=\"202\" y=\"66\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">c4 到 c7 · 等数据</text><text x=\"202\" y=\"92\" font-size=\"14\" style=\"fill:var(--ink)\">卡在 RAW，还没进 EX</text><text x=\"202\" y=\"114\" font-size=\"14\" style=\"fill:var(--ink)\">工位已锁，别人抢不走</text><path d=\"M 396 88 L 414 88\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#a-gray)\"/><rect x=\"418\" y=\"42\" width=\"134\" height=\"92\" rx=\"8\" style=\"fill:var(--ok);fill-opacity:0.14;stroke:var(--ok);stroke-width:1.6\"/><text x=\"430\" y=\"66\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">c8 到 c9</text><text x=\"430\" y=\"92\" font-size=\"14\" style=\"fill:var(--ink)\">IS 读数并进入</text><text x=\"430\" y=\"114\" font-size=\"14\" style=\"fill:var(--ink)\">EX 真正干活</text><path d=\"M 552 88 L 570 88\" style=\"fill:none;stroke:var(--ink-3);stroke-width:1.6\" marker-end=\"url(#a-gray)\"/><rect x=\"574\" y=\"42\" width=\"130\" height=\"92\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.6\"/><text x=\"586\" y=\"66\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">c10 · WB</text><text x=\"586\" y=\"92\" font-size=\"14\" style=\"fill:var(--ink-2)\">写回完成，</text><text x=\"586\" y=\"114\" font-size=\"14\" style=\"fill:var(--ink-2)\">Busy 清 0 腾位</text><path d=\"M 22 148 L 22 162 L 700 162 L 700 148\" style=\"fill:none;stroke:var(--accent);stroke-width:1.5\"/><text x=\"360\" y=\"188\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">全程 Busy 为 1：提前订座确保不被抢，但也造成了「占着工位等数据」的空转</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "这也是 Scoreboard 后来被 **Tomasulo 算法**取代的原因之一：Scoreboard 把「等数据的候车位」和「真正算数的 FU」绑死在一起了；后面的 Tomasulo 会拆出专门的 **Reservation Station（保留站，独立候车位）**，让指令先在候车位里等数据，真齐了再去抢 FU 算，就不会出现「占着算术器干等」的浪费。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 59,
+      "end": 126,
+      "text": "在 Scoreboard 里，DS 阶段查到 Busy == 0 的同一拍，硬件就立刻把 Busy 改成 1 把这个 FU 提前锁死了"
+    },
+    {
+      "start": 260,
+      "end": 267,
+      "text": "占着工位等数据"
+    },
+    {
+      "start": 269,
+      "end": 358,
+      "text": "正因为 DS 到真正 EX 之间有等待时延（比如卡在 RAW 等操作数），提前把 FU 锁死就会导致硬件空转：算术器明明还没开工，却因为 Busy == 1 挡住了后面别的指令。"
+    }
+  ]
+}
