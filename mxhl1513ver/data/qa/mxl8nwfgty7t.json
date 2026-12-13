@@ -1,0 +1,116 @@
+{
+  "id": "mxl8nwfgty7t",
+  "at": "2026-12-13T02:42:48.940Z",
+  "q": "你能不能用之前建立的数据结构选型建立的心智模型维度给我分析 BPU 可以使用的 “数据结构”，BTB 需要的数据结构，L1 cache 需要的数据结构，TLB 需要的数据结构\n如果发现任何维度不全，请你帮我总结一个更好的版本。我认为前面的这个版本是不够通用也不是那么好理解的",
+  "thread": "mxl71krnz9m6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你吐槽得非常准！** 前面那套「进出顺序 / 查找 / 增删 / 成本」4 维模型，是从 **ROB、IQ、Shift Register 这类「队列/缓冲型」部件**里抽象出来的，所以把「进出顺序」放到了第一位。但一旦碰到 **BPU、BTB、L1 Cache、TLB 这类「查表/缓存型」部件**，它们根本没有 FIFO 排队顺序，旧模型立刻就显得别扭，而且漏掉了两个决定架构生死的硬维度：**① 键空间爆炸带来的冲突与容错（要不要 Tag）**；**② 容量满后的替换淘汰（Eviction）**。\n\n把这两块补齐、并把「逻辑结构」和「物理介质（DFF / SRAM / CAM）」彻底打通，就得到一套**真正通用的「硬件结构五问模型」**——无论是队列、缓冲、状态表还是缓存，全都能顺着这 5 问一路推出来：\n\n1. **怎么找？（Access Pattern · 定位方式）**：数据靠什么定位？是「只认头尾（队列）」、「小下标直达（数组）」、「大地址切下标（哈希索引）」，还是「拿内容去全表广播比对（相联搜索）」？\n2. **撞车能不能容错？（Exactness · 容错与标签）**：当键空间（如 64-bit 地址）远大于表容量、两个不同地址撞到同一格（**Aliasing / Conflict，冲突**）时——猜错了只是多花几拍（**Speculative，预测性**，可无 Tag 或短 Tag），还是绝对不能错（**Architectural，架构正确性**，必须存 **Full Tag 完整标签**）？\n3. **满了或结束了怎么腾位？（Lifecycle & Eviction · 生命周期）**：是「顺序出队+尾部回滚（FIFO）」、「固定拍数自然滑出（Fixed-Delay）」、「原地覆盖更新（Overwrite）」，还是「满了必须按 **LRU（最近最少使用）** 等策略踢旧的（Eviction）」？\n4. **规模和并发多大？（Scale & Ports · 容量与带宽）**：总共只有几十项（几百 bit），还是几千上万项（几十 KB）？每拍需要几个并发读写端口？\n5. **落在哪种物理介质？（Physical Primitive · 硅片落地）**：前 4 问直接决定底层电路——需要全表移位/清零/极小容量用 **DFF**；小容量且要全表按内容搜用 **CAM（内容寻址存储器）**；大容量且每拍按地址开行用 **SRAM**（需要折中防冲突就用 **SRAM 读出一组 N 路 + N 个比较器**）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "查表/缓存型硬件三大结构光谱：由「容错、冲突与规模」推导出 BPU / BTB / L1 Cache / TLB",
+      "alt": "三列并排的硬件架构光谱图：左列 Direct-Mapped（直接映射，代表 BPU 方向表 PHT，无比较器纯 SRAM）；中列 Set-Associative（组相联，代表 BTB、L1 Cache、L2 TLB，Tag/Data 双 SRAM 配合 N 个比较器与梯形 Way MUX）；右列 Fully-Associative（全相联，代表 L1 TLB，VPN 广播进 CAM 全表比对，Match Line 直驱 PPN 阵列）。底部标出容量与冲突的连续权衡。",
+      "svg": "<svg viewBox=\"0 0 840 432\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"a2\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a3\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><text x=\"420\" y=\"30\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">查表型硬件三大结构光谱：从「纯下标直达」到「全表并行比对」</text><rect x=\"20\" y=\"48\" width=\"254\" height=\"320\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"147\" y=\"72\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Direct-Mapped（直接映射）</text><rect x=\"42\" y=\"82\" width=\"210\" height=\"24\" rx=\"12\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"147\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">代表：BPU 方向表（PHT）</text><rect x=\"30\" y=\"138\" width=\"68\" height=\"30\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"64\" y=\"157\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC ⊕ GHR</text><path d=\"M 98 153 H 128\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#a2)\"/><text x=\"112\" y=\"146\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--accent)\">Idx</text><rect x=\"132\" y=\"122\" width=\"128\" height=\"88\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"196\" y=\"138\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">SRAM（2-bit 表）</text><rect x=\"140\" y=\"146\" width=\"112\" height=\"18\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--accent);stroke-width:1.4\"/><text x=\"196\" y=\"159\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">选中的计数器</text><line x1=\"140\" y1=\"174\" x2=\"252\" y2=\"174\" style=\"stroke:var(--rule);stroke-width:1.2\"/><line x1=\"140\" y1=\"190\" x2=\"252\" y2=\"190\" style=\"stroke:var(--rule);stroke-width:1.2\"/><path d=\"M 196 210 V 238\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><text x=\"196\" y=\"255\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">直出 Taken / NT</text><rect x=\"32\" y=\"218\" width=\"98\" height=\"38\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.2;stroke-dasharray:4,3\"/><text x=\"81\" y=\"235\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">无 Tag 零比较器</text><text x=\"81\" y=\"250\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">撞车也无妨</text><line x1=\"34\" y1=\"272\" x2=\"260\" y2=\"272\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"34\" y=\"294\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 容错：高（猜错仅冲刷重跑）</text><text x=\"34\" y=\"316\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 规模：几千～几万项（大）</text><text x=\"34\" y=\"338\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 介质：纯 SRAM（GHR 用 DFF）</text><text x=\"34\" y=\"358\" font-size=\"12\" style=\"fill:var(--ink-2)\">（注：高级 TAGE 会加短 Partial Tag）</text><rect x=\"292\" y=\"48\" width=\"254\" height=\"320\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"419\" y=\"72\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. Set-Associative（组相联）</text><rect x=\"308\" y=\"82\" width=\"222\" height=\"24\" rx=\"12\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"419\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">代表：BTB · L1 Cache · L2 TLB</text><path d=\"M 300 156 H 330\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#a2)\"/><text x=\"314\" y=\"149\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--accent)\">Idx</text><rect x=\"334\" y=\"122\" width=\"82\" height=\"66\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"375\" y=\"138\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">Tag SRAM</text><rect x=\"340\" y=\"147\" width=\"70\" height=\"18\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--accent);stroke-width:1.3\"/><text x=\"375\" y=\"160\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">N 路 Tag</text><rect x=\"432\" y=\"122\" width=\"100\" height=\"66\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"482\" y=\"138\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">Data SRAM</text><rect x=\"438\" y=\"147\" width=\"88\" height=\"18\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--accent);stroke-width:1.3\"/><text x=\"482\" y=\"160\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">N 路 Data</text><path d=\"M 375 188 V 206\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#a1)\"/><path d=\"M 300 222 H 334\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#a1)\"/><text x=\"316\" y=\"216\" text-anchor=\"middle\" font-size=\"10.5\" style=\"fill:var(--ink-2)\">Tag</text><rect x=\"338\" y=\"208\" width=\"74\" height=\"28\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"375\" y=\"226\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">N 个 ==</text><path d=\"M 412 222 H 442\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:4,3\" marker-end=\"url(#a2)\"/><path d=\"M 464 188 V 206 M 482 188 V 206 M 500 188 V 206\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><polygon points=\"442,208 522,208 508,234 456,234\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"482\" y=\"225\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">Way MUX</text><path d=\"M 482 234 V 248\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><text x=\"482\" y=\"262\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">吐出命中路</text><line x1=\"306\" y1=\"272\" x2=\"532\" y2=\"272\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"306\" y=\"294\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 容错：BTB 短 Tag / Cache 零容错</text><text x=\"306\" y=\"316\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 规模：几百～几万项（中～大）</text><text x=\"306\" y=\"338\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 介质：SRAM + N 比较器 + MUX</text><text x=\"306\" y=\"358\" font-size=\"12\" style=\"fill:var(--ink-2)\">• 淘汰：组内维护 Pseudo-LRU 位</text><rect x=\"564\" y=\"48\" width=\"254\" height=\"320\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"691\" y=\"72\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. Fully-Associative（全相联）</text><rect x=\"586\" y=\"82\" width=\"210\" height=\"24\" rx=\"12\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"691\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">代表：L1 TLB（32～64 项）</text><text x=\"586\" y=\"128\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">VPN</text><path d=\"M 586 134 V 212\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><circle cx=\"586\" cy=\"144\" r=\"3\" style=\"fill:var(--ink)\"/><circle cx=\"586\" cy=\"166\" r=\"3\" style=\"fill:var(--ink)\"/><circle cx=\"586\" cy=\"188\" r=\"3\" style=\"fill:var(--ink)\"/><circle cx=\"586\" cy=\"210\" r=\"3\" style=\"fill:var(--ink)\"/><path d=\"M 586 144 H 608 M 586 166 H 608 M 586 188 H 608 M 586 210 H 608\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\" marker-end=\"url(#a1)\"/><rect x=\"612\" y=\"122\" width=\"94\" height=\"102\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"659\" y=\"136\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">CAM 全表比对</text><rect x=\"618\" y=\"158\" width=\"82\" height=\"17\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--ok);stroke-width:1.4\"/><text x=\"659\" y=\"170\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">VPN 命中！</text><line x1=\"618\" y1=\"149\" x2=\"700\" y2=\"149\" style=\"stroke:var(--rule);stroke-width:1\"/><line x1=\"618\" y1=\"184\" x2=\"700\" y2=\"184\" style=\"stroke:var(--rule);stroke-width:1\"/><line x1=\"618\" y1=\"204\" x2=\"700\" y2=\"204\" style=\"stroke:var(--rule);stroke-width:1\"/><path d=\"M 706 166 H 732\" style=\"fill:none;stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#a3)\"/><text x=\"719\" y=\"159\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"bold\" style=\"fill:var(--ok)\">Hit</text><rect x=\"736\" y=\"122\" width=\"70\" height=\"102\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"771\" y=\"136\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">PPN 表</text><rect x=\"742\" y=\"158\" width=\"58\" height=\"17\" rx=\"2\" style=\"fill:var(--marker);stroke:var(--ok);stroke-width:1.4\"/><text x=\"771\" y=\"170\" text-anchor=\"middle\" font-size=\"10.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">PPN</text><path d=\"M 771 224 V 244\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><text x=\"771\" y=\"259\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">1 拍出 PPN</text><line x1=\"578\" y1=\"272\" x2=\"804\" y2=\"272\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"578\" y=\"294\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 容错：零容错（Full VPN Tag）</text><text x=\"578\" y=\"316\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 规模：仅 32～64 项（极小）</text><text x=\"578\" y=\"338\" font-size=\"12.5\" style=\"fill:var(--ink)\">• 介质：CAM + 小型 SRAM/DFF</text><text x=\"578\" y=\"358\" font-size=\"12\" style=\"fill:var(--ink-2)\">• 优势：几乎零冲突，避免百拍 Miss</text><rect x=\"20\" y=\"382\" width=\"798\" height=\"36\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"38\" y=\"405\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">← 容量大、省面积省电、允许一定冲突</text><text x=\"800\" y=\"405\" text-anchor=\"end\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">容量极小、零冲突、每项自带比较器（功耗高）→</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "现在我们把这 4 个部件逐一放进**升级版「五问模型」**里，你会发现它们各自的数据结构根本不是死背的，全都是顺着约束推导出来的：\n\n### 1. BPU（Branch Predictor Unit，分支方向预测器：猜跳还是不跳）\n- **怎么找**：Key 是 64-bit `PC`（常与分支历史 **GHR, Global History Register** 异或做哈希，即 **Gshare**），直接截取低位当下标 `Index`。\n- **能不能容错（决定性特征）**：**极度容错！** 猜错了顶多冲刷流水线白跑十几拍，绝不会算错程序。因此最经典的方向表 **PHT（Pattern History Table）** 干脆做成 **Tagless Direct-Mapped Array（无标签直接映射表）**——省掉所有 Tag 空间和比较器，哪怕两个分支撞格互相覆盖也能接受。\n  - *进阶补充*：现代顶级预测器 **TAGE（Tagged Geometric History Length）** 用「1 张无标签基础表 + 多张不同历史长度的带标签表」，为了减少冲突干扰会存 **8~12 bit 的 Partial Tag（部分标签）**，但依然不用存完整 64-bit PC。\n- **生命周期**：每格是一个 **2-bit Saturating Counter（2 位饱和计数器）**，分支算完后原地加一或减一，不需要淘汰。\n- **规模与物理介质**：表体很大（几千到几万格，几 KB～几十 KB）且每拍按地址读 1 格 → **SRAM**；配套记录最近几十次分支结果的 **GHR** 每拍要左移 1 位、猜错还要回滚 → **DFF Shift Register（移位寄存器）**。\n\n### 2. BTB（Branch Target Buffer，分支目标缓冲：猜「跳去哪」）\n- **怎么找**：Fetch 阶段还没译码，只能拿着 `PC` 去查目标地址 `Target PC` 和分支类型。\n- **能不能容错（和 BPU 的分水岭）**：虽然也是预测，但 **BTB 绝不能无标签**——如果普通非分支指令撞进分支格里，每拍都会误跳转，性能直接崩盘！所以必须有 Tag；但因为极端小概率误撞仍可回滚修正，许多 BTB 只存 **Partial Tag（部分标签，如 PC 的 10~16 bit）** 来省面积。\n- **生命周期**：分支总数远超 BTB 容量，满了必须踢旧的 → 需要 **Pseudo-LRU（伪最近最少使用）** 替换策略；为防止热门分支互相踢出（Conflict Miss），采用 **Set-Associative（组相联，常见 4-way 或 8-way）**。\n- **规模与物理介质**：通常几百到几千项（几十 KB） → **Tag SRAM + Target SRAM + 4/8 个比较器 + Way MUX**。\n\n### 3. L1 Cache（一级指令/数据缓存：存真实指令与数据）\n- **怎么找**：内存地址切成 **`Tag | Index | Block Offset`**，用 `Index` 定位到某一组。\n- **能不能容错**：**绝对零容错！** 读错 1 个字节程序直接算错。所以必须存 **Full Tag（完整物理标签）** + `Valid` 位（L1D 还需 `Dirty` 脏位）。\n- **生命周期**：容量远小于主存，满后按 **Pseudo-LRU** 替换。如果做直接映射冲突太多，如果做全相联 512 行全比对功耗直接爆炸 → 折中成 **Set-Associative（常见 8-way，如 32KB = 64 组 × 8 路 × 64B）**。\n- **规模与物理介质**：容量大（32KB~64KB） → **Tag Array 和 Data Array 全用 SRAM**，一拍按 `Index` 同时开出 8 路，再用 **8 个并行比较器 + 8-to-1 Way MUX** 选出命中路。\n\n### 4. TLB（Translation Lookaside Buffer，页表快表：VPN → PPN 地址翻译）\n- **怎么找**：输入虚拟页号 **VPN（Virtual Page Number）**，要在 1 拍内翻出物理页号 **PPN（Physical Page Number）**。\n- **能不能容错**：**绝对零容错！** 翻错页会访问到别的进程内存，直接崩溃或越权 → 必须存 **Full VPN Tag** + 权限位 + `ASID（进程 ID）`。\n- **生命周期与规模（和 L1 Cache 的分水岭！）**：\n  - **L1 TLB Miss 代价极高**（要走多级 Page Table Walk，花几十到上百拍），所以极度厌恶冲突；\n  - 更妙的是，**1 项 TLB 就能管整整 4KB 一页**，所以 **L1 TLB 条目数极少（仅 32～64 项）**！\n  - 「条目极少 + 极度怕冲突 + 1 拍必出」→ **L1 TLB 直接上 Fully-Associative（全相联）**！\n  - *同一模型的绝佳验证*：到了 **L2 TLB**（1024～2048 项），只有「规模」这一维变大了，全相联功耗撑不住，于是 L2 TLB 立刻退回成和 L1 Cache 一样的 **Set-Associative（4-way / 8-way）SRAM**！\n- **物理介质（L1 TLB）**：**CAM（内容寻址存储器）** 存 VPN Tag（输入 VPN 一拍广播给全部 64 项同时比对），命中那一行拉高 **Match Line（匹配线）**，直接当 Wordline 去开旁边 **SRAM / DFF 存的 PPN 表** 吐出物理页号。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "BPU（方向预测）"
+        },
+        {
+          "name": "BTB（目标缓冲）"
+        },
+        {
+          "name": "L1 Cache（一级缓存）"
+        },
+        {
+          "name": "L1 TLB（一级快表）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "1. 定位方式",
+          "values": [
+            "PC/GHR 哈希直索（Direct-Mapped）",
+            "PC 切 Index 组相联（4~8 路）",
+            "地址切 Index 组相联（常见 8 路）",
+            "VPN 全表广播比对（全相联）"
+          ]
+        },
+        {
+          "aspect": "2. 容错与 Tag",
+          "values": [
+            "极高容错：无 Tag（TAGE 用短 Tag）",
+            "可回滚：Partial Tag 或 Full Tag",
+            "零容错：必须 Full Tag + Valid/Dirty",
+            "零容错：必须 Full VPN + ASID"
+          ]
+        },
+        {
+          "aspect": "3. 生命周期/淘汰",
+          "values": [
+            "2-bit 计数器原地加减覆盖",
+            "满后 Pseudo-LRU 替换",
+            "满后 Pseudo-LRU 替换",
+            "满后 LRU / Pseudo-LRU 替换"
+          ]
+        },
+        {
+          "aspect": "4. 典型规模",
+          "values": [
+            "几千～几万项（几 KB～几十 KB）",
+            "几百～几千项（几十 KB）",
+            "几百行（32KB～64KB）",
+            "极小（仅 32～64 项）"
+          ]
+        },
+        {
+          "aspect": "5. 物理介质",
+          "values": [
+            "纯 SRAM（GHR 用 DFF 移位）",
+            "SRAM + 少量比较器 + MUX",
+            "Tag/Data 双 SRAM + 比较器 + MUX",
+            "CAM（存 VPN）+ 小型 SRAM/DFF"
+          ]
+        }
+      ],
+      "bottom": "一套五问模型全打通：容错度决定要不要 Tag；规模与冲突代价决定 Direct / Set-Associative / Fully-Associative；最终直接锁定 DFF / SRAM / CAM。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 462,
+      "end": 484,
+      "text": "键空间（如 64-bit 地址）远大于表容量"
+    },
+    {
+      "start": 870,
+      "end": 904,
+      "text": "前 4 问直接决定底层电路——需要全表移位/清零/极小容量用 DFF"
+    },
+    {
+      "start": 905,
+      "end": 930,
+      "text": "小容量且要全表按内容搜用 CAM（内容寻址存储器）"
+    },
+    {
+      "start": 1160,
+      "end": 1165,
+      "text": "撞车也无妨"
+    },
+    {
+      "start": 1353,
+      "end": 1374,
+      "text": "BTB 短 Tag / Cache 零容错"
+    }
+  ]
+}
