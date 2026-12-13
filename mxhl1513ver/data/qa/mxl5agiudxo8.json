@@ -1,7 +1,7 @@
 {
   "id": "mxl5agiudxo8",
   "at": "2026-12-13T01:08:22.950Z",
-  "q": "所以 checkpoint 本身是一个 shift register 然后里面的数据就是 RAT 的副本（RAT 只会保存架构寄存器到物理寄存器的映射），RAT 本身是一个 bitmap？和 tag 进位链是一样的？\n但是现在乱序之后相当于所谓分支预测相当于是说在仍然是在顺序 fetch 阶段预测，然后如果预测 not taken 就是顺序往后取，如果 taken 就跳转后顺序取，因为取指和 decode 都还是顺序的？然后如果预测失败就说明我们进入 dispatch 队列（IQ）的指令有不正确的几条 + RAT 中有几个被 assigned 的物理寄存器其实并不需要 + free list 中有几个物理寄存器应该放回去，甚至有可能某些指令已经被发射在执行中了或者甚至已经被执行完了，那为什么我们只需要保存 RAT 副本直接回滚就可以回到预测前的状态？不需要作废 IQ 中的指令吗？不需要根据 checkpoint 和 当前的 RAT 找 diff 做 free list 回滚吗？且如果某个指令已经被发射执行不需要 flush 嘛？我们在 IQ 中都记录了什么信息 - 我知道你说有这个指令本身在等待什么操作数 + 该操作数是否 ready，但是我们知道什么指令正在执行中吗？如果比如说两个操作数都 ready 不是还是有可能遇到没有可用的 ports 所以没法立即执行吗？\n我记得你说我们为什么叫 IQ 叫做 scoreboard 是因为之前的微架构设计是把什么指令到什么阶段，什么寄存器在忙这些都变成一个全局可查的记录，那现在的微架构设计如果退化到 IQ 这样只记录寄存器状态的话要怎么知道某个指令到什么阶段了，还是不需要知道，但是为什么不需要知道？\n但是我们要怎么知道我们应该切回哪一个快照，这个是因为微架构 add datapath 的延迟是固定的一拍所以就看最新的",
+  "q": "所以 checkpoint 本身是一个 shift register 然后里面的数据就是 RAT 的副本（RAT 只会保存架构寄存器到物理寄存器的映射），RAT 本身是一个 bitmap？和 tag 进位链是一样的？\n但是现在乱序之后相当于所谓分支预测相当于是说在仍然是在顺序 fetch 阶段预测，然后如果预测 not taken 就是顺序往后取，如果 taken 就跳转后顺序取，因为取指和 decode 都还是顺序的？然后如果预测失败就说明我们进入 dispatch 队列（IQ）的指令有不正确的几条 + RAT 中有几个被 assigned 的物理寄存器其实并不需要 + free list 中有几个物理寄存器应该放回去，甚至有可能某些指令已经被发射在执行中了或者甚至已经被执行完了，那为什么我们只需要保存 RAT 副本直接回滚就可以回到预测前的状态？不需要作废 IQ 中的指令吗？不需要根据 checkpoint 和 当前的 RAT 找 diff 做 free list 回滚吗？且如果某个指令已经被发射执行不需要 flush 嘛？我们在 IQ 中都记录了什么信息 - 我知道你说有这个指令本身在等待什么操作数 + 该操作数是否 ready，但是我们知道什么指令正在执行中吗？如果比如说两个操作数都 ready 不是还是有可能遇到没有可用的 ports 所以没法立即执行吗？\n我记得你说我们为什么叫 IQ 叫做 scoreboard 是因为之前的微架构设计是把什么指令到什么阶段，什么寄存器在忙这些都变成一个全局可查的记录，那现在的微架构设计如果退化到 IQ 这样只记录寄存器状态的话要怎么知道某个指令到什么阶段了，还是不需要知道，但是为什么不需要知道？\n但是我们要怎么知道我们应该切回哪一个快照，这个是因为微架构 add datapath 的延迟是固定的一拍所以就看上一拍的快照吗？但是如果是乱序执行，本来因为预测错误进入 IQ 的指令可能在 branching 之前就进入执行 / 执行完毕了，我怎么知道什么快照是能够恢复这个状态的？\n哦还是说快照本身是在译码阶段 take 的？所以是顺序的？\n我感觉我有点把乱序和顺序的部分混起来了",
   "quotes": [
     "Checkpoint（分支快照）并不是把整个 CPU 状态全复制一遍，而是只备份「最便宜的 4 样东西」：① **Frontend RAT（fRAT，前端寄存器重命名表）**的完整副本（只有 32 项，每项存一个 7~8 bit 的物理寄存器号，总共不到 300 bit，非常轻！），以及 ② 3 个队列指针（FreeList_Head、ROB_Tail、SQ_Tail）。硬件在 fRAT 旁边并排做 4～16 份影子寄存器槽，每遇到一条分支，在 Rename 那一拍顺手拍一张快照；一旦预测错，用 MUX 在 1 个时钟沿内瞬间切回旧快照，并按 Branch Mask（分支掩码）或 ROB_ID 一把冲刷掉所有年轻指令。"
   ],
@@ -9,8 +9,103 @@
   "blocks": [
     {
       "t": "text",
-      "md": "*已停止生成*"
+      "md": "你最后那句自问直接抓到了整张拼图的起点：**现代乱序核不是全核乱序，而是「两头严格顺序，中间乱序」**——**Fetch（取指）→ Decode（译码）→ Rename（重命名）** 这一整段前端是严格按程序顺序走的，**Branch Prediction（分支预测）**发生在顺序的 Fetch 阶段，而 **Checkpoint（分支快照）**是在顺序的 Rename 阶段拍下的。先把这条「顺 → 乱 → 顺」的骨架立住，你前面所有追问就全都贯通了。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "现代乱序核的「顺 → 乱 → 顺」与 Checkpoint 1 拍回滚全链路",
+      "alt": "L1微架构原理图：划分为左区严格顺序前端（Fetch分支预测、Decode/Rename内的fRAT查找表与环形FreeList、底部按ID直查的Checkpoint Array与梯形MUX）、中区乱序执行引擎（IQ发射队列与Wakeup/Select仲裁、带V型ALU的Int Pipe+BRU、其他并行流水线、底部Unified PRF）、右区严格顺序后端（ROB）；BRU判定预测错后发出红色虚线Mispredict广播（带ID=0和Bit0），1拍驱动梯形MUX恢复fRAT和FreeList指针，同时按Branch Mask一拍作废IQ、在途流水线与ROB中的所有年轻指令。",
+      "svg": "<svg viewBox=\"0 0 880 516\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-k\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"14\" y=\"12\" width=\"296\" height=\"462\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4;stroke-dasharray:6,4\"/><text x=\"162\" y=\"32\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">① 前端：严格顺序（In-Order）</text><rect x=\"324\" y=\"12\" width=\"368\" height=\"462\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4;stroke-dasharray:6,4\"/><text x=\"508\" y=\"32\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">② 执行引擎：中间乱序（Out-of-Order）</text><rect x=\"706\" y=\"12\" width=\"160\" height=\"462\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4;stroke-dasharray:6,4\"/><text x=\"786\" y=\"32\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">③ 后端：严格顺序</text><rect x=\"26\" y=\"46\" width=\"272\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"162\" y=\"65\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Fetch + Branch Predictor</text><text x=\"162\" y=\"83\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">顺序取指，遇分支按预测方向继续顺序取</text><path d=\"M 162,92 V 110\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"26\" y=\"112\" width=\"272\" height=\"144\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"162\" y=\"130\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Decode &amp; Rename（顺序拍快照）</text><rect x=\"34\" y=\"138\" width=\"122\" height=\"68\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"95\" y=\"155\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">fRAT（查找表）</text><text x=\"95\" y=\"173\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">R1→P42  R2→P17</text><text x=\"95\" y=\"192\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">存编号，非位图</text><polygon points=\"34,194 42,199 34,204\" style=\"fill:none;stroke:var(--ink);stroke-width:1.3\"/><rect x=\"166\" y=\"138\" width=\"124\" height=\"68\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"228\" y=\"155\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">FreeList 环形队列</text><text x=\"228\" y=\"174\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">[P51][P52][P53]</text><text x=\"228\" y=\"194\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--accent)\">↑ Head 顺序推进</text><text x=\"162\" y=\"225\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">遇分支B：领专属 ID=0 并拍快照</text><text x=\"162\" y=\"243\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">后续年轻指令全贴上 Mask 位 m0=1</text><polygon points=\"108,312 120,278 192,278 204,312\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"156\" y=\"299\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">MUX</text><text x=\"122\" y=\"306\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">0</text><text x=\"184\" y=\"306\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">1</text><path d=\"M 156,278 V 258\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-k)\"/><path d=\"M 156,354 V 314\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><text x=\"106\" y=\"340\" text-anchor=\"end\" font-size=\"12\" style=\"fill:var(--accent)\">1拍切回旧表+旧Head</text><rect x=\"26\" y=\"354\" width=\"272\" height=\"106\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"162\" y=\"374\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Checkpoint Array（按ID直查影子槽）</text><rect x=\"36\" y=\"384\" width=\"252\" height=\"24\" rx=\"3\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"162\" y=\"401\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID=0 | fRAT副本 + FreeList_Head=10</text><rect x=\"36\" y=\"413\" width=\"252\" height=\"22\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"162\" y=\"429\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">ID=1 | fRAT副本 + FreeList_Head=14</text><text x=\"162\" y=\"452\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">不是移位寄存器，分支乱序算完也能按ID直取</text><path d=\"M 298,176 H 334\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#arr-k)\"/><rect x=\"336\" y=\"46\" width=\"166\" height=\"210\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"419\" y=\"66\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">IQ（发射队列）</text><text x=\"419\" y=\"84\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">只盯操作数就绪与Mask</text><rect x=\"344\" y=\"94\" width=\"150\" height=\"26\" rx=\"3\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"419\" y=\"111\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">BNE | P42✓ P17✓ | ID=0</text><rect x=\"344\" y=\"126\" width=\"150\" height=\"26\" rx=\"3\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.2;stroke-dasharray:4,3\"/><text x=\"419\" y=\"143\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">ADD | P51✓ P17✓ | m0=1</text><rect x=\"344\" y=\"158\" width=\"150\" height=\"26\" rx=\"3\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.2;stroke-dasharray:4,3\"/><text x=\"419\" y=\"175\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">SUB | P52✗ P42✓ | m0=1</text><rect x=\"344\" y=\"194\" width=\"150\" height=\"54\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.3\"/><text x=\"419\" y=\"214\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Wakeup + Select 仲裁</text><text x=\"419\" y=\"234\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">都Ready后抢端口，发射即离队</text><path d=\"M 502,108 H 524\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-k)\"/><path d=\"M 502,218 H 524\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"526\" y=\"46\" width=\"154\" height=\"118\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"603\" y=\"64\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Int Pipe + BRU</text><polygon points=\"538,76 572,90 572,136 538,150 538,124 550,113 538,102\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"557\" y=\"117\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">ALU</text><path d=\"M 572,113 H 586\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#arr-k)\"/><rect x=\"588\" y=\"82\" width=\"82\" height=\"62\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"629\" y=\"105\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">BRU 判定</text><text x=\"629\" y=\"125\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">ID=0 错!</text><rect x=\"526\" y=\"182\" width=\"154\" height=\"74\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"603\" y=\"202\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">其他并行执行流水线</text><text x=\"603\" y=\"222\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">在途指令自带 m0=1</text><text x=\"603\" y=\"241\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">抢不到端口则留IQ下拍抢</text><path d=\"M 680,218 H 716\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"336\" y=\"354\" width=\"344\" height=\"106\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"508\" y=\"375\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Unified PRF（物理寄存器堆，如 P0..P127）</text><rect x=\"348\" y=\"386\" width=\"146\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.4\"/><text x=\"421\" y=\"405\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">P42 = 旧有效值</text><rect x=\"506\" y=\"386\" width=\"162\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.4;stroke-dasharray:4,3\"/><text x=\"587\" y=\"405\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">P51 = 年轻脏值（不用擦）</text><text x=\"508\" y=\"440\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">fRAT切回后无人指P51，FreeList指针退回即自动覆写</text><rect x=\"718\" y=\"46\" width=\"136\" height=\"414\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"786\" y=\"68\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">ROB（顺序队列）</text><text x=\"786\" y=\"86\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">只记 Done 与异常</text><rect x=\"726\" y=\"100\" width=\"120\" height=\"40\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.4\"/><text x=\"786\" y=\"117\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Head→老指令</text><text x=\"786\" y=\"133\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ok)\">Done=1 可提交</text><rect x=\"726\" y=\"150\" width=\"120\" height=\"42\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"786\" y=\"168\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">BNE (ID=0)</text><text x=\"786\" y=\"184\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">预测错，冲刷后方</text><rect x=\"726\" y=\"202\" width=\"120\" height=\"40\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.3;stroke-dasharray:4,3\"/><text x=\"786\" y=\"219\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">ADD (m0=1)</text><text x=\"786\" y=\"235\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">算完也整条作废</text><rect x=\"726\" y=\"252\" width=\"120\" height=\"40\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.3;stroke-dasharray:4,3\"/><text x=\"786\" y=\"269\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">SUB (m0=1)</text><text x=\"786\" y=\"285\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-contrast)\">作废，Tail回退</text><text x=\"786\" y=\"416\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">ROB_Tail 随快照</text><text x=\"786\" y=\"434\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">1拍退回 BNE 处</text><polygon points=\"718,444 726,449 718,454\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><path d=\"M 670,113 H 686 V 295 H 204\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><path d=\"M 686,295 H 716\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><path d=\"M 603,295 V 258\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><path d=\"M 419,295 V 258\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><path d=\"M 228,295 V 352\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><circle cx=\"686\" cy=\"295\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><circle cx=\"603\" cy=\"295\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><circle cx=\"419\" cy=\"295\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><circle cx=\"228\" cy=\"295\" r=\"3.2\" style=\"fill:var(--r-contrast)\"/><text x=\"508\" y=\"318\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Mispredict 广播（带 ID=0 + Bit0）</text><text x=\"508\" y=\"336\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">按 m0=1 一拍作废 IQ、在途流水线与 ROB 里的年轻指令</text><line x1=\"24\" y1=\"496\" x2=\"56\" y2=\"496\" style=\"stroke:var(--ink);stroke-width:2.2\"/><text x=\"64\" y=\"501\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">实线 = Datapath（指令/数据流）</text><line x1=\"272\" y1=\"496\" x2=\"304\" y2=\"496\" style=\"stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,4\"/><text x=\"312\" y=\"501\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">红虚线 = Control（1拍回滚快照 + 按Mask冲刷年轻指令）</text><polygon points=\"684,491 692,496 684,501\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><text x=\"700\" y=\"501\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">= 时钟沿（CLK）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "顺着这张图，把你追问的 5 个核心细节一条条钉死：\n\n### 1. Checkpoint 不是移位寄存器，RAT 也不是 Bitmap\n- **Checkpoint Array（分支快照阵列）不是 Shift Register（移位寄存器）**：它是一组**按 `Checkpoint_ID` 直接寻址的影子寄存器槽**（比如 8 个槽，编号 `0..7`）。因为分支可能**乱序算完**（年轻分支可能比老分支先得出结果），如果做成移位寄存器只能按队头队尾挪动，就乱套了；按 ID 直接查槽，哪条分支算完就操作哪一号槽。\n- **RAT（Register Alias Table，寄存器别名表）不是 Bitmap（位图），而是查找表（Lookup Table）**：32 个架构寄存器（`R0..R31`）对应 32 行，每行存的是一个 **7~8 bit 的物理寄存器编号（如 `P42`）**，告诉你「`R1` 的最新值现在住在哪号物理寄存器里」。它和 **Wakeup Tag Shift Register（唤醒移位链）**完全是两回事——后者是发射后用来倒计时「还有 1 拍就 Ready」的窄移位器。\n\n### 2. 怎么知道切回哪份快照？年轻指令先算完也不怕吗？\n- **绝对不是靠「ALU 固定 1 拍就看上一拍快照」**！\n- 因为前端 Rename 是**严格顺序**的：当分支 `B` 经过 Rename 时，它领一个专属编号 **`Checkpoint_ID`（比如 `0`）** 和一个 **`Branch_Bit`（比如第 0 位）**，顺手把此刻的 `fRAT` 和 3 个队列指针拍进 `Checkpoint Array[0]`。此时，排在 `B` 后面的所有年轻指令**还没过 Rename**，一根手指头都还没碰到 `fRAT` 和 `FreeList`。\n- 之后，所有跟在 `B` 后面的年轻指令过 Rename 时，都会在自己的 **`Branch Mask`（分支掩码）**里把第 0 位标成 `m0 = 1`（意思是「我的生死押在 `B` 身上」）。\n- 等到后面乱序执行时，**不管 `B` 晚了多少拍才算完，也不管后面哪条年轻指令抢先算完了**：只要 `B` 在 BRU 里发现预测错，它直接把随身带着的 **`ID=0` + `Bit0`** 广播出去——前端按 `ID=0` 精准拉回当年 `B` 拍下的那份快照，全核按 `m0=1` 把所有押宝在 `B` 身上的年轻指令一锅端。\n\n### 3. 预测错时：IQ/流水线要作废吗？为什么 FreeList 不用找 Diff？\n- **IQ 里、正在算的、甚至已经算完进 ROB 的年轻指令，全都必须作废（Squash）！** `Mispredict` 广播带着 `Bit0` 扫过 IQ、所有执行流水线寄存器、ROB 和 Store Queue，凡是 `m0 = 1` 的指令，1 拍之内全把 `Valid` 位清零，绝不让它们继续往下走或提交。\n- **为什么 FreeList 不需要对比 RAT 找 Diff 来「归还」物理寄存器？** 这是硬件里最巧妙的设计之一：**FreeList（空闲物理寄存器表）是一个环形 FIFO 队列**，前端 Rename 是**顺序**从 `FreeList_Head` 往下取号的。比如 `B` 拍快照时 `Head = 10`；后面年轻指令顺序拿走了 `10、11、12` 号槽里的 `P51、P52、P53`，`Head` 变成 `13`。回滚时，**那些编号本来就原封不动躺在环形数组 `[10..12]` 里**，硬件只要把 `Head` 指针直接拨回 `10`，它们瞬间就自动回到「空闲待分配」状态，零对比、零搬运！\n- **已经算完写进 PRF（比如 `P51`）的脏数据怎么办？** 完全不用擦！因为 `fRAT` 已经切回旧表，没有任何活着的指令再指向 `P51` 了；等以后新指令重新领到 `P51` 时，直接把旧垃圾覆写掉就行。\n\n### 4. IQ 里到底存什么？都 Ready 了但没空闲端口怎么办？\n- **IQ（Issue Queue，发射队列）的每一行存 5 样东西**：① `Opcode`（要干什么）、② 源操作数物理号与就绪位（`Src1_Tag/Ready1`、`Src2_Tag/Ready2`）、③ 目标物理号 `Dst_Tag` + `ROB_ID`、④ **`Branch Mask`**（用来接收冲刷广播）、⑤ `Valid` 有效位。\n- **两个操作数都 Ready 但没有空闲执行端口（Port）怎么办？** 发射阶段分两步：**Wakeup（唤醒）+ Select（仲裁选择）**。`Ready1 && Ready2` 全为 1 只是让指令「举手报名（Request）」；**Select Logic（选择器）**根据每个执行端口的空闲情况，按最老优先（Oldest-First）挑出能发射的那几条，**没抢到端口的指令就乖乖留在 IQ 里，下一拍继续举手**。\n\n### 5. 现代核为什么不像老式 Scoreboard 那样全局记「谁在哪个执行阶段」？\n- 一旦指令被 Select 选中发射，它就**离开 IQ**（腾出槽位给新指令），IQ 不再管它在不在执行。那硬件怎么管在途指令？靠**「职责彻底拆解」**："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "老式 CDC 6600 Scoreboard"
+        },
+        {
+          "name": "现代乱序核（职责解耦）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "防 WAW / WAR 假依赖",
+          "values": [
+            "查全局表看谁没读完/没写完，卡住等",
+            "前端 Rename（fRAT + PRF）一次性彻底消灭"
+          ]
+        },
+        {
+          "aspect": "防 RAW + 抢执行端口",
+          "values": [
+            "查全局表看源寄存器和功能单元忙不忙",
+            "IQ 专门负责（Wakeup 盯数据 + Select 抢端口）"
+          ]
+        },
+        {
+          "aspect": "追踪「谁正在执行中」",
+          "values": [
+            "全局表记录每条指令当前卡在哪一步",
+            "不需要全局查！流水线寄存器自带 ROB_ID 和 Branch Mask 往下流"
+          ]
+        },
+        {
+          "aspect": "管顺序提交与精确异常",
+          "values": [
+            "无 ROB，很难支持精确异常",
+            "ROB 专门负责（算完只置 Done=1，队头顺序提交）"
+          ]
+        }
+      ],
+      "bottom": "老 Scoreboard 把四件事全塞进一张大表；现代核把它们拆成四个互不干扰的小硬件，所以 IQ 只需要盯「操作数齐了没」，ROB 只需要盯「算完了没」。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸细节：如果分支预测对了怎么办？连续遇到多条嵌套分支怎么管？（点击展开）",
+      "md": "1. **如果分支预测对了（Correct Prediction）**：\n   - `BRU` 同样向全核广播自己的 `Branch_Bit`（这次拉高的是 `Resolve_Correct` 信号，而不是 `Mispredict`）。\n   - 全核（IQ、流水线、ROB、SQ）收到后，把各自 `Branch Mask` 里的这一位**清零**（代表「这道生死关已经安全过了」），同时释放 `Checkpoint Array` 里对应的那一个槽位，给后面的新分支复用。\n2. **同时有好几条分支在途（Nested Branches，嵌套分支）**：\n   - 假设顺序遇到分支 `B0`（分配 `Bit0`），还没算完又遇到分支 `B1`（分配 `Bit1`）。\n   - 跟在 `B1` 后面的年轻指令，它的 `Branch Mask` 里会同时亮两位：`m0 = 1` 且 `m1 = 1`。\n   - **精彩之处**：如果 `B1` 错了，只冲刷 `m1 = 1` 的指令（`B0` 和 `B1` 之间的指令毫发无损）；如果更老的 `B0` 错了，因为 `B1` 及其后面的指令都标了 `m0 = 1`，会连同 `B1` 一起一锅端，并顺手回收 `B1` 占着的快照槽！\n3. **如果 Checkpoint 槽位用完了怎么办？**\n   - 假如硬件只做了 8 个 Checkpoint 槽，当前同时有 8 条未决分支在途，遇到第 9 条分支时，前端 Rename 就会 **Stall（暂停）** 等任意一条老分支算完腾出槽位再继续（或者降级为靠 ROB 逐拍回滚）。"
     }
   ],
-  "interrupted": "stopped"
+  "marks": [
+    {
+      "start": 591,
+      "end": 612,
+      "text": "不是移位寄存器，分支乱序算完也能按ID直取"
+    },
+    {
+      "start": 1238,
+      "end": 1282,
+      "text": "按 Checkpoint_ID 直接寻址的影子寄存器槽（比如 8 个槽，编号 0..7）"
+    },
+    {
+      "start": 1593,
+      "end": 1616,
+      "text": "怎么知道切回哪份快照？年轻指令先算完也不怕吗？"
+    },
+    {
+      "start": 1663,
+      "end": 1733,
+      "text": "当分支 B 经过 Rename 时，它领一个专属编号 Checkpoint_ID（比如 0） 和一个 Branch_Bit（比如第 0 位）"
+    },
+    {
+      "start": 1926,
+      "end": 2068,
+      "text": "等到后面乱序执行时，不管 B 晚了多少拍才算完，也不管后面哪条年轻指令抢先算完了：只要 B 在 BRU 里发现预测错，它直接把随身带着的 ID=0 + Bit0 广播出去——前端按 ID=0 精准拉回当年 B 拍下的那份快照，全核按 m0=1 把所有押宝在 B 身上的年轻指令一锅端。"
+    },
+    {
+      "start": 2113,
+      "end": 2156,
+      "text": "IQ 里、正在算的、甚至已经算完进 ROB 的年轻指令，全都必须作废（Squash）！"
+    },
+    {
+      "start": 2181,
+      "end": 2212,
+      "text": "IQ、所有执行流水线寄存器、ROB 和 Store Queue"
+    }
+  ]
 }
