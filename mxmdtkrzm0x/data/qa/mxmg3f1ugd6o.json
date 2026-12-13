@@ -1,0 +1,131 @@
+{
+  "id": "mxmg3f1ugd6o",
+  "at": "2026-12-13T22:58:36.402Z",
+  "q": "请你用直观易懂的方式更简单易懂地解释，最好结合上图解\n/hardware-diagram",
+  "thread": "mxmfv99cuho9",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "普通程序改一个共享变量要分三步：**读出旧值（Load）→ 算新值（Modify）→ 写回内存（Store）**，中间随时会被别的核插队。硬件原子指令（如 RISC-V 的 `amoswap`、`lr/sc` 或 x86 的 `LOCK CMPXCHG`）并不是施了什么魔法，而是直接借用芯片底层的 **Cache Coherence（缓存一致性）** 机制，用两种实打实的硬件电路把“插队窗口”堵死：**悲观派的 `Cache Lock`（缓存锁，独占反锁）** 和 **乐观派的 `LR/SC`（硬件贴封条，被碰就作废）**。"
+    },
+    {
+      "t": "text",
+      "md": "### 路线一：悲观派 —— `Cache Lock`（缓存锁）与 `Bus Lock`（总线锁）\n\n当核心执行一条「读—改—写」合一的原子指令（例如 `amoswap`，一口气把旧值读出来并换上新值）时，最直观的办法就是**先反锁房间，改完再开门**：\n\n1. **先抢独占权**：Core 0 的 **LSU（Load-Store Unit，访存单元）** 让 **Cache Controller（缓存控制器）** 向总线要来该地址对应 **Cache Line（缓存行，通常 64 字节）** 的 **Modified / Exclusive（独占）** 权限，把别的核里的旧副本全部作废。\n2. **拉高内部锁信号**：拿到独占权后，Core 0 拉高内部控制线 `Atomic_Lock = 1`，把这条缓存行临时钉死。在接下来几个时钟周期里，即便 Core 1 在总线上发来 `OtherGetM`（想抢着写）或 `OtherGetS`（想读），Core 0 的缓存控制器也会**暂时挡在门外（延迟响应或退回）**。\n3. **本地闭环读改写**：数据从 **L1 D-Cache（一级数据缓存）** 读出，送进 **Atomic ALU（算术逻辑单元）** 算完新值，直接写回同一条缓存行，最后撤掉 `Atomic_Lock` 放行总线。\n\n> **退化边界（`Bus Lock`）**：如果数据不巧跨了两条缓存行，或者落在不可缓存的内存区域，缓存锁管不住，硬件就只能退回早期粗暴方案——拉高总线的 `LOCK#` 信号把整条内存总线锁死（**Bus Lock**），期间全芯片其他核访问内存都会卡住，代价高得多。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "L1 微架构原理图：Cache Lock（缓存锁）如何挡住别的核",
+      "alt": "L1 硬件微架构图：左侧 Core 0 内有 LSU、V 型凹口 Atomic ALU、带时钟三角的 L1 D-Cache 和 Cache Controller，黄色高亮本地读改写闭环；底部为共享一致性总线，右侧 Core 1 发出的 OtherGetM 红色虚线在进入 Core 0 前被 Atomic_Lock 拦截。",
+      "svg": "<svg viewBox=\"0 0 860 402\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-d\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L8,5 L0,9 Z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-c\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L8,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L8,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker></defs><line x1=\"420\" y1=\"20\" x2=\"448\" y2=\"20\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"454\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Datapath 数据线</text><line x1=\"566\" y1=\"20\" x2=\"594\" y2=\"20\" style=\"stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,4\"/><text x=\"600\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Control 控制线</text><line x1=\"704\" y1=\"20\" x2=\"732\" y2=\"20\" style=\"stroke:var(--r-contrast);stroke-width:1.6;stroke-dasharray:5,4\"/><text x=\"738\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">被挡住的请求</text><rect x=\"20\" y=\"40\" width=\"520\" height=\"236\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:6,4\"/><text x=\"34\" y=\"62\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 0（正在执行 amoswap 原子指令）</text><rect x=\"36\" y=\"82\" width=\"112\" height=\"70\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"92\" y=\"108\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">LSU</text><text x=\"92\" y=\"128\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">访存单元</text><text x=\"92\" y=\"144\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">发起原子读改写</text><text x=\"219\" y=\"70\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Atomic ALU</text><polygon points=\"196,78 242,98 242,154 196,174 196,138 210,126 196,114\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"224\" y=\"130\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">ALU</text><rect x=\"304\" y=\"78\" width=\"172\" height=\"104\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"390\" y=\"99\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 D-Cache</text><rect x=\"316\" y=\"108\" width=\"148\" height=\"46\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--marker);stroke-width:1.8\"/><text x=\"390\" y=\"127\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Addr A（独占状态 M）</text><text x=\"390\" y=\"145\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">缓存行已临时锁死</text><polygon points=\"314,182 320,172 326,182\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"330\" y=\"178\" font-size=\"11\" style=\"fill:var(--ink-2)\">CLK</text><rect x=\"304\" y=\"206\" width=\"218\" height=\"58\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"413\" y=\"229\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cache Controller（门卫）</text><text x=\"413\" y=\"249\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">锁住该行，暂不放行外部抢夺</text><polygon points=\"314,264 320,254 326,264\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><path d=\"M 148,100 H 196\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-d)\"/><line x1=\"168\" y1=\"106\" x2=\"176\" y2=\"94\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"172\" y=\"90\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">64</text><path d=\"M 304,162 H 268 V 192 H 170 V 154 H 196\" style=\"fill:none;stroke:var(--marker);stroke-width:6;stroke-opacity:0.45\"/><path d=\"M 304,162 H 268 V 192 H 170 V 154 H 196\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-d)\"/><text x=\"218\" y=\"187\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">读出旧值</text><path d=\"M 242,126 H 304\" style=\"fill:none;stroke:var(--marker);stroke-width:6;stroke-opacity:0.45\"/><path d=\"M 242,126 H 304\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-d)\"/><line x1=\"268\" y1=\"132\" x2=\"276\" y2=\"120\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"272\" y=\"116\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">写新值</text><path d=\"M 92,152 V 235 H 304\" style=\"fill:none;stroke:var(--accent);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#arr-c)\"/><text x=\"196\" y=\"227\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Atomic_Lock = 1</text><path d=\"M 390,206 V 182\" style=\"fill:none;stroke:var(--accent);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#arr-c)\"/><text x=\"434\" y=\"198\" font-size=\"11.5\" style=\"fill:var(--accent)\">Lock_Line</text><rect x=\"592\" y=\"64\" width=\"248\" height=\"170\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:6,4\"/><text x=\"608\" y=\"88\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1（竞争核心）</text><rect x=\"610\" y=\"102\" width=\"212\" height=\"62\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"716\" y=\"127\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 D-Cache &amp; Controller</text><text x=\"716\" y=\"148\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">手里没有 Addr A 的写权限</text><text x=\"716\" y=\"192\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">也想改 Addr A，向总线广播</text><text x=\"716\" y=\"212\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">OtherGetM (Addr A)</text><rect x=\"20\" y=\"326\" width=\"820\" height=\"36\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--ink);stroke-width:2\"/><text x=\"430\" y=\"349\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Shared Coherence Bus / Interconnect（共享一致性总线）</text><path d=\"M 716,234 V 326\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><path d=\"M 413,326 V 264\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#arr-r)\"/><circle cx=\"413\" cy=\"296\" r=\"11\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><line x1=\"407\" y1=\"290\" x2=\"419\" y2=\"302\" style=\"stroke:var(--r-contrast);stroke-width:2\"/><line x1=\"419\" y1=\"290\" x2=\"407\" y2=\"302\" style=\"stroke:var(--r-contrast);stroke-width:2\"/><text x=\"432\" y=\"293\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">拦截！暂不响应 OtherGetM</text><text x=\"432\" y=\"311\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">等 Core 0 改完撤锁，再交出缓存行</text><text x=\"20\" y=\"388\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">退化边界：若数据跨缓存行或不可缓存，硬件退回 Bus Lock（总线锁），冻结整条总线，所有核一起停等。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 路线二：乐观派 —— `LR/SC`（加载保留 / 条件存储）的门级电路\n\n单条 `amoswap` 虽然省事，但塞进精简指令集（RISC-V / ARM）流水线里太重了——一条指令既要读内存、又要算、又要写内存。于是硬件工程师把动作拆成两条轻指令：**`LR`（Load-Reserved，加载并贴封条）** 和 **`SC`（Store-Conditional，查封条再写入）**。\n\n它在芯片里**不需要任何锁**，只在每个核心里加了一块极小的硬件电路——**Reservation Set（保留单元）**，核心就四样东西：\n\n1. **两个带时钟沿 `▷ CLK` 的寄存器**：`Resv_Addr`（64 位寄存器，记下 `LR` 盯住的内存地址）和 `Resv_Valid`（1 位 **DFF 触发器**，当作门口的“封条”：`1` = 完好，`0` = 被撕毁）。\n2. **监听撕封条电路（上方 `==` 比较器 + `AND` 门）**：核心一直偷听总线。只要别的核对同一个地址发来写请求（`Snoop_Addr == Resv_Addr` 且 `OtherGetM = 1`），上方 `AND` 门输出 `1`，立刻拉高 `Resv_Valid` 的 `CLR` 清零脚——**当场撕毁封条**！\n3. **写入判决电路（下方 `==` 比较器 + `AND` 门）**：轮到 `SC` 执行时，硬件同时检查两件事——**地址对得上**（`SC_Addr == Resv_Addr`）**并且封条还在**（`Resv_Valid == 1`）。只有双条件都成立，`AND` 门才输出 `SC_Success = 1`。\n4. **分叉控制（`Write_En` 与 2-to-1 `MUX`）**：`SC_Success` 一分为二——一路接进 **L1 D-Cache** 的 `Write_En` 写使能脚（为 `0` 就彻底拦住写入，绝不污染内存）；另一路控制一个 **梯形 2-to-1 MUX**，成功时给 CPU 返回 `0`，失败时返回 `1`，让软件乖乖跳回 `LR` 重试。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "L2 门级/RTL 原理图：LR/SC 保留单元、监听撕封条与写入判决电路",
+      "alt": "L2 门级电路图：左侧输入 Snoop_Addr、OtherGetM、LR 和 SC 信号；中间为带时钟三角的 Resv_Valid (1-bit DFF) 与 Resv_Addr (64-bit Reg)；上方比较器和 IEEE D 形 AND 门在别核写入同地址时输出 Clear_Valid 清零 Resv_Valid；下方比较器和 AND 门输出 SC_Success，分叉控制梯形 2-to-1 MUX 返回 0 或 1，并控制 L1 D-Cache 的 Write_En 写使能。",
+      "svg": "<svg viewBox=\"0 0 880 442\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-k\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L8,5 L0,9 Z\" style=\"fill:var(--ink)\"/></marker><marker id=\"a-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L8,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-r\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L8,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker></defs><line x1=\"24\" y1=\"20\" x2=\"52\" y2=\"20\" style=\"stroke:var(--ink);stroke-width:2\"/><text x=\"58\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Datapath 数据总线</text><line x1=\"188\" y1=\"20\" x2=\"216\" y2=\"20\" style=\"stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,4\"/><text x=\"222\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">Control 控制信号</text><line x1=\"346\" y1=\"20\" x2=\"374\" y2=\"20\" style=\"stroke:var(--r-contrast);stroke-width:1.6;stroke-dasharray:5,4\"/><text x=\"380\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">监听清零 (撕封条)</text><polygon points=\"510,25 516,15 522,25\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"528\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">CLK 时钟沿</text><circle cx=\"624\" cy=\"20\" r=\"3.2\" style=\"fill:var(--ink)\"/><text x=\"634\" y=\"24\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">导线分叉连接点</text><rect x=\"204\" y=\"174\" width=\"168\" height=\"148\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--marker);stroke-width:1.6;stroke-dasharray:6,4\"/><text x=\"288\" y=\"315\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">Reservation Set（保留单元）</text><rect x=\"218\" y=\"192\" width=\"140\" height=\"46\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.32;stroke:var(--marker);stroke-width:1.8\"/><text x=\"288\" y=\"212\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Resv_Valid (DFF)</text><text x=\"288\" y=\"230\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink)\">封条：1=完好 0=撕毁</text><text x=\"224\" y=\"217\" font-size=\"10.5\" style=\"fill:var(--accent)\">SET</text><text x=\"296\" y=\"203\" font-size=\"10.5\" style=\"fill:var(--r-contrast)\">CLR</text><polygon points=\"226,238 231,229 236,238\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><rect x=\"218\" y=\"254\" width=\"140\" height=\"46\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"288\" y=\"274\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Resv_Addr Reg</text><text x=\"288\" y=\"292\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">记下被盯住的 64 位地址</text><polygon points=\"226,300 231,291 236,300\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><rect x=\"420\" y=\"76\" width=\"58\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"449\" y=\"102\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">==</text><text x=\"449\" y=\"68\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">监听地址比较</text><path d=\"M 520,106 L 542,106 A 18,18 0 0,1 542,142 L 520,142 Z\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"537\" y=\"128\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">AND</text><rect x=\"420\" y=\"322\" width=\"58\" height=\"42\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"449\" y=\"348\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">==</text><text x=\"449\" y=\"380\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">SC 地址比较</text><path d=\"M 520,294 L 542,294 A 18,18 0 0,1 542,330 L 520,330 Z\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"537\" y=\"316\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">AND</text><polygon points=\"694,154 726,166 726,212 694,224\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"702\" y=\"177\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">0</text><text x=\"702\" y=\"209\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">1</text><text x=\"710\" y=\"146\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">MUX</text><rect x=\"762\" y=\"166\" width=\"104\" height=\"48\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"814\" y=\"186\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">返回给 CPU</text><text x=\"814\" y=\"204\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">0=成功 1=失败</text><rect x=\"672\" y=\"348\" width=\"194\" height=\"74\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"769\" y=\"373\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 D-Cache</text><text x=\"769\" y=\"394\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">仅当 Write_En=1 才真正写入</text><text x=\"728\" y=\"362\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--accent)\">Write_En</text><polygon points=\"682,422 688,412 694,422\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"698\" y=\"418\" font-size=\"11\" style=\"fill:var(--ink-2)\">CLK</text><text x=\"20\" y=\"82\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Snoop_Addr</text><text x=\"20\" y=\"98\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">总线监听到的地址</text><path d=\"M 122,86 H 420\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/><line x1=\"162\" y1=\"92\" x2=\"170\" y2=\"80\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"166\" y=\"76\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">64</text><text x=\"20\" y=\"130\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">OtherGetM</text><text x=\"20\" y=\"146\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">别的核发起写入</text><path d=\"M 122,134 H 520\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#a-r)\"/><text x=\"20\" y=\"210\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">LR_Set = 1</text><text x=\"20\" y=\"226\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">执行 LR 贴封条</text><path d=\"M 114,214 H 218\" style=\"fill:none;stroke:var(--accent);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#a-b)\"/><text x=\"20\" y=\"272\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">LR_Addr</text><text x=\"20\" y=\"288\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">LR 要读的地址</text><path d=\"M 114,276 H 218\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/><text x=\"20\" y=\"350\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">SC_Addr</text><text x=\"20\" y=\"366\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">SC 要写的地址</text><path d=\"M 114,354 H 420\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/><text x=\"20\" y=\"398\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">SC_Data</text><text x=\"20\" y=\"414\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">SC 要写的新值</text><path d=\"M 114,402 H 672\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/><line x1=\"162\" y1=\"408\" x2=\"170\" y2=\"396\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"166\" y=\"392\" text-anchor=\"middle\" font-size=\"11\" style=\"fill:var(--ink-2)\">64</text><path d=\"M 358,276 H 394\" style=\"fill:none;stroke:var(--ink);stroke-width:2\"/><circle cx=\"394\" cy=\"276\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 394,276 V 108 H 420\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/><path d=\"M 394,276 V 332 H 420\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/><path d=\"M 478,97 H 500 V 114 H 520\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.6;stroke-dasharray:5,4\" marker-end=\"url(#a-r)\"/><path d=\"M 560,124 H 584 V 160 H 288 V 192\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#a-r)\"/><text x=\"448\" y=\"154\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Clear_Valid = 1（立刻撕毁封条！）</text><path d=\"M 358,214 H 496 V 302 H 520\" style=\"fill:none;stroke:var(--accent);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#a-b)\"/><text x=\"444\" y=\"208\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--accent)\">封条是否完好</text><path d=\"M 478,343 H 500 V 322 H 520\" style=\"fill:none;stroke:var(--accent);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#a-b)\"/><path d=\"M 560,312 H 728 V 348\" style=\"fill:none;stroke:var(--accent);stroke-width:1.9;stroke-dasharray:5,4\" marker-end=\"url(#a-b)\"/><circle cx=\"618\" cy=\"312\" r=\"3.2\" style=\"fill:var(--accent)\"/><text x=\"672\" y=\"304\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">SC_Success</text><path d=\"M 618,312 V 248 H 710 V 224\" style=\"fill:none;stroke:var(--accent);stroke-width:1.7;stroke-dasharray:5,4\" marker-end=\"url(#a-b)\"/><text x=\"686\" y=\"177\" text-anchor=\"end\" font-size=\"12\" style=\"fill:var(--r-contrast)\">常值 1（失败）</text><path d=\"M 688,173 H 694\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><text x=\"686\" y=\"209\" text-anchor=\"end\" font-size=\"12\" style=\"fill:var(--ok)\">常值 0（成功）</text><path d=\"M 688,205 H 694\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\"/><path d=\"M 726,189 H 762\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-k)\"/></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Bus Lock（总线锁）"
+        },
+        {
+          "name": "Cache Lock（缓存锁）"
+        },
+        {
+          "name": "LR/SC（加载保留/条件存储）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "核心思路",
+          "values": [
+            "锁死整条内存总线",
+            "先抢下缓存行独占权，再临时拦住外部请求",
+            "不加锁，用保留寄存器贴封条，写前验封条"
+          ]
+        },
+        {
+          "aspect": "对其他核的影响",
+          "values": [
+            "最大：全芯片访存一起停等",
+            "小：只挡住访问同一缓存行的核",
+            "最小：平时不挡别人，冲突时自己重试"
+          ]
+        },
+        {
+          "aspect": "流水线复杂度",
+          "values": [
+            "一条复合指令，执行重",
+            "一条复合指令，需缓存控制器配合锁行",
+            "拆成两条普通访存指令，最贴合 RISC 流水线"
+          ]
+        },
+        {
+          "aspect": "典型代表与坑点",
+          "values": [
+            "早期 x86 / 跨缓存行退化路径",
+            "现代 x86 LOCK / RISC-V AMO",
+            "RISC-V / ARM；存在伪失效与活锁风险"
+          ]
+        }
+      ],
+      "bottom": "现代多核几乎不用全局 Bus Lock：复合原子指令靠 Cache Lock 局部拦截，RISC 架构的 LR/SC 靠保留寄存器 + 总线监听乐观校验。"
+    },
+    {
+      "t": "fold",
+      "title": "边界条件、真实硬件坑点与延伸关联（点击展开）",
+      "md": "1. **False Invalidation（伪失效）**：芯片里 `Resv_Addr` 通常不是精确到 4 字节，而是按整条 **Cache Line（64 Byte）** 粒度盯梢。如果别的核改了同一缓存行里的“邻居变量”，硬件同样会撕掉你的封条导致 `SC` 失败——这就是多线程编程里常见的 **False Sharing（伪共享）** 拖慢锁性能的硬件根源。\n2. **Livelock（活锁风险）**：如果 Core 0 和 Core 1 几乎同时执行 `LR`，然后又在彼此 `SC` 之前互相发出写请求，两边的封条可能被互相反复撕毁，陷入“谁也写不进去、一起空转”的活锁。所以 RISC-V 架构规范明确要求：`LR` 和 `SC` 之间的代码必须极短（不能插其他访存指令、长循环或系统调用）。\n3. **中断与缓存驱逐也会清零封条**：为了防止操作系统中途切换线程（**Context Switch**）或该缓存行被容量挤出（**Cache Eviction**）导致张冠李戴，只要发生 **Interrupt（中断）**、**Exception（异常）** 或缓存行被替换，硬件都会顺手把 `Resv_Valid` 清零。\n4. **和课件第三板块的强咬合**：回头看两张图你会发现，不管是 `Cache Lock` 拦截 `OtherGetM`，还是 `LR/SC` 靠 `Snoop` 撕毁封条，**它们全都架在 Cache Coherence（缓存一致性协议）之上**。如果没有缓存一致性协议帮各核传递“谁要写哪块地址”的消息，硬件原子指令在带私有缓存的多核芯片里根本搭不出来。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 130,
+      "end": 165,
+      "text": "直接借用芯片底层的 Cache Coherence（缓存一致性） 机制"
+    },
+    {
+      "start": 187,
+      "end": 212,
+      "text": "悲观派的 Cache Lock（缓存锁，独占反锁）"
+    },
+    {
+      "start": 215,
+      "end": 239,
+      "text": "乐观派的 LR/SC（硬件贴封条，被碰就作废）。"
+    },
+    {
+      "start": 340,
+      "end": 351,
+      "text": "先反锁房间，改完再开门"
+    },
+    {
+      "start": 487,
+      "end": 501,
+      "text": "把别的核里的旧副本全部作废。"
+    },
+    {
+      "start": 517,
+      "end": 558,
+      "text": "Core 0 拉高内部控制线 Atomic_Lock = 1，把这条缓存行临时钉死"
+    },
+    {
+      "start": 765,
+      "end": 811,
+      "text": "数据不巧跨了两条缓存行，或者落在不可缓存的内存区域，缓存锁管不住，硬件就只能退回早期粗暴方案"
+    },
+    {
+      "start": 1171,
+      "end": 1214,
+      "text": "Shared Coherence Bus / Interconnect（共享一致性总线"
+    }
+  ]
+}
