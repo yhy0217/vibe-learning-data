@@ -1,0 +1,46 @@
+{
+  "id": "mxlig8zs1ba2",
+  "at": "2026-12-13T07:16:48.136Z",
+  "q": "这里为什么不直接做 CAM + circular buffer？CAM 用来搜索操作数是当前 rd 的指令，circular buffer 用来做 FIFO？\n什么是 Age Matrix（年龄比较矩阵）？\n为什么有寄存器重命名（不再挡 WAW）之后就没法再用 T == 0 判断了？用架构寄存器映射判断不行吗?",
+  "thread": "mxli6t7pgqu0",
+  "anchor": {
+    "qa": "mxlhq9iucoc7",
+    "start": 3231,
+    "end": 3393,
+    "text": "在顺序 Dispatch 阶段给每条指令按顺序发一个递增的 ROB ID / Age Tag（重排序缓冲序号 / 年龄标签），专门用一套 **Age Matrix（年龄比较矩阵）**来判断谁比谁老——你刚才靠第一性原理自己推出来的，其实就是现代 CPU **LSQ（Load-Store Queue）**里比新旧的真实做法！"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的硬件直觉非常准，这三个问题正好连成现代乱序 CPU 的真实设计：\n\n1. **为什么不都用 CAM + Circular Buffer（内容可寻址存储器 + 环形队列）？**\n   在 **LSQ（Load-Store Queue，访存队列）** 里确实常用这一套！但 **Circular Buffer** 有两个痛点：一是指针绕回 0 时不能直接比下标大小，必须额外做回绕（wrap-around）计算；二是像 **Issue Queue（发射队列）** 这种指令乱序进出的地方，中间会不断腾出空洞，根本没法维持物理上的 FIFO（先进先出）排队顺序。\n\n2. **什么是 Age Matrix（年龄比较矩阵）？**\n   它是一张 $N \\times N$ 的 1-bit 硬件方阵（$N$ 是槽位数），格子 `M[i][j] = 1` 代表「槽位 $i$ 比槽位 $j$ 老」。新指令坐进任意空槽 $k$ 时，只需一拍把第 $k$ 行清零、第 $k$ 列里所有已占槽位置 1。之后不管槽位怎么乱序腾空，想找「所有比 $k$ 老的指令」，**直接读第 $k$ 列**，再和 **CAM** 搜出的匹配结果做一次按位 `AND`，一拍出结果，零回绕计算。\n\n3. **有 Register Renaming（寄存器重命名）后，为什么不用 `T == 0` 或架构映射查 WAR？**\n   **因为重命名直接把寄存器层的 WAR 和 WAW 物理消灭了！** 以前 Scoreboard 需要 `T == 0` 抓 WAR，是因为新老指令挤在同一个架构寄存器里（比如 `f4`）；一旦重命名，年轻指令写 `f4` 会分到全新的物理寄存器（比如老指令读 `P1`，年轻指令写 `P2`），互不覆盖，根本不存在 WAR。**RAT（Register Alias Table，架构寄存器映射表）** 只在 Dispatch 阶段用来查最新值（解决 RAW），过完这一步流水线只认物理寄存器号，压根不用回头拦 WAR。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Age Matrix（年龄比较矩阵）怎么一拍比出新旧",
+      "alt": "用 3x3 矩阵画出三个乱序槽位的新旧关系，高亮新指令所在列，说明直接读该列即可找出所有更老的指令",
+      "svg": "<svg viewBox=\"0 0 300 225\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"4\" y=\"4\" width=\"292\" height=\"217\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule)\"/><text x=\"16\" y=\"26\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Age Matrix：格子=1 表示「行比列老」</text><text x=\"16\" y=\"44\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">例：槽0最老，槽2次之，槽1刚进来</text><text x=\"86\" y=\"68\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">槽0</text><text x=\"134\" y=\"68\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">槽1(新)</text><text x=\"182\" y=\"68\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">槽2</text><rect x=\"110\" y=\"74\" width=\"48\" height=\"90\" rx=\"4\" style=\"fill:var(--marker);opacity:0.35\"/><text x=\"36\" y=\"94\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">槽0</text><text x=\"36\" y=\"124\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--accent)\">槽1</text><text x=\"36\" y=\"154\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-2)\">槽2</text><rect x=\"62\" y=\"74\" width=\"144\" height=\"90\" style=\"fill:none;stroke:var(--ink-3)\"/><line x1=\"110\" y1=\"74\" x2=\"110\" y2=\"164\" style=\"stroke:var(--rule)\"/><line x1=\"158\" y1=\"74\" x2=\"158\" y2=\"164\" style=\"stroke:var(--rule)\"/><line x1=\"62\" y1=\"104\" x2=\"206\" y2=\"104\" style=\"stroke:var(--rule)\"/><line x1=\"62\" y1=\"134\" x2=\"206\" y2=\"134\" style=\"stroke:var(--rule)\"/><text x=\"86\" y=\"94\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-3)\">0</text><text x=\"134\" y=\"94\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">1</text><text x=\"182\" y=\"94\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink)\">1</text><text x=\"86\" y=\"124\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-3)\">0</text><text x=\"134\" y=\"124\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-3)\">0</text><text x=\"182\" y=\"124\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-3)\">0</text><text x=\"86\" y=\"154\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-3)\">0</text><text x=\"134\" y=\"154\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" style=\"fill:var(--ink)\">1</text><text x=\"182\" y=\"154\" font-size=\"13\" text-anchor=\"middle\" style=\"fill:var(--ink-3)\">0</text><text x=\"218\" y=\"96\" font-size=\"12.5\" style=\"fill:var(--ink)\">读高亮列</text><text x=\"218\" y=\"114\" font-size=\"12.5\" style=\"fill:var(--ink)\">[1, 0, 1]</text><text x=\"218\" y=\"134\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">立刻知道</text><text x=\"218\" y=\"152\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">槽0、2更老</text><rect x=\"14\" y=\"174\" width=\"272\" height=\"36\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"24\" y=\"190\" font-size=\"12.5\" style=\"fill:var(--ink)\">Age Matrix 这一列  AND  CAM 搜出的匹配位</text><text x=\"24\" y=\"205\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">一拍找出「比我老且地址/条件相同」的指令</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以分工很清晰：寄存器靠 **Register Renaming** 直接消灭 WAR；**Age Matrix** 真正派上用场的地方，是乱序 **Issue Queue** 里的「最老优先发射（Oldest-First）」，以及内存地址没法提前重命名的 **LSQ** 顺序检查。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 120,
+      "end": 186,
+      "text": "但 Circular Buffer 有两个痛点：一是指针绕回 0 时不能直接比下标大小，必须额外做回绕（wrap-around）计算"
+    },
+    {
+      "start": 189,
+      "end": 257,
+      "text": "像 Issue Queue（发射队列） 这种指令乱序进出的地方，中间会不断腾出空洞，根本没法维持物理上的 FIFO（先进先出）排队顺序。"
+    },
+    {
+      "start": 693,
+      "end": 786,
+      "text": "RAT（Register Alias Table，架构寄存器映射表） 只在 Dispatch 阶段用来查最新值（解决 RAW），过完这一步流水线只认物理寄存器号，压根不用回头拦 WAR。"
+    }
+  ]
+}
