@@ -1,12 +1,37 @@
 {
   "schema": 2,
   "slug": "mxlbkvy2h8q",
-  "title": "按照 整个 slides 的逻辑推进思路，给我详…",
-  "scope": "",
+  "title": "CPU动态调度与记分牌原理",
+  "scope": "顺着这份计算机体系结构课件（Unit 11 Part 1）的完整逻辑主线，从零搞懂顺序流水线为什么会卡住、硬件怎么靠指令缓冲与记分牌（Scoreboarding）实现乱序执行，以及记分牌的每一步硬件动作、周期级推演和局限性。",
   "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
-  "sources": [],
-  "brief": "",
-  "starters": [],
+  "sources": [
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxlbkvy2h8q/files/uploads/umxlbkvya0mfj-11_dynamic_scheduling_part1.pdf",
+      "note": "学习者上传的原始课件《Computer Architecture — Unit 11: Dynamic Scheduling》（Hiren Patel，共 32 页），完整覆盖动态调度动机、软硬件调度对比、Instruction Buffer 与 Dispatch/Issue 拆分、Scoreboard 硬件结构与 4 阶段规则、SAX 循环 10 个周期的逐拍推演以及优缺点总结。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/Scoreboarding",
+      "note": "Scoreboarding（记分牌算法）权威条目，补充 CDC 6600 的历史背景、记分牌三张表与四阶段状态转换细节。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/Out-of-order_execution",
+      "note": "乱序执行（Out-of-Order Execution）总览，帮助对照理解 Dispatch/Issue 拆分与后续 Tomasulo 算法的演进关系。"
+    }
+  ],
+  "brief": "【课件定位与整体逻辑主线（共 32 页）】\n本课件是 Hiren Patel 的《Computer Architecture》Unit 11（Dynamic Scheduling）前半部分（Part 1），聚焦「为什么需要动态调度」和「第一种经典硬件实现：Scoreboarding（记分牌）」。整份 PPT 按 6 层递进展开：\n1. 课程定位（P1-P2）：从单发射顺序单周期流水线 → 多周期/超标量（superscalar） → 本节的动态调度（Out-of-Order issue/execution）：先讲不解决 WAW/WAR 的 Scoreboard，后续再讲带寄存器重命名的 Tomasulo、精确状态（precise state）与推测执行（speculation）、动态访存调度。\n2. 痛点与动机（P3-P5）：用 3 条指令 `divf f0,f2,f4`（4周期E/）、`addf f6,f0,f2`（2周期E+）、`mulf f8,f2,f4`（2周期E*）演示顺序流水线的浪费：Cycle 3 时 `addf` 因等待 `f0` 发生 RAW 冒险而停在 D（这是真依赖，躲不掉）；但 `mulf` 明明不依赖前两条，却因 `addf` 占着 D 阶段而在 c3-c5 憋在 F*（pipeline hazard）。动态调度的目标就是在不破坏“看起来像顺序执行”的前提下，按非顺序（non-von Neumann）执行指令，减少停顿、提高功能单元利用率、释放并行度。\n3. 硬件调度 vs 编译器静态调度（P6-P7）：调度（Scheduling）需要了解处理器结构、延迟与依赖。为什么宁愿做复杂硬件也不全靠编译器（Static scheduling）？硬件有 4 大优势：①性能可移植（换新 CPU 不用重新编译）；②运行时信息更全（内存地址、分支方向、Cache 缺失编译器算不准）；③硬件资源更多（架构寄存器数量有限，软件不好消 WAR/WAW）；④硬件更容易做推测与回滚恢复。短板是编译器视野更大（能看更多指令），实际常软硬结合。\n4. 核心架构改造：拆分 ID 与引入 Instruction Buffer（P8-P10）：传统 4 级顺序流水线（IF, ID, EX[含M], WB）每级只有 1 个流水线寄存器，存在结构冒险，年轻指令无法超车（passing）而不冲掉老指令。解法是在 ID 之间插入 **Instruction Buffer（指令缓冲，一排锁存器，决定调度器能看到的指令窗口 scope）**，把 ID 拆成两半：\n- **Dispatch（DS，派发）**：ID 前半段，把译码后的指令**按顺序（in-order）**塞进缓冲并分配资源；缓冲满会产生新结构冒险，且**停顿会向后传播**给年轻指令。\n- **Issue（IS，发射）**：ID 后半段，从缓冲里**乱序（out-of-order）**挑准备好的指令送去执行单元；某条指令停顿**不会阻塞**后面的年轻指令。\n5. 记分牌（Scoreboarding）原理与硬件结构（P11-P18）：\n- 特点：集中式控制（centralized control），**没有旁路转发（No bypassing）**，**不消除 WAR/WAW 冒险**（靠停顿解决）。\n- 历史与关键数字：最早实现于 **CDC 6600（1964）**，拥有 16 个独立非流水化功能单元（4 FP、5 memory、7 integer），实测加速比 FORTRAN 程序 **1.7x**、手写汇编 **2.5x**（P11, P32）。\n- 课件教学模型（Simple Scoreboard）：单宽（1-wide）流水线，**5 个功能单元**：1 ALU（1周期）、1 load（1周期）、1 store（1周期）、2 个 FP（FP1、FP2，各 **3 周期**、流水化）。\n- 三张核心数据结构（P12-P13）：① **Instruction status**（每条活跃指令占一行，记 DS/IS/EX/WB，在表里即代表已 DS）；② **Functional Unit (FU) status**（每个 FU 一行，含 `busy`、`op`、目的寄存器 `R`、源寄存器 `R1/R2`、生产源寄存器的 FU 标签 `T1/T2`、自身标签 `T`）；③ **Register status**（每个架构寄存器一行，记将要写它的 FU 标签 `T`）。Tag 兼作“就绪位”：`tag == 0`（空）表示值已在寄存器堆里就绪；`tag != 0` 表示还在算。\n- 新 5 级流水线与各阶段精确规则（P14-P18）：`IF → DS → IS → EX → WB`。\n  - **DS**：遇结构冒险（FU 忙）或 **WAW 冒险**（目的寄存器在 Register status 中已有标签）则停顿；否则分配 FU、复制输入寄存器状态到 `T1/T2`、把自己标签 `T` 写进目的寄存器的 Register status。\n  - **IS**：遇 **RAW 冒险**（`T1` 或 `T2` 非空）则停顿；否则从寄存器堆（RF）读数直接进执行。\n  - **EX**：在 FU 内执行并携带自身标签 `T`，算完通知记分牌。\n  - **WB**：遇 **WAR 冒险**（存在更老的、还没 IS 读走源寄存器的指令要读自己将要写的寄存器）则停顿；否则写回 RF、释放 FU 与 Register status、把标签 `T` 广播给比较器（`==`）比对所有等待指令的 `T1/T2`，匹配就清空标签标记为“ready”。\n  - **课件两条关键同周期假设（P14）**：① WB 与存在 RAW 依赖的 IS 可以在同一周期发生；② WB 与存在结构/WAW 依赖的 DS 可以在同一周期发生。\n6. 完整逐拍推演：SAX（Scalar Alpha X）两轮循环展开（P19-P31）：\n- 代码：`Z[I] = A * X[I]`，展开两轮（忽略分支）共 7 条指令：①`ldf f0,X(x1)` ②`mulf f4,f0,f2` ③`stf f4,Z(x1)` ④`addi x1,x1,#4` ⑤`ldf f0,X(x1)` ⑥`mulf f4,f0,f2` ⑦`stf f4,Z(x1)`。\n- 精确周期表（务必与 PPT 完全对齐）：\n  - **c1**：①ldf DS（分 load，`reg[f0]=load`）。\n  - **c2**：①ldf IS；②mulf DS（分 FP1，`reg[f4]=FP1`，`T1=load`）。\n  - **c3**：①ldf EX；②mulf 卡在 RAW（等 f0）；③stf DS（分 store，`T1=FP1`）。\n  - **c4**：①ldf WB（释放 load，清 `reg[f0]` 和 FP1.T1）；②mulf 同周期 IS；③stf 卡 RAW（等 f4）；④addi DS（分 ALU，`reg[x1]=ALU`）。\n  - **c5**：②mulf EX（第1/3拍）；④addi IS（**乱序发射**：超车卡住的 ③stf！）；⑤ldf DS（分 load，`reg[f0]=load`，`T2=ALU`）。\n  - **c6**：②mulf EX（第2/3拍，标 `5+`）；④addi EX；⑥mulf **DS 停顿于 WAW 冒险**（`reg[f4]=FP1` 未清，尽管 FP2 空闲！）。\n  - **c7**：②mulf EX（第3/3拍）；④addi **WB 停顿于 WAR 冒险**（③stf 还没 IS，还要读旧 `x1`！）；⑥mulf 继续 DS 卡 WAW。\n  - **c8**：②mulf WB（释放 FP1，清 `store.T1`）；③stf 同周期 IS（本拍才读旧 `x1` 和新 `f4`）；④addi 本拍仍卡 WAR（不能与 ③stf 同拍覆盖 `x1`）；⑥mulf 同周期 DS（分 FP2，`reg[f4]=FP2`，`T1=load`）。\n  - **c9**：③stf EX；④addi WB（安全写 `x1`，释放 ALU，清 `load.T2`）；⑤ldf 同周期 IS；⑦stf **DS 停顿于结构冒险**（store 单元还被 ③stf 占着）。\n  - **c10**：③stf WB（释放 store）；⑤ldf EX；⑦stf 同周期 DS（分 store，`T1=FP2`）。\n  - **P31 关键亮点（OoOness）**：④addi 在 c9 就 WB 完成，早于更老的 ③stf（c10 WB），直观体现乱序完成！\n7. 记分牌总结与局限（P32）：硬件便宜、提速不错，但①无旁路转发（RAW 必须绕寄存器堆）；②调度窗口受限（WAW/结构冒险卡死顺序 DS；WAR 冒险拖慢 WB，连带拖慢后面依赖它的指令如 ⑤ldf 的 IS）。这自然引出下一讲的 Tomasulo 算法（寄存器重命名 + 公共数据总线旁路）。\n\n【核心术语表（真术语 + 大白话）】\n- **Dynamic Scheduling（动态调度）**：硬件在程序跑起来时临时重排指令顺序，谁准备好谁先算。\n- **Out-of-Order Execution（OoO，乱序执行）**：不死板按代码行号排队执行，允许后面不冲突的指令“超车”。\n- **Static Scheduling（静态调度）**：编译器在程序运行前就提前把指令顺序排好。\n- **RAW（Read After Write，先写后读 / 真依赖）**：后一条指令必须等前一条把结果算出来才能读，物理上绕不开。\n- **WAR（Write After Read，先读后写 / 反依赖）**：后一条指令想改写某个寄存器，但前面还有老指令没来得及读走里面的旧值，改早了就会把旧值冲掉。\n- **WAW（Write After Write，先写后写 / 输出依赖）**：两条指令都要往同一个寄存器写结果，后写的如果先写完，就会被老结果覆盖出错。\n- **Structural Hazard（结构冒险）**：硬件坑位不够用（比如只有一个 store 单元，或指令缓冲满了）。\n- **Instruction Buffer（指令缓冲）**：放在译码中间的候车室，把取进来的指令先存着，供调度器挑着发车。\n- **Dispatch（DS，派发）**：按程序顺序进候车室并登记领号，前面卡了后面都得跟着等。\n- **Issue（IS，发射）**：从候车室里挑原料齐了的指令送进运算单元开工，谁齐了谁先上，互相不挡道。\n- **Scoreboard（记分牌）**：一块集中式的电子黑板，统一记着每条指令走到哪、每个运算器忙不忙、每个寄存器谁正准备写。\n- **Tag（标签）**：运算单元的工牌号（如 `load`、`FP1`、`ALU`），填在依赖表里代表“还在等这位工友交货”，清空就代表“货已到寄存器里”。\n- **Bypassing / Forwarding（旁路/转发）**：算完直接递给下一条指令用，不用先写回寄存器再读；记分牌不支持这个。\n\n【常见误解】\n1. 误把 Dispatch 和 Issue 混为一谈：记住 DS 是顺序进缓冲（受结构/WAW 卡住会连锁阻塞），IS 是乱序出缓冲（受 RAW 卡住不影响别人）。\n2. 以为乱序执行会改变程序结果：硬件必须保证对外效果“看起来和顺序执行一模一样”。\n3. 误以为 WAR/WAW 是真数据依赖：它们只是因为指令复用了同一个寄存器名字（比如两轮循环都用 `f4`、`x1`）导致的“假依赖”，记分牌只能傻等，后续 Tomasulo 靠寄存器重命名就能彻底消掉。\n4. 推演时漏看同周期假设与 WAR 时序：本课件明确允许 WB 与 RAW 依赖的 IS 同周期、WB 与结构/WAW 依赖的 DS 同周期；但 c8 时 ③stf 刚在 IS 读 `x1`，所以 ④addi 必须等到 c9 才能 WB。\n\n【动手验证建议】\n1. 接着课件 P30（Cycle 10）往后手推 Cycle 11 到 Cycle 17，把第二轮循环的 ⑤ldf、⑥mulf、⑦stf 全部跑完，核对总周期数。\n2. 拿同一段 SAX 两轮代码，对比“纯顺序执行（无记分牌）”需要多少周期，直观算出记分牌省下的拍数。\n3. 假设把第二轮循环的寄存器手动改名（`f0→f10`、`f4→f14`），重新按记分牌规则推演 c6-c10，亲自验证 WAW 停顿消失后性能能快多少。",
+  "starters": [
+    "如果接着课件第 30 页的 Cycle 10 往下推，第二轮循环的最后几条指令会在第几拍全部跑完？",
+    "Cycle 8 里第一条 stf 已经发射读走 x1 了，为什么 addi 不能也在 Cycle 8 一起写回，非要等到 Cycle 9？",
+    "记分牌里 WAW 和 WAR 都是因为寄存器不够用重名才卡住的，那下一讲的 Tomasulo 算法到底怎么把这两个卡点彻底消掉？"
+  ],
   "createdAt": "2026-12-13T04:04:27.194Z",
-  "preparing": true
+  "threadSessions": {
+    "__root__": {
+      "id": "6814cc4f-5e93-4e7e-90ec-8a0669a0697e",
+      "accountId": "acct-mxjkfxe0-9b5a",
+      "syncedAt": 1797134857836,
+      "profileHash": "718c11c25269",
+      "childIndexHash": ""
+    }
+  }
 }
