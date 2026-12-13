@@ -1,0 +1,37 @@
+{
+  "id": "mxm4gpby9j5t",
+  "at": "2026-12-13T17:33:00.862Z",
+  "q": "store queue 更新是发生在 dispatch 阶段吗？我以为是在执行路径上",
+  "quotes": [
+    "（补齐第三块）Dispatch 进队时根本还没有 Key！ 一条 Store 进 Store Queue 时，它的内存地址还没算出来呢，只能先按程序顺序领一个固定队列编号 SQ[i]，等地址算出来再填进去。"
+  ],
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你的直觉其实说对了一半！** 对 **Store Queue（SQ）** 的操作不是一次完成的，而是拆成了**「顺序占空坑」**和**「乱序填内容」**两步（再加上最后一步提交释放）：\n\n1. **Dispatch 阶段（顺序）—— 只做 Allocate（领号占空坑），不填内容**：\n   - 此时地址和数据都还没算出来，但硬件**必须**按程序顺序在 Store Queue 队尾给这条 `Store` 先占一个空槽位 `SQ[i]`，记上「有效，但地址和数据都还没就绪（`addr_ready = 0, data_ready = 0`）」。\n   - **为什么不能等到执行阶段再进队？** 两个死理由：① 执行阶段是乱序的，等到执行时才进队，队列里的老幼顺序就全乱了；② 如果不在 Dispatch 时先插个「地址未知的占位牌」，跑得快的年轻 `Load` 去扫 Store Queue 时压根不知道前面还有一条老 `Store` 存在，就会直接放心地从 Cache 读走过期的旧值！\n\n2. **Execute 阶段（乱序）—— 你说的「在执行路径上填内容」就在这里发生！**\n   - 现代 CPU 甚至常把一条 `Store` 拆成两个独立的微操作，谁先准备好谁先按当初领的编号 `SQ[i]` 回去填空：\n     - **STA（Store Address，算地址）**：**AGU（Address Generation Unit，地址生成单元）** 算出内存地址后，填进 `SQ[i].addr`，并把 `addr_ready` 置为 `1`（顺便去查有没有年轻 `Load` 提前猜错撞车）。\n     - **STD（Store Data，填数据）**：要写的新数值算好后，填进 `SQ[i].data`，并把 `data_ready` 置为 `1`。\n\n3. **Commit 阶段（顺序）—— 落盘并释放坑位**：\n   - 等这条 `Store` 熬到 ROB 队头安全提交时，硬件才把 `SQ[i]` 里的数据真正写进 L1 Cache，并把 `SQ[i]` 从队列头部弹出腾位。\n\n**一句话记牢规律**：你会发现 **Store Queue 和 ROB 的节奏一模一样**——都是 **In-Order Dispatch 占坑定老幼 → Out-of-Order Execute 凭号乱序填空 → In-Order Commit 队头生效腾坑**。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 102,
+      "end": 120,
+      "text": "只做 Allocate（领号占空坑）"
+    },
+    {
+      "start": 266,
+      "end": 299,
+      "text": "① 执行阶段是乱序的，等到执行时才进队，队列里的老幼顺序就全乱了；"
+    },
+    {
+      "start": 504,
+      "end": 627,
+      "text": "STA（Store Address，算地址）：AGU（Address Generation Unit，地址生成单元） 算出内存地址后，填进 SQ[i].addr，并把 addr_ready 置为 1（顺便去查有没有年轻 Load 提前猜错撞车）。"
+    },
+    {
+      "start": 628,
+      "end": 691,
+      "text": "STD（Store Data，填数据）：要写的新数值算好后，填进 SQ[i].data，并把 data_ready 置为 1。"
+    }
+  ]
+}
