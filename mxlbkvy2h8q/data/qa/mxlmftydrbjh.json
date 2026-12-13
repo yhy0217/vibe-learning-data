@@ -1,0 +1,32 @@
+{
+  "id": "mxlmftydrbjh",
+  "at": "2026-12-13T09:08:27.110Z",
+  "q": "但是如果 read 指令不是当前 FU 最老的那一个指令（没有 call 到这个 FU）所以不在 FU status table  里怎么办，FU status 不是只会记录 call 了这个 FU 的指令吗",
+  "thread": "mxlmchphv5d7",
+  "anchor": {
+    "qa": "mxlhq9iucoc7",
+    "start": 1219,
+    "end": 2095,
+    "text": "1. 为什么 Scoreboard 查 WAR 不用去查 Instruction Status 排辈分？\n你刚刚发现了一个非常要命的问题：假设 #4 addi x1, x1, #4（在 ALU 里）算完准备写回 x1，此时场内还有两条都没 IS 的指令都要读 x1：\n\n更老的 #3 stf f4, Z(x1)（在 store 槽）：它必须读 #4 修改前的旧 x1，这是真 WAR，必须拦住 #4！\n更年轻的 #5 ldf f0, X(x1)（在 load 槽）：它要读 #4 算出来的新 x1，它本来就在等 #4 写回！如果硬件分不清老少、把 #5 也当成 WAR 拦住 #4，就会立刻死锁（#4 等 #5 读，#5 等 #4 写）！\n\n那 Scoreboard 怎么在不查 Instruction Status 的前提下，精准把 #3 和 #5 分开的？看左图里那个多出来的条件 T2 == 0：\n\n因为 DS 是严格按程序顺序进门的，而且 DS 阶段早就用 WAW 挡住了所有“第二个写 x1 的指令”，所以在 #4 准备 WB 的这一刻，场内所有还没 IS、且要读 x1 的指令，它们的 T 标签天然分成两派：\n更老的指令（#3 stf）：它在 #4 进门之前就过了 DS，当时 #4 还没登记 Register Status[x1]；而且比 #4 更老的写 x1 的指令早就 WB 走了（否则 #4 根本进不了门），所以 #3 的 T2 必定是 0（空，表示旧值已在寄存器里就绪）。\n更年轻的指令（#5 ldf）：它在 #4 进门之后才过 DS，进门时 Register Status[x1] 里已经赫然写着 ALU，所以 #5 拷下来的 T2 必定是 ALU（非 0，表示“我在等新值”）。\n\n\n所以硬件只要在 FU Status 里并行检查 (R1 == WB.Rd && T1 == 0) || (R2 == WB.Rd && T2 == 0) 且 !IS，就能 100% 精准拦住老读、放行新读，T == 0 免费充当了新旧分界线！"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**这种情况不会发生，因为 DS（Dispatch，派发）是一道严格按顺序放行的单人闸机。** 如果更老的读指令因为 **Structural Hazard（结构冒险，需要的 FU 正忙）** 没抢到 FU 坑位、进不了 **FU Status** 表，它会直接把 DS 闸机堵死，排在后面的写指令连门都进不去，更不可能跑到 **WB（Writeback，写回）** 阶段去抢写。换句话说，只要写指令能过 DS 进场，所有比它老的读指令要么已经稳稳躺在 FU Status 表里，要么早已读完旧值走完了。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么老读指令不可能漏在 FU Status 表外面",
+      "alt": "画了顺序派发闸机 DS 被卡在结构冒险的老读指令堵死，把更年轻的写指令挡在门外，说明能进场的写指令看到的未完成老读指令必然都在 FU Status 表里。",
+      "svg": "<svg viewBox=\"0 0 300 236\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"56\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:4,3\"/><text x=\"24\" y=\"31\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">更年轻的写指令（还没过 DS）</text><text x=\"24\" y=\"51\" font-size=\"13\" style=\"fill:var(--ink-2)\">被挡在门外，进不了流水线，无法去 WB</text><line x1=\"150\" y1=\"66\" x2=\"150\" y2=\"81\" style=\"stroke:var(--r-contrast);stroke-width:2\"/><line x1=\"138\" y1=\"81\" x2=\"162\" y2=\"81\" style=\"stroke:var(--r-contrast);stroke-width:2.5\"/><text x=\"170\" y=\"82\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">过不去</text><rect x=\"12\" y=\"90\" width=\"276\" height=\"66\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"24\" y=\"111\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">DS（顺序派发闸机）被老读指令堵死</text><text x=\"24\" y=\"130\" font-size=\"13\" style=\"fill:var(--ink)\">老读指令遇到结构冒险，需要的 FU 正忙</text><text x=\"24\" y=\"148\" font-size=\"13\" style=\"fill:var(--ink-2)\">它进不了 FU Status 表，后面全得干等</text><line x1=\"150\" y1=\"156\" x2=\"150\" y2=\"170\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"174\" width=\"276\" height=\"54\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"195\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">结论：写指令一旦过了 DS 进场</text><text x=\"24\" y=\"214\" font-size=\"13\" style=\"fill:var(--ink)\">未完成的老读指令，必然都在 FU Status 里</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 300,
+      "end": 360,
+      "text": "DS（顺序派发闸机）被老读指令堵死老读指令遇到结构冒险，需要的 FU 正忙它进不了 FU Status 表，后面全得干等"
+    }
+  ]
+}
