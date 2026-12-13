@@ -24,5 +24,27 @@
       "title": "延伸与关联：还有两个隐藏的深水区（Store 写内存怎么防污染？没有 ROB 还有别的回滚方案吗？）",
       "md": "1. **寄存器能靠 ROB 暂存，那 `Store` 指令写内存怎么办？**\n   - 就算寄存器有 ROB 保护，如果一条推测中的 `Store` 指令（或比异常指令更年轻的 `Store`）提前把数据写进了 **Cache / 主内存**，一样会永久污染真账本，退不回去！\n   - **硬件解法：Store Buffer（写缓冲 / Store Queue）**。所有 `Store` 指令在 EX 算完地址和数据后，**绝不直接写进 Cache/内存**，而是先老老实实躺在 **Store Buffer** 里；只有当这条 `Store` 指令排到了 **ROB 队头（Commit 阶段）**，确认前面既没有异常也没有猜错分支时，才真正把数据刷进 Cache/内存！如果发生 Flush，把 Store Buffer 里对应年轻指令的条目直接作废就行。\n\n2. **历史上在 ROB 成为绝对主流之前，还有没有其他保证精确异常的方案？**\n   - 教科书（Smith & Pleszkun 1988 经典论文）总结过三种经典机制：\n     1. **Reorder Buffer (ROB)**（当今绝对主流）：结果先写草稿本，队头顺序提交。优点是回滚极其干脆（直接清空尾部指针）。\n     2. **History Buffer（历史缓冲）**：允许乱序直接改 `RegFile`，但改之前先把 `RegFile` 里的**旧值**抄进一个顺序队列备份；万一出异常/猜错，从队列尾倒着把旧值一个个填回 `RegFile`（撤销耗时较长）。\n     3. **Future File（未来文件）**：干脆准备两套寄存器堆——一套 `Architectural RegFile` 只按顺序更新（永远精确），一套 `Future RegFile` 供乱序指令随便读写；出事时直接把精确的那套整个拷贝覆盖过去。\n   - 你现在就能一眼看出，为什么这三种方法本质都是在做同一件事：**把「乱序算出的临时状态」和「按顺序确认的精确架构状态」物理隔离**！"
     }
+  ],
+  "marks": [
+    {
+      "start": 10,
+      "end": 145,
+      "text": "原始的纯 Scoreboard（比如 1964 年的 CDC 6600 和课件 Part 1 的模型）既不敢做真正的 Speculative Execution（推测执行，分支预测后让年轻指令提前跑并生效），也无法保证 Precise Exceptions（精确异常）。"
+    },
+    {
+      "start": 159,
+      "end": 236,
+      "text": "纯 Scoreboard 在 WB（Writeback）阶段是乱序直接改写架构状态（Register File 和内存）的，没有「草稿本」也没有「撤销键」"
+    },
+    {
+      "start": 597,
+      "end": 615,
+      "text": "加 ROB 草稿本（算完与提交解耦）"
+    },
+    {
+      "start": 1043,
+      "end": 1071,
+      "text": "不推测，遇分支停住前端（Stall at Branch）"
+    }
   ]
 }
