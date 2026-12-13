@@ -1,0 +1,48 @@
+{
+  "id": "mxmhdllpa325",
+  "at": "2026-12-13T23:34:31.069Z",
+  "q": "你的意思是说两个不同的进程的虚拟地址来自于不同的地址空间，会被 TLB + memory controller 和有一个翻译 VA 到 PA 的模块（我忘了叫什么了...) 翻译成不同的 PA（PAT，页表） 然后映射到不同的 dram 主存部分上\n但是线程是他们的虚拟地址来自于相同的地址空间，翻译后会在同一个页表然后被 address decoder 还是什么来着的对应到相同的 dram 主存部分",
+  "quotes": [
+    "两个不同进程虽然物理上也住在同一根内存条上，但操作系统给它们发了不同的 Page Table（页表），各自的 0x1000 会被翻到内存条上两个完全不同的格子，互不相干；而同进程的多线程共用同一张页表，才会真正共享同一片内存。"
+  ],
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你的理解**主干完全对**！只是中间有几个硬件模块的名字记混或空着，帮你精准对上号：\n- 你忘掉的「把 **VA（虚拟地址）** 翻译成 **PA（物理地址）** 的模块」，叫 **MMU（Memory Management Unit，内存管理单元）**，就在 CPU 核里面。\n- 页表叫 **Page Table**（不是 PAT），存在主存里；**TLB（快表）** 是 MMU 里面用来缓存常用翻译结果的小抄，查不到才由 **PT Walker（页表遍历器）** 去主存翻页表。\n- 拿到 **PA** 后，先查 **Cache（缓存）**；没命中才交给 **Memory Controller（内存控制器）** 发读写命令，最后由内存条 **DRAM** 里的 **Address Decoder（地址译码器）** 选通对应的物理格子。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "VA 到 DRAM 物理格子的硬件通路（MMU · Cache · Memory Controller · DRAM）",
+      "alt": "L1 微架构数据通路图：CPU 发出 VA 进入 MMU，经 TLB 与 PT Walker 由梯形 MUX 选出 PA，再经 Cache、Memory Controller 送到 DRAM 内部的 Address Decoder 选通物理格子；MMU 顶部的页表基址寄存器控制进程切换。",
+      "svg": "<svg viewBox=\"0 0 840 286\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"h1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"h2\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"h3\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"18\" y=\"24\" font-size=\"13\" style=\"fill:var(--ink-2)\">实线 = 地址与数据通路 (Datapath)　　虚线 = 控制与页表选择信号 (Control)</text><rect x=\"18\" y=\"132\" width=\"116\" height=\"70\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"76\" y=\"161\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">CPU Core</text><text x=\"76\" y=\"184\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">发出虚拟地址 VA</text><path d=\"M 134,167 H 214\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#h1)\"/><line x1=\"158\" y1=\"173\" x2=\"166\" y2=\"161\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"162\" y=\"154\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">VA</text><rect x=\"192\" y=\"42\" width=\"280\" height=\"230\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5;stroke-dasharray:6,4\"/><text x=\"204\" y=\"62\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">MMU（内存管理单元：VA 翻译成 PA）</text><rect x=\"214\" y=\"74\" width=\"244\" height=\"46\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:1.6\"/><polygon points=\"214,104 224,110 214,116\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"338\" y=\"94\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">页表基址寄存器 (CR3、satp)</text><text x=\"338\" y=\"112\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">换进程改它 · 同进程线程保持不变</text><rect x=\"216\" y=\"142\" width=\"112\" height=\"50\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"272\" y=\"164\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">TLB（快表）</text><text x=\"272\" y=\"183\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">VA 到 PA 缓存</text><rect x=\"216\" y=\"208\" width=\"112\" height=\"48\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"272\" y=\"229\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">PT Walker</text><text x=\"272\" y=\"247\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">缺失时查 Page Table</text><circle cx=\"204\" cy=\"167\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 204,167 V 232 H 214\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#h1)\"/><path d=\"M 272,120 V 140\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.6;stroke-dasharray:5,4\" marker-end=\"url(#h3)\"/><path d=\"M 344,120 V 200 H 272 V 206\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.6;stroke-dasharray:5,4\" marker-end=\"url(#h3)\"/><polygon points=\"414,160 446,172 446,218 414,230\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"422\" y=\"181\" font-size=\"12\" style=\"fill:var(--ink-2)\">0</text><text x=\"422\" y=\"218\" font-size=\"12\" style=\"fill:var(--ink-2)\">1</text><path d=\"M 328,176 H 412\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#h1)\"/><path d=\"M 328,232 H 392 V 214 H 412\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#h1)\"/><path d=\"M 328,154 H 430 V 164\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,4\" marker-end=\"url(#h2)\"/><text x=\"382\" y=\"148\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--accent)\">TLB Hit?</text><path d=\"M 446,195 H 514\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#h1)\"/><line x1=\"488\" y1=\"201\" x2=\"496\" y2=\"189\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"492\" y=\"182\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">PA</text><rect x=\"516\" y=\"156\" width=\"104\" height=\"78\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"568\" y=\"184\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cache</text><text x=\"568\" y=\"205\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">先用 PA 查缓存</text><text x=\"568\" y=\"223\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">命中直接返回</text><path d=\"M 620,195 H 638 V 82 H 658\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#h1)\"/><text x=\"638\" y=\"144\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-causes)\">Miss</text><rect x=\"660\" y=\"52\" width=\"164\" height=\"60\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"742\" y=\"76\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Memory Controller</text><text x=\"742\" y=\"98\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">把 PA 转成行列时序命令</text><path d=\"M 742,112 V 146\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#h1)\"/><text x=\"750\" y=\"134\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">行列命令</text><rect x=\"660\" y=\"148\" width=\"164\" height=\"122\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"742\" y=\"168\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">DRAM（物理主存）</text><rect x=\"672\" y=\"178\" width=\"140\" height=\"34\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"742\" y=\"200\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Address Decoder</text><path d=\"M 742,212 V 222\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#h1)\"/><rect x=\"672\" y=\"224\" width=\"140\" height=\"34\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.28;stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"742\" y=\"246\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">选通物理主存格子</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以整条链条上，决定“两个核看到的是不是同一块 DRAM”的唯一开关，就是 MMU 顶部那个**页表基址寄存器**（x86 叫 `CR3`，RISC-V 叫 `satp`）：切换不同进程时操作系统会改写它，指向不同的 **Page Table**，于是相同 VA 翻出不同 PA；而同进程的多个线程共享同一张页表，这个寄存器指着同一处，于是相同 VA 翻出完全一样的 PA，最后被 **Address Decoder** 打在 DRAM 同一个物理格子上。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 44,
+      "end": 122,
+      "text": "「把 VA（虚拟地址） 翻译成 PA（物理地址） 的模块」，叫 MMU（Memory Management Unit，内存管理单元），就在 CPU 核里面。"
+    },
+    {
+      "start": 152,
+      "end": 212,
+      "text": "TLB（快表） 是 MMU 里面用来缓存常用翻译结果的小抄，查不到才由 PT Walker（页表遍历器） 去主存翻页表。"
+    },
+    {
+      "start": 221,
+      "end": 319,
+      "text": "先查 Cache（缓存）；没命中才交给 Memory Controller（内存控制器） 发读写命令，最后由内存条 DRAM 里的 Address Decoder（地址译码器） 选通对应的物理格子"
+    },
+    {
+      "start": 470,
+      "end": 505,
+      "text": "页表基址寄存器 (CR3、satp)换进程改它 · 同进程线程保持不变"
+    }
+  ]
+}
