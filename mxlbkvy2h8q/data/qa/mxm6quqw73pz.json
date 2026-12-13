@@ -1,0 +1,92 @@
+{
+  "id": "mxm6quqw73pz",
+  "at": "2026-12-13T18:36:53.672Z",
+  "q": "话说这个 tomasulo 不是也是一样的机制吗\n我还是没特别明白 scoreboard, tomasulo, unified PRF 分别是用了什么硬件结构和实现来处理访存可能存在的 RAW / WAW / WAR 的\n我知道对于 unified PRF 因为草稿和提交分开（in order commit) 所以不存在 WAW 和 WAR though",
+  "quotes": [
+    "特殊点二：地址是运行时才揭晓的「盲盒」。寄存器 RAW 在译码时 100% 明牌写死了（比如 f0），但年轻 Load 准备去读内存时，前面可能还有老 Store 连地址都还没算出来！硬件根本不知道它们撞不撞车，于是被迫二选一：要么保守死等，要么先赌不撞车提前读（Speculative Memory Disambiguation，访存推测消歧），事后发现撞了再冲刷重放。"
+  ],
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**先直接回答你的两个判断——两个都切中要害！**\n\n1. **「Tomasulo 不是也面临地址盲盒吗？」——完全一样！**\n   - 地址要等 **AGU（地址计算单元）** 算完才知道，这是内存指令天生的物理属性，三代架构全都要面对同一个盲盒。\n   - 真正的分水岭在于**「猜错了能不能反悔（Rollback）」**：经典 Tomasulo **没有 ROB（重排序缓冲）**，错误数据一旦通过 CDB 广播出去或写进主存，根本收不回来！所以经典 Tomasulo 遇到地址盲盒**绝不敢赌**，只能保守停顿；只有带 ROB 的现代 **Unified PRF + LSQ**，才有底气玩 **Speculative Memory Disambiguation（访存推测消歧）**，赌错了直接冲刷重放。\n\n2. **「Unified PRF 因为草稿和提交分开，所以不存在 Memory WAW 和 WAR？」——完全正确！**\n   - 在 **Unified PRF + ROB + LSQ** 里，`Store` 在 Commit 前只写进自己的 **Store Queue（SQ）** 草稿槽位，绝不碰 Cache/主存；等到抵达 ROB 队头才按程序顺序刷进主存。\n   - 这样一来：**Memory WAW**（老 Store 永远先落盘）和 **Memory WAR**（新 Store 在老 Load 退休前压根不落盘，且老 Load 查 SQ 时用年龄掩码屏蔽所有年轻 Store）**双双天然免疫**！现代 LSQ 所有的复杂硬件，几乎都是在集中火力解决**唯一剩下的大 Boss——Memory RAW**。\n\n下面我们把 **Scoreboard**、**经典 Tomasulo**、**现代 Unified PRF + ROB + LSQ** 三代架构在**访存侧到底放了什么硬件、怎么逐一处理 RAW / WAR / WAW** 摊开放在同一张图和表里看个通透："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "三代架构访存硬件结构与 RAW / WAR / WAW 处理机制全景",
+      "alt": "自上而下三层微架构解剖图：第一层 Scoreboard 只有单个 Load 与 Store 功能单元，无缓冲无比较器，靠串行硬扛；第二层经典 Tomasulo 引入 Load Buffer、Store Buffer 与地址比较器但无 ROB，不同地址可乱序，但遇到盲盒只能保守停顿且需扫表硬防全部三种冒险；第三层现代 Unified PRF 配备 ROB、LQ 与 SQ，靠顺序提交天然消灭 WAR 与 WAW，并靠双向 CAM 查表实现写到读转发与推测消歧违规重放",
+      "svg": "<svg viewBox=\"0 0 720 404\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"a-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-org\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"a-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"696\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"26\" y=\"36\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Scoreboard</text><text x=\"26\" y=\"56\" font-size=\"13\" style=\"fill:var(--ink-2)\">无草稿区、无 ROB</text><text x=\"26\" y=\"74\" font-size=\"13\" style=\"fill:var(--ink-2)\">无地址比较器</text><rect x=\"176\" y=\"24\" width=\"104\" height=\"32\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"188\" y=\"45\" font-size=\"13.5\" style=\"fill:var(--ink)\">1 个 Load FU</text><rect x=\"176\" y=\"64\" width=\"104\" height=\"32\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"186\" y=\"85\" font-size=\"13.5\" style=\"fill:var(--ink)\">1 个 Store FU</text><rect x=\"328\" y=\"34\" width=\"82\" height=\"50\" rx=\"5\" style=\"fill:var(--code-bg);stroke:var(--ink-3)\"/><text x=\"342\" y=\"56\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">主存直连</text><text x=\"342\" y=\"74\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">直接落盘</text><line x1=\"280\" y1=\"40\" x2=\"322\" y2=\"52\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#a-ink)\"/><line x1=\"280\" y1=\"80\" x2=\"322\" y2=\"66\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#a-ink)\"/><text x=\"432\" y=\"34\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">全靠「少坑位与保守串行」硬扛</text><text x=\"432\" y=\"56\" font-size=\"13\" style=\"fill:var(--ink)\">WAW：单 Store 单元天然串行排队</text><text x=\"432\" y=\"75\" font-size=\"13\" style=\"fill:var(--ink)\">RAW 与 WAR：无比较器，访存不互超</text><text x=\"432\" y=\"94\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">结果：最省硬件，但几乎没有访存乱序</text><rect x=\"12\" y=\"120\" width=\"696\" height=\"122\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"26\" y=\"146\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">2. 经典 Tomasulo</text><text x=\"26\" y=\"166\" font-size=\"13\" style=\"fill:var(--ink-2)\">无 ROB（不能回滚）</text><text x=\"26\" y=\"184\" font-size=\"13\" style=\"fill:var(--ink-2)\">Store 仍直接写主存</text><text x=\"26\" y=\"202\" font-size=\"13\" style=\"fill:var(--ink-2)\">但有了多槽与比对器</text><rect x=\"176\" y=\"134\" width=\"112\" height=\"42\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"186\" y=\"153\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Load Buffer</text><text x=\"186\" y=\"170\" font-size=\"12\" style=\"fill:var(--ink-2)\">多槽位，记地址</text><rect x=\"176\" y=\"186\" width=\"112\" height=\"42\" rx=\"5\" style=\"fill:var(--marker);fill-opacity:0.3;stroke:var(--r-causes)\"/><text x=\"186\" y=\"205\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Store Buffer</text><text x=\"186\" y=\"222\" font-size=\"12\" style=\"fill:var(--ink-2)\">多槽位，记地址数</text><rect x=\"316\" y=\"146\" width=\"94\" height=\"66\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--r-causes)\"/><text x=\"326\" y=\"168\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">地址比较器</text><text x=\"326\" y=\"186\" font-size=\"12\" style=\"fill:var(--ink-2)\">撞车就停顿</text><text x=\"326\" y=\"202\" font-size=\"12\" style=\"fill:var(--r-causes)\">盲盒保守等</text><line x1=\"288\" y1=\"155\" x2=\"312\" y2=\"168\" style=\"stroke:var(--r-causes);stroke-width:1.5\" marker-end=\"url(#a-org)\"/><line x1=\"288\" y1=\"207\" x2=\"312\" y2=\"192\" style=\"stroke:var(--r-causes);stroke-width:1.5\" marker-end=\"url(#a-org)\"/><text x=\"432\" y=\"144\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">不同地址可乱序，三种冲突全靠扫表停顿</text><text x=\"432\" y=\"166\" font-size=\"13\" style=\"fill:var(--ink)\">RAW：新 Load 扫老 Store，撞车或盲盒就等</text><text x=\"432\" y=\"186\" font-size=\"13\" style=\"fill:var(--ink)\">WAR：新 Store 扫老 Load，老读未完就等</text><text x=\"432\" y=\"206\" font-size=\"13\" style=\"fill:var(--ink)\">WAW：新 Store 扫老 Store，撞车就等</text><text x=\"432\" y=\"226\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">致命短板：没 ROB 无法撤销，遇到盲盒不敢赌</text><rect x=\"12\" y=\"254\" width=\"696\" height=\"138\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"26\" y=\"280\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">3. 现代 Unified PRF</text><text x=\"26\" y=\"300\" font-size=\"13\" style=\"fill:var(--ink-2)\">配 ROB 顺序提交</text><text x=\"26\" y=\"318\" font-size=\"13\" style=\"fill:var(--ink-2)\">配 LSQ（LQ 加 SQ）</text><text x=\"26\" y=\"336\" font-size=\"13\" style=\"fill:var(--ok)\">可推测且支持回滚</text><rect x=\"176\" y=\"268\" width=\"112\" height=\"46\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"186\" y=\"288\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">LQ 加载队列</text><text x=\"186\" y=\"306\" font-size=\"12\" style=\"fill:var(--ink-2)\">记已推测的 Load</text><rect x=\"176\" y=\"330\" width=\"112\" height=\"48\" rx=\"5\" style=\"fill:var(--marker);fill-opacity:0.3;stroke:var(--ok)\"/><text x=\"186\" y=\"350\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">SQ 存储草稿队</text><text x=\"186\" y=\"368\" font-size=\"12\" style=\"fill:var(--ink-2)\">ROB 队头顺序落盘</text><line x1=\"214\" y1=\"314\" x2=\"214\" y2=\"326\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#a-blue)\"/><line x1=\"250\" y1=\"330\" x2=\"250\" y2=\"318\" style=\"stroke:var(--r-causes);stroke-width:1.8\" marker-end=\"url(#a-org)\"/><rect x=\"316\" y=\"274\" width=\"96\" height=\"96\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ok)\"/><text x=\"326\" y=\"296\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">双向 CAM</text><text x=\"326\" y=\"316\" font-size=\"12\" style=\"fill:var(--accent)\">Load 查 SQ</text><text x=\"326\" y=\"332\" font-size=\"12\" style=\"fill:var(--ink-2)\">直接转发新值</text><text x=\"326\" y=\"350\" font-size=\"12\" style=\"fill:var(--r-causes)\">Store 反查 LQ</text><text x=\"326\" y=\"364\" font-size=\"12\" style=\"fill:var(--ink-2)\">抓提前读错</text><text x=\"432\" y=\"278\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">WAR 与 WAW 天然免疫，全力攻克 RAW</text><text x=\"432\" y=\"300\" font-size=\"13\" style=\"fill:var(--ink)\">WAR 与 WAW：Store 暂存 SQ，顺序提交落盘</text><text x=\"432\" y=\"320\" font-size=\"13\" style=\"fill:var(--ink)\">RAW 明牌：Load 扫 SQ 直接转发，免读主存</text><text x=\"432\" y=\"340\" font-size=\"13\" style=\"fill:var(--ink)\">RAW 盲盒：先赌不撞提前读，老 Store 算完后</text><text x=\"432\" y=\"358\" font-size=\"13\" style=\"fill:var(--ink)\">反查 LQ，发现猜错立刻触发 ROB 冲刷重放</text><text x=\"432\" y=\"380\" font-size=\"12.5\" style=\"fill:var(--ok)\">结果：释放极致访存乱序并行度</text></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Scoreboard（记分牌）"
+        },
+        {
+          "name": "经典 Tomasulo（无 ROB）"
+        },
+        {
+          "name": "现代 Unified PRF + ROB + LSQ"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "访存核心硬件结构",
+          "values": [
+            "1 Load FU + 1 Store FU，无缓冲、无地址比较器",
+            "多槽 Load Buffer + 多槽 Store Buffer + 顺序地址计算 + 地址比较器",
+            "ROB + 顺序占坑的 LQ（Load Queue）+ SQ（Store Queue）+ 双向 CAM + 年龄掩码"
+          ]
+        },
+        {
+          "aspect": "Memory RAW（老 Store → 新 Load）",
+          "values": [
+            "保守串行：前面有未完成 Store 时，Load 不能超车",
+            "新 Load 扫 Store Buffer 里所有老 Store，撞地址就干等老 Store 写完主存",
+            "Store-to-Load Forwarding：Load 用 CAM 扫 SQ，命中最近老 Store 直接抄草稿"
+          ]
+        },
+        {
+          "aspect": "Memory WAR（老 Load → 新 Store）",
+          "values": [
+            "保守串行：前面有未完成 Load 时，Store 不能超车",
+            "新 Store 写主存前必须扫 Load Buffer，有同地址老 Load 没读完就停顿",
+            "天然消灭！年轻 Store 只写 SQ 不碰主存，老 Load 查 SQ 时用年龄掩码屏蔽年轻 Store"
+          ]
+        },
+        {
+          "aspect": "Memory WAW（老 Store → 新 Store）",
+          "values": [
+            "单 Store FU 结构冒险天然排队串行",
+            "新 Store 写主存前必须扫 Store Buffer，有同地址老 Store 没写完就停顿",
+            "天然消灭！Store 各自写进独立 SQ 槽位，到 ROB 队头才严格按顺序落盘"
+          ]
+        },
+        {
+          "aspect": "遇到「老 Store 地址盲盒」",
+          "values": [
+            "压根不乱序，谈不上猜",
+            "不敢赌（没 ROB 无法回滚），老 Store 地址没算完就保守停顿",
+            "Speculative Memory Disambiguation：预测不撞就先读，事后老 Store 反查 LQ，撞了由 ROB 冲刷重放"
+          ]
+        }
+      ],
+      "bottom": "进化一句话：从「单坑串行全堵死」→「有 Buffer 和地址比较器，不同地址可乱序，但没 ROB 不敢赌盲盒且三险全防」→「ROB+SQ 天然抹平 WAR/WAW，双向 CAM 把 RAW 做到转发+推测消歧」。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：为什么现代 LSQ 必须同时有 LQ 和 SQ？（双向 CAM 的对称美学）",
+      "md": "很多人学现代乱序处理器时都会有一个直觉疑问：**「Store 需要草稿纸（SQ）我懂，但 Load 又不改内存，为什么还要专门建一张按顺序排队的 Load Queue（LQ）？」**\n\n把刚才的「地址盲盒」想透，LQ 存在的两大硬核理由瞬间就通了：\n\n1. **给「事后算账」留底（抓 Memory Order Violation，访存序违例）**：\n   - 假设年轻 `Load` 在第 5 拍赌前面老 `Store` 不撞车，提前去 Cache 把 `0x100` 读走了，并把自己的地址 `0x100` 和「已执行」标记记在 **LQ** 里。\n   - 到了第 8 拍，老 `Store` 终于算出它的有效地址居然也是 `0x100`！这时老 `Store` 会立刻拿着 `0x100` **反向 CAM 扫描整个 LQ**，专门找「**比我年轻 + 地址和我一样 + 已经提前读过**」的 Load。\n   - 一旦命中，硬件立刻拉响警报：**抓到违规抢跑！** 直接通知 ROB 把那条年轻 Load 及它后面所有指令全部冲刷掉，重新执行一遍，这次就能老老实实拿到老 Store 的新值了。\n2. **顺手搞定多核一致性（Memory Consistency / Cache Coherence）**：\n   - 在多核 CPU 里，如果另一个核发来一条缓存失效消息（Invalidation）改掉了 `0x100`，本核也可以直接拿 `0x100` 去扫一下 **LQ**：如果发现本核有一条还没退休的 Load 已经提前读过旧的 `0x100`，同样触发冲刷重放，轻松保证强内存序（如 x86 的 TSO）。\n\n### 顺带补一个工程细节：怎么决定盲盒要不要赌？\n如果每次盲盒都瞎赌，撞车冲刷一次代价高达十几个周期（整条流水线白跑）。所以现代 CPU（如 Alpha 21264、Apple M 系列、Intel/AMD 核心）都会配一个小型的 **Memory Dependence Predictor（访存依赖预测器，最经典叫 Store Sets）**：\n- 刚遇到一对 Load/Store 时，默认大胆赌它们不撞车（毕竟绝大多数访存地址都不同）；\n- 一旦某条 Load 真的被某条 Store 抓包违规冲刷过一次，预测器就把这对「冤家」记进小黑本里；下次再碰到它俩，年轻 Load 就会乖乖等老 Store 算完再走转发，不再白白赌输。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 1021,
+      "end": 1140,
+      "text": "不同地址可乱序，三种冲突全靠扫表停顿RAW：新 Load 扫老 Store，撞车或盲盒就等WAR：新 Store 扫老 Load，老读未完就等WAW：新 Store 扫老 Store，撞车就等致命短板：没 ROB 无法撤销，遇到盲盒不敢赌"
+    }
+  ]
+}
