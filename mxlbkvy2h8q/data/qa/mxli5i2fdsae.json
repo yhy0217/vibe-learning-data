@@ -1,0 +1,78 @@
+{
+  "id": "mxli5i2fdsae",
+  "at": "2026-12-13T07:08:26.679Z",
+  "q": "那 instruction table 的作用是什么？",
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你问到了一个连很多教材都含糊带过的真相：**在最纯粹的 Scoreboard 硬件决策电路里，`Instruction Status`（指令状态表）并不是用来查冒险的，决定 DS / IS / WB 能不能放行的核心字段几乎全在 `FU Status` 和 `Register Status` 里。**\n\n要彻底搞懂 `Instruction Status` 表的作用，必须把**「课件教学模型」**和**「真实芯片硬件」**拆开看：\n\n### 1. 在课件和教科书里：它是「全局进度计分板」（给人看、给推演用）\n- 课件（Slide 12–30）把每条活跃指令（in-flight instruction）占一行，记录它分别在 **Cycle 几**完成了 `DS / IS / EX / WB`。\n- 它的核心用途是**把乱序执行的过程可视化**：一眼看出哪些指令已经通过 DS 进了场、谁卡在了哪一拍、以及有没有发生乱序发射/乱序完成（比如 `#4 addi` 在 c9 完成 WB，早于更老的 `#3 stf` 的 c10）。\n- **真实芯片里绝不会存「第几拍完成」这种时间戳**——硬件只关心「你现在处在哪个阶段」，根本不在乎你是第 4 拍还是第 8 拍进来的。\n\n### 2. 在真实硬件电路里：它被压缩成了「每条指令的阶段状态位（FSM State）」\n虽然芯片不建一张带周期号的大表，但 `Instruction Status` 背后表达的**「当前走到哪一步了」**这件事，硬件是**必须记住**的，否则流水线根本没法往下推：\n- **驱动阶段跳转**：控制逻辑需要知道某个 FU 里躺着的指令现在是「刚 DS 完、正等 IS 读数」，还是「已经 IS、正在 EX 里算」，还是「EX 算完了、正排队等 WB」。\n- **服务 WAR 检测的 `!IS` 条件**：就像上一轮画的电路，WB 查 WAR 时必须区分「这行 FU 里的指令**还没 IS 读走旧值**」还是「**已经 IS 读走了旧值**」——如果已经 IS 读走了，就不算 WAR，不用再拦着。\n- **硬件落地方式**：在简单 Scoreboard（包括当年的 **CDC 6600**）里，因为**一条活跃指令 1-to-1 绑定一个 FU**，所以这几个 2-bit 的阶段状态位（比如 `Dispatched / Issued / Done`）**直接塞进 `FU Status` 每一行的末尾**就够了，根本不需要单独造一块物理内存去存 `Instruction Status` 表。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Instruction Status（指令状态表）"
+        },
+        {
+          "name": "FU Status（功能单元状态表）"
+        },
+        {
+          "name": "Register Status（寄存器状态表）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "谁占一行",
+          "values": [
+            "每条活跃指令（in-flight）占一行",
+            "每个功能单元（ALU/FP1/FP2/load/store）占一行",
+            "每个架构寄存器（f0, f2, f4, x1...）占一行"
+          ]
+        },
+        {
+          "aspect": "记的核心内容",
+          "values": [
+            "走到哪个阶段（教材还额外记了周期号）",
+            "Busy、op、目的 R、源 R1/R2、依赖标签 T1/T2",
+            "当前是哪个 FU 即将往它里面写结果（Tag）"
+          ]
+        },
+        {
+          "aspect": "参与哪些硬件决策",
+          "values": [
+            "只提供「当前阶段状态位」（如是否已 IS、EX 是否算完）",
+            "DS 查结构冒险（Busy）；IS 查 RAW（T1/T2==0）；WB 查 WAR",
+            "DS 查 WAW（是否非空）；DS 拷贝源操作数的依赖标签 T1/T2"
+          ]
+        },
+        {
+          "aspect": "真实芯片里怎么存",
+          "values": [
+            "不存周期号；压缩成 2-bit 状态位直接并入 FU Status 或控制 FSM",
+            "实打实的硬件寄存器阵列 + 比较器电路",
+            "实打实的硬件小表（随架构寄存器数量定大小）"
+          ]
+        }
+      ],
+      "bottom": "一句话分工：Register Status 管「谁在写哪个寄存器」，FU Status 管「每个工位干什么活、等谁的数」，而 Instruction Status 在教材里是全局进度表、在真实 Scoreboard 硬件里则是融进控制状态机的「阶段标志位」。"
+    },
+    {
+      "t": "text",
+      "md": "**更深一层（为什么它以后会变成真正的大主角）**：在 Scoreboard 里你可以把 `Instruction Status` 省掉、揉进 `FU Status`，是因为 **CDC 6600 不做 Precise Exceptions（精确异常，程序报错时能精确停在出错那条指令）**，也不做 **Speculation（推测执行，猜错分支后把后面年轻指令全撤销）**。一旦进入现代乱序处理器（下一讲要学的 Tomasulo + ROB），硬件就**必须**把这张按顺序 DS 进来的「指令状态表」真正造出来，而且必须严格按程序顺序排成队列——那就是现代 CPU 的核心部件 **ROB（Reorder Buffer，重排序缓冲）**。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：从 Scoreboard 的 Instruction Status 到现代 CPU 的 ROB（重排序缓冲）",
+      "md": "1. **为什么 Scoreboard 可以没有独立的物理 Instruction Status 表，而现代乱序 CPU 必须有 ROB？**\n   - **Scoreboard 的妥协**：在 Scoreboard 里，指令算完就直接 **WB 写进架构寄存器堆（Register File）** 了（比如 `#4 addi` 在 c9 就把 `x1` 改掉了，哪怕更老的 `#3 stf` 在 c10 才完成）。万一 `#3 stf` 在访存时触发了一个 **Page Fault（缺页异常）** 或内存越界，程序理论上应该停在 `#3` 之前，但 `#4` 早就把 `x1` 覆盖掉了，根本退不回去！这就是 **Imprecise Exceptions（非精确异常）**——1964 年的超级计算机 CDC 6600 为了拼速度，咬牙接受了这个缺陷。\n   - **ROB 的诞生**：为了既能**乱序执行（Out-of-Order Execution）**，又能**按顺序提交（In-Order Commit）**以支持精确异常和分支预测失败回滚，现代 CPU 在 DS（Dispatch）阶段把每条指令**严格按程序顺序**塞进一个环形队列——**ROB（Reorder Buffer）**。\n   - 你会发现，**ROB 长得简直就是 `Instruction Status` 表的硬件真身**：\n     - 每一行对应一条按顺序进来的活跃指令；\n     - 记着这条指令有没有算完（`Done`）、有没有出异常（`Exception`）、临时算出的结果是什么；\n     - 算完的年轻指令只能先在 ROB 里标 `Done` 干等着，**必须等排在队列最头上的老指令先 Commit（正式写进架构寄存器并退休）**，才能轮到自己。\n\n2. **回到你上一问的直觉**\n   - 上一问你猜「是不是该有一张按顺序 DS 进来的指令表，用来天然维护指令的新旧顺序」——**你的直觉在现代 CPU 里 100% 命中了 ROB**！\n   - 只不过在最原始的 Scoreboard（Part 1）里，硬件还没引入 ROB，恰好靠「WAW 挡住同寄存器并发写 + `T == 0` 筛选旧读」这个巧妙的副产品，绕开了显式比年龄的需求。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 45,
+      "end": 141,
+      "text": "Instruction Status（指令状态表）并不是用来查冒险的，决定 DS / IS / WB 能不能放行的核心字段几乎全在 FU Status 和 Register Status 里。"
+    }
+  ]
+}
