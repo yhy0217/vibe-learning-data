@@ -1,0 +1,88 @@
+{
+  "id": "mxlhq9iucoc7",
+  "at": "2026-12-13T06:56:35.766Z",
+  "q": "所以不管是 FU status 表还是 register status 表，都是在 DS 顺序 dispatch 阶段做的？\nWAR 的检测手段其实就是在写回之前去查有没有更早的读指令还没有发射；”更早“的判断手段就是在 FU status 中查找是否有哪个 FU 已经被操作数为当前写回寄存器的 call 走了？但是为什么这样就能说明它比当前这个老，当前这个也不一定和它共享 FU 啊，当不共享 FU 的时候应该没办法比较新旧吧？是不是应该是去查 instruction status 表（which 我 imagine 应该也是顺序 dispatch 的时候进入的所以应该 keep ordered), 然后找比当前这个指令更早的指令有没有操作数为当前指令 rd 且 not yet IS completed 的（假设 reg file 是在 IS 阶段读取的）？\n还有，什么叫做 “用 CDB Bypassing 省掉 RAW 绕寄存器堆的一拍”？",
+  "quotes": [
+    "检测发生在 WB（Writeback，写回） 阶段，当某条指令算完、准备把结果写进 RegFile 的 WB.Rd 之前：\n\n硬件把 WB.Rd 并行送到 FU Status 每一行的两个 == 比较器里，分别和那一行的源寄存器 R1、R2 比对（两路进 OR 门）；\n同时把结果和该行的状态位 **!IS && Older（还没发射读走数，且比当前 WB 指令更老）**送进 AND 门；\n所有 FU 行的结果再汇总：只要有任意一行亮灯，就拉高控制信号 WAR_Stall，禁止当前指令写回 RegFile，直到那条更老的指令完成 IS 把旧值读走为止。"
+  ],
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你把三个最核心的微架构细节全问到点子上了，先直接给三个结论：\n\n1. **是的，三张表的「登记建档」全都在顺序的 DS（Dispatch，派发）阶段一次性完成**：一条指令按程序顺序过 DS 闸机时，同时往 **Instruction Status**（加一行记录）、**FU Status**（占坑填 `Busy/op/R/R1/R2/T1/T2`）和 **Register Status**（在目的寄存器格子里登记自己的 FU 标签）三张表里写信息；后面的 IS、EX、WB 只是按部就班更新状态，最后在 WB 释放清空。\n2. **你的直觉极其敏锐——如果只查「`R1/R2 == WB.Rd` 且还没 IS」，确实分不清老指令还是年轻指令，甚至会把年轻指令误判成 WAR 导致死锁！** 但 Scoreboard 用了一个极其巧妙的硬件设计：**它不用去查 Instruction Status 排辈分，而是靠依赖标签 `T1 == 0`（或 `T2 == 0`）天然筛出「更老的读」**。\n3. **CDB Bypassing（公共数据总线旁路）**，就是算术单元算完结果后，**不等它先写进 Register File（寄存器堆）再被下一条指令读出来**，而是直接通过一条共享广播总线把结果抄近道塞给等它的下一条指令，从而省掉「一写一读绕寄存器堆」的等待开销。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Scoreboard 如何靠 T==0 区分老读与新读 vs Tomasulo 的 CDB 旁路",
+      "alt": "双面板硬件原理图：左侧用课件 Cycle 7 的真实状态画出 Scoreboard 在 WB 阶段如何把 R2==WB.Rd、T2==0 和 !IS 三个条件送进 IEEE AND 门，精准拦截老指令 #3 stf 触发 WAR_Stall，同时放行 T2=ALU 的年轻指令 #5 ldf；右侧上下对比 Scoreboard 必须经 RegFile 绕路与 Tomasulo 经底部高亮 CDB 总线直接抄近道广播给 RS 保留站的数据通路",
+      "svg": "<svg viewBox=\"0 0 860 400\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arr-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"436\" height=\"376\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"26\" y=\"36\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Scoreboard 的 WAR 检测：靠 T==0 区分新旧</text><text x=\"26\" y=\"56\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">场景：#4 addi (ALU) 准备写回 x1，并行检查 FU Status 各行</text><path d=\"M 26 78 H 222 V 114 H 236\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><circle cx=\"222\" cy=\"114\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 222 114 V 222 H 236\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><rect x=\"26\" y=\"66\" width=\"118\" height=\"22\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"34\" y=\"81\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">WB.Rd = x1 (ALU)</text><rect x=\"26\" y=\"100\" width=\"184\" height=\"66\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"36\" y=\"120\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">store 槽（更老的 #3 stf）</text><text x=\"36\" y=\"140\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">R2 = x1  |  未 IS (还没读)</text><text x=\"36\" y=\"158\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">T2 = 0（空，要读旧 x1）</text><rect x=\"238\" y=\"102\" width=\"72\" height=\"24\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"244\" y=\"118\" font-size=\"12\" style=\"fill:var(--ink)\">R2==x1? 1</text><rect x=\"238\" y=\"130\" width=\"72\" height=\"24\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"245\" y=\"146\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">T2==0? 1</text><path d=\"M 210 142 H 236\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#arr-ink)\"/><path d=\"M 310 114 H 326 V 124 H 336\" style=\"fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4,3\"/><path d=\"M 310 142 H 336\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:4,3\"/><path d=\"M 210 158 H 326 V 150 H 336\" style=\"fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4,3\"/><g transform=\"translate(336,118)\"><path d=\"M 0,0 L 20,0 A 18,18 0 0,1 20,36 L 0,36 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"6\" y=\"22\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">&amp;</text></g><path d=\"M 374 136 H 394\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#arr-red)\"/><rect x=\"396\" y=\"114\" width=\"44\" height=\"44\" rx=\"5\" style=\"fill:var(--r-contrast);fill-opacity:0.15;stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"403\" y=\"132\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">WAR</text><text x=\"403\" y=\"149\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">拦住!</text><rect x=\"26\" y=\"208\" width=\"184\" height=\"66\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"36\" y=\"228\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">load 槽（更年轻的 #5 ldf）</text><text x=\"36\" y=\"248\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">R2 = x1  |  未 IS (卡 RAW)</text><text x=\"36\" y=\"266\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">T2 = ALU（在等 #4 新值）</text><rect x=\"238\" y=\"210\" width=\"72\" height=\"24\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.4\"/><text x=\"244\" y=\"226\" font-size=\"12\" style=\"fill:var(--ink)\">R2==x1? 1</text><rect x=\"238\" y=\"238\" width=\"72\" height=\"24\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.4\"/><text x=\"245\" y=\"254\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">T2==0? 0</text><path d=\"M 210 250 H 236\" style=\"fill:none;stroke:var(--ink);stroke-width:1.6\" marker-end=\"url(#arr-ink)\"/><path d=\"M 310 222 H 326 V 232 H 336\" style=\"fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4,3\"/><path d=\"M 310 250 H 336\" style=\"fill:none;stroke:var(--ok);stroke-width:1.5;stroke-dasharray:4,3\"/><path d=\"M 210 266 H 326 V 258 H 336\" style=\"fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4,3\"/><g transform=\"translate(336,226)\"><path d=\"M 0,0 L 20,0 A 18,18 0 0,1 20,36 L 0,36 Z\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"6\" y=\"22\" font-size=\"11\" font-weight=\"bold\" style=\"fill:var(--ink)\">&amp;</text></g><path d=\"M 374 244 H 394\" style=\"fill:none;stroke:var(--ok);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#arr-ok)\"/><rect x=\"396\" y=\"222\" width=\"44\" height=\"44\" rx=\"5\" style=\"fill:var(--ok);fill-opacity:0.15;stroke:var(--ok);stroke-width:1.6\"/><text x=\"405\" y=\"240\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">0</text><text x=\"403\" y=\"257\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">放行</text><rect x=\"26\" y=\"296\" width=\"410\" height=\"78\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.16;stroke:var(--marker);stroke-width:1.6\"/><text x=\"38\" y=\"318\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">为什么 T == 0 自动等价于「比我更老」？</text><text x=\"38\" y=\"340\" font-size=\"12.5\" style=\"fill:var(--ink)\">老指令在 #4 进门前就过了 DS，所以它的 T2 是 0（读旧值）；</text><text x=\"38\" y=\"360\" font-size=\"12.5\" style=\"fill:var(--ink)\">年轻指令在 #4 进门后才过 DS，必然领走 T2 = ALU，不会误锁！</text><rect x=\"462\" y=\"12\" width=\"386\" height=\"376\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"476\" y=\"36\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">RAW 数据通路：绕寄存器堆 vs CDB 旁路</text><text x=\"476\" y=\"62\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">Scoreboard（无 Bypassing，必须经 RegFile 中转）</text><g transform=\"translate(480,82)\"><polygon points=\"0,0 38,14 38,54 0,68 0,42 12,34 0,26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"10\" y=\"39\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">FU1</text></g><rect x=\"592\" y=\"82\" width=\"94\" height=\"68\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"608\" y=\"110\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">RegFile</text><text x=\"604\" y=\"128\" font-size=\"12\" style=\"fill:var(--ink-2)\">架构寄存器堆</text><polygon points=\"634,150 639,140 644,150\" style=\"fill:none;stroke:var(--ink);stroke-width:1.4\"/><g transform=\"translate(768,82)\"><polygon points=\"0,0 38,14 38,54 0,68 0,42 12,34 0,26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"10\" y=\"39\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">FU2</text></g><path d=\"M 518 116 H 590\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><text x=\"524\" y=\"107\" font-size=\"12\" style=\"fill:var(--ink-2)\">① WB 写入</text><path d=\"M 686 116 H 766\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#arr-ink)\"/><text x=\"694\" y=\"107\" font-size=\"12\" style=\"fill:var(--ink-2)\">② IS 再读出</text><text x=\"478\" y=\"174\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">结果必须先存进寄存器堆，下一条指令再去读，多绕一圈</text><line x1=\"476\" y1=\"192\" x2=\"834\" y2=\"192\" style=\"stroke:var(--rule);stroke-width:1.4;stroke-dasharray:5,4\"/><text x=\"476\" y=\"216\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Tomasulo（有 CDB Bypassing，直接抄近道广播）</text><g transform=\"translate(480,234)\"><polygon points=\"0,0 38,14 38,54 0,68 0,42 12,34 0,26\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"10\" y=\"39\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">FU1</text></g><rect x=\"592\" y=\"232\" width=\"82\" height=\"52\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"604\" y=\"255\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">RegFile</text><text x=\"606\" y=\"273\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">顺路更新</text><rect x=\"716\" y=\"230\" width=\"118\" height=\"66\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"728\" y=\"252\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">RS 保留站</text><text x=\"728\" y=\"272\" font-size=\"12\" style=\"fill:var(--ink)\">监听 Tag 匹配</text><text x=\"728\" y=\"288\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">当场抄入 V1/V2</text><path d=\"M 518 268 H 542 V 326 H 776 V 298\" style=\"fill:none;stroke:var(--marker);stroke-width:7;stroke-opacity:0.45\"/><path d=\"M 518 268 H 542 V 326 H 776 V 298\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#arr-ink)\"/><circle cx=\"633\" cy=\"326\" r=\"3.4\" style=\"fill:var(--ink)\"/><path d=\"M 633 326 V 286\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#arr-ink)\"/><text x=\"554\" y=\"346\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">CDB（公共数据总线）广播 (Tag, Value)</text><text x=\"478\" y=\"374\" font-size=\"12\" style=\"fill:var(--ink-2)\">实线 = Datapath（数据线） · 虚线 = Control（控制线）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "展开把你最关心的两个机制讲透，完全接上你刚才的推导：\n\n### 1. 为什么 Scoreboard 查 WAR 不用去查 Instruction Status 排辈分？\n你刚刚发现了一个非常要命的问题：假设 `#4 addi x1, x1, #4`（在 `ALU` 里）算完准备写回 `x1`，此时场内还有两条都没 IS 的指令都要读 `x1`：\n- **更老的 `#3 stf f4, Z(x1)`**（在 `store` 槽）：它必须读 `#4` 修改前的**旧 `x1`**，这是真 WAR，必须拦住 `#4`！\n- **更年轻的 `#5 ldf f0, X(x1)`**（在 `load` 槽）：它要读 `#4` 算出来的**新 `x1`**，它本来就在等 `#4` 写回！如果硬件分不清老少、把 `#5` 也当成 WAR 拦住 `#4`，就会立刻**死锁**（`#4` 等 `#5` 读，`#5` 等 `#4` 写）！\n\n那 Scoreboard 怎么在不查 Instruction Status 的前提下，精准把 `#3` 和 `#5` 分开的？看左图里那个多出来的条件 **`T2 == 0`**：\n- 因为 **DS 是严格按程序顺序进门的**，而且 **DS 阶段早就用 WAW 挡住了所有“第二个写 `x1` 的指令”**，所以在 `#4` 准备 WB 的这一刻，场内所有还没 IS、且要读 `x1` 的指令，它们的 `T` 标签天然分成两派：\n  - **更老的指令（`#3 stf`）**：它在 `#4` 进门之前就过了 DS，当时 `#4` 还没登记 `Register Status[x1]`；而且比 `#4` 更老的写 `x1` 的指令早就 WB 走了（否则 `#4` 根本进不了门），所以 `#3` 的 **`T2` 必定是 `0`（空，表示旧值已在寄存器里就绪）**。\n  - **更年轻的指令（`#5 ldf`）**：它在 `#4` 进门之后才过 DS，进门时 `Register Status[x1]` 里已经赫然写着 `ALU`，所以 `#5` 拷下来的 **`T2` 必定是 `ALU`（非 `0`，表示“我在等新值”）**。\n- 所以硬件只要在 `FU Status` 里并行检查 **`(R1 == WB.Rd && T1 == 0) || (R2 == WB.Rd && T2 == 0)` 且 `!IS`**，就能 100% 精准拦住老读、放行新读，**`T == 0` 免费充当了新旧分界线**！\n\n---\n\n### 2. 什么叫「用 CDB Bypassing 省掉 RAW 绕寄存器堆的一拍」？\n看右图上下两条路：\n- **Scoreboard（无 Bypassing）**：数据只能走死规矩——`FU1` 算完后，必须先在 **WB** 阶段把结果写进 **Register File（寄存器堆）**，然后等它的下一条指令在 **IS** 阶段再去 Register File 里把数读出来，下一拍才能进 `FU2` 算。哪怕两指令紧挨着，数据也得「先存进仓库、再从仓库领出来」，多绕一整圈（注：课件 Part 1 Slide 14 为了简化教学，专门加了一条“允许 WB 写和 RAW 的 IS 同周期”的理想假设，但在真实硬件电路里，没有旁路的话先写后读通常要多耗一拍）。\n- **Tomasulo（有 CDB Bypassing）**：硬件在所有运算单元出口拉了一条共享的 **CDB（Common Data Bus，公共数据总线）**。`FU1` 一算完，直接把 `(Tag, Value)` 广播到 CDB 上；所有坐在 **Reservation Station（RS，保留站）**里等这个 `Tag` 的指令，当场把 `Value` 从总线上截胡抄进自己的 `V1 / V2` 槽里，下一拍直接就能进 `FU2` 开算，同时 CDB 顺路把结果写回 Register File。数据根本不用绕寄存器堆中转，这就是 **Bypassing（旁路/转发）**省掉的那一拍。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：严密证明为什么 T==0 绝无例外，以及现代 CPU 怎么真的比年龄",
+      "md": "1. **为什么 `T == 0` 区分新旧绝无例外？（两个不变量咬合的结果）**\n   - **问：有没有可能有一条比 `#4` 更老的读指令 `#2`，它的 `T2` 也是非 `0`（比如在等更更老的 `#1` 写 `x1`）？**\n   - **答：不可能！** 因为如果 `#1` 还在写 `x1` 没 WB，那么 `Register Status[x1]` 就还是非空的；按 Scoreboard 的 **WAW 规则**，`#4` 根本过不了 DS 闸机，不可能进场算完到了 WB！所以只要 `#4` 已经进了场，任何比 `#4` 更老的写 `x1` 的指令必然早已完成 WB，连带把 `#2` 的 `T2` 清成了 `0`。\n   - 这就是体系结构设计最漂亮的地方：**DS 挡住 WAW** 这条规则，意外地帮 **WB 查 WAR** 省掉了一整套年龄比较电路！\n\n2. **你的「查顺序表比新旧」直觉其实在现代乱序 CPU 里成真了！**\n   - 到了更现代的乱序处理器（比如支持多发射、支持内存 Load/Store 乱序的 CPU），因为有了寄存器重命名（不再挡 WAW），或者要处理**内存地址的 WAR/RAW（Store-to-Load Forwarding）**，硬件就没法再靠 `T == 0` 偷懒了。\n   - 此时硬件用的正是你刚才想到的办法：在顺序 Dispatch 阶段给每条指令按顺序发一个递增的 **ROB ID / Age Tag（重排序缓冲序号 / 年龄标签）**，专门用一套 **Age Matrix（年龄比较矩阵）**来判断谁比谁老——你刚才靠第一性原理自己推出来的，其实就是现代 CPU **LSQ（Load-Store Queue）**里比新旧的真实做法！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 35,
+      "end": 74,
+      "text": "三张表的「登记建档」全都在顺序的 DS（Dispatch，派发）阶段一次性完成"
+    },
+    {
+      "start": 93,
+      "end": 205,
+      "text": "同时往 Instruction Status（加一行记录）、FU Status（占坑填 Busy/op/R/R1/R2/T1/T2）和 Register Status（在目的寄存器格子里登记自己的 FU 标签）三张表里写信息"
+    },
+    {
+      "start": 376,
+      "end": 411,
+      "text": "靠依赖标签 T1 == 0（或 T2 == 0）天然筛出「更老的读」。"
+    },
+    {
+      "start": 438,
+      "end": 537,
+      "text": "算术单元算完结果后，不等它先写进 Register File（寄存器堆）再被下一条指令读出来，而是直接通过一条共享广播总线把结果抄近道塞给等它的下一条指令，从而省掉「一写一读绕寄存器堆」的等待开销。"
+    },
+    {
+      "start": 1243,
+      "end": 1270,
+      "text": "不用去查 Instruction Status 排辈分"
+    },
+    {
+      "start": 1583,
+      "end": 1599,
+      "text": "精准把 #3 和 #5 分开的？"
+    },
+    {
+      "start": 1761,
+      "end": 1791,
+      "text": "当时 #4 还没登记 Register Status[x1]"
+    },
+    {
+      "start": 1794,
+      "end": 1866,
+      "text": "比 #4 更老的写 x1 的指令早就 WB 走了（否则 #4 根本进不了门），所以 #3 的 T2 必定是 0（空，表示旧值已在寄存器里就绪）。"
+    },
+    {
+      "start": 1937,
+      "end": 1971,
+      "text": "#5 拷下来的 T2 必定是 ALU（非 0，表示“我在等新值”）。"
+    },
+    {
+      "start": 1978,
+      "end": 2056,
+      "text": "只要在 FU Status 里并行检查 (R1 == WB.Rd && T1 == 0) || (R2 == WB.Rd && T2 == 0) 且 !IS"
+    },
+    {
+      "start": 2057,
+      "end": 2076,
+      "text": "就能 100% 精准拦住老读、放行新读"
+    }
+  ]
+}
