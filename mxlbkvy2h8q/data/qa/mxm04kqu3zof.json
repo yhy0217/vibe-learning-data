@@ -1,0 +1,87 @@
+{
+  "id": "mxm04kqu3zof",
+  "at": "2026-12-13T15:31:36.582Z",
+  "q": "你认为是否有做提交修改和执行（草稿）这两个状态隔离这个是否应该作为一个维度还是说这个已经被之前的四维覆盖了",
+  "thread": "mxld0xygr0ve",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "直接给结论：**如果你要建一套「最小且正交（互相不重叠）」的流水线分类法，它不需要单独拆成第 5 维——它在逻辑上已经被「`OoO Completion` + `In-Order Commit`」这一组维度覆盖了。**\n\n用一句话说透因果关系：\n- **In-Order Commit（顺序提交）**说的是「**对外承诺的结果**」（指令必须严格按程序顺序永久修改架构状态）；\n- **State Isolation（状态隔离：把执行中的草稿状态 Speculative State 与已提交的架构状态 Architectural State 隔开）**说的是为了兑现这个承诺所采取的「**底层机制**」。\n\n只要一条流水线允许指令乱序算完（**Out-of-Order Completion**）或者在分支没确定前提前算（**Speculative Execution，推测执行**），同时又要求严格按顺序对外生效（**In-Order Commit**），硬件在逻辑上就**必须**把算出来的「草稿」和真正的「正式账本」隔离开；反过来，如果你都允许 `OoO Commit`（算完直接乱序改正式账本）了，再去做「草稿与正式账本隔离」也就失去了意义。所以这两者在分类维度上是高度绑定的，单拎出来做第 5 维会产生冗余。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Scoreboard (CDC 6600)"
+        },
+        {
+          "name": "原始 Tomasulo (IBM 360/91)"
+        },
+        {
+          "name": "顺序发射 + ROB (精确异常 RISC)"
+        },
+        {
+          "name": "现代乱序 CPU (ROB + PRF)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "Issue / Completion",
+          "values": [
+            "OoO Issue / OoO Completion",
+            "OoO Issue / OoO Completion",
+            "In-Order Issue / OoO Completion",
+            "OoO Issue / OoO Completion"
+          ]
+        },
+        {
+          "aspect": "Register Renaming（消伪依赖）",
+          "values": [
+            "无（WAR/WAW 靠停顿）",
+            "有（靠保留站 Tag 消伪依赖）",
+            "无（或仅极简支持）",
+            "有（靠 RAT + Freelist + PRF）"
+          ]
+        },
+        {
+          "aspect": "Commit（提交顺序）",
+          "values": [
+            "OoO Commit",
+            "OoO Commit",
+            "In-Order Commit",
+            "In-Order Commit"
+          ]
+        },
+        {
+          "aspect": "草稿 vs 架构状态隔离",
+          "values": [
+            "无（算完直接改 RegFile）",
+            "无（CDB 广播直接改 RegFile）",
+            "有（先写 ROB 草稿，再顺序提交）",
+            "有（PRF 存草稿，Dual RAT + ROB 管提交）"
+          ]
+        },
+        {
+          "aspect": "能否做 Speculation / 精确异常",
+          "values": [
+            "不能",
+            "不能",
+            "能",
+            "能"
+          ]
+        }
+      ],
+      "bottom": "对比第 2 列与第 3 列可知：State Isolation 与 Register Renaming 完全独立；对比第 1-2 列与第 3-4 列可知：State Isolation 几乎完全跟随「In-Order Commit」出现。"
+    },
+    {
+      "t": "text",
+      "md": "看懂上面这张表，就能把你刚刚直觉里最容易混淆的两件事彻底理顺：\n\n### 1. 为什么你会直觉想把「状态隔离」单拎出来？\n因为你敏锐地意识到：**Register Renaming（寄存器重命名）≠ State Isolation（状态隔离）**。\n- 看第 2 列（**原始 Tomasulo**）：它明明做了重命名，消掉了 WAR/WAW，却**没有做状态隔离**（没有 ROB，算完经 CDB 直接写回架构寄存器），所以依然是 `OoO Commit`，扛不住分支猜错和精确异常。\n- 看第 3 列（**带 ROB 的顺序多周期处理器**）：它根本不做乱序发射和动态重命名，但因为浮点乘法比整数加法慢（`OoO Completion`），为了保证精确异常，它依然必须做**状态隔离**（让快指令先写进草稿区，等慢指令安全过关再顺序提交）。\n\n这说明：**状态隔离归「Commit 维度」管，不归「Renaming 维度」管**。之前你已经把 `Commit` 独立成了一个维度，所以这个坑位其实已经被 `In-Order Commit` 占住了。\n\n### 2. 怎么给这套心智模型分层，最不容易乱？\n建议你用**「两层模型」**来装这两件事，而不是把维度越加越多：\n- **第一层：4 维行为契约（做什么）** —— `Issue`（是否乱序发射）、`Completion`（是否乱序算完）、`Commit`（是否顺序提交）、`Renaming`（是否消除假依赖）。这 4 维互相正交，足以给历史上几乎所有标量/超标量流水线精准分类。\n- **第二层：核心实现原理（怎么做）** —— **Architectural State vs Speculative State Isolation（架构状态与草稿状态隔离）**就是落地 `In-Order Commit` 和 `Speculation` 的**第一性硬件原则**。无论是寄存器侧的 **ROB / Dual RAT + PRF**，还是内存侧的 **Store Queue（存储队列）**，本质上都是在执行这条原则。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：不靠「隔离」也能实现 In-Order Commit 吗？以及内存侧怎么隔离？",
+      "md": "### 1. 严格来说，`In-Order Commit` 在微架构上有两条路：Redo Log（状态隔离） vs Undo Log（事后回滚）\n在体系结构经典论文（Smith & Pleszkun, 1985）里，想在 `OoO Completion` 下保证精确异常（逻辑上等价于 `In-Order Commit`），其实有两种硬件流派：\n- **流派 A：State Isolation（状态隔离 / Redo Log 派）** —— 比如 **ROB**、**Future File**、现代 CPU 的 **Merged PRF + Dual RAT**（前端用 `Speculative RAT` 指草稿物理寄存器，后端用 `Architectural RAT` 指已提交的正式物理寄存器）。执行结果先放草稿区，绝不碰正式状态；等老指令到了队头确认无异常、分支没猜错，再把草稿转正。猜错了直接把草稿映射一丢就行，恢复极快。\n- **流派 B：History Buffer（历史缓冲 / Undo Log 派）** —— 它**不做状态隔离**！指令算完直接覆盖主寄存器堆，但在覆盖前把「原来的旧值」抄一份存进 **History Buffer（历史缓冲）**。如果一直没出异常，提交时直接丢掉历史记录就行；一旦老指令出异常或分支猜错，就得沿着历史缓冲**倒着一拍拍把旧值填回去**恢复现场。\n\n现代高性能 CPU 几乎 100% 选择了**流派 A（状态隔离）**，原因很现实：在分支预测很深、乱序窗口动辄几百条指令的现代核心里，分支猜错（Misprediction）是高频事件，靠 Undo Log 慢慢倒带恢复太慢了；而状态隔离派只要切回快照/清空年轻项，几乎能立刻重启取指。\n\n### 2. 别忘了：状态隔离不只针对寄存器，对「内存」更是刚需\n上面聊的都是寄存器，但程序还会用 `store` 改写内存：\n- 寄存器就算被改了，理论上还能靠 History Buffer 倒带；\n- 但一条 **Store（写内存）** 指令一旦真的写进了 Cache 甚至主存（尤其是多核环境下被别的核读走了，或者写进了外设的 MMIO 寄存器），就**彻底泼出去收不回来了**。\n- 所以现代 CPU 在访存侧同样有一套严格的状态隔离机制：**Store Buffer / Store Queue (SQ，存储队列)**。乱序执行完的 `store` 地址和数据只能先躺在 SQ 这个「内存草稿本」里（同核内更年轻的 `load` 可以通过 **Store-to-Load Forwarding** 直接从草稿本偷看最新值），**直到这条 `store` 到达 ROB 队头正式 Commit（Retire）之后**，硬件才允许把它真正刷进 Cache 和主存。"
+    }
+  ]
+}
