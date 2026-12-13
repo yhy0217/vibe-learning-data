@@ -1,0 +1,60 @@
+{
+  "id": "mxmgytlutz77",
+  "at": "2026-12-13T23:23:01.602Z",
+  "q": "shared memory 的底层硬件实现是怎样的，message passing 底层的硬件实现又是怎样的，为什么单机多核适用 shared mem, 多机器最好是 message passing，是因为单机多核访存比较容易吗还是什么",
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你猜到了最关键的一点：**物理距离决定了访存代价**。两者的底层硬件构造完全不同，直接决定了它们各自适合单机还是多机："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Shared Memory 与 Message Passing 的底层硬件对比",
+      "alt": "上下对比图：上方画单机多核芯片内两个核心连着片上互联与一致性硬件，共用同一块共享内存；下方画两台独立机器各自有私有内存与网卡，通过交换机传数据包通信。",
+      "svg": "<svg viewBox=\"0 0 300 310\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"6\" y=\"6\" width=\"288\" height=\"142\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5,3\"/><text x=\"150\" y=\"25\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Shared Memory（单机多核芯片内）</text><rect x=\"18\" y=\"34\" width=\"122\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.2\"/><text x=\"79\" y=\"55\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Core 0 与私有缓存</text><rect x=\"160\" y=\"34\" width=\"122\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.2\"/><text x=\"221\" y=\"55\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Core 1 与私有缓存</text><line x1=\"79\" y1=\"66\" x2=\"79\" y2=\"78\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><line x1=\"221\" y1=\"66\" x2=\"221\" y2=\"78\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><rect x=\"18\" y=\"78\" width=\"264\" height=\"26\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"150\" y=\"96\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">片上高速互联与一致性硬件</text><line x1=\"150\" y1=\"104\" x2=\"150\" y2=\"114\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><rect x=\"18\" y=\"114\" width=\"264\" height=\"26\" rx=\"5\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:1.2\"/><text x=\"150\" y=\"132\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">同一块共享内存（毫米级 · 几十纳秒）</text><rect x=\"6\" y=\"160\" width=\"288\" height=\"144\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:5,3\"/><text x=\"150\" y=\"179\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Message Passing（多台独立机器）</text><rect x=\"14\" y=\"190\" width=\"112\" height=\"74\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.2\"/><text x=\"70\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">机器 A</text><text x=\"70\" y=\"230\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">CPU 与私有内存</text><text x=\"70\" y=\"251\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">网卡（NIC）</text><rect x=\"174\" y=\"190\" width=\"112\" height=\"74\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.2\"/><text x=\"230\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">机器 B</text><text x=\"230\" y=\"230\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">CPU 与私有内存</text><text x=\"230\" y=\"251\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">网卡（NIC）</text><line x1=\"128\" y1=\"244\" x2=\"172\" y2=\"244\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-start=\"url(#a1)\" marker-end=\"url(#a1)\"/><text x=\"150\" y=\"232\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">传包</text><text x=\"150\" y=\"290\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">经网线与交换机传包（微秒到毫秒级）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "具体拆开看，单机偏爱 **Shared Memory**、多机偏爱 **Message Passing**，背后是三条硬约束：\n1. **延迟差了上千倍**：单机多核在同一块芯片上，硬件通过 **Shared Bus（共享总线）** 或 **NoC（片上网络）** 同步一次数据只要几十纳秒，快到让你感觉像直接读内存；多台机器之间走 **NIC（网卡）** 和网络交换机，一来一回慢 100 到 10000 倍，如果强行假装共享一块内存，每次读变量都跨网问别人“改过没”，CPU 会被彻底拖死。\n2. **规模一大，硬件记账扛不住**：单机几核到上百核，芯片还能靠硬件一致性协议管住每份缓存副本；跨成百上千台机器，全网维护统一内存视图的流量和硬件成本会直接爆炸。\n3. **故障边界不同**：单机多核同生共死（一块主板断电全停）；多台机器随时可能单独死机或断网，**Message Passing** 天生边界清晰，谁失联了超时重试或踢掉就行，不会像共享内存那样一台机器挂了就把大家的“公共黑板”搞残。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：能强行在多台机器上做“共享内存”吗？",
+      "md": "工程和学术界确实试过跨机器的 **DSM（Distributed Shared Memory，分布式共享内存）**，或者用 **RDMA（远程直接内存访问，绕过操作系统直接读写别台机器的内存）** 来降低网络延迟。但在通用集群里，跨机网络抖动、丢包和单机宕机依然躲不开，所以多机器协作的主流还是 **Message Passing**（比如超算的 MPI、互联网后端的 RPC 和消息队列）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 23,
+      "end": 36,
+      "text": "两者的底层硬件构造完全不同"
+    },
+    {
+      "start": 320,
+      "end": 391,
+      "text": "单机多核在同一块芯片上，硬件通过 Shared Bus（共享总线） 或 NoC（片上网络） 同步一次数据只要几十纳秒，快到让你感觉像直接读内存"
+    },
+    {
+      "start": 392,
+      "end": 476,
+      "text": "多台机器之间走 NIC（网卡） 和网络交换机，一来一回慢 100 到 10000 倍，如果强行假装共享一块内存，每次读变量都跨网问别人“改过没”，CPU 会被彻底拖死。"
+    },
+    {
+      "start": 490,
+      "end": 553,
+      "text": "单机几核到上百核，芯片还能靠硬件一致性协议管住每份缓存副本；跨成百上千台机器，全网维护统一内存视图的流量和硬件成本会直接爆炸。"
+    },
+    {
+      "start": 561,
+      "end": 662,
+      "text": "单机多核同生共死（一块主板断电全停）；多台机器随时可能单独死机或断网，Message Passing 天生边界清晰，谁失联了超时重试或踢掉就行，不会像共享内存那样一台机器挂了就把大家的“公共黑板”搞残。"
+    },
+    {
+      "start": 695,
+      "end": 738,
+      "text": "跨机器的 DSM（Distributed Shared Memory，分布式共享内存）"
+    }
+  ]
+}
