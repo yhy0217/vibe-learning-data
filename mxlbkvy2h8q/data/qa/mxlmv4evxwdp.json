@@ -1,0 +1,25 @@
+{
+  "id": "mxlmv4evxwdp",
+  "at": "2026-12-13T09:20:20.504Z",
+  "q": "WB 阶段要怎么维护全局 scoreboard? 分别应该怎么处理 FU status 和 register status table? \n怎么理解 “Slide 14 为了简化教学，专门加了一条“允许 WB 写和 RAW 的 IS 同周期”的理想假设，但在真实硬件电路里，没有旁路的话先写后读通常要多耗一拍）”？",
+  "thread": "mxlmqz6ksgm0",
+  "anchor": {
+    "qa": "mxlhq9iucoc7",
+    "start": 2150,
+    "end": 2409,
+    "text": "Scoreboard（无 Bypassing）：数据只能走死规矩——FU1 算完后，必须先在 WB 阶段把结果写进 Register File（寄存器堆），然后等它的下一条指令在 IS 阶段再去 Register File 里把数读出来，下一拍才能进 FU2 算。哪怕两指令紧挨着，数据也得「先存进仓库、再从仓库领出来」，多绕一整圈（注：课件 Part 1 Slide 14 为了简化教学，专门加了一条“允许 WB 写和 RAW 的 IS 同周期”的理想假设，但在真实硬件电路里，没有旁路的话先写后读通常要多耗一拍）。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**1. WB 阶段怎么维护全局 Scoreboard？**\n先确认没有 **WAR（先读后写）冒险**（没有更老、还没 IS 读走旧值的指令要读当前目的寄存器 `R`），安全后同时做三件事：\n- **写回 Register File（寄存器堆）**：把结果真正写入目的寄存器 `R`。\n- **更新 Register Status（寄存器状态表）**：把 `R` 对应格子的标签清零（留空），宣告「寄存器里已经是最新值，不再被我占着」。\n- **更新 FU Status（功能单元状态表）**：做两步——① **释放自己**：把当前 FU 这一行清空（`Busy = No`）；② **广播唤醒**：把自己的标签 `T` 广播给所有其他 FU，谁的 `T1` 或 `T2` 等于 `T`，就立刻清零，告诉它「你要的数算好了」。（同时在 **Instruction Status** 标上 WB 完成。）\n\n**2. 怎么理解 Slide 14 的「同拍理想假设」？**\n在真实无 **Bypassing（旁路转发）** 的电路里，WB 送去的新值通常要等到**本拍结束的时钟上升沿（Clock Edge）**才真正锁存进寄存器堆；下一条指令如果同拍去 IS 读，读到的还是旧值，必须**多等 1 拍**才能读到新值。Slide 14 为了简化教学推演，假设了「前半拍 WB 写完、后半拍 IS 立刻读出」（类似 Split-Cycle Register File），省掉这 1 拍空泡。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么无旁路时真实电路通常多等 1 拍",
+      "alt": "对比图：上方展示真实无 Bypassing 的寄存器堆需要等时钟上升沿锁存，导致 IS 必须推迟到下一拍；下方展示 Slide 14 假设前半拍 WB 写完、后半拍 IS 同拍读出。",
+      "svg": "<svg viewBox=\"0 0 300 218\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker></defs><text x=\"80\" y=\"18\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">Cycle N</text><text x=\"228\" y=\"18\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">Cycle N+1</text><line x1=\"156\" y1=\"24\" x2=\"156\" y2=\"198\" stroke-dasharray=\"4,4\" style=\"stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"156\" y=\"212\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">CLK 时钟上升沿</text><text x=\"10\" y=\"38\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">真实无 Bypassing：多等 1 拍</text><rect x=\"10\" y=\"46\" width=\"136\" height=\"28\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"78\" y=\"65\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">WB 送新值到 RF</text><line x1=\"146\" y1=\"60\" x2=\"164\" y2=\"60\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.6\"/><rect x=\"166\" y=\"46\" width=\"124\" height=\"28\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"228\" y=\"65\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">IS 下拍读新值</text><text x=\"10\" y=\"92\" font-size=\"13\" style=\"fill:var(--ink-2)\">新值在时钟沿才存稳，同拍读不到</text><line x1=\"10\" y1=\"106\" x2=\"290\" y2=\"106\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"10\" y=\"126\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Slide 14 假设：同拍先写后读</text><rect x=\"10\" y=\"134\" width=\"62\" height=\"28\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"41\" y=\"153\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">WB 写</text><line x1=\"72\" y1=\"148\" x2=\"86\" y2=\"148\" marker-end=\"url(#arr)\" style=\"stroke:var(--ink);stroke-width:1.6\"/><rect x=\"88\" y=\"134\" width=\"60\" height=\"28\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"118\" y=\"153\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">IS 读</text><text x=\"10\" y=\"180\" font-size=\"13\" style=\"fill:var(--ink-2)\">前半拍写进 RF，后半拍立刻读出</text></svg>"
+    }
+  ]
+}
