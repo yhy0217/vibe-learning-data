@@ -1,0 +1,104 @@
+{
+  "id": "mxl7px2vmw55",
+  "at": "2026-12-13T02:16:23.479Z",
+  "q": "那什么情况下（比如，Unified PRF 的 tag）会考虑 shifting array over circular buffer 呢\n传统 RTL 实现 FIFO，read ptr 就是 head; write ptr 就是 tail?\n为什么 FIFO 的底层实现是 circular buffer 啊？我有点不理解，可能因为 circular buffer 会覆盖 index 在前的数据让我感觉这个是覆盖了最前面的数据而不是在后面 append",
+  "thread": "mxl71krnz9m6",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你卡住的点抓得特别准，一次把三个问题打通：\n1. **Circular Buffer（环形队列）绕回 `index 0` 绝不是覆盖最前面的数据**：在环形队列里，「最前面（队头）」**不是 `index 0`，而是 `rd_ptr (Head)` 指着的那一格**。指针绕回 `0` 时，`0` 号槽里的数据早就出队腾空了，新数据写进 `0` 号槽，在逻辑上依然是 **append（追加）在队尾**；如果真的没空位，硬件会拉高 `full` 信号挡住写入。\n2. **传统 RTL FIFO 的指针完全一一对应**：`rd_ptr`（Read Pointer，读指针）就是 **`Head`（队头）**，`wr_ptr`（Write Pointer，写指针）就是 **`Tail`（队尾）**。\n3. **什么时候反过来选 Shifting Array（移位数组）？** 当数据**很窄、深度很浅、每拍必然固定往前推一格**，而且下游电路需要**直接焊死在固定物理格位上（省掉读取 MUX）**时——比如 Unified PRF 的 **Tag Wakeup Shift Register（Tag 唤醒移位链）**。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "为什么 Circular Buffer 绕回 index 0 不是覆盖队头，而是在队尾 append",
+      "alt": "四格硬件寄存器阵列配合 rd_ptr (Head) 与 wr_ptr (Tail) 指针，以及底部逻辑 FIFO 顺序对照条，分四步展示出队腾出空槽后 Tail 绕回 Slot 0 追加新数据的过程。",
+      "steps": [
+        {
+          "say": "初始状态：A、B、C 按顺序写入 Slot 0~2。rd_ptr (Head) 指着最老的 Slot 0，wr_ptr (Tail) 指着下一个空位 Slot 3。"
+        },
+        {
+          "say": "A 和 B 从队头出队，rd_ptr (Head) 右移到 Slot 2。现在「最前面」是 Slot 2，Slot 0 和 1 早就腾空了。"
+        },
+        {
+          "say": "新数据 D 写进 Slot 3 后，wr_ptr (Tail) 加 1 溢出绕回 Slot 0——它瞄准的是空槽，不是队头。"
+        },
+        {
+          "say": "E 写进 Slot 0：物理上在最左，逻辑上却是刚 append 的队尾（C→D→E）；只要 Full 逻辑拦住 Tail 追上 Head，就绝不会覆盖未读数据。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 520\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"600\" height=\"520\" rx=\"8\" style=\"fill:var(--sheet)\"/><text x=\"32\" y=\"22\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">蓝虚线 = rd_ptr (Head 读指针，指向队头)   ·   橙虚线 = wr_ptr (Tail 写指针，指向队尾空位)</text><g><rect x=\"58\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"182\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"306\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"430\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"113\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 0</text><text x=\"237\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 1</text><text x=\"361\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 2</text><text x=\"485\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 3</text><text x=\"361\" y=\"122\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">C</text><polygon points=\"546,120 554,125 546,130\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.4\"/><text x=\"558\" y=\"129\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">CLK</text></g><g data-step=\"1-1\"><rect x=\"58\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"182\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"113\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 0</text><text x=\"237\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 1</text><text x=\"113\" y=\"122\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">A</text><text x=\"237\" y=\"122\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">B</text><text x=\"485\" y=\"122\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">空位</text><text x=\"113\" y=\"45\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">rd_ptr (Head)</text><path d=\"M 113,50 V 76\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#arr-b)\"/><path d=\"M 485,168 V 140\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#arr-o)\"/><text x=\"485\" y=\"184\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">wr_ptr (Tail)</text></g><g data-step=\"2-3\"><rect x=\"58\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:4,3\"/><text x=\"113\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 0</text><text x=\"113\" y=\"122\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">已出队 (空)</text></g><g data-step=\"2\"><rect x=\"182\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:4,3\"/><text x=\"237\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 1</text><text x=\"237\" y=\"122\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">已出队 (空)</text><text x=\"361\" y=\"45\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">rd_ptr (Head)</text><path d=\"M 361,50 V 76\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#arr-b)\"/></g><g data-step=\"2-2\"><rect x=\"302\" y=\"76\" width=\"118\" height=\"64\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><text x=\"485\" y=\"122\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">空位</text><path d=\"M 485,168 V 140\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#arr-o)\"/><text x=\"485\" y=\"184\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">wr_ptr (Tail)</text></g><g data-step=\"3\"><rect x=\"430\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><text x=\"485\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 3</text><text x=\"485\" y=\"122\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">D</text></g><g data-step=\"3-3\"><rect x=\"426\" y=\"76\" width=\"118\" height=\"64\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><path d=\"M 485,140 V 196 H 113 V 140\" style=\"fill:none;stroke:var(--r-causes);stroke-width:2;stroke-dasharray:5,3\" marker-end=\"url(#arr-o)\"/><text x=\"300\" y=\"191\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">3 + 1 溢出绕回 Slot 0 (wr_ptr = 0)</text></g><g data-step=\"4\"><rect x=\"58\" y=\"80\" width=\"110\" height=\"56\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.6\"/><rect x=\"54\" y=\"76\" width=\"118\" height=\"64\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><text x=\"113\" y=\"96\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">Slot 0</text><text x=\"113\" y=\"122\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">E</text><path d=\"M 237,168 V 140\" style=\"fill:none;stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#arr-o)\"/><text x=\"237\" y=\"184\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">wr_ptr (Tail) = 1</text><text x=\"430\" y=\"184\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">再写 1 格追上 Head → 拉高 Full 禁止覆盖</text></g><rect x=\"36\" y=\"212\" width=\"528\" height=\"44\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--rule);stroke-width:1\"/><text x=\"50\" y=\"239\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">逻辑 FIFO 顺序（队头 → 队尾）：</text><text data-step=\"1-1\" x=\"265\" y=\"239\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">A (最老)  →  B  →  C (最新)</text><text data-step=\"2-2\" x=\"265\" y=\"239\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">C (最老且最新)</text><text data-step=\"3-3\" x=\"265\" y=\"239\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">C (最老)  →  D (最新)</text><text data-step=\"4\" x=\"265\" y=\"239\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">C (最老)  →  D  →  E (刚 append 的最新)</text><line x1=\"32\" y1=\"272\" x2=\"568\" y2=\"272\" style=\"stroke:var(--rule);stroke-width:1\"/><g data-say=\"1\"><text x=\"32\" y=\"300\" font-size=\"15.5\" style=\"fill:var(--ink)\">初始状态：A、B、C 依次写入 Slot 0~2。<tspan font-weight=\"bold\">rd_ptr (Head)</tspan> 指着</text><text x=\"32\" y=\"322\" font-size=\"15.5\" style=\"fill:var(--ink)\">最老的 Slot 0，<tspan font-weight=\"bold\">wr_ptr (Tail)</tspan> 指着下一个待写入的空位 Slot 3。</text></g><g data-say=\"2\"><text x=\"32\" y=\"358\" font-size=\"15.5\" style=\"fill:var(--ink)\">A 和 B 从队头出队，<tspan font-weight=\"bold\">rd_ptr (Head)</tspan> 右移到 Slot 2。关键转折：</text><text x=\"32\" y=\"380\" font-size=\"15.5\" style=\"fill:var(--ink)\">现在「最前面」是 Slot 2，而 Slot 0 和 Slot 1 早就腾空了。</text></g><g data-say=\"3\"><text x=\"32\" y=\"416\" font-size=\"15.5\" style=\"fill:var(--ink)\">新数据 D 写入 Slot 3 后，<tspan font-weight=\"bold\">wr_ptr (Tail)</tspan> 加 1 溢出绕回 Slot 0——</text><text x=\"32\" y=\"438\" font-size=\"15.5\" style=\"fill:var(--ink)\">它瞄准的是早就出队腾出的空槽，并没有覆盖队头。</text></g><g data-say=\"4\"><text x=\"32\" y=\"474\" font-size=\"15.5\" style=\"fill:var(--ink)\">E 写入 Slot 0：物理上在最左，逻辑上是刚 append 的队尾（C→D→E）。</text><text x=\"32\" y=\"496\" font-size=\"15.5\" style=\"fill:var(--ink)\">只要 <tspan font-weight=\"bold\">Full</tspan> 逻辑拦住 Tail 追上 Head，就永远不会覆盖未读数据。</text></g></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Circular Buffer（环形队列 / 传统 RTL FIFO）"
+        },
+        {
+          "name": "Shifting Array（移位数组 / Shift Register）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "谁在动？",
+          "values": [
+            "数据原地不动，只挪动 rd_ptr (Head) 和 wr_ptr (Tail) 两个指针",
+            "没有指针，每个时钟沿把整排数据全部往前搬一格"
+          ]
+        },
+        {
+          "aspect": "读出队头怎么连线？",
+          "values": [
+            "队头在各槽之间漂移，必须接一个 N-to-1 MUX 按 rd_ptr 去挑",
+            "队头永远固定在「最后一格」，输出线直接焊死，零 MUX 延迟"
+          ]
+        },
+        {
+          "aspect": "搬运动态功耗",
+          "values": [
+            "极低（每拍只写 1 格 + 挪两个几 bit 的计数器）",
+            "随「深度 × 位宽」线性爆炸（每拍所有触发器一起翻转）"
+          ]
+        },
+        {
+          "aspect": "能不能随时暂停 / 变长驻留？",
+          "values": [
+            "天然支持（只进不出、只出不进、或者数据一直留到被消费）",
+            "最适合固定拍数推进（每拍固定走 1 格，像传送带）"
+          ]
+        },
+        {
+          "aspect": "典型 CPU 微架构例子",
+          "values": [
+            "ROB、Fetch Queue、LSQ、Free List、跨时钟域 Async FIFO",
+            "Unified PRF 的 Tag 唤醒移位链、固定延迟流水线控制信号对齐"
+          ]
+        }
+      ],
+      "bottom": "一句话分工：大而宽、驻留时间不定的队列用 Circular Buffer（省功耗、保顺序）；小而窄、固定拍数推进、且想省掉读取 MUX 的延迟链用 Shifting Array。"
+    },
+    {
+      "t": "text",
+      "md": "顺手把两个工程细节补齐，这块心智模型就彻底严丝合缝了：\n- **RTL FIFO 怎么靠 `rd_ptr` 和 `wr_ptr` 区分「空（Empty）」和「满（Full）」？** 当 `wr_ptr` 绕了一圈追上 `rd_ptr` 时，两个指针指着同一个槽位，和队列全空时一模一样。所以传统 RTL 实现会把两个指针**多加 1 个最高位（Wrap Bit / MSB，回绕标志位）**：每次绕回 `0` 时最高位翻转一次。低位相同且最高位相同 = **Empty（空）**；低位相同但最高位不同 = **Full（满，立刻拉高 `full` 反压上游，禁止覆盖）**。\n- **为什么 Unified PRF 的 Tag 唤醒链偏偏用 Shifting Array？** 因为这条链同时满足三个条件：**极窄**（每个物理寄存器 Tag 只有 6–7 bit）、**极浅**（ALU / Load 的固定延迟也就 2–5 拍）、**物理位置即剩余拍数**（第 1 格代表「还有 2 拍算完」，最后一格代表「下一拍就要广播唤醒」）。用 Shifting Array，唤醒广播总线直接焊死在最后一格的输出脚上，**完全省掉了 `rd_ptr` 译码和读取 MUX**，正好把最吃紧的关键路径延迟压到最低。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 67,
+      "end": 118,
+      "text": "在环形队列里，「最前面（队头）」不是 index 0，而是 rd_ptr (Head) 指着的那一格。"
+    },
+    {
+      "start": 154,
+      "end": 175,
+      "text": "在逻辑上依然是 append（追加）在队尾"
+    },
+    {
+      "start": 331,
+      "end": 375,
+      "text": "数据很窄、深度很浅、每拍必然固定往前推一格，而且下游电路需要**直接焊死在固定物理格位上"
+    }
+  ]
+}
