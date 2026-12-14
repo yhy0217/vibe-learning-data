@@ -1,0 +1,122 @@
+{
+  "id": "mxnh9cytxzv0",
+  "at": "2026-12-14T16:18:59.429Z",
+  "q": "请你给我讲解 question 2 的整个问题 settings。",
+  "attachments": [
+    {
+      "id": "umxnh86r493uh",
+      "name": "a7-soln.pdf",
+      "file": "umxnh86r493uh-a7-soln.pdf",
+      "relPath": "files/uploads/umxnh86r493uh-a7-soln.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxmt6e6lq9s/files/uploads/umxnh86r493uh-a7-soln.pdf",
+      "url": "upload/umxnh86r493uh-a7-soln.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 94873,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（93KB）",
+      "thread": "",
+      "uploadedAt": 1797265084724
+    }
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "`a7-soln.pdf` 的 **Question 2** 本质上是一台 **1-wide Single-Issue（单派发、单发射、单退休）的 P6 风格乱序处理器**（用 **ROB 槽位号 `T0, T1...`** 当寄存器重命名标签），但它的好几条底层约定和你刚做完的 `ooo_examples.pdf` **完全不一样**！把整个题目的 Settings 拆成 **5 条硬规则**，你一眼就能看透：\n\n1. **三大带宽全都是 1-wide（特别注意 `Single-Issue`！）**\n   - **1-wide DS**：每拍最多 1 条指令按序进 ROB；\n   - **1-wide IS（Single-Issue）**：每拍全机最多只能有 **1 条**指令完成发射（即使两条指令都无依赖、FU 也都空，也得老指令先占这一拍，新的顺延下一拍！）；\n   - **1-wide RT**：每拍最多 1 条指令按程序顺序退休，最早在 `CM + 1`。\n2. **功能单元（FU）与隐含的 RS 规则**\n   - 4 个功能单元：**Integer ALU（1 拍）**、**Memory（1 拍，整数+浮点共用）**、**FP Add（2 拍）**、**Multiply（10 拍，整数+浮点共用）**；浮点 FU 全流水。\n   - **隐藏前提（看标答反推出来的必考点）**：每个 FU 默认只有 **1 个 Reservation Station**，且在指令开始执行（`EX` 那一拍）时释放——所以同类型指令如果前一条还卡在 RS 里没进 `EX`，后一条会被堵在 `DS`！\n3. **浮点 vs 整数：两套完全不同的 RAW 唤醒规则（本题最大特色！）**\n   - **浮点指令（包括写浮点寄存器的 `FLD`）**：必须在 `CM` 阶段待满 1 拍，下游才能用它的结果 → **`IS(消费者) = CM(生产者) + 1`**；\n   - **整数指令（如 `ADDI`）**：执行完就能直接前递（Bypass after execute）→ **`IS(消费者) = CM(生产者)` 同拍即可用**！\n4. **独立的写回端口（Separate Write-Back Ports）**\n   - 4 个浮点寄存器（`F0–F3`）与整数寄存器分开，**两个寄存器堆各自有 1 个写回端口**，发生冲突时**老指令优先**。\n5. **两小问的 ROB 与重命名设置对比**\n   - **(a) Infinite ROB**：无限 ROB 槽位，每次写寄存器都分配全新标签 `T0, T1, T2, ...`，永远不会因 ROB 满停顿；\n   - **(b) 2-Entry ROB**：只有 `T0, T1` 两个槽位循环复用，某条指令 `CM` 后下一拍（即 **`RT` 当拍**）其槽位即可被新指令同拍复用；重命名列里，**生产者未退休写 `T#`，已退休（或初始值）直接写架构寄存器名（如 `F0, F3, x2`）**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "ooo_examples 题 2 (P6)"
+        },
+        {
+          "name": "a7-soln Question 2"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "EX 列填什么",
+          "values": [
+            "EX 结束拍（IS + Latency）",
+            "EX 开始拍（固定 IS + 1）"
+          ]
+        },
+        {
+          "aspect": "CM 列填什么",
+          "values": [
+            "EX 结束 + 1（受单 CDB 限制）",
+            "EX 开始 + Latency（算完并写回）"
+          ]
+        },
+        {
+          "aspect": "RAW 唤醒时机",
+          "values": [
+            "统一允许 IS = CM 同拍",
+            "浮点/FLD 必须 IS = CM + 1；整数允许 IS = CM"
+          ]
+        },
+        {
+          "aspect": "IS（发射）宽度",
+          "values": [
+            "不限（就绪即可同时 IS）",
+            "Single-Issue（全机每拍最多 1 条 IS）"
+          ]
+        },
+        {
+          "aspect": "DS / RT 宽度",
+          "values": [
+            "2-wide DS，1-wide RT",
+            "1-wide DS，1-wide RT"
+          ]
+        }
+      ],
+      "bottom": "做 Assignment 7 时千万别把 ooo_examples 的「EX 填结束拍」和「浮点同拍唤醒」带进去！"
+    },
+    {
+      "t": "fold",
+      "title": "对照标答 Table 1 & Table 2：用 5 个关键数字印证上面的全部 Settings",
+      "md": "把上面 5 条 Settings 对着 PDF 第 4 页的标答验一遍，所有看似奇怪的数字瞬间全部通顺：\n\n1. **为什么 `FMUL.D`（10 拍）是 `IS=5, EX=6, CM=16, RT=17`？**\n   - 因为本题 **`EX` 填的是执行第 1 拍（`IS + 1 = 6`）**，连续跑 10 拍（c6～c15），在 **`CM = 6 + 10 = 16`** 完成写回，下一拍 **`RT = 17`** 退休。\n2. **为什么 Table 1 里第 4 行 `ADDI x2, x2, 8`（`DS=4`，完全无依赖）却是 `IS=6` 而不是 `5`？**\n   - 因为本题是 **Single-Issue（每拍全机最多发射 1 条）**！在第 5 拍，更老的第 2 行 `FMUL.D` 刚被 `FLD`（`CM=4`）唤醒并占走了第 5 拍唯一的发射名额（`IS=5`），所以 `ADDI` 只能顺延到 `IS=6`。\n3. **为什么 Table 1 里第 5 行 `FLD F1, 5(x2)` 能在 `IS=8` 发射，刚好等于 `ADDI` 的 `CM=8`？**\n   - 这正是 **「整数执行完即可 Bypass，浮点要等 `CM+1`」** 的对比：`ADDI` 是整数指令（`EX=7, CM=8`），所以 `FLD` 第 8 拍同拍拿到 `x2`；而 `FLD` 写的是浮点寄存器 `F1`（`CM=10`），下游第 6 行 `FMUL.D` 必须多等 1 拍到 **`IS=11`**！\n4. **为什么 Table 1 明明是「无限 ROB」，最后一行 `FADD.D F2, F2, F3` 却从 `c7` 一直卡到 `DS=18`？**\n   - 因为 **FP Add 只有 1 个 RS**，正被第 3 行 `FADD.D`（`IS=17, EX=18`）占着，直到第 18 拍它离开 RS 进入 `EX`，最后一行才能在 `DS=18` 进站！\n5. **为什么 Table 2 最后一行 `FADD.D F2, F2, F3` 的 `SRC2` 写的是 `F3`，而不是 `T0`？**\n   - Table 2 只有 2 个 ROB 槽位，最后一行被拖到 `DS=25` 才派发；而 `F3` 的生产者（第 3 行 `FADD.D`）早在 **`RT=21`** 就退休写进架构寄存器堆了，所以直接读架构寄存器 **`F3`**。\n   - *(顺便排个标答小瑕疵：Table 2 第 4 行 `ADDI` 是 `EX=19, CM=21`，按题干「整数/浮点写回端口独立」本应 `CM=20`，但标答似乎按全局单写端口被第 3 行 `FADD` 的 `CM=20` 挤到了 `21`——知道这里标答略严即可，不影响后续任何一行的时间。)*"
+    }
+  ],
+  "marks": [
+    {
+      "start": 272,
+      "end": 331,
+      "text": "每拍全机最多只能有 1 条指令完成发射（即使两条指令都无依赖、FU 也都空，也得老指令先占这一拍，新的顺延下一拍！）；"
+    },
+    {
+      "start": 342,
+      "end": 371,
+      "text": "每拍最多 1 条指令按程序顺序退休，最早在 CM + 1。"
+    },
+    {
+      "start": 418,
+      "end": 437,
+      "text": "Memory（1 拍，整数+浮点共用）"
+    },
+    {
+      "start": 537,
+      "end": 558,
+      "text": "且在指令开始执行（EX 那一拍）时释放——"
+    },
+    {
+      "start": 653,
+      "end": 703,
+      "text": "必须在 CM 阶段待满 1 拍，下游才能用它的结果 → IS(消费者) = CM(生产者) + 1；"
+    },
+    {
+      "start": 717,
+      "end": 774,
+      "text": "执行完就能直接前递（Bypass after execute）→ IS(消费者) = CM(生产者) 同拍即可用！"
+    },
+    {
+      "start": 836,
+      "end": 865,
+      "text": "两个寄存器堆各自有 1 个写回端口，发生冲突时老指令优先。"
+    }
+  ]
+}
