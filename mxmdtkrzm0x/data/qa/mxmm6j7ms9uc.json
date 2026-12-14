@@ -1,0 +1,83 @@
+{
+  "id": "mxmm6j7ms9uc",
+  "at": "2026-12-14T01:48:59.458Z",
+  "q": "请你给我一个简单易懂的 walk through",
+  "quotes": [
+    "一、什么是「每个地址配一个总管家」和「Home Node（归属节点）」？\n千万别误以为「给每个地址单独造一颗管家芯片」——真意思是：把全芯片的内存地址做分片（Sharding），每个内存块（Cache Line）都在唯一指定的节点上有一行固定的「户口本记录」：\n\nHome Node（归属节点 / 户籍地）：假设芯片有 4 个节点（Node 0～3），硬件事先定死一条极简的映射规则（比如直接看内存地址的某几位，就像 地址 % 4）。算出来余数是 3，那么 Node 3 就永远是地址 A 的 Home Node——地址 A 的主存物理位置归 Node 3 管，地址 A 在 Directory（目录表） 里的那一行记账本也永远存在 Node 3 里。\n「每个地址的总管家」：就是这个 Home Node 里的那一行 Directory 记录。它专门盯着地址 A 的状态，记着两件事：① 现在谁是唯一可写的 Owner（持有脏副本的核）；② 或者哪些核拿着只读副本（通常是一个位图 Sharers Bitmask，比如 1000 表示只有 Core 0 拿着副本）。\n为什么要按地址分片，不建一个全局总管家？ 因为如果 64 个核读写任何地址都去问同一个中心管家，那个管家立刻变成新的单点瓶颈；按地址分片后，管地址 A 的找 Node 3、管地址 B 的找 Node 2，大家并行处理，谁也不卡谁。"
+  ],
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "我们拿课件里的经典银行账户 `A = 500` 来一步步走一遍：看 **Core 0 先读 A、Core 1 再改 A=400** 时，**Home Node（归属节点）** 和 **Directory（目录表）** 怎么做到全程不广播就把事办妥。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "Home Node 与 Directory 完整走查（读 A 再写 A）",
+      "alt": "6步白板走查图：左侧画出 Core 0、Core 1 和地址 A 的 Home Node（Node 3，内含主存分片与 Directory 目录行），右侧随翻页逐步展示 Core 0 读 A 登记共享者、Core 1 申请 GetM、Node 3 查目录只私信 Core 0 作废、Core 0 回传 Ack、最后 Node 3 放行并把 Owner 改为 Core 1 的完整过程。",
+      "steps": [
+        {
+          "say": "按地址分片规则（地址%4=3），Node 3 固定是 A 的 Home Node，保管主存 A=500 和 A 的目录行。"
+        },
+        {
+          "say": "Core 0 要读 A，算地址直奔 Node 3 拿回 500 存进私有缓存；目录记下：共享者 = [Core 0]。"
+        },
+        {
+          "say": "Core 1 想把 A 改成 400，也只私信 Node 3 申请独占写权限（GetM），绝不向全芯片广播。"
+        },
+        {
+          "say": "Node 3 查 Directory 发现只有 Core 0 有副本，于是只给 Core 0 发点对点 Invalidate 作废通知。"
+        },
+        {
+          "say": "Core 0 作废旧值 500，并回传 Ack 确认——这就是为什么它是强同步协调，不像异步 Kafka。"
+        },
+        {
+          "say": "收齐 Ack 后，Node 3 放行并把目录改为 Owner = Core 1；Core 1 安心写入 400，全程零广播！"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 468\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ab\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"ar\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"ag\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker></defs><line x1=\"314\" y1=\"14\" x2=\"314\" y2=\"454\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,4\"/><rect x=\"16\" y=\"22\" width=\"132\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"82\" y=\"44\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 0</text><rect x=\"24\" y=\"54\" width=\"116\" height=\"44\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><g data-step=\"1-1\"><text x=\"82\" y=\"81\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">私有缓存：空</text></g><g data-step=\"2-4\"><rect x=\"24\" y=\"54\" width=\"116\" height=\"44\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"82\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">A = 500</text><text x=\"82\" y=\"91\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">状态 S（只读）</text></g><g data-step=\"5\"><rect x=\"24\" y=\"54\" width=\"116\" height=\"44\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5;stroke-dasharray:4,3\"/><text x=\"82\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">A 已作废</text><text x=\"82\" y=\"91\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">状态 I（无效）</text></g><rect x=\"172\" y=\"22\" width=\"132\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"238\" y=\"44\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1</text><rect x=\"180\" y=\"54\" width=\"116\" height=\"44\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><g data-step=\"1-2\"><text x=\"238\" y=\"81\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">私有缓存：空</text></g><g data-step=\"3-5\"><rect x=\"180\" y=\"54\" width=\"116\" height=\"44\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"238\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">想写 A = 400</text><text x=\"238\" y=\"91\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">等待管家放行...</text></g><g data-step=\"6\"><rect x=\"180\" y=\"54\" width=\"116\" height=\"44\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--ok);stroke-width:2\"/><text x=\"238\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">A = 400</text><text x=\"238\" y=\"91\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink)\">状态 M（独占脏）</text></g><rect x=\"16\" y=\"284\" width=\"288\" height=\"164\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><text x=\"160\" y=\"308\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Node 3（地址 A 的 Home Node）</text><rect x=\"28\" y=\"320\" width=\"264\" height=\"34\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"160\" y=\"342\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">物理主存分片：地址 A = 500</text><rect x=\"28\" y=\"364\" width=\"264\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.2\"/><text x=\"160\" y=\"384\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Directory（A 的户口本记录）</text><g data-step=\"1-1\"><rect x=\"36\" y=\"394\" width=\"248\" height=\"32\" rx=\"4\" style=\"fill:var(--code-bg)\"/><text x=\"160\" y=\"415\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">状态: I（无人缓存）| 持有者: 无</text></g><g data-step=\"2-5\"><rect x=\"36\" y=\"394\" width=\"248\" height=\"32\" rx=\"4\" style=\"fill:var(--accent-soft)\"/><text x=\"160\" y=\"415\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">状态: S | 共享者: [Core 0]</text></g><g data-step=\"6\"><rect x=\"36\" y=\"394\" width=\"248\" height=\"32\" rx=\"4\" style=\"fill:var(--marker)\"/><text x=\"160\" y=\"415\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">状态: M | Owner: Core 1</text></g><rect data-step=\"1-1\" x=\"12\" y=\"280\" width=\"296\" height=\"172\" rx=\"12\" style=\"fill:none;stroke:var(--marker);stroke-width:3.5\"/><g data-step=\"2-2\"><line x1=\"82\" y1=\"112\" x2=\"82\" y2=\"279\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#ab)\" marker-start=\"url(#ab)\"/><text x=\"90\" y=\"190\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">GetS(A) 拿回 500</text><rect x=\"20\" y=\"50\" width=\"124\" height=\"52\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"3-5\"><line x1=\"238\" y1=\"112\" x2=\"238\" y2=\"279\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#ab)\"/><text x=\"244\" y=\"188\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">GetM(A)</text><text x=\"244\" y=\"206\" font-size=\"12\" style=\"fill:var(--ink-2)\">申请写权</text></g><rect data-step=\"3-3\" x=\"176\" y=\"50\" width=\"124\" height=\"52\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><g data-step=\"4-5\"><line x1=\"60\" y1=\"280\" x2=\"60\" y2=\"114\" style=\"stroke:var(--r-contrast);stroke-width:2.2\" marker-end=\"url(#ar)\"/><text x=\"68\" y=\"164\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Invalidate(A)</text><text x=\"68\" y=\"181\" font-size=\"12\" style=\"fill:var(--r-contrast)\">只通知 Core 0</text></g><rect data-step=\"4-4\" x=\"32\" y=\"390\" width=\"256\" height=\"40\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3.5\"/><g data-step=\"5-5\"><line x1=\"118\" y1=\"112\" x2=\"118\" y2=\"279\" style=\"stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#ag)\"/><text x=\"126\" y=\"230\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">Ack</text><text x=\"126\" y=\"247\" font-size=\"12\" style=\"fill:var(--ok)\">已作废</text><rect x=\"20\" y=\"50\" width=\"124\" height=\"52\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"6\"><line x1=\"238\" y1=\"280\" x2=\"238\" y2=\"114\" style=\"stroke:var(--ok);stroke-width:2.5\" marker-end=\"url(#ag)\"/><text x=\"246\" y=\"190\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">放行</text><text x=\"246\" y=\"208\" font-size=\"12\" style=\"fill:var(--ok)\">授予 M 态</text></g><rect data-step=\"6-6\" x=\"176\" y=\"50\" width=\"124\" height=\"52\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><g data-say=\"1\" font-size=\"15.5\" style=\"fill:var(--ink)\"><text x=\"326\" y=\"32\">按地址分片规则（地址%4=3），</text><text x=\"326\" y=\"53\"><tspan font-weight=\"bold\">Node 3</tspan> 固定是 A 的 <tspan font-weight=\"bold\">Home Node</tspan>，</text><text x=\"326\" y=\"74\">保管主存 A=500 和 A 的目录行。</text></g><g data-say=\"2\" font-size=\"15.5\" style=\"fill:var(--ink)\"><text x=\"326\" y=\"106\">Core 0 要读 A，算地址直奔</text><text x=\"326\" y=\"127\">Node 3 拿回 500 存进私有缓存；</text><text x=\"326\" y=\"148\">目录记下：共享者 = [Core 0]。</text></g><g data-say=\"3\" font-size=\"15.5\" style=\"fill:var(--ink)\"><text x=\"326\" y=\"180\">Core 1 想把 A 改成 400，也只</text><text x=\"326\" y=\"201\">私信 Node 3 申请独占写权限</text><text x=\"326\" y=\"222\">（<tspan font-weight=\"bold\">GetM</tspan>），绝不向全芯片广播。</text></g><g data-say=\"4\" font-size=\"15.5\" style=\"fill:var(--ink)\"><text x=\"326\" y=\"254\">Node 3 查 <tspan font-weight=\"bold\">Directory</tspan> 发现只有</text><text x=\"326\" y=\"275\">Core 0 有副本，于是只给 Core 0</text><text x=\"326\" y=\"296\">发点对点 <tspan font-weight=\"bold\">Invalidate</tspan> 作废通知。</text></g><g data-say=\"5\" font-size=\"15.5\" style=\"fill:var(--ink)\"><text x=\"326\" y=\"328\">Core 0 作废旧值 500，并回传</text><text x=\"326\" y=\"349\"><tspan font-weight=\"bold\">Ack</tspan> 确认——这就是为什么它是</text><text x=\"326\" y=\"370\">强同步协调，不像异步 Kafka。</text></g><g data-say=\"6\" font-size=\"15.5\" style=\"fill:var(--ink)\"><text x=\"326\" y=\"402\">收齐 Ack 后，Node 3 放行并把</text><text x=\"326\" y=\"423\">目录改为 <tspan font-weight=\"bold\">Owner = Core 1</tspan>；</text><text x=\"326\" y=\"444\">Core 1 安心写入 400，全程零广播！</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "你可以顺着这个模型往后推一步：如果接下来 **Core 2** 也想读地址 `A`，它同样先直奔 **Node 3（Home Node）**；Node 3 一看户口本写着 `Owner = Core 1`，就知道主存里的 `500` 已经过时了，于是只私信把请求转发给 **Core 1**，让 Core 1 把最新的 `400` 交出来——哪怕芯片上有 64 个核，其他 61 个核全程丝毫不受打扰。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 285,
+      "end": 293,
+      "text": "A 的户口本记录"
+    },
+    {
+      "start": 433,
+      "end": 477,
+      "text": "Node 3 固定是 A 的 Home Node，保管主存 A=500 和 A 的目录行"
+    },
+    {
+      "start": 555,
+      "end": 589,
+      "text": "也只私信 Node 3 申请独占写权限（GetM），绝不向全芯片广播"
+    },
+    {
+      "start": 597,
+      "end": 623,
+      "text": "查 Directory 发现只有Core 0 有副本"
+    },
+    {
+      "start": 663,
+      "end": 671,
+      "text": "作废旧值 500"
+    },
+    {
+      "start": 689,
+      "end": 708,
+      "text": "它是强同步协调，不像异步 Kafka。"
+    },
+    {
+      "start": 847,
+      "end": 926,
+      "text": "户口本写着 Owner = Core 1，就知道主存里的 500 已经过时了，于是只私信把请求转发给 Core 1，让 Core 1 把最新的 400 交出来"
+    }
+  ]
+}
