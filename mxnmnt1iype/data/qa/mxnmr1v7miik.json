@@ -1,0 +1,148 @@
+{
+  "id": "mxnmr1v7miik",
+  "at": "2026-12-14T18:52:42.931Z",
+  "q": "请你根据 coherence 这份练习覆盖到的考点，给我讲解和深入分析需要重点关注的知识点，主要的题型和这些题型通用做题方法。你可以结合 cache coherence 的 slides 来分析。",
+  "attachments": [
+    {
+      "id": "umxnmnt1r6ace",
+      "name": "coherence.pdf",
+      "file": "umxnmnt1r6ace-coherence.pdf",
+      "relPath": "files/uploads/umxnmnt1r6ace-coherence.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxnmnt1iype/files/uploads/umxnmnt1r6ace-coherence.pdf",
+      "url": "upload/umxnmnt1r6ace-coherence.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 156398,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（153KB）",
+      "thread": "",
+      "uploadedAt": 1797274211536
+    },
+    {
+      "id": "umxnmnt1w284m",
+      "name": "13_multicore1.pdf",
+      "file": "umxnmnt1w284m-13_multicore1.pdf",
+      "relPath": "files/uploads/umxnmnt1w284m-13_multicore1.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxnmnt1iype/files/uploads/umxnmnt1w284m-13_multicore1.pdf",
+      "url": "upload/umxnmnt1w284m-13_multicore1.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 1298762,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（1.2MB）",
+      "thread": "",
+      "uploadedAt": 1797274211541
+    }
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这份 `coherence.pdf` 练习表面上是在考填表，背后考的是**多核缓存一致性（Cache Coherence）**的核心工作机制：怎么把**缓存地址映射（Cache Mapping）**和**MESI 总线监听协议（Snooping-Bus Protocol）**合在一起动态推演。\n\n先立住一条最底层的铁律——**SWMR 不变量（Single-Writer-Multiple-Reader，单写多读）**：在任意一个逻辑时刻，对于内存里的同一个地址，**要么**允许多个核同时拿着只读副本，**要么**只允许唯一一个核拿着可写副本，绝不可能出现「一个核在改、另一个核还在读旧值」的分裂局面。同时还要守住 **DVI（Data-Value Invariant，数据值不变性）**：任何核读出来的数，必须等于全系统最后一次写入这个地址的数。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "MESI 协议状态转换与总线监听（Snooping）全景模型",
+      "alt": "四状态 MESI 架构与状态转移图：用四个方框表示 I、S、E、M 四种缓存行状态，蓝色实线表示本地核心读写触发的转移，橙色虚线表示总线上监听到其他核请求触发的转移，黄色高亮标出 E 态静默升级与 M 态写回主存两个核心考点",
+      "svg": "<svg viewBox=\"0 0 720 440\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-orange\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"0\" y=\"0\" width=\"720\" height=\"440\" rx=\"10\" style=\"fill:var(--sheet)\"/><text x=\"360\" y=\"28\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">MESI 协议核心模型：本地操作与总线监听（Snooping）</text><line x1=\"115\" y1=\"48\" x2=\"150\" y2=\"48\" stroke-width=\"2\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><text x=\"158\" y=\"52\" font-size=\"13\" style=\"fill:var(--ink-2)\">本地核心发起（Load 或 Store）</text><line x1=\"380\" y1=\"48\" x2=\"415\" y2=\"48\" stroke-width=\"2\" stroke-dasharray=\"5,3\" marker-end=\"url(#arr-orange)\" style=\"stroke:var(--r-causes)\"/><text x=\"423\" y=\"52\" font-size=\"13\" style=\"fill:var(--ink-2)\">总线上监听到别的核心请求</text><rect x=\"20\" y=\"75\" width=\"200\" height=\"70\" rx=\"8\" stroke-width=\"2\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"120\" y=\"103\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">I · Invalid（无效）</text><text x=\"120\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">数据已作废，Tag 对上也算 Miss</text><rect x=\"500\" y=\"75\" width=\"200\" height=\"70\" rx=\"8\" stroke-width=\"2\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"600\" y=\"103\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">S · Shared（共享只读）</text><text x=\"600\" y=\"126\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">多核共有干净副本，与主存一致</text><rect x=\"20\" y=\"285\" width=\"200\" height=\"70\" rx=\"8\" stroke-width=\"2.5\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"120\" y=\"313\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">E · Exclusive（独占干净）</text><text x=\"120\" y=\"336\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">全系统仅我有，且与主存一致</text><rect x=\"500\" y=\"285\" width=\"200\" height=\"70\" rx=\"8\" stroke-width=\"2.5\" style=\"fill:var(--marker);stroke:var(--r-causes)\"/><text x=\"600\" y=\"313\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">M · Modified（独占已改）</text><text x=\"600\" y=\"336\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">仅我有最新值，主存里是旧的</text><line x1=\"220\" y1=\"96\" x2=\"492\" y2=\"96\" stroke-width=\"2\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><text x=\"360\" y=\"88\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--accent)\">本地读 Miss，且其他核已有副本</text><line x1=\"500\" y1=\"122\" x2=\"228\" y2=\"122\" stroke-width=\"2\" stroke-dasharray=\"5,3\" marker-end=\"url(#arr-orange)\" style=\"stroke:var(--r-causes)\"/><text x=\"360\" y=\"139\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-causes)\">监听到其他核要写（OtherGetM）</text><line x1=\"55\" y1=\"145\" x2=\"55\" y2=\"277\" stroke-width=\"2\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><text x=\"64\" y=\"182\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">本地读 Miss（无人共享）</text><text x=\"64\" y=\"199\" font-size=\"12\" style=\"fill:var(--ink-2)\">独享进入 E 态，不是 S 态</text><line x1=\"36\" y1=\"285\" x2=\"36\" y2=\"153\" stroke-width=\"2\" stroke-dasharray=\"5,3\" marker-end=\"url(#arr-orange)\" style=\"stroke:var(--r-causes)\"/><text x=\"64\" y=\"254\" font-size=\"13\" style=\"fill:var(--r-causes)\">监听到别人写（OtherGetM）</text><line x1=\"665\" y1=\"145\" x2=\"665\" y2=\"277\" stroke-width=\"2\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><text x=\"656\" y=\"182\" text-anchor=\"end\" font-size=\"13\" style=\"fill:var(--accent)\">本地写：发 GetM 作废别人</text><line x1=\"686\" y1=\"285\" x2=\"686\" y2=\"153\" stroke-width=\"2.5\" stroke-dasharray=\"5,3\" marker-end=\"url(#arr-orange)\" style=\"stroke:var(--r-causes)\"/><rect x=\"505\" y=\"225\" width=\"174\" height=\"42\" rx=\"6\" style=\"fill:var(--marker)\"/><text x=\"672\" y=\"242\" text-anchor=\"end\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">监听到别人读（OtherGetS）</text><text x=\"672\" y=\"260\" text-anchor=\"end\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">发给对方并写回主存！</text><line x1=\"220\" y1=\"335\" x2=\"492\" y2=\"335\" stroke-width=\"2.5\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><rect x=\"246\" y=\"288\" width=\"228\" height=\"40\" rx=\"6\" style=\"fill:var(--marker)\"/><text x=\"360\" y=\"305\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">本地写：静默升级，零总线流量</text><text x=\"360\" y=\"322\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">不广播也不写主存，直接变脏</text><line x1=\"220\" y1=\"154\" x2=\"494\" y2=\"290\" stroke-width=\"1.8\" marker-end=\"url(#arr-blue)\" style=\"stroke:var(--accent)\"/><text x=\"242\" y=\"164\" font-size=\"12\" style=\"fill:var(--accent)\">本地写 Miss（发 GetM）</text><line x1=\"500\" y1=\"278\" x2=\"226\" y2=\"142\" stroke-width=\"1.8\" stroke-dasharray=\"5,3\" marker-end=\"url(#arr-orange)\" style=\"stroke:var(--r-causes)\"/><text x=\"472\" y=\"274\" text-anchor=\"end\" font-size=\"12\" style=\"fill:var(--r-causes)\">别人写或被踢出：写回主存并作废</text><line x1=\"220\" y1=\"285\" x2=\"494\" y2=\"149\" stroke-width=\"1.8\" stroke-dasharray=\"5,3\" marker-end=\"url(#arr-orange)\" style=\"stroke:var(--r-causes)\"/><text x=\"472\" y=\"164\" text-anchor=\"end\" font-size=\"12\" style=\"fill:var(--r-causes)\">监听到别人读：发数据并降为共享</text><rect x=\"20\" y=\"380\" width=\"680\" height=\"44\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"360\" y=\"407\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">黄金法则（SWMR）：同一地址，要么多核同处 S 只读，要么最多一核独占 E 或 M</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "结合 `coherence.pdf` 和课件 `13_multicore1.pdf`，你需要重点吃透下面 **4 个核心知识点**：\n\n### 1. 隐藏前置考点：缓存地址还原（Tag + Set Index + Block Offset）\n很多人一上来就被 `coherence.pdf` 卡住：指令给的是 `(Tag=1000, Set=12)`，但主存表里写的是 `100048`，怎么对上的？\n- 题目给了缓存参数：每个核的私有缓存是 **256B**、**Direct-Mapped（直接映射）**（每个地址只能固定放进唯一一个槽位 Set）、每条 **Cache Line（缓存行）**包含 2 个 block，每个 block 占 2 字节。\n- 算一下几何结构：\n  - 每条 Cache Line 大小 $= 2 \\times 2 = 4\\text{ Bytes}$，所以 **Block Offset（块内偏移）**占 $\\log_2(4) = 2$ 位。\n  - 总组数（Sets）$= 256 / 4 = 64$ 组，所以 **Set Index（组索引）**占 $\\log_2(64) = 6$ 位（十六进制刚好是 `0x00` 到 `0x3F`）。\n- 还原完整内存地址的方法：**把 Set 左移 2 位（即乘以 4），再拼到 Tag 后面**。\n  - 例如 `Tag=1000, Set=12`（十六进制）：`0x12 × 4 = 0x48`，拼起来就是 `100048`！\n  - 再比如 `Tag=1000, Set=3F`：`0x3F × 4 = 0xFC`，拼起来就是 `1000FC`！\n\n### 2. 为什么需要 Cache Coherence（以及 Write-Back 的代价）\n- 多核如果共用一个 L1 Cache，大家排队抢带宽会卡死；所以每个核必须有自己的 **Private Write-Back Cache（私有写回缓存）**——改数据时只先改自己缓存、标记为 **Dirty（脏）**，不立刻写回主存。\n- 痛点来了：核 B 改了自己缓存里的值，主存里还是旧的；核 C 这时去读同一个地址，如果不协调，就会从主存读到过期脏数据（课件里两台 ATM 取款余额算错的例子）。\n- 解决办法是给每个私有缓存配一个 **Cache Controller (CC，缓存控制器)**，挂在一条共享的 **Snoopy Bus（监听总线）**上：所有请求都在总线上广播，每个 CC 时刻「偷听（Snooping）」总线上的地址和操作，一旦发现别人动了自己手里有的数据，立刻按协议改状态或把最新数据发出去。\n\n### 3. MESI 协议精髓：为什么比 MSI 多一个 E 态？\n- 在三态 **MSI** 协议里，核 A 第一次读一个**完全没人共享的私有变量**，也会进入 `S` 态；紧接着核 A 想修改它时，还得专门发一次总线广播（**Upgrade Miss / GetM**）去通知别人作废，白白浪费总线带宽和延迟。\n- **MESI** 引入了 **Exclusive (E，独占且干净)** 状态：读 Miss 时如果总线上没人应答（没有其他 **Sharer，共享者**），就直接进 `E` 态。之后本地再写这个地址时，**不需要发任何总线消息，瞬间静默升级为 `M` 态（Silent Upgrade）**！\n- 另一个必考动作：**`M` 态遇到 `OtherGetS`（别人来读）**。拥有 `M` 态的核不仅要把最新数据发给请求者、自己降为 `S` 态，还必须**同步写回主存（Memory Update）**——因为一旦大家都变成 `S` 态，就没有核再背「脏数据写回」的锅了，主存必须立刻拿到最新值。\n\n### 4. Slides 里的延伸考点：协议演进与边界\n- **MOESI 的 `O (Owned)` 态**：为了省掉 `M → S` 每次都要写回主存的开销，引入 `O` 态（可以多核共享读，但由唯一一个 `O` 态核负责将来被踢出时写回主存）。\n- **Directory Protocol（目录协议）**：核数多了（比如 64 核），共享总线广播会堵死；改用点对点网络，在内存所在节点（**Home Node**）记一张账本，只记录谁是 **Owner**、哪些核是 **Sharers**，精准点对点通知。\n- **Coherence vs. Memory Consistency（内存一致性）**：Coherence 只保证**同一个地址**的读写不乱；Consistency 管的是**多个不同地址**的操作在多核间看到的先后顺序（比如因为 **Store Buffer（写缓冲区）**导致后写的 `flag=1` 先被别人看见，先写的 `A=1` 还没刷出去）。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "title": "MESI 四状态核心规则速查表",
+      "items": [
+        {
+          "name": "M (Modified)"
+        },
+        {
+          "name": "E (Exclusive)"
+        },
+        {
+          "name": "S (Shared)"
+        },
+        {
+          "name": "I (Invalid)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "权限与副本数",
+          "values": [
+            "唯一可读写（独占）",
+            "唯一可读写（独占）",
+            "多核只读（共享）",
+            "无有效数据"
+          ]
+        },
+        {
+          "aspect": "和主存是否一致",
+          "values": [
+            "不一致（Dirty 脏）",
+            "一致（Clean 干净）",
+            "一致（Clean 干净）",
+            "不适用"
+          ]
+        },
+        {
+          "aspect": "本地 Load（读）",
+          "values": [
+            "直接 Hit",
+            "直接 Hit",
+            "直接 Hit",
+            "Miss：发 GetS，无人共享进 E，有人进 S"
+          ]
+        },
+        {
+          "aspect": "本地 Store（写）",
+          "values": [
+            "直接 Hit",
+            "静默 Hit：直接变 M（不发总线）",
+            "Upgrade：发 GetM 作废别核，变 M",
+            "Miss：发 GetM，拿到数据并写后变 M"
+          ]
+        },
+        {
+          "aspect": "听到 OtherGetS（别核读）",
+          "values": [
+            "发数据给对方+写回主存，降为 S",
+            "发数据给对方，降为 S（不写主存）",
+            "保持 S，不动作",
+            "不动作"
+          ]
+        },
+        {
+          "aspect": "听到 OtherGetM（别核写）",
+          "values": [
+            "发数据给对方+写回主存，变 I",
+            "发数据/直接作废，变 I",
+            "直接作废，变 I",
+            "不动作"
+          ]
+        }
+      ],
+      "bottom": "做题盯紧两件事：I 态读 Miss 先看有没有 Sharer（决定进 E 还是 S）；M 态被别人读或踢出时，千万别忘更新主存！"
+    },
+    {
+      "t": "text",
+      "md": "### 主要考题类型与通用做题方法\n\n从这份练习和课件来看，考试通常围绕以下 **4 类题型**展开，其中**第 1 类**是绝对主角：\n\n1. **题型一：指令序列状态追踪表（Trace Table，如 `coherence.pdf`）**——最核心的大题\n   - **通用四步 SOP（照着走基本零失误）**：\n     - **第 1 步：还原内存地址**。拿到 `(Tag, Set)` 先算出完整十六进制地址（本题为 `Tag` 拼上 `Set × 4`），去 Memory 表确认当前主存值。\n     - **第 2 步：查发起核的本地状态**。看对应 `Set` 里：**Tag 是否一致** 且 **State 是否不为 `I`**。\n       - **高频坑 #1**：Tag 一致但 State 是 `I`，依然是 **Miss**！（比如 `coherence.pdf` 第 1、2、3、6、7 条全设了这个坑）。\n       - **高频坑 #2**：如果是 **Direct-Mapped** 且该 Set 原来装的是**不同 Tag 的有效行（非 `I`）**，就会触发 **Eviction（替换/踢出）**！如果被踢出的旧行是 `M` 态，必须先把它写回主存（`M: old_addr, old_val`），再装入新行。\n     - **第 3 步：扫描所有其他核的同一 Set**。\n       - 若本地是 **Load Hit**（`M/E/S`）或 **`E/M` 态 Store Hit**：不发总线，其他核和主存全不动！\n       - 若发了 `GetS`（读 Miss）：扫一遍其他核有没有**同 Tag 且非 `I`** 的行——**全没有**就进 `E` 态（从主存拿数）；**有 `S/E`** 就进 `S` 态（`E` 核降为 `S`）；**有 `M`** 就从 `M` 核拿最新数，双方都变 `S`，且**主存同步更新**！\n       - 若发了 `GetM`（写 Miss 或 `S` 态写 Upgrade）：发起核变 `M` 并写入新值；其他所有持有该地址的核（`S/E/M`）全部变 **`I`**（若原持有核是 `M`，先提供最新数据，本题因为整行两个块 `B0, B1` 全覆写且没问中间写回细节，主存不更新）。\n     - **第 4 步：按题目格式检查漏写项**。每一行都要检查三类变化：① 发起核的状态与值；② 被动受影响核的新状态；③ 主存有没有被写回（记住：**只有 `M` 态降级或被踢出时才写主存，正常 Store 到 `M` 态绝不写主存**）。\n\n2. **题型二：协议对比与总线流量/性能分析**（简答或选择题）\n   - **通用思路**：把「单核私用（读后写）」和「多核竞争（反复写）」两种场景代进去算总线事务次数。例如：为什么 MESI 比 MSI 快（省掉私有块 `S→M` 的 Upgrade 总线广播）？为什么 **Test-and-Test-and-Set（先本地读旋锁，空闲再做原子交换 `amoswap`）** 比 **Test-and-Set** 省流量（前者在 `S` 态本地自旋零总线流量，后者每次循环都发 `GetM` 抢写权限把总线打满）。\n\n3. **题型三：目录协议（Directory Protocol）消息追踪**\n   - **通用思路**：把「总线广播」换成「先问 **Home Directory（目录管家）**」。读/写 Miss 发给 Home → Home 查 **Owner / Sharers** 表 → 只给相关核发 `GetSForward` 或 `Invalidate` → 等对方回 `Ack` 和数据 → 最后发 `Unblock` 解锁目录条目。\n\n4. **题型四：Memory Consistency 合法输出判断（SC / IBM 370 / TSO）**\n   - **通用思路**：画「可见顺序（Visibility Order）」验证能否拼出给定的寄存器结果。\n     - **Sequential Consistency (SC)**：每个核内部严格保序，所有核交错排成一条全局时间线（不能绕过任何顺序）。\n     - **IBM 370**：允许 `Write → Read` 乱序（仅限不同地址），**不允许**读自己 Store Buffer 里还没全局可见的写。\n     - **TSO（x86 采用）**：允许 `Write → Read` 乱序，且**允许 Store Buffer Forwarding**（可以提前读到自己刚写的同一地址，即 Read Own Write Early）。"
+    },
+    {
+      "t": "fold",
+      "title": "《coherence.pdf》7 条指令逐行完整精解（对照核对）",
+      "md": "先记住本题地址换算规则：**`Address = Tag` 拼上 `(Set × 4)`（均为十六进制）**。所有指令连续执行、不重置状态。\n\n**初始有效缓存行**（其余均为 `I`）：\n- `A` Set 1: `S`, `112204`, `(0, 2)`\n- `B` Set 0: `M`, `101000`, `(1, 1)`（主存里 `101000` 是 `(1, 0)`）\n\n---\n\n#### Instruction 1：`B` 执行 `RD (Tag=1000, Set=12)`\n- **还原地址**：`0x12 × 4 = 0x48` → 地址 **`100048`**（主存值 `(3, 6)`）。\n- **查本地**：`B` 的 Set 12 虽然 Tag 是 `1000`，但 State 是 **`I`** → **Read Miss**！发出 `GetS`。\n- **扫其他核**：`A`、`D` 的 Set 12 为 `I`；`C` 的 Set 12 是 `E0F0` 且为 `I`。**无任何 Sharer**。\n- **结论**：主存提供 `(3, 6)`，`B` 进入 **`E`** 态。\n  - **`B: E, 100048, (3, 6)`**\n\n#### Instruction 2：`C` 执行 `RD (Tag=1000, Set=3F)`\n- **还原地址**：`0x3F × 4 = 0xFC` → 地址 **`1000FC`**（主存值 `(1, 1)`）。\n- **查本地**：`C` 的 Set 3F 为 `I` → **Read Miss**，发 `GetS`。\n- **扫其他核**：`A` 的 Set 3F 虽然 Tag=1000 但 State 是 `I`（不算共享者！），`B`、`D` 为 `I`。**无任何 Sharer**。\n- **结论**：主存提供 `(1, 1)`，`C` 进入 **`E`** 态。\n  - **`C: E, 1000FC, (1, 1)`**\n\n#### Instruction 3：`A` 执行 `RD (Tag=1000, Set=3F)`\n- **还原地址**：**`1000FC`**。\n- **查本地**：`A` 的 Set 3F 为 `I` → **Read Miss**，发 `GetS`。\n- **扫其他核**：`C` 正持有 `1000FC`，处于 **`E`** 态！\n- **结论**：`C` 监听到 `OtherGetS`，把 `(1, 1)` 发给 `A`，自己 **`E → S`**；`A` 收到数据进入 **`S`** 态。主存原本就是干净的 `(1, 1)`，不变。\n  - **`A: S, 1000FC, (1, 1)`**\n  - **`C: S, 1000FC, (1, 1)`**\n\n#### Instruction 4：`B` 执行 `WR(1, 1) (Tag=1000, Set=12)`\n- **还原地址**：**`100048`**。\n- **查本地**：第 1 步后 `B` 持有 `100048` 且处于 **`E`** 态！\n- **结论**：**E 态写命中（Silent Upgrade）**！`B` 静默升级为 **`M`** 态并写入 `(1, 1)`，不发总线、**不更新主存**（主存仍是 `(3, 6)`）。\n  - **`B: M, 100048, (1, 1)`**\n\n#### Instruction 5：`C` 执行 `RD (Tag=1000, Set=12)`\n- **还原地址**：**`100048`**。\n- **查本地**：`C` 的 Set 12 是 `I`（旧 Tag `E0F0` 已无效，无需写回）→ **Read Miss**，发 `GetS`。\n- **扫其他核**：`B` 持有 `100048` 且处于 **`M`** 态（脏数据 `(1, 1)`）！\n- **结论**：`B` 监听到 `OtherGetS`，把最新值 `(1, 1)` 发给 `C` **并同步写回主存**，`B` 降为 **`S`** 态；`C` 拿到 `(1, 1)` 进入 **`S`** 态。\n  - **`B: S, 100048, (1, 1)`**\n  - **`C: S, 100048, (1, 1)`**\n  - **`M: 100048, (1, 1)`**  *(最容易漏写的一行！)*\n\n#### Instruction 6：`A` 执行 `RD (Tag=1122, Set=5)`\n- **还原地址**：`0x05 × 4 = 0x14` → 地址 **`112214`**（主存值 `(0, 0)`）。\n- **查本地**：`A` 的 Set 5 为 `I` → **Read Miss**，发 `GetS`。\n- **扫其他核**：`B`、`C`、`D` 的 Set 5 全是 `I`，**无 Sharer**。\n- **结论**：主存提供 `(0, 0)`，`A` 进入 **`E`** 态。\n  - **`A: E, 112214, (0, 0)`**\n\n#### Instruction 7：`B` 执行 `WR(1, 1) (Tag=1122, Set=5)`\n- **还原地址**：**`112214`**。\n- **查本地**：`B` 的 Set 5 为 `I` → **Write Miss**，发 `GetM`。\n- **扫其他核**：`A` 持有 `112214` 且处于 **`E`** 态！\n- **结论**：`A` 监听到 `OtherGetM`，立刻作废变 **`I`** 态；`B` 拿到独占权进入 **`M`** 态并写入 `(1, 1)`。主存不更新（仍为 `(0, 0)`）。\n  - **`A: I, 112214, *`** *(旧值 `(0, 0)` 已作废，题目允许用 `*` 表示 don't care)*\n  - **`B: M, 112214, (1, 1)`**"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：把整份 Multicore Slides 串成一条因果链",
+      "md": "这份 `13_multicore1.pdf` 课件其实是一条环环相扣的演进路线，考试综合题常跨知识点串联：\n\n1. **为什么要有 Cache Coherence？**\n   - 共享 L1 Cache 带宽受限 → 必须给每个核配 **Private Write-Back Cache** → 同一地址出现多份副本且可能一脏一净 → 需要硬件 **Cache Coherence** 维持 SWMR + DVI。\n2. **协议为什么从 VI → MSI → MESI → MOESI 一路加状态？**\n   - **VI (MI)**：全系统只允许 1 份副本，连多核只读都要反复踢人 → 拆分出 `S` 态得到 **MSI**。\n   - **MSI**：单核私用数据「先读后写」多发一次 `GetM` 广播 → 拆分出 `E` 态得到 **MESI**。\n   - **MESI**：脏数据 `M` 被别人读时必须写回主存（即使马上又要被改） → 引入 `O` 态得到 **MOESI**，允许脏数据直接共享而不立刻刷主存。\n3. **为什么核数多了要从 Snoopy Bus 换成 Directory？**\n   - 共享总线要求每次请求都广播给所有核（$O(N)$ 流量），核数一多总线就成瓶颈。**Directory Protocol** 用 Home 节点的目录表精准点对点发消息，牺牲一点单次延迟换取高核数可扩展性。\n4. **有了完美的 Cache Coherence，为什么还会出多核 Bug？（Coherence vs. Consistency）**\n   - **Coherence** 是硬件内部机制（对软件不可见），只保证**单个地址**的读写一致。\n   - **Memory Consistency** 是硬件与程序员之间的契约（类似 ISA），规定**不同地址**之间的操作顺序。哪怕 MESI 完美运行，只要核内有 **Store Buffer** 或乱序执行，核 0 的 `A=1; flag=1;` 依然可能让核 1 先看到 `flag=1` 却读到 `A=0`。要强制保序，软件必须插 **Fence（内存屏障）** 清空 Store Buffer。"
+    }
+  ]
+}

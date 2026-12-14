@@ -1,12 +1,37 @@
 {
   "schema": 2,
   "slug": "mxnmnt1iype",
-  "title": "请你根据 coherence 这份练习覆盖到的考…",
-  "scope": "",
+  "title": "多核缓存一致性与 MESI 协议",
+  "scope": "结合多核体系结构课件与四核 MESI 练习题，吃透缓存一致性核心考点、状态转移规律与常见题型的通用解题方法。",
   "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
-  "sources": [],
-  "brief": "",
-  "starters": [],
+  "sources": [
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxnmnt1iype/files/uploads/umxnmnt1r6ace-coherence.pdf",
+      "note": "16 分四核共享嗅探总线 MESI 缓存一致性练习题，含初始缓存/主存状态表与 7 条连续读写指令。"
+    },
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxnmnt1iype/files/uploads/umxnmnt1w284m-13_multicore1.pdf",
+      "note": "Hiren Patel 教授 Unit 12 Multicore 课件（154 页），涵盖共享内存、锁同步、VI/MSI/MESI/MOESI、目录协议及内存一致性模型。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/MESI_protocol",
+      "note": "MESI 协议四种状态定义、总线事务与状态转换的标准参考资料。"
+    }
+  ],
+  "brief": "【核心定位】多核处理器为解决共享 L1 缓存的带宽与延迟瓶颈，为每个核配备私有缓存（Private Cache），但同一内存地址会在多个私有缓存中出现副本。缓存一致性（Cache Coherence）解决的核心问题是：单个内存地址被某个核改写后，其他核如何看到最新值。即使改用写通缓存（Write-Through）也无法解决一致性，因为别的核私有缓存里仍可能留着旧副本（课件 p.47-54）。\n\n【系统组成与练习题关键参数】\n1. 练习题架构（coherence.pdf）：四核 A/B/C/D，每核配私有 256B 直接映射（Direct-Mapped）数据缓存（$）与缓存控制器（CC），通过共享嗅探总线 COMMON-BUS（CB）连接主存 MEMORY；采用 MESI 协议，仅考虑稳定态，不考虑瞬态（Transient States）；未列出的 Set 默认为 Invalid。\n2. 缓存几何与地址换算（高频易错点）：字节寻址，每条缓存行含 2 个块 B0、B1，每块 2B，故行大小 = 4B（块内偏移 Offset 占 2 bit）；总容量 256B / 4B = 64 个 Set（Set# 为 0x00~0x3F，占 6 bit）。因此 16 进制主存地址与 (Tag, Set) 的精确换算关系为 Address = (Tag << 8) | (Set << 2)，例如 (Tag=1000, Set=12) -> 0x12<<2 = 0x48 -> 100048；(Tag=1000, Set=3F) -> 0x3F<<2 = 0xFC -> 1000FC；(Tag=1122, Set=5) -> 0x05<<2 = 0x14 -> 112214。\n3. 练习题 7 条指令完整覆盖的考点链：Inst1 B读100048（I->E，无共享者读缺失，主存供数）；Inst2 C读1000FC（I->E，A虽有Tag=1000但状态为I不算共享者）；Inst3 A读1000FC（C从E响应OtherGetS给数据并降为S，A入S）；Inst4 B写100048（E->M 静默升级，无总线事务不改主存）；Inst5 C读100048（B从M响应OtherGetS，发数据给C并同步写回主存M:100048,(1,1)，B和C均变S）；Inst6 A读112214（I->E）；Inst7 B写112214（B发GetM，A从E响应OtherGetM变I，B入M写入(1,1)）。\n\n【课件知识脉络（13_multicore1.pdf）】\n1. 两大不变量（p.57）：SWMR（Single-Writer-Multiple-Reader，单写多读：任意逻辑时刻，同一地址要么仅一个核可写，要么多个核只读）与 DVI（Data-Value Invariant，数据值不变性：读到的值必须等于最近一次写入的值）。\n2. 协议演进：VI/MI（p.59-63，只允许全局单副本，只读共享也互相踢出）-> MSI（p.64-76，拆分 V 为 M 和 S，写 S 需发 Upgrade GetM 使他人失效）-> MESI（p.77-89，新增 E 态避免私有数据先读后写时的 Upgrade 总线开销，状态表见 p.79/slide 85，状态图见 p.80/slide 87）-> MOESI（p.112-113，新增 O 态由拥有者直接供数并延后写回，避免 M->S 时频繁写回共享缓存/主存）。\n3. 扩展与延伸：总线广播在核数多时不具扩展性，需改用目录协议（Directory Protocol，p.90-111，Home 节点记录 Owner 与 Sharers，点对点通知）；区分缓存一致性（单地址更新如何可见）与内存一致性模型（Memory Consistency，p.114-152，多地址操作对外的可见顺序，含 Store Buffer 导致的重排、Strict Consistency、Sequential Consistency、IBM 370、TSO 及 Fence 内存屏障）。\n\n【核心术语（附大白话）】\n- Cache Coherence（缓存一致性）：让多核各自缓存里的同一块内存数据别互相打架，谁读都能读到最新值。\n- Snooping Bus（嗅探总线）：所有核共用一根大喇叭总线，谁缺数据一喊，大家都能同时听见并检查自己缓存。\n- MESI 四态：M（Modified，已修改：只有我有且改过，比主存新，脏数据）；E（Exclusive，独占：只有我有且没改过，和主存一致，干净数据）；S（Shared，共享：可能别人也有，干净只读，想写得先通知别人作废）；I（Invalid，无效：数据作废不能用）。\n- GetS / GetM / PutM（总线请求）：GetS 是「我要读一份共享副本」；GetM 是「我要独占并修改，别人有副本的都作废」；PutM 是「我把脏数据踢出缓存写回主存」。\n- OtherGetS / OtherGetM（嗅探到的远端事件）：听见别的核发了读缺失或写缺失请求，自己控制器据此改状态或转发数据。\n- Silent Upgrade（静默升级）：MESI 中处于 E 态的块遇到本地写，因为确定别人没有副本，直接本地变 M，不发总线消息。\n- Upgrade Miss（升级缺失）：处于 S 态的块遇到本地写，虽有数据但没写权限，必须发 GetM 让其他核的 S 副本失效。\n- Directory Protocol（目录协议）：不靠广播喊话，而是由主存旁的「登记簿」记清谁有副本，精准点对点发消息。\n- Memory Consistency（内存一致性）：规定不同内存地址的读写顺序在多核眼里能乱序到什么程度，和单地址的缓存一致性是两码事。\n\n【常见误解】\n1. 只看 Tag 匹配不管 State：缓存里 Tag 相同但状态是 I 时仍是缺失，既不能命中，也不算其他核读缺失时的共享者。\n2. 忽略 (Tag, Set) 到主存地址的位拼接：直接拿 Set 当低位字节偏移，导致查错主存行。\n3. 误以为 E 态写命中需要发总线广播或更新主存：E->M 是完全本地静默完成的。\n4. 误以为 M 态遇到 OtherGetS 只把数据传给请求核：在标准 MESI（课件 p.79、p.88-89）中，M->S 时必须同时把脏数据写回主存（或下级共享缓存），否则两个核都变 S 后没人负责脏数据写回；这也是课件引入 MOESI 的 O 态的原因。\n5. 误以为写了新值就立刻改主存：MESI 配写回缓存（Write-Back），写入只改当前核缓存并置 M，主存保持旧值直到被替换或被其他核读/写触发写回。\n6. 混淆 Coherence 与 Consistency：前者管「同一个地址 A 的最新值」，后者管「A 和 flag 两个地址谁先被别的核看见」。\n\n【可动手验证的办法】\n1. 四步通用推演法做表：每条指令严格按「(1) 算地址与查本地命中/缺失 -> (2) 确定本地发出的总线事务（无 / GetS / GetM） -> (3) 扫描所有其他核的对应 Set+Tag（仅非 I 有效）按 MESI 状态表更新状态与是否供数/写回主存 -> (4) 更新发起核的状态与数据」执行。\n2. 不变量自检：每做完一行，用 SWMR（全局至多一个 M 或 E，且 M/E 不与 S 共存）和 DVI（最新写的值一定在唯一的 M 里，或在所有 S 与主存里一致）反向验算。\n3. 代码验证：可用简短 Python 脚本验证 `(tag << 8) | (set_idx << 2)` 地址映射，并模拟 MESI 状态表跑通 7 条指令核对每步输出。",
+  "starters": [
+    "练习题里只给了 Tag 和 Set，怎么准确换算成主存表里的十六进制地址？另外状态是 I 但 Tag 一样的行算不算命中或共享者？",
+    "能不能一步步带我把 coherence.pdf 里这 7 条指令推演一遍，重点标出每一步触发了什么总线事件、主存什么时候会被写回？",
+    "课件后面还讲了 Directory 目录协议、MOESI 的 O 状态和 Memory Consistency（SC/TSO），考试时这些和 MESI 题型有什么联系和常见考法？"
+  ],
   "createdAt": "2026-12-14T18:50:11.527Z",
-  "preparing": true
+  "threadSessions": {
+    "__root__": {
+      "id": "8674f7f3-53c5-4744-aef0-9571f5ff195b",
+      "accountId": "acct-mxjkfxe0-9b5a",
+      "syncedAt": 1797274362929,
+      "profileHash": "718c11c25269",
+      "childIndexHash": ""
+    }
+  }
 }
