@@ -1,0 +1,16 @@
+{
+  "id": "mxmxa6py3tle",
+  "at": "2026-12-14T06:59:45.670Z",
+  "q": "所以对于 scoreboard （第一题）这样的题目，是不是可以整理成这样的做题思路\n1. 先顺序 fill DS, 如果没有 WAW（没有发现上面更老的指令写入同一个 reg）也没有 FU structural hazard（没有发现上面更老的指令写入同一个 FU），则每往下填一行填入时间 + 1。otherwise = max(time + 1, WB_youngest_older_insn_with_same_FU_or_rd) -> 前提，WB 有前半拍写入后半拍读取，不然对于 FU 是 max(time + 1, WB_youngest_older_insn_with_same_FU)，对于 WAW 是 max(time + 1, WB_youngest_older_insn_with_same_rd + 1)\n2. 然后对于在 DS 列写的表达式，从上往下开始计算表达式具体值 by filling 对应的行以上的所有行的 IS / EX / WB 包括表达式取决于的那个行。在这个过程中：\n- IS -> EX (要填入表的 IS 结束时间) always = max(DS + 1, WB_youngest_older_insn_with_rs1_as_rd, WB_youngest_older_insn_with_rs2_as_rd); \n- EX -> WB （要填入表的 EX 结束时间） = IS 结束时间 + FU 需要的时间；\n- WB 结束时间 需要先 check 是否有 WAR by 看更老的指令里面有没有 (R1 == R 且 T1 == 空) 或 (R2 == R 且 T2 == 空) 且还未 IS，如果有则 = max(max(max(IS_older_insn_with_rd_as_rs1), max(IS_older_insn_with_rd_as_rs2)) + 1, time + 1), otherwise 直接 time + 1?",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "### 顺手拿走 2 个实战提醒\n\n- **Stalls 表怎么零失误同步填？** 每算完一行，立刻做 3 个“有没有被顶大”的对比：\n  - `DS`：哪一项严格大于 $\\text{DS}[i-1] + 1$，就记哪一项 stall（`WB(同 Rd)` 顶大 → **WAW**；`WB(同 FU)` 顶大 → **FU Structural**）；\n  - `IS`：只要 $\\text{IS}[i] > \\text{DS}[i] + 1$ → 记 **RAW**；\n  - `WB`：只要 $\\text{WB}[i] > \\text{EX}[i] + 1$ → 记 **WAR**。\n- **适用边界警告**：这套逐行公式法是 **Scoreboard 专属神技**；到了第二题 **P6** 和第三题 **R10K**，因为有 **2-wide 超标量、固定容量 ROB/RS/Free List 池子、以及单条 CDB 抢占**，行与行之间的资源回收会交叉影响，切记还是回到**按时钟周期推进**，不要硬套逐行公式！"
+    },
+    {
+      "t": "fold",
+      "title": "用你的终极逐行公式，30 秒现场验算第一题全部 6 行（点击展开）",
+      "md": "直接套上面的 5 条公式，从 ID 0 一路算到 ID 5：\n\n- **ID 0 `FSUB f1, f2, f0`（FAdd, L=3）**\n  - `DS = 1`（题给）；`T1 = -, T2 = -`；`IS = 1 + 1 = 2`；`EX = 2 + 3 = 5`；`WB = 5 + 1 = 6`。\n- **ID 1 `FLW f1, 0(x2)`（Load, L=1）**\n  - `DS = max(1+1, 同FU无, 同Rd[ID0]=6) = 6`（> 2 → 记 **WAW**）；`T1 = -, T2 = -`；`IS = 6 + 1 = 7`；`EX = 7 + 1 = 8`；`WB = 8 + 1 = 9`。\n- **ID 2 `FMUL f2, f1, f1`（FMul, L=7）**\n  - `DS = max(6+1, 无, 无) = 7`；写 `f1` 最近老指令是 ID 1 (`WB=9 > 7`) → `T1 = Load, T2 = Load`；\n  - `IS = max(7+1, 9, 9) = 9`（> 8 → 记 **RAW**）；`EX = 9 + 7 = 16`；`WB = max(16+1, 读f2的ID0: 2+1) = 17`。\n- **ID 3 `FADD f0, f2, f3`（FAdd, L=3）**\n  - `DS = max(7+1, 同FU[ID0]=6, 无) = 8`；写 `f2` 的 ID 2 (`WB=17 > 8`) → `T1 = FMul`，无写 `f3` → `T2 = -`；\n  - `IS = max(8+1, 17) = 17`（> 9 → 记 **RAW**）；`EX = 17 + 3 = 20`；`WB = max(20+1, 读f0的ID0: 2+1) = 21`。\n- **ID 4 `FLW f3, 16(x1)`（Load, L=1）**\n  - `DS = max(8+1, 同FU[ID1]=9, 无) = 9`；`T1 = -, T2 = -`；`IS = 9 + 1 = 10`；`EX = 10 + 1 = 11`；\n  - `WB = max(11+1, 读f3的ID3: 17+1) = 18`（> 12 → 记 **WAR**！）。\n- **ID 5 `FLW f1, 12(x1)`（Load, L=1）**\n  - `DS = max(9+1, 同FU[ID4]=18, 同Rd[ID1]=9) = 18`（> 10 → 记 **FU Structural**！）；`T1 = -, T2 = -`；\n  - `IS = 18 + 1 = 19`；`EX = 19 + 1 = 20`；`WB = max(20+1, 读f1的ID2: 9+1) = 21`。\n\n全部 6 行、24 个时间格和所有 `T1/T2`、Stall 原因，**和官方答案一字不差！**"
+    }
+  ]
+}
