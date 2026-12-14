@@ -1,0 +1,32 @@
+{
+  "id": "mxnpllsjp8a2",
+  "at": "2026-12-14T20:12:27.667Z",
+  "q": "这个部分怎么理解？",
+  "thread": "mxnpknn2ksqx",
+  "anchor": {
+    "qa": "mxnpfl5uupo8",
+    "start": 840,
+    "end": 1272,
+    "text": "1. 地址怎么选槽位（B0–B3），数据怎么填？\n\n题目给的私有缓存是 Direct-Mapped（直接映射），一共 4 个槽位（B0, B1, B2, B3），每个块装两个 4B 的字，所以一块是 8B。\n12 位地址里：最低 3 位是 Offset（log⁡28=3\\log_2 8 = 3log2​8=3），紧挨着的 2 位是 Index（log⁡24=2\\log_2 4 = 2log2​4=2），用来选 B0–B3。\n偷懒速查规律：主存地址每加 0x08（8 字节），槽位就往后顺移一格，四个一循环：\n0x100, 0x120 → B0 ｜ 0x108, 0x128 → B1 ｜ 0x110, 0x130 → B2 ｜ 0x118 → B3。\n\n\n写数据时改哪半边？ 题目说 least significant word on the right（低位字在右边），所以 WRITE 120, 80 只改右边那两位，原来的 00 20 变成 00 80。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这一段讲的是「拿到一个内存地址，怎么定位到缓存里具体改哪几个字节」：在 **Direct-Mapped Cache（直接映射缓存）**里，12 位地址从右往左被切成三段——最低 3 位 **Offset（块内偏移）**管 8 字节块里的位置（所以地址每加 `0x08` 就跨过一整块），紧挨着的 2 位 **Index（槽位索引）**决定放进 `B0` 到 `B3` 哪一格，最高 7 位 **Tag（标签）**用来核对门牌号；而一个 8 字节块里并排装着两个 4 字节的 **Word（字）**，题目规定 **least significant word on the right（低位字放右边）**，所以往块开头地址 `0x120` 写入 `80` 时，只覆盖右半边，左半边存着 `0x124` 的 `00` 保持不动。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "地址 0x120 怎么选槽位并改写右半边",
+      "alt": "把 12 位地址 0x120 切成 Tag、Index、Offset 三段，Index 选中 B0 槽位，槽位里左右分放高位字 0x124 和低位字 0x120，写入 80 只改右边。",
+      "svg": "<svg viewBox=\"0 0 300 284\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"150\" y=\"22\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">以地址 0x120 为例（共 12 位）</text><rect x=\"12\" y=\"34\" width=\"90\" height=\"50\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"57\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Tag (7位)</text><text x=\"57\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">核对门牌号</text><rect x=\"102\" y=\"34\" width=\"92\" height=\"50\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"148\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Index (2位)</text><text x=\"148\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">00 选 B0 格</text><rect x=\"194\" y=\"34\" width=\"94\" height=\"50\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"241\" y=\"54\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Offset (3位)</text><text x=\"241\" y=\"73\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">块内占 8 字节</text><line x1=\"148\" y1=\"84\" x2=\"148\" y2=\"124\" marker-end=\"url(#arr)\" style=\"stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"156\" y=\"109\" font-size=\"13\" style=\"fill:var(--ink-2)\">每加 8 字节换下一格</text><rect x=\"12\" y=\"128\" width=\"276\" height=\"146\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"24\" y=\"148\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">槽位 B0（一整块共 8 字节，分两半）</text><rect x=\"22\" y=\"158\" width=\"124\" height=\"78\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"84\" y=\"177\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">高位字 0x124</text><text x=\"84\" y=\"200\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">00</text><text x=\"84\" y=\"222\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">本次写入不改动</text><rect x=\"154\" y=\"158\" width=\"124\" height=\"78\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"216\" y=\"177\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">低位字 0x120</text><text x=\"216\" y=\"200\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">20 改写为 80</text><text x=\"216\" y=\"222\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">低位在右，改这里</text><text x=\"150\" y=\"260\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">往 0x120 写入 80 后，整块变成 00 80</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 34,
+      "end": 86,
+      "text": "在 **Direct-Mapped Cache（直接映射缓存）**里，12 位地址从右往左被切成三段——"
+    }
+  ]
+}
