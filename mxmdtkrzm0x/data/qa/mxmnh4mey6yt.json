@@ -1,0 +1,131 @@
+{
+  "id": "mxmnh4mey6yt",
+  "at": "2026-12-14T02:25:13.382Z",
+  "q": "请你给我用简单易懂的方式进一步详细呈现和讲解这个部分的思路，覆盖完整的这个部分的 slides 的内容和演进逻辑",
+  "thread": "mxmnfl4a0a7d",
+  "anchor": {
+    "qa": "mxmdw8n99yw0",
+    "start": 3446,
+    "end": 4754,
+    "text": "2. 锁的 5 步演进：从错到对，再到快（Slide 19–27）\n怎么真正把 acquire(lock) 和 release(lock) 造出来？课件一步步踩坑、一步步升级：\n\n纯软件自旋锁（Spin Lock，Slide 19–20）—— 错！写成 while (lock != 0) {} lock = 1;（汇编是 lw 查 0 → addi 加 1 → sw 写 1）。看似直觉，实则完全无效：两个线程可以同时在 lw 时都看到 lock == 0，然后双双把 1 写进去，一起冲进临界区！根源在于读和写之间可以被插队，不具备 Atomicity（原子性，不可分割的整体操作）。\n系统调用锁（SYSCALL Lock，Slide 21）—— 对，但太慢！让操作系统内核在检查并修改 lock 前后执行 disable_interrupts / enable_interrupts（关中断/开中断）。虽然单核下保证了原子性，但每次加锁都要陷入内核做系统调用，开销大到难以接受。\n硬件原子指令 amoswap / Test-and-Set Lock（Slide 22, 25）—— 对！在指令集（ISA）里直接增加硬件原子交换指令 amoswap x1, 0(&lock)（把“读出内存旧值到 x1，同时把 1 写入内存”焊死成一步不可打断的动作）。如果换回来的旧值是 1（别人占着），就继续循环；如果换回来是 0（原本空闲，且自己已经把它改成了 1），就成功拿到锁！这类锁叫 Test-and-Set Lock。\n拆成 RISC 友好的 LR/SC 指令对（Slide 23–24）—— 硬件更易实现！单条 amoswap 又要读内存又要写内存，还要临时锁住别的核，非常不符合 RISC 精简指令的设计哲学。于是现代 RISC 架构（如 RISC-V）把它拆成一对乐观锁指令：**LR（Load-Reserved，加载保留）**与 SC（Store-Conditional，条件存储）：\n执行 LR 时，读取锁的值，并让硬件偷偷记住这个地址处于“保留（Reserved）”状态；\n执行 SC 时，硬件检查“从 LR 到现在，有没有别的核动过这个地址？”——如果动过，写入作废并返回 1（失败，重来）；如果没动过，才真正写入、清除保留并返回 0（成功）。\n\n\nTest-and-Set 的性能陷阱 → TTAS 优化（Slide 26–27）—— 既对又快！假设有 3 个核：P2 拿着锁在临界区里干活，P0 和 P1 在外面死等。如果用普通 Test-and-Set，P0 和 P1 会在死循环里疯狂执行 amoswap（每次都包含写操作 sw / SC），导致核间互联总线被海量无用的写请求塞爆！解法是 Test-and-Test-and-Set (TTAS)：在执行 amoswap 之前，先加一层普通的只读 lw 循环，安静地在自己的私有缓存里原地自旋检查；只有看到 lock 真的变成 0 时，才出手执行一次 amoswap 去抢锁。特别注意：TTAS 不是新发明的硬件指令，仅仅是换了一种软件写法！"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "Slide 19–27 讲的是造一把多核锁的**三关闯关史**：先用硬件把“读+改+写”焊死，解决**正确性**（Slide 19–22）；再把霸道的单条复合指令拆成乐观指令对，解决 **RISC 硬件实现难度**（Slide 23–24）；最后套一层只读自旋，解决多核抢锁时的**总线拥堵**（Slide 25–27）。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "锁的 5 步演进：从错到对，再到硬件友好与高效",
+      "alt": "5行自上而下的演进阶梯图：依次展示纯软件自旋锁交错翻车、内核关中断系统调用锁开销大、硬件原子交换 amoswap、RISC 友好的 LR/SC 乐观指令对，以及只在本地缓存只读等待的 TTAS 优化",
+      "steps": [
+        {
+          "say": "Spin Lock（纯软件自旋锁）靠循环读再改写 1，但读和写之间会被插队，两线程都读到 0 后双双冲进临界区。"
+        },
+        {
+          "say": "SYSCALL Lock 请内核关中断保原子，终于对了；但每次抢锁都要陷入内核，系统调用开销太大，跑起来太慢。"
+        },
+        {
+          "say": "amoswap 用硬件把读与写焊成一步，无需进内核即实现 Test-and-Set；但单指令既读又写，不够 RISC。"
+        },
+        {
+          "say": "拆成 LR/SC 乐观指令对：先加载并保留盯梢，写时若无人改动才落盘，既保原子性又贴合 RISC 流水线。"
+        },
+        {
+          "say": "3 核竞争时疯狂写会塞爆互联总线；TTAS 先用只读 lw 在本地缓存静等，看到变 0 再抢锁，纯软件改写大提速。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 532\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"arr-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arr-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L8,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker></defs><g data-step=\"1\"><rect x=\"12\" y=\"12\" width=\"282\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect data-step=\"1-1\" x=\"10\" y=\"10\" width=\"286\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect x=\"22\" y=\"22\" width=\"54\" height=\"26\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"49\" y=\"40\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Thread 0</text><rect x=\"22\" y=\"62\" width=\"54\" height=\"26\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"49\" y=\"80\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Thread 1</text><rect x=\"110\" y=\"34\" width=\"72\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"146\" y=\"52\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Mem lock</text><text x=\"146\" y=\"69\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">均读到 0</text><line x1=\"76\" y1=\"35\" x2=\"108\" y2=\"48\" style=\"stroke:var(--r-contrast);stroke-width:1.5\" marker-end=\"url(#arr-red)\"/><line x1=\"76\" y1=\"75\" x2=\"108\" y2=\"62\" style=\"stroke:var(--r-contrast);stroke-width:1.5\" marker-end=\"url(#arr-red)\"/><rect x=\"204\" y=\"28\" width=\"80\" height=\"54\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-dasharray:4,3\"/><text x=\"244\" y=\"51\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">双双进入</text><text x=\"244\" y=\"70\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">临界区!</text><line x1=\"182\" y1=\"55\" x2=\"202\" y2=\"55\" style=\"stroke:var(--r-contrast);stroke-width:1.5\" marker-end=\"url(#arr-red)\"/><g data-say=\"1\"><text x=\"308\" y=\"34\" font-size=\"15.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Spin Lock</tspan>（纯软件自旋锁）靠循环读</text><text x=\"308\" y=\"56\" font-size=\"15.5\" style=\"fill:var(--ink)\">再改写 1，但读和写之间会被插队，</text><text x=\"308\" y=\"78\" font-size=\"15.5\" style=\"fill:var(--ink)\">两线程都读到 0 后双双冲进临界区。</text></g></g><g data-step=\"2\"><rect x=\"12\" y=\"114\" width=\"282\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect data-step=\"2-2\" x=\"10\" y=\"112\" width=\"286\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect x=\"22\" y=\"132\" width=\"62\" height=\"52\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink)\"/><text x=\"53\" y=\"154\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">用户程序</text><text x=\"53\" y=\"173\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">acquire</text><line x1=\"106\" y1=\"122\" x2=\"106\" y2=\"194\" style=\"stroke:var(--r-causes);stroke-width:2.5;stroke-dasharray:5,3\"/><text x=\"106\" y=\"197\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--r-causes)\">陷入内核开销大</text><line x1=\"84\" y1=\"154\" x2=\"128\" y2=\"154\" style=\"stroke:var(--ink);stroke-width:1.5\" marker-end=\"url(#arr-ink)\"/><rect x=\"132\" y=\"126\" width=\"152\" height=\"58\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"208\" y=\"147\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">OS 内核关中断</text><text x=\"208\" y=\"166\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">lw → 改 1 → sw 不可打断</text><g data-say=\"2\"><text x=\"308\" y=\"136\" font-size=\"15.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">SYSCALL Lock</tspan> 请内核关中断保原子，</text><text x=\"308\" y=\"158\" font-size=\"15.5\" style=\"fill:var(--ink)\">终于对了；但每次抢锁都要陷入内核，</text><text x=\"308\" y=\"180\" font-size=\"15.5\" style=\"fill:var(--ink)\">系统调用开销太大，跑起来太慢。</text></g></g><g data-step=\"3\"><rect x=\"12\" y=\"216\" width=\"282\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect data-step=\"3-3\" x=\"10\" y=\"214\" width=\"286\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect x=\"22\" y=\"230\" width=\"134\" height=\"60\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"89\" y=\"254\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">硬件焊死 amoswap</text><text x=\"89\" y=\"275\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">读旧值 + 写 1 一步完成</text><line x1=\"156\" y1=\"248\" x2=\"186\" y2=\"240\" style=\"stroke:var(--ok);stroke-width:1.5\" marker-end=\"url(#arr-ok)\"/><text x=\"190\" y=\"245\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">换回 0：抢锁成功</text><line x1=\"156\" y1=\"272\" x2=\"186\" y2=\"280\" style=\"stroke:var(--r-causes);stroke-width:1.5\" marker-end=\"url(#arr-ink)\"/><text x=\"190\" y=\"284\" font-size=\"13\" style=\"fill:var(--r-causes)\">换回 1：原地重试</text><g data-say=\"3\"><text x=\"308\" y=\"238\" font-size=\"15.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">amoswap</tspan> 用硬件把读与写焊成一步，</text><text x=\"308\" y=\"260\" font-size=\"15.5\" style=\"fill:var(--ink)\">无需进内核即实现 <tspan font-weight=\"bold\">Test-and-Set</tspan>；</text><text x=\"308\" y=\"282\" font-size=\"15.5\" style=\"fill:var(--ink)\">但单指令既读又写，不够 RISC。</text></g></g><g data-step=\"4\"><rect x=\"12\" y=\"318\" width=\"282\" height=\"88\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect data-step=\"4-4\" x=\"10\" y=\"316\" width=\"286\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect x=\"22\" y=\"330\" width=\"112\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"78\" y=\"350\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">LR 加载保留</text><text x=\"78\" y=\"368\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">读值并盯住地址</text><line x1=\"134\" y1=\"353\" x2=\"158\" y2=\"353\" style=\"stroke:var(--accent);stroke-width:1.5\" marker-end=\"url(#arr-acc)\"/><rect x=\"162\" y=\"330\" width=\"122\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"223\" y=\"350\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">SC 条件存储</text><text x=\"223\" y=\"368\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">无人改动才写(返 0)</text><text x=\"153\" y=\"396\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-causes)\">若中途有他核改过该地址，作废返回 1 重来</text><g data-say=\"4\"><text x=\"308\" y=\"340\" font-size=\"15.5\" style=\"fill:var(--ink)\">拆成 <tspan font-weight=\"bold\">LR/SC</tspan> 乐观指令对：先加载并</text><text x=\"308\" y=\"362\" font-size=\"15.5\" style=\"fill:var(--ink)\">保留盯梢，写时若无人改动才落盘，</text><text x=\"308\" y=\"384\" font-size=\"15.5\" style=\"fill:var(--ink)\">既保原子性又贴合 RISC 流水线。</text></g></g><g data-step=\"5\"><rect x=\"12\" y=\"420\" width=\"282\" height=\"96\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><rect data-step=\"5-5\" x=\"10\" y=\"418\" width=\"286\" height=\"100\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect x=\"22\" y=\"430\" width=\"120\" height=\"50\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"82\" y=\"451\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">只读 lw 本地自旋</text><text x=\"82\" y=\"470\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">在私有缓存安静等</text><line x1=\"142\" y1=\"455\" x2=\"170\" y2=\"455\" style=\"stroke:var(--accent);stroke-width:1.5\" marker-end=\"url(#arr-acc)\"/><rect x=\"174\" y=\"430\" width=\"110\" height=\"50\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"229\" y=\"451\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">看到 lock=0</text><text x=\"229\" y=\"470\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">才出手 amoswap</text><text x=\"153\" y=\"504\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ok)\">大幅削减无用总线写流量（纯软件改写）</text><g data-say=\"5\"><text x=\"308\" y=\"442\" font-size=\"15.5\" style=\"fill:var(--ink)\">3 核竞争时疯狂写会塞爆互联总线；</text><text x=\"308\" y=\"464\" font-size=\"15.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">TTAS</tspan> 先用只读 lw 在本地缓存静等，</text><text x=\"308\" y=\"486\" font-size=\"15.5\" style=\"fill:var(--ink)\">看到变 0 再抢锁，纯软件改写大提速。</text></g></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "下面严格对照 Slide 17–27 的每一页内容、RISC-V 汇编与隐含前提，把 5 步演进的底层逻辑彻底讲透。\n\n### 前提起点（Slide 17–18）：为什么需要 `acquire` 和 `release`？\n在银行取款例子里，我们要用锁把“查余额 → 扣款 → 写回”包成一个 **Critical Section（临界区，同一时刻只允许一个线程进入的敏感代码段）**。Slide 18 展示了理想画面：Thread 0 进门后中途被中断，Thread 1 调用 `acquire(lock)` 就会在门口 **Spin（自旋等待）**，直到 Thread 0 写回并 `release(lock)`，Thread 1 才能进门。\n\n课件在 Slide 18 扔出核心问题：**`acquire(lock)` 和 `release(lock)` 自己该怎么用汇编实现？**\n\n---\n\n### 第一步：纯软件 Spin Lock（Slide 19–20）—— 直观但完全错误\n最容易想到的做法，是在共享内存里放一个变量 `lock`（`0` 表示空闲，`1` 表示被占）。\n- **`acquire(lock)`**：`while (lock != 0) {} lock = 1;`\n- **`release(lock)`**：`lock = 0;`\n\nSlide 19 给出的 RISC-V 汇编非常直观：\n```asm\n# acquire(lock):\nA0: lw   x6, 0(&lock)   # 把内存里的 lock 读进寄存器 x6\nA1: bne  x6, x0, A0     # 如果 x6 != 0（锁被人占着），跳回 A0 原地打转\nA2: addi x6, x6, 1      # 此时 x6 == 0，加 1 准备上锁\nA3: sw   x6, 0(&lock)   # 把 1 写回内存，宣布“锁归我了”\n\n# release(lock):\nR0: sw   x0, 0(&lock)   # RISC-V 中 x0 恒为 0，直接写回 0 解锁\n```\n**为什么错（Slide 20）？**  \n因为 `A0`（读）到 `A3`（写）之间是**分开的四条指令**，不具备 **Atomicity（原子性，不可分割的整体操作）**。Slide 20 的时序图画得很清楚：如果 `lock` 初始为 `0`，Thread 0 刚执行完 `A0: lw` 读到 `0`，还没来得及执行 `A3: sw`，Thread 1 也执行了 `A0: lw` 读到 `0`——结果两人双双通过 `bne` 检查，双双把 `1` 写回内存，一起冲进 `CRITICAL_SECTION`！  \n**本质讽刺**：我们造锁本来是为了保护银行余额的“读-改-写”不被插队，结果锁自己的“读-改-写”照样被插队了（*Same problem as before!*）。\n\n---\n\n### 第二步：SYSCALL Lock（Slide 21）—— 对了，但慢到不可接受\n既然怕在读和写之间被切走，那就让操作系统内核出面，通过 **System Call（系统调用）** 临时关掉硬件中断，强行禁止线程切换：\n```asm\nACQUIRE_LOCK:\nA0: enable_interrupts     # 关键细节！抢锁失败跳回这里时先开一下中断\nA1: disable_interrupts    # 关中断：从 A1 到 A6 形成不可打断的 atomic 区\nA2: lw   x6, 0(&lock)\nA3: bne  x6, x0, A0       # 锁被占着就跳回 A0 重试\nA4: addi x6, x6, 1\nA5: sw   x6, 0(&lock)\nA6: enable_interrupts     # 抢到锁后恢复中断\nA7: return\n```\n- **补齐一个容易漏看的精妙细节**：为什么 `A0` 要写一句 `enable_interrupts`？因为如果 `lock` 已经被别人占着，`A3: bne` 会跳回 `A0` 重试；如果不先开一下中断，单核上拿锁的那个线程永远得不到调度去释放锁，系统就会当场死锁！\n- **为什么淘汰它？** 首先，**System Call Overhead（系统调用开销）** 极大：每次加锁都要从用户态陷入内核态、保存现场、再返回用户态，比临界区本身还慢。其次（隐含前提），关中断只能管住**本核**不发生中断切换，在真正的多核处理器上，另一个核照样能同时访存，光靠单核关中断根本挡不住别的核。"
+    },
+    {
+      "t": "text",
+      "md": "### 第三步：硬件原子指令 `amoswap` / Test-and-Set Lock（Slide 22, 25）—— 用户态就能做对\n既然软件自己拼不出原子性、找内核又太贵，唯一的正路就是**在指令集架构（ISA）里直接造一条硬件原子指令**。Slide 22 给出 RISC-V 里的 **Atomic Swap（原子交换指令）**：`amoswap x1, 0(&lock)`。\n\n它在硬件层面把下面三件事**焊死成一个不可打断的整体**：\n```asm\nmov x1 -> x2          # 暂存寄存器 x1 里的值（预先设为 1）\nlw  0(&lock) -> x1    # 把内存 lock 的旧值读到 x1\nsw  x2 -> 0(&lock)    # 把 1 写进内存 lock\n```\n于是 `acquire(lock)` 浓缩成短短两行（前提：进入前 `x1 = 1`）：\n```asm\nA0: amoswap x1, 0(&lock)\nA1: bne     x1, x0, A0\n```\n**盯紧这个神来之笔**：\n- 如果 `lock` 原本是 **`1`（忙碌）**：你拿手里的 `1` 去和内存里的 `1` 交换——内存还是 `1`（没破坏别人上的锁），你换回来 `x1 = 1`，满足 `bne x1, x0, A0` 继续循环（而且 `x1` 恰好还是 `1`，下一轮不用重新赋值！）。\n- 如果 `lock` 原本是 **`0`（空闲）**：你拿手里的 `1` 去和内存里的 `0` 交换——内存瞬间变成 `1`（锁已经归你了！），你换回来 `x1 = 0`，`bne` 不成立，直接跳出循环进入临界区！\n\nSlide 25 验证了它的正确性：哪怕 Thread 0 和 Thread 1 同时执行 `amoswap`，硬件保证两者必有先后，先到的换走 `0` 进门，后到的只能换回 `1` 在外面乖乖自旋。这类用原子读改写指令造出来的锁统称为 **Test-and-Set Lock（测试并置位锁）**。\n\n---\n\n### 第四步：从 `amoswap` 拆成 `LR/SC` 指令对（Slide 23–24）—— 解决 RISC 硬件实现痛点\nSlide 23 话锋一转：站在软件角度 `amoswap` 很爽，但站在**芯片硬件设计师**的角度，实现 `amoswap` 非常别扭（课件连用两个 *yuck* 吐槽）：\n1. **霸道锁资源**：为了防止读和写之间别人插队，硬件必须临时挡住其他核访问内存/缓存（*blocking access by other threads temporarily*）。\n2. **违背 RISC 哲学**：RISC 流水线讲究一条指令只做一件简单事（要么只 load，要么只 store）；把 load 和 store 塞进同一条指令，处理器内部不得不把它拆成多条 **Micro-ops（微操作）**，可拆开之后又得费劲保证微操作之间不被插队。\n\n**解法（Slide 24）**：化“悲观霸道锁总线”为“乐观盯梢”，拆成一对符合 RISC 哲学的指令——**LR（Load-Reserved，加载保留）** 与 **SC（Store-Conditional，条件存储）**：\n```asm\nLR 0(&lock) -> x1     # 正常读出 lock，并让硬件悄悄记住“我盯住 0(&lock) 了”\nSC x2 -> 0(&lock)     # 尝试写入：硬件检查从 LR 到现在有没有别的线程动过这个地址\n```\n- **如果中途有人动过该地址**：`SC` 放弃写入，返回 **`1`（失败）**，软件看到失败就跳回去重做 `LR`。\n- **如果没人动过该地址**：`SC` 真正把值写入内存、清除保留标记，返回 **`0`（成功）**。\n\n这样每条指令依然只做单次 load 或单次 store，完美融入 RISC 流水线，还能用同一套机制灵活组合出各种原子操作（不只是 swap，还能做原子加、Compare-and-Swap 等）。\n\n---\n\n### 第五步：Test-and-Set 的性能灾难 → TTAS 优化（Slide 26–27）—— 从对到快\n锁终于又对又好实现了，但 Slide 26 抛出了一个 **3 核场景** 下的隐蔽性能陷阱：\n- 假设 **Processor 2** 拿着锁在临界区里干活，**Processor 0** 和 **Processor 1** 在外面等锁。\n- 如果用普通 Test-and-Set，P0 和 P1 会在死循环里疯狂执行 `amoswap`（每次底层都有 `SC` 写操作！）。\n- **后果**：在多核缓存系统里，每次**写操作**都要抢占这个内存块的独占写权限、作废别的核的副本；P0 和 P1 明明什么有用活都没干，却在核间互联通道上互相疯狂抢写、制造海量的**无用互联流量（useless interconnect traffic）**，甚至拖慢真正拿着锁干活的 P2！\n\n**解法（Slide 27）：Test-and-Test-and-Set (TTAS) Lock**  \n思路极其朴素：**先远远看一眼（只读），确定锁空了再动手抢（原子写）**！对照 Slide 27 的完整 RISC-V 汇编：\n```asm\nA0: lw      x1, 0(&lock)   # 第一层 Test：普通只读 load！只在自己私有缓存里安静打转\nA1: bne     x1, x0, A0     # 只要锁还是 1，就继续原地读本地缓存，零总线流量！\nA2: addi    x1, x1, 1      # 终于看到 lock 变 0 了！把 x1 置为 1\nA3: amoswap x1, 0(&lock)   # 第二层 Test-and-Set：此时才出手原子交换抢锁\nA4: bne     x1, x0, A0     # 万一刚好被别的核抢先一步（换回 1），退回 A0 继续安静等\n```\n- **为什么快？** 当锁被 P2 占着时，P0 和 P1 都在 `A0–A1` 里做纯只读循环，数据一直躺在各自的私有缓存里，**完全不发总线请求**。直到 P2 执行 `release(lock)` 把 `lock` 改成 `0`，硬件缓存一致性机制会自动把 P0/P1 缓存里的旧副本**无效化（Invalidate）**，这时它们才重新读到 `0`，走出 `A0–A1` 去抢一次 `amoswap`。\n- **Slide 27 特别强调的易错点**：**TTAS 不是新发明的硬件指令，它只是换了一种软件写法！**"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "纯软件 Spin Lock (S19–20)"
+        },
+        {
+          "name": "SYSCALL Lock (S21)"
+        },
+        {
+          "name": "amoswap / Test-and-Set (S22,25–26)"
+        },
+        {
+          "name": "LR/SC 指令对 (S23–24)"
+        },
+        {
+          "name": "TTAS Lock (S27)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "正确性",
+          "values": [
+            "错（读写间可被插队）",
+            "单核对（多核不行）",
+            "对（硬件保原子）",
+            "对（乐观检测保原子）",
+            "对（仍靠 amoswap/LR-SC）"
+          ]
+        },
+        {
+          "aspect": "硬件/ISA 要求",
+          "values": [
+            "无（普通 lw/sw）",
+            "需内核关中断特权",
+            "需新增复合原子指令",
+            "需新增 LR/SC 指令对",
+            "无新指令（纯软件改写）"
+          ]
+        },
+        {
+          "aspect": "核心痛点/权衡",
+          "values": [
+            "缺少 Atomicity，双双进临界区",
+            "系统调用陷入内核开销太大",
+            "①不够 RISC ②等锁时疯狂写塞爆总线",
+            "比单条复合指令更贴合 RISC 流水线",
+            "大幅消除等锁期间的无用总线流量"
+          ]
+        },
+        {
+          "aspect": "一句话定位",
+          "values": [
+            "直觉起点（踩坑）",
+            "靠 OS 硬保原子（太慢）",
+            "靠硬件保原子（能用但吵）",
+            "RISC 硬件落地形态",
+            "既对又快的软件终版"
+          ]
+        }
+      ],
+      "bottom": "整条演进线的本质是：正确性必须靠硬件原子性托底，硬件实现要贴合 RISC 拆分成 LR/SC，而多核性能则靠软件（TTAS）把“反复写”降级成“本地只读等”。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：补齐 LR/SC 完整汇编、惊群效应与下一章伏笔（点击展开）",
+      "md": "### 1. 补齐 Slide 24 跳步：用 `LR/SC` 真正写出一个 `acquire(lock)`\nSlide 24 只画出了 `LR` 和 `SC` 两条核心指令，如果用它们完整替代 `amoswap` 来写锁，长这样：\n```asm\nA0: lr.w  x6, 0(&lock)      # 加载 lock 并保留该地址\nA1: bne   x6, x0, A0        # 如果 lock != 0（被人占着），回去继续等\nA2: addi  x6, x0, 1         # 准备写入的值 1\nA3: sc.w  x7, x6, 0(&lock)  # 条件写入 1，结果（0成功/1失败）存入 x7\nA4: bne   x7, x0, A0        # 如果 SC 失败（中途被别核抢先动过），退回 A0 重来\n```\n你看，哪怕两个核同时在 `A0` 读到 `0`，只要其中一个核的 `sc.w` 先落盘，另一个核的保留标记就会瞬间失效，它的 `sc.w` 必定返回 `1` 并退回重试，绝不可能双双进门！\n\n### 2. TTAS 就彻底完美了吗？工程里的“惊群效应（Thundering Herd）”\nTTAS 解决了**等锁期间**的总线拥堵，但想想 P2 **放锁的那一瞬间**：如果外面有 16 个核都在本地缓存里安静等，P2 一写 `lock = 0`，16 个核的缓存副本同时失效，16 个核同时读到 `0`，然后**一窝蜂同时发 `amoswap`**——瞬间又会掀起一波短暂的总线风暴（其中 15 个核注定失败）。  \n真实工程里会在 TTAS 的失败路径上加上 **Exponential Backoff（指数退避）**（抢失败了先随机多等一小会儿再试），或者升级成 **Ticket Lock / MCS Queue Lock（排队锁）**，让每个核只在自己专属的节点变量上自旋。\n\n### 3. 直接连向下一章（Slide 28–121）：Cache Coherence\n注意 Slide 27 最后留下的那句伏笔：*“Processors can spin on a busy lock locally (in their own cache) — Invalidate cache block on change (more later)”*。  \n为什么 P2 改写 `lock = 0` 后，P0 和 P1 私有缓存里的旧值 `1` 就能自动作废、不会永远死循环下去？这正是接下来 Slide 28–121 要讲的 **Cache Coherence（缓存一致性协议）** 干的活。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 413,
+      "end": 424,
+      "text": "用硬件把读与写焊成一步"
+    },
+    {
+      "start": 425,
+      "end": 446,
+      "text": "无需进内核即实现 Test-and-Set"
+    }
+  ]
+}
