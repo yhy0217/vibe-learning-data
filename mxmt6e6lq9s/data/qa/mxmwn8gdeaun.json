@@ -1,0 +1,69 @@
+{
+  "id": "mxmwn8gdeaun",
+  "at": "2026-12-14T06:41:54.829Z",
+  "q": "scoreboard 在 WB 怎么检查 WAR 来着",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "在 `WB` 写回前，Scoreboard 会拿准备写回的指令（比如要写目标寄存器 `R`）去**扫一遍白板（`FU Status` 表）里所有其他活跃指令**，只要抓到**任何一条**同时满足下面 3 个条件的指令，就立刻判定 **WAR 冒险**、把它拦在 `WB` 阶段 stall：\n\n1. **比自己更老**（在程序顺序里排在前面）；\n2. **要读自己的目标寄存器 `R`**（即对方的 `R1 == R` 或 `R2 == R`）；\n3. **还没完成 `IS`**（还没去 Register File 把旧值读走）。\n\n一旦所有满足前两条的老指令都完成了 `IS`，旧值就安全读走了，这条指令最早就可以在**最晚那条老指令 `IS` 的下一拍（`IS + 1`）**完成 `WB`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "以第一题 Cycle 12 为例：ID 4 (FLW f3) 在 WB 扫表抓出 WAR",
+      "alt": "左侧为准备写回 f3 的 ID 4，右侧为 Scoreboard 扫描 FU Status 表的检查过程，高亮标出比它老、要读 f3 且尚未完成 IS 的 ID 3，触发 WB 阶段的 WAR 阻塞",
+      "svg": "<svg viewBox=\"0 0 720 266\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker></defs><text x=\"360\" y=\"24\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cycle 12：ID 4 (FLW f3) 算完了想 WB，Scoreboard 怎么查 WAR？</text><rect x=\"18\" y=\"44\" width=\"202\" height=\"152\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"119\" y=\"68\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">准备 WB 的指令（ID 4）</text><line x1=\"28\" y1=\"78\" x2=\"210\" y2=\"78\" style=\"stroke:var(--rule);stroke-width:1.1\"/><text x=\"30\" y=\"100\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load：FLW f3, 16(x1)</text><text x=\"30\" y=\"124\" font-size=\"13\" style=\"fill:var(--ink)\">要写目标寄存器：<tspan font-weight=\"bold\" style=\"fill:var(--r-contrast)\">R = f3</tspan></text><text x=\"30\" y=\"148\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">第 11 拍已结束 EX，</text><text x=\"30\" y=\"168\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">现在想把新 f3 写进 RF…</text><path d=\"M 220,120 H 262\" stroke-dasharray=\"5,4\" stroke-width=\"1.8\" marker-end=\"url(#arr)\" style=\"fill:none;stroke:var(--r-contrast)\"/><text x=\"241\" y=\"112\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">扫表</text><rect x=\"266\" y=\"44\" width=\"436\" height=\"152\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"484\" y=\"66\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">扫描 FU Status 表里的其他更老活跃指令</text><line x1=\"274\" y1=\"76\" x2=\"694\" y2=\"76\" style=\"stroke:var(--rule);stroke-width:1.1\"/><text x=\"284\" y=\"96\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">ID</text><text x=\"362\" y=\"96\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">指令</text><text x=\"468\" y=\"96\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">读 R1 / R2</text><text x=\"558\" y=\"96\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">IS 完成了吗</text><text x=\"646\" y=\"96\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">检查结果</text><text x=\"284\" y=\"124\" font-size=\"13\" style=\"fill:var(--ink-2)\">2</text><text x=\"362\" y=\"124\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">FMUL f2, f1, f1</text><text x=\"468\" y=\"124\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">f1 / f1</text><text x=\"558\" y=\"124\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ok)\">已完成 (9)</text><text x=\"646\" y=\"124\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">无冲突</text><rect x=\"274\" y=\"140\" width=\"420\" height=\"42\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.32;stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"284\" y=\"166\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">3</text><text x=\"362\" y=\"166\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">FADD f0, f2, f3</text><text x=\"468\" y=\"166\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">f2 / f3 (T2=空)</text><text x=\"558\" y=\"166\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">未完成！</text><text x=\"646\" y=\"166\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">抓到 WAR！</text><rect x=\"18\" y=\"210\" width=\"684\" height=\"44\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.3\"/><text x=\"360\" y=\"237\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">硬件巧招：老读者 ID 3 的 <tspan font-weight=\"bold\">T2=空</tspan>（要读旧 f3），年轻读者的 T 会是 Load（等新 f3），硬件靠 <tspan font-weight=\"bold\">T==空 且 未IS</tspan> 就能精准区分！</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "顺带记住一个超巧妙的硬件细节：**硬件其实不需要给指令编大小号来比“谁更老”**——如果一条比 ID 4 更年轻的指令也要读 `f3`，它在 `DS` 时看到的 `RegStatus[f3]` 已经是 `Load`，所以它座位上的 `T1/T2` 写的是 `Load`（不是空）；只有比 ID 4 **更老**、要读旧 `f3` 的指令（如 ID 3），它座位上的 `T2` 才是**空的（ready）**且还没 `IS`。所以硬件只要检查 **`(R1 == R 且 T1 == 空) 或 (R2 == R 且 T2 == 空)` 且对方还没 `IS`**，就能零失误抓出所有 WAR！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 42,
+      "end": 125,
+      "text": "去扫一遍白板（FU Status 表）里所有其他活跃指令，只要抓到任何一条同时满足下面 3 个条件的指令，就立刻判定 WAR 冒险、把它拦在 WB 阶段 stall："
+    },
+    {
+      "start": 146,
+      "end": 183,
+      "text": "要读自己的目标寄存器 R（即对方的 R1 == R 或 R2 == R）；"
+    },
+    {
+      "start": 184,
+      "end": 217,
+      "text": "还没完成 IS（还没去 Register File 把旧值读走）。"
+    },
+    {
+      "start": 639,
+      "end": 661,
+      "text": "硬件靠 T==空 且 未IS 就能精准区分！"
+    },
+    {
+      "start": 700,
+      "end": 723,
+      "text": "如果一条比 ID 4 更年轻的指令也要读 f3"
+    },
+    {
+      "start": 724,
+      "end": 757,
+      "text": "它在 DS 时看到的 RegStatus[f3] 已经是 Load"
+    },
+    {
+      "start": 758,
+      "end": 785,
+      "text": "所以它座位上的 T1/T2 写的是 Load（不是空）"
+    },
+    {
+      "start": 786,
+      "end": 847,
+      "text": "只有比 ID 4 更老、要读旧 f3 的指令（如 ID 3），它座位上的 T2 才是**空的（ready）**且还没 IS"
+    },
+    {
+      "start": 848,
+      "end": 907,
+      "text": "所以硬件只要检查 (R1 == R 且 T1 == 空) 或 (R2 == R 且 T2 == 空) 且对方还没 IS"
+    }
+  ]
+}
