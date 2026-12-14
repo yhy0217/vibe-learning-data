@@ -1,0 +1,60 @@
+{
+  "id": "mxnwinwzocbz",
+  "at": "2026-12-14T23:26:07.763Z",
+  "q": "所以 这里的第一道题的 地址 到 cache 映射逻辑是\n因为是 directed mapped, 所以 1 cache line = 1 set per index （index = 逻辑上的行, set = 逻辑上的列，实际上物理硬件上并不一定是一行放一个 cache line），所以需要的 index 数量 = cache 大小 / cache line 大小 = 256 / 4 = 64, 所以需要的 index bit 数量 = log2(64) = 6 -> 6 / 4 = 2 位 hex\n地址是 4*6 = 24 bit，最低 log2(cache line 大小) = log24 = 2 是 offset bits, 中间 6 位是 index bit, 剩下的 24 - 8 = 16 bits = 16 / 4 = 4位 hex 都是 tag bits\n所以比如说 (tag = 1000, set = 12) 意思就是 tag bit = 0x1000, set = index = 12 = 0x0C，offset = 0x0 -> 组合起来就是 0x10000C0？",
+  "attachments": [
+    {
+      "id": "umxnmnt1r6ace",
+      "name": "coherence.pdf",
+      "file": "umxnmnt1r6ace-coherence.pdf",
+      "relPath": "files/uploads/umxnmnt1r6ace-coherence.pdf",
+      "absPath": "/Users/yhy0217/.vibe-learning/mxnmnt1iype/files/uploads/umxnmnt1r6ace-coherence.pdf",
+      "url": "upload/umxnmnt1r6ace-coherence.pdf",
+      "kind": "pdf",
+      "mime": "application/pdf",
+      "size": 156398,
+      "extractedPath": "",
+      "extractedRel": "",
+      "slideCount": 0,
+      "summary": "PDF 文档（153KB）",
+      "thread": "",
+      "fromQ": "请你根据 coherence 这份练习覆盖到的考点，给我讲解和深入分析需要重点关注的知识点，主要",
+      "uploadedAt": 1797274211536
+    }
+  ],
+  "thread": "mxnpknn2ksqx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你前面的**位数切分全算对了**（`Offset = 2 bit`、`Index = 6 bit`、`Tag = 16 bit`），离正确答案只差最后一步！最终地址其实是 **`0x100048`**，而不是 `0x10000C0`。你一共踩中了 **3 个特别容易忽略的小坑**：\n\n1. **位拼接不能各自单独转 Hex 再硬拼（最核心！）**：1 位十六进制固定占 **4 bit**。你的 `Index` 是 **6 bit**、`Offset` 是 **2 bit**，都不是 4 的倍数。如果把 6 bit 强行写成 2 位 hex（8 bit）、把 2 bit 强行写成 1 位 hex（4 bit），再拼到一起就会凭空多出 4 bit，把 24 bit 地址撑成 28 bit！正确做法是**先按二进制位严丝合缝拼满 8 bit，再每 4 bit 切一位 hex**。\n2. **表格里的 `Set = 12` 已经是十六进制 `0x12`**：看 `coherence.pdf` 第 2 页的 `Set#` 列，里面有 `3F`，说明整列都是十六进制；所以 `Set = 12` 是 **`0x12`**（二进制 `010010`），不是十进制 12（`0x0C`）。\n3. **术语小纠偏**：**`Set`（组）和 `Index`（组索引）不是“列和行”**——`Set` 就是逻辑上的「第几行」，`Index` 就是用来选中这一行的行号；同一行里并排的多个槽位（列）叫 **Way（路）**。因为本题是 **Direct-Mapped（直接映射）**，每组只有 **1 个 Way（1 路）**，所以 `1 Set = 1 Cache Line`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 (Tag=1000, Set=12) 拼出来是 0x100048 而不是 0x10000C0",
+      "alt": "把 24 位地址拆成 16 位 Tag、6 位 Index 和 2 位 Offset，再放大最低 8 位展示二进制 010010 与 00 严丝合缝拼接后按每 4 位重新切成 0100（4）和 1000（8），得到 0x100048。",
+      "svg": "<svg viewBox=\"0 0 720 344\"><rect x=\"36\" y=\"30\" width=\"260\" height=\"46\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"166\" y=\"58\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Tag（16 bit = 4 位 Hex）：1000</text><rect x=\"296\" y=\"30\" width=\"262\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"427\" y=\"58\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">Index / Set（6 bit）：010010 (0x12)</text><rect x=\"558\" y=\"30\" width=\"126\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"621\" y=\"58\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">Offset（2 bit）：00</text><line x1=\"296\" y1=\"76\" x2=\"136\" y2=\"132\" style=\"stroke:var(--ink-3);stroke-width:1.2;stroke-dasharray:4,4\"/><line x1=\"684\" y1=\"76\" x2=\"616\" y2=\"132\" style=\"stroke:var(--ink-3);stroke-width:1.2;stroke-dasharray:4,4\"/><text x=\"376\" y=\"114\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">放大最低 8 bit：先按二进制拼紧，再每 4 bit 切一位 Hex</text><g font-size=\"16\" font-weight=\"bold\" text-anchor=\"middle\"><rect x=\"136\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"163\" y=\"161\" style=\"fill:var(--accent)\">0</text><rect x=\"194\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"221\" y=\"161\" style=\"fill:var(--accent)\">1</text><rect x=\"252\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"279\" y=\"161\" style=\"fill:var(--accent)\">0</text><rect x=\"310\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"337\" y=\"161\" style=\"fill:var(--accent)\">0</text><rect x=\"388\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"415\" y=\"161\" style=\"fill:var(--accent)\">1</text><rect x=\"446\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"473\" y=\"161\" style=\"fill:var(--accent)\">0</text><rect x=\"504\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"531\" y=\"161\" style=\"fill:var(--ok)\">0</text><rect x=\"562\" y=\"132\" width=\"54\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><text x=\"589\" y=\"161\" style=\"fill:var(--ok)\">0</text></g><path d=\"M 136 186 L 136 194 L 364 194 L 364 186\" fill=\"none\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"250\" y=\"216\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">高 4 位 0100 → Hex 的 4</text><path d=\"M 388 186 L 388 194 L 616 194 L 616 186\" fill=\"none\" style=\"stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"502\" y=\"216\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">低 4 位 1000 → Hex 的 8</text><rect x=\"108\" y=\"236\" width=\"536\" height=\"40\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--marker);stroke-width:2.5\"/><text x=\"376\" y=\"261\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">拼回完整 24 bit：0x1000 + 0x48 = 0x100048（对上 Memory 表第 1 行）</text><rect x=\"36\" y=\"292\" width=\"648\" height=\"38\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"360\" y=\"316\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-contrast)\">为什么不是 0x10000C0？① Set=12 是十六进制 0x12；② 拆开补成 2+1 位 Hex 会多撑出 4 bit</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "做题时有个超快的**心算捷径**：因为 `Offset` 固定是 2 个 0（`00`），把 `Set` 往左移 2 位就等价于直接把十六进制的 **`Set × 4`**，再贴到 `Tag` 后面！\n\n你可以顺手验算一下 `coherence.pdf` 里的另外两个地址：\n- `(Tag=1000, Set=3F)` → `0x3F × 4 = 0xFC` → **`1000FC`**（Memory 表第 2 行）\n- `(Tag=1122, Set=5)` → `0x05 × 4 = 0x14` → **`112214`**（Memory 表第 7 行）"
+    }
+  ],
+  "marks": [
+    {
+      "start": 344,
+      "end": 370,
+      "text": "表格里的 Set = 12 已经是十六进制 0x12"
+    },
+    {
+      "start": 419,
+      "end": 437,
+      "text": "所以 Set = 12 是 0x12"
+    },
+    {
+      "start": 989,
+      "end": 1034,
+      "text": "把 Set 往左移 2 位就等价于直接把十六进制的 Set × 4，再贴到 Tag 后面！"
+    }
+  ]
+}
