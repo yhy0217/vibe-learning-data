@@ -1,0 +1,64 @@
+{
+  "id": "mxnx0lhh2znq",
+  "at": "2026-12-14T23:40:04.421Z",
+  "q": "请你给我 coherence 这道题的答案，然后再给我 coherence 这道题如果改成 MOESI 之后的答案",
+  "thread": "mxnpknn2ksqx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先给总览结论：把 `coherence.pdf` 从 **MESI** 改成 **MOESI** 后，**第 1、2、3、4、6、7 步的答案完全一模一样，唯一发生变化的是第 5 步（`C: RD 100048`）**——因为只有第 5 步触发了「别的核来读 `M` 态脏数据」这个场景。\n\n动手前先盯死本题的审题前提（和 `a8-soln.pdf` 相反）：**这 7 条指令是前后依赖、连续执行的（do not reset）**，每一步都要建立在上一步改完的缓存状态上；另外表格里没列出来的 Set（以及核 D 的全部 Set）默认都是 **`I`（Invalid，无效）**。"
+    },
+    {
+      "t": "text",
+      "md": "### 第一部分：原题 **MESI** 协议完整答案（按题目要求格式）\n\n| 指令 # | 发起核与操作 | 换算地址 | 必填答案（缓存与主存变化） | 底层发生了什么（考点拆解） |\n| :---: | :--- | :---: | :--- | :--- |\n| **1** | `B: RD (Tag=1000, Set=12)` | `100048` | `B: E, 100048, (3, 6)` | B 的 Set 12 原是 `I`（读缺失），发 `GetS`。A/C/D 均无有效副本，主存供数 `(3,6)`，B 独占干净态 **`E`**。 |\n| **2** | `C: RD (Tag=1000, Set=3F)` | `1000FC` | `C: E, 1000FC, (1, 1)` | **高频陷阱**：A 的 Set 3F 虽然 Tag 也是 `1000`，但状态是 **`I`**，不算共享者！主存供数 `(1,1)`，C 进 **`E`**。 |\n| **3** | `A: RD (Tag=1000, Set=3F)` | `1000FC` | `A: S, 1000FC, (1, 1)`<br>`C: S, 1000FC, (1, 1)` | A 读缺失发 `GetS`。C 嗅探到 `OtherGetS`，从 `E` 降为 **`S`** 并供数 `(1,1)`，A 进入 **`S`**。 |\n| **4** | `B: WR(1,1) (Tag=1000, Set=12)` | `100048` | `B: M, 100048, (1, 1)` | **Silent Upgrade（静默升级）**：B 本来就是 `E`，确定别人没副本，直接本地 **`E → M`** 改写 `(1,1)`，**不发总线请求、不改主存**（主存仍是 `(3,6)`）。 |\n| **5** | `C: RD (Tag=1000, Set=12)` | `100048` | `B: S, 100048, (1, 1)`<br>`C: S, 100048, (1, 1)`<br>`M: 100048, (1, 1)` | **MESI 核心考点**：C 发 `GetS`，B 是脏态 `M`，必须 **`M → S`**，把 `(1,1)` 发给 C 的同时**写回主存**，否则两人都变 `S` 后没人负责脏数据写回。 |\n| **6** | `A: RD (Tag=1122, Set=5)` | `112214` | `A: E, 112214, (0, 0)` | A/B/C 的 Set 5 全是 `I`（A 的 Set 1 是 `112204`，地址不同别看混），主存供数 `(0,0)`，A 进 **`E`**。 |\n| **7** | `B: WR(1,1) (Tag=1122, Set=5)` | `112214` | `A: I, 112214, *`<br>`B: M, 112214, (1, 1)` | B 写缺失发 `GetM`。A 嗅探到 `OtherGetM`，从 `E` 作废变 **`I`**（旧值 `(0,0)` 可写 `*`）；B 拿独占权写 `(1,1)` 进 **`M`**，主存不变（仍是 `(0,0)`）。 |"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "第 5 步（C 读 100048）分叉对比：MESI 必须写回主存 vs MOESI 用 O 态省掉写回",
+      "alt": "左右并排对比第 5 步 C 读 100048：左边 MESI 中 B 从 M 变为 S、C 变为 S，且 B 必须把 (1,1) 写回主存；右边 MOESI 中 B 从 M 变为 O（拥有态），直接把 (1,1) 传给 C（变为 S），主存保持旧值 (3,6) 零写回。",
+      "svg": "<svg viewBox=\"0 0 720 330\"><defs><marker id=\"aRed\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"aGrn\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"aBlu\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"14\" y=\"14\" width=\"336\" height=\"302\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"182\" y=\"40\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">MESI：第 5 步（C 读 100048）</text><rect x=\"28\" y=\"62\" width=\"124\" height=\"78\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"90\" y=\"84\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core B</text><text x=\"90\" y=\"106\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">M 变为 S</text><text x=\"90\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">100048: (1, 1)</text><rect x=\"212\" y=\"62\" width=\"124\" height=\"78\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"274\" y=\"84\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core C</text><text x=\"274\" y=\"106\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">I 变为 S</text><text x=\"274\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">100048: (1, 1)</text><line x1=\"152\" y1=\"101\" x2=\"208\" y2=\"101\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#aBlu)\"/><text x=\"182\" y=\"92\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--accent)\">给 (1,1)</text><line x1=\"90\" y1=\"140\" x2=\"90\" y2=\"214\" style=\"stroke:var(--r-contrast);stroke-width:2.5\" marker-end=\"url(#aRed)\"/><text x=\"102\" y=\"182\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">必须写回主存 (1,1)</text><rect x=\"50\" y=\"218\" width=\"264\" height=\"80\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"182\" y=\"242\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Memory（主存）</text><text x=\"182\" y=\"265\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">100048 从 (3,6) 改成 (1,1)</text><text x=\"182\" y=\"287\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">两人都变 S，主存必须同步成最新值</text><rect x=\"370\" y=\"14\" width=\"336\" height=\"302\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"538\" y=\"40\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">MOESI：第 5 步（C 读 100048）</text><rect x=\"384\" y=\"62\" width=\"124\" height=\"78\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--marker);stroke-width:3\"/><text x=\"446\" y=\"84\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core B</text><text x=\"446\" y=\"106\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">M 变为 O 态</text><text x=\"446\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">100048: (1, 1)</text><rect x=\"568\" y=\"62\" width=\"124\" height=\"78\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"630\" y=\"84\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core C</text><text x=\"630\" y=\"106\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">I 变为 S</text><text x=\"630\" y=\"128\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">100048: (1, 1)</text><line x1=\"508\" y1=\"101\" x2=\"564\" y2=\"101\" style=\"stroke:var(--ok);stroke-width:2.5\" marker-end=\"url(#aGrn)\"/><text x=\"538\" y=\"92\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">直传 (1,1)</text><line x1=\"446\" y1=\"140\" x2=\"446\" y2=\"214\" style=\"stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:4,4\"/><text x=\"458\" y=\"182\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">省掉主存写回</text><rect x=\"406\" y=\"218\" width=\"264\" height=\"80\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"538\" y=\"242\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Memory（主存）</text><text x=\"538\" y=\"265\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">100048 保持旧值 (3,6) 不变</text><text x=\"538\" y=\"287\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ok)\">由 B 的 O 态背锅，等以后再写回</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 第二部分：改成 **MOESI** 协议后的完整答案\n\n为什么第 3 步（`A: RD 1000FC`）**不会**变成 `O`？因为第 3 步时 C 手里的 `1000FC` 是 **`E`（干净数据，和主存一致）**，不需要谁背脏数据的锅，所以照样 `E → S`。只有第 5 步 B 手里的 `100048` 是 **`M`（脏数据）**，才会触发 `M → O`：\n\n| 指令 # | 发起核与操作 | MOESI 下的必填答案 | 和 MESI 对比 |\n| :---: | :--- | :--- | :--- |\n| **1** | `B: RD 100048` | `B: E, 100048, (3, 6)` | 相同 |\n| **2** | `C: RD 1000FC` | `C: E, 1000FC, (1, 1)` | 相同 |\n| **3** | `A: RD 1000FC` | `A: S, 1000FC, (1, 1)`<br>`C: S, 1000FC, (1, 1)` | 相同（`E` 是干净的，不变 `O`） |\n| **4** | `B: WR(1,1) 100048` | `B: M, 100048, (1, 1)` | 相同 |\n| **5** | `C: RD 100048` | **`B: O, 100048, (1, 1)`**<br>`C: S, 100048, (1, 1)`<br>*（无 `M:` 行！）* | **★ 唯一变化**：B 进 `O` 态直接供数，**省掉 `M: 100048, (1, 1)` 主存写回** |\n| **6** | `A: RD 112214` | `A: E, 112214, (0, 0)` | 相同 |\n| **7** | `B: WR(1,1) 112214` | `A: I, 112214, *`<br>`B: M, 112214, (1, 1)` | 相同 |"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与自检：用不变量验算 + 如果 MOESI 再多一条第 8 步会怎样？（点击展开）",
+      "md": "#### 1. 用两大不变量反向验算第 7 步结束后的全局状态\n- **SWMR（Single-Writer-Multiple-Reader，单写多读）**：\n  - `100048`：MESI 下为 `B(S), C(S)`；MOESI 下为 `B(O), C(S)`（全系统至多 1 个 `O`，且和 `S` 合法共存，所有人只能读不能直接写）。\n  - `1000FC`：`A(S), C(S)`，合法多读。\n  - `112214`：`B(M), A(I)`，合法单写。\n- **DVI（Data-Value Invariant，数据值不变性）**：\n  - `100048` 最新值 `(1,1)`：MESI 下在 `B(S), C(S)` 与主存三处一致；MOESI 下在唯一拥有者 `B(O)` 和 `C(S)` 里，主存虽仍是旧值 `(3,6)`，但任何新读者都会被 `B(O)` 截胡供数，绝不会读到旧值。\n  - `112214` 最新值 `(1,1)`：在唯一的 `B(M)` 里，主存保持 `(0,0)`。\n\n#### 2. 如果在 MOESI 后追加一条「第 8 步」操作 `100048`，`O` 态的 4 种结局\n此时 `B` 是 `(O, 100048, (1,1))`，`C` 是 `(S, 100048, (1,1))`，主存是 `(3,6)`：\n1. **如果 `D: RD 100048`（再来一个读者）**：B **留在 `O`**，继续直接把 `(1,1)` 传给 D（D 变 `S`），**依然不写回主存**。\n2. **如果 `B: WR(2,2) 100048`（拥有者自己想写）**：B 不能静默升级（因为 C 还有 `S`），必须发 `GetM` 让 C 变 `I`，自己 **`O → M`** 写成 `(2,2)`，主存仍不动。\n3. **如果 `C: WR(2,2) 100048`（共享者想写）**：C 发 `GetM`，B 收到 `OtherGetM` 从 **`O → I`** 作废，C 进 `M` 写成 `(2,2)`，主存仍不动（写回责任转移给 C 的 `M` 态）。\n4. **如果 `B` 访问另一个映射到 Set 12 的地址（如 `E0F048`）**：B 的 `O` 块被缓存替换踢出，这时背锅侠要离场了，**必须先把 `(1,1)` 写回主存 `M: 100048, (1,1)`**，再把新块装进 Set 12。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 1236,
+      "end": 1261,
+      "text": "A 嗅探到 OtherGetM，从 E 作废变 I"
+    },
+    {
+      "start": 1277,
+      "end": 1294,
+      "text": "B 拿独占权写 (1,1) 进 M"
+    },
+    {
+      "start": 2117,
+      "end": 2154,
+      "text": "B 进 O 态直接供数，省掉 M: 100048, (1, 1) 主存写回"
+    },
+    {
+      "start": 2898,
+      "end": 2959,
+      "text": "B 不能静默升级（因为 C 还有 S），必须发 GetM 让 C 变 I，自己 O → M 写成 (2,2)，主存仍不动。"
+    },
+    {
+      "start": 3014,
+      "end": 3022,
+      "text": "O → I 作废"
+    },
+    {
+      "start": 3062,
+      "end": 3169,
+      "text": "如果 B 访问另一个映射到 Set 12 的地址（如 E0F048）：B 的 O 块被缓存替换踢出，这时背锅侠要离场了，必须先把 (1,1) 写回主存 M: 100048, (1,1)，再把新块装进 Set 12。"
+    }
+  ]
+}
