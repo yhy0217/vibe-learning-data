@@ -1,0 +1,82 @@
+{
+  "id": "mxmifyi6e6ew",
+  "at": "2026-12-14T00:04:20.718Z",
+  "q": "这个应该怎么理解呀",
+  "quotes": [
+    "单个地址同步了还不够，CPU 为提速做乱序和写缓冲会让多个地址的读写顺序乱套，最后用内存模型定下软硬件契约。"
+  ],
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这句话点破了多核系统里最容易混淆的一道坎：**Cache Coherence（缓存一致性）只管「单个地址」大家看到的值一样，不管「不同地址」之间谁先谁后**。只要硬件为了提速加上 **Store Buffer（写缓冲区）** 或 **Out-of-Order Execution（乱序执行）**，两个地址的更新顺序就可能颠倒，把程序逻辑直接搞崩。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "为什么单地址一致还不够：Store Buffer 导致的跨地址乱序",
+      "alt": "四步演示 Core 0 执行 A=1 和 flag=1 时，A=1 没命中缓存滞留在 Store Buffer，flag=1 命中先同步出去，导致 Core 1 看到 flag=1 却读到旧值 A=0，最后靠 Memory Model 规定的 Fence 内存屏障排空写缓冲区解决。",
+      "steps": [
+        {
+          "say": "Core 0 写 A = 1 时没命中缓存，为了不干等，先把 A = 1 丢进 Store Buffer（写缓冲区），自己直接往下跑下一条指令。"
+        },
+        {
+          "say": "下一句 flag = 1 刚好命中缓存，立刻落盘并同步给所有核心。此时缓存里 flag 已变成 1，但 A 还没出缓冲区，仍是 0！"
+        },
+        {
+          "say": "Core 1 见 flag == 1 就去读 A，结果读到旧值 0！单个地址的 Cache Coherence 其实没坏，坏在两个地址的先后顺序乱了。"
+        },
+        {
+          "say": "软硬件签下 Memory Model 契约：需要保序时加 Fence（内存屏障），强迫先排空写缓冲区让 A = 1 真正落盘，再放行 flag = 1。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 410\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-orange\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"a-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker><marker id=\"a-green\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"14\" y=\"14\" width=\"152\" height=\"136\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"24\" y=\"36\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 0（写数据）</text><text x=\"24\" y=\"61\" font-size=\"14\" font-family=\"monospace\" style=\"fill:var(--ink)\">1. A = 1</text><g data-step=\"4\"><rect x=\"22\" y=\"71\" width=\"136\" height=\"22\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"32\" y=\"87\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Fence（内存屏障）</text></g><text x=\"24\" y=\"113\" font-size=\"14\" font-family=\"monospace\" style=\"fill:var(--ink)\">2. flag = 1</text><text x=\"24\" y=\"138\" font-size=\"12\" style=\"fill:var(--ink-2)\">代码顺序：先 A 后 flag</text><rect x=\"14\" y=\"166\" width=\"152\" height=\"62\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"22\" y=\"186\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">Store Buffer（写缓冲）</text><g data-step=\"1-3\"><rect x=\"24\" y=\"194\" width=\"132\" height=\"26\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.4\"/><text x=\"38\" y=\"212\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">暂存：A = 1</text><path d=\"M 88 150 L 88 164\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#a-orange)\"/></g><rect data-step=\"1-1\" x=\"11\" y=\"163\" width=\"158\" height=\"68\" rx=\"10\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3.5\"/><g data-step=\"4\"><rect x=\"24\" y=\"194\" width=\"132\" height=\"26\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.4;stroke-dasharray:4,3\"/><text x=\"46\" y=\"212\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">已排空落盘</text><path d=\"M 88 228 L 88 302\" fill=\"none\" style=\"stroke:var(--ok);stroke-width:2.5\" marker-end=\"url(#a-green)\"/></g><rect x=\"182\" y=\"14\" width=\"144\" height=\"136\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"192\" y=\"36\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1（读数据）</text><text x=\"192\" y=\"64\" font-size=\"13.5\" font-family=\"monospace\" style=\"fill:var(--ink)\">1. 等 flag == 1</text><text x=\"192\" y=\"92\" font-size=\"13.5\" font-family=\"monospace\" style=\"fill:var(--ink)\">2. 读 A 的值</text><g data-step=\"3-3\"><rect x=\"190\" y=\"108\" width=\"128\" height=\"30\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"200\" y=\"128\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">错读到 A = 0！</text></g><g data-step=\"4\"><rect x=\"190\" y=\"108\" width=\"128\" height=\"30\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"202\" y=\"128\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">稳读到 A = 1</text></g><rect x=\"14\" y=\"268\" width=\"312\" height=\"126\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"26\" y=\"292\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">共享缓存与内存（单地址已一致）</text><rect x=\"28\" y=\"306\" width=\"132\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"40\" y=\"329\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">地址 A</text><text data-step=\"1-3\" x=\"40\" y=\"358\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">值 = 0（旧值）</text><text data-step=\"4\" x=\"40\" y=\"358\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">值 = 1（新值）</text><rect data-step=\"4-4\" x=\"25\" y=\"303\" width=\"138\" height=\"78\" rx=\"8\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3.5\"/><rect x=\"176\" y=\"306\" width=\"136\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"188\" y=\"329\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">地址 flag</text><text data-step=\"1-1\" x=\"188\" y=\"358\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">值 = 0</text><text data-step=\"2\" x=\"188\" y=\"358\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">值 = 1（放行）</text><rect data-step=\"2-2\" x=\"173\" y=\"303\" width=\"142\" height=\"78\" rx=\"8\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3.5\"/><path data-step=\"2\" d=\"M 166 112 L 174 112 L 174 244 L 222 244 L 222 302\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#a-blue)\"/><g data-step=\"3-3\"><path d=\"M 284 304 L 284 154\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2;stroke-dasharray:4,3\" marker-end=\"url(#a-blue)\"/><path d=\"M 124 304 L 124 254 L 250 254 L 250 154\" fill=\"none\" style=\"stroke:var(--r-contrast);stroke-width:2.2\" marker-end=\"url(#a-red)\"/></g><g data-say=\"1\"><text x=\"346\" y=\"30\" font-size=\"15\" style=\"fill:var(--ink)\">Core 0 写 A = 1 时没命中缓存，</text><text x=\"346\" y=\"51\" font-size=\"15\" style=\"fill:var(--ink)\">为了不干等，先把 A = 1 丢进</text><text x=\"346\" y=\"72\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Store Buffer（写缓冲区）</tspan>，</text><text x=\"346\" y=\"93\" font-size=\"15\" style=\"fill:var(--ink)\">自己直接往下跑下一条指令。</text></g><g data-say=\"2\"><text x=\"346\" y=\"128\" font-size=\"15\" style=\"fill:var(--ink)\">下一句 flag = 1 刚好命中缓存，</text><text x=\"346\" y=\"149\" font-size=\"15\" style=\"fill:var(--ink)\">立刻落盘并同步给所有核心。</text><text x=\"346\" y=\"170\" font-size=\"15\" style=\"fill:var(--ink)\">此时缓存里 flag 已变成 1，</text><text x=\"346\" y=\"191\" font-size=\"15\" style=\"fill:var(--ink)\">但 A 还没出缓冲区，仍是 0！</text></g><g data-say=\"3\"><text x=\"346\" y=\"226\" font-size=\"15\" style=\"fill:var(--ink)\">Core 1 见 flag == 1 就去读 A，</text><text x=\"346\" y=\"247\" font-size=\"15\" style=\"fill:var(--ink)\">结果读到旧值 0！单个地址的</text><text x=\"346\" y=\"268\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Cache Coherence</tspan> 其实没坏，</text><text x=\"346\" y=\"289\" font-size=\"15\" style=\"fill:var(--ink)\">坏在两个地址的先后顺序乱了。</text></g><g data-say=\"4\"><text x=\"346\" y=\"324\" font-size=\"15\" style=\"fill:var(--ink)\">软硬件签下 <tspan font-weight=\"bold\">Memory Model</tspan> 契约：</text><text x=\"346\" y=\"345\" font-size=\"15\" style=\"fill:var(--ink)\">需要保序时加 <tspan font-weight=\"bold\">Fence（内存屏障）</tspan>，</text><text x=\"346\" y=\"366\" font-size=\"15\" style=\"fill:var(--ink)\">强迫先排空写缓冲区让 A = 1</text><text x=\"346\" y=\"387\" font-size=\"15\" style=\"fill:var(--ink)\">真正落盘，再放行 flag = 1。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "一句话把两者分清：**Cache Coherence（缓存一致性）**是底层硬件偷偷干的活，只保证「同一个地址」不打架，软件完全无感；**Memory Consistency Model（内存一致性模型）**是软硬件之间明文签下的契约，规定「多个不同地址的读写」允许怎么重排、何时必须靠 **Fence（内存屏障）**兜底。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：不同 CPU 签的「契约」松紧不同（SC vs TSO vs 弱序）",
+      "md": "不同架构在「好写程序」和「硬件跑得快」之间做了不同取舍：\n\n| 内存模型 | 大白话规则 | 优缺点与代表 |\n| :--- | :--- | :--- |\n| **SC（Sequential Consistency，顺序一致性）** | 所有核的读写严格按代码顺序交错，绝不乱序 | 程序员最省心，但几乎禁用了 Store Buffer 等优化，硬件太慢 |\n| **TSO（Total Store Order，全存储序）** | 允许「后面的读」插队越过「前面还在写缓冲区里的写」，且允许读自己刚写的值 | 兼顾性能与直观，**x86 / x86-64** 采用的模型 |\n| **Weak Ordering（弱内存序）** | 读读、读写、写写几乎都能重排，全靠程序员/锁库显式插 **Fence** | 硬件最自由、最省电，**ARM / RISC-V** 采用的模型 |\n\n> **工程铁律**：平时写并发代码不需要自己手动插 Fence，直接用标准库里的锁（`mutex`）或原子变量（`std::atomic`）——它们底层已经按当前芯片的内存模型帮你把 Fence 埋好了。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 21,
+      "end": 74,
+      "text": "Cache Coherence（缓存一致性）只管「单个地址」大家看到的值一样，不管「不同地址」之间谁先谁后"
+    },
+    {
+      "start": 75,
+      "end": 161,
+      "text": "只要硬件为了提速加上 Store Buffer（写缓冲区） 或 Out-of-Order Execution（乱序执行），两个地址的更新顺序就可能颠倒，把程序逻辑直接搞崩。"
+    },
+    {
+      "start": 420,
+      "end": 450,
+      "text": "先把 A = 1 丢进Store Buffer（写缓冲区），"
+    },
+    {
+      "start": 603,
+      "end": 678,
+      "text": "软硬件签下 Memory Model 契约：需要保序时加 Fence（内存屏障），强迫先排空写缓冲区让 A = 1真正落盘，再放行 flag = 1。"
+    },
+    {
+      "start": 694,
+      "end": 847,
+      "text": "**Cache Coherence（缓存一致性）**是底层硬件偷偷干的活，只保证「同一个地址」不打架，软件完全无感；**Memory Consistency Model（内存一致性模型）**是软硬件之间明文签下的契约，规定「多个不同地址的读写」允许怎么重排、何时必须靠 **Fence（内存屏障）**兜底。"
+    },
+    {
+      "start": 971,
+      "end": 991,
+      "text": "所有核的读写严格按代码顺序交错，绝不乱序"
+    },
+    {
+      "start": 1058,
+      "end": 1094,
+      "text": "允许「后面的读」插队越过「前面还在写缓冲区里的写」，且允许读自己刚写的值"
+    }
+  ]
+}

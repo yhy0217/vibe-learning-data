@@ -1,0 +1,82 @@
+{
+  "id": "mxmijhe2hkih",
+  "at": "2026-12-14T00:07:05.162Z",
+  "q": "这个部分和 MSHR 的关系是什么",
+  "quotes": [
+    "Core 0 写 A = 1 时没命中缓存，为了不干等，先把 A = 1 丢进Store Buffer（写缓冲区），"
+  ],
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "它们是一对**守在 L1 Cache（一级缓存）前门和后门的上下游搭档**，各管一段等待：\n- **Store Buffer（写缓冲区）守在 L1 前门**（CPU 流水线和 L1 之间）：专门替 **CPU** 兜住慢速的写操作，让流水线不必干等 L1 写完就能继续往下跑。\n- **MSHR（Miss Status Holding Register，缺失状态保持寄存器）守在 L1 后门**（L1 和 L2/内存之间）：专门替 **L1 缓存** 登记「正在去 L2 取货的未命中请求」，让 L1 变成 **Non-blocking Cache（非阻塞缓存）**——等 `A` 的货在路上时，L1 自己不卡死，还能继续接待后面的 `flag = 1`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Store Buffer 与 MSHR 的位置与接力关系",
+      "alt": "上层从左到右依次是 CPU 流水线、守在 L1 前门的 Store Buffer、以及 L1 Data Cache；下层是守在 L1 后门的 MSHR 与下级 L2 和共享内存，展示写 A 未命中时两者如何接力让 flag 先行命中。",
+      "svg": "<svg viewBox=\"0 0 720 340\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"m-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"m-orange\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"m-green\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><rect x=\"16\" y=\"22\" width=\"152\" height=\"154\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"28\" y=\"48\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">CPU 流水线</text><text x=\"28\" y=\"74\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">发完写指令就走</text><text x=\"28\" y=\"96\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">不想干等缓存完成</text><rect x=\"28\" y=\"114\" width=\"128\" height=\"46\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"38\" y=\"134\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">1. 写 A</text><text x=\"38\" y=\"152\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">2. 写 flag</text><rect x=\"202\" y=\"22\" width=\"200\" height=\"154\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"214\" y=\"48\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Store Buffer（写缓冲）</text><text x=\"214\" y=\"72\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 前门：写操作发件箱</text><text x=\"214\" y=\"96\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只收 Store 写指令</text><text x=\"214\" y=\"118\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">暂存待写入的 A，别核看不见</text><text x=\"214\" y=\"142\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">直接导致跨核内存乱序</text><rect x=\"436\" y=\"22\" width=\"268\" height=\"154\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"450\" y=\"48\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 Data Cache（一级缓存）</text><text x=\"450\" y=\"74\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">收到写 A 请求时发现未命中</text><text x=\"450\" y=\"96\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">立刻把取货任务登记到 MSHR</text><rect x=\"450\" y=\"112\" width=\"240\" height=\"50\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.5\"/><text x=\"460\" y=\"133\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">自身不卡死（Non-blocking）</text><text x=\"460\" y=\"153\" font-size=\"13\" style=\"fill:var(--ink-2)\">顺手把命中的写 flag 先完成</text><rect x=\"202\" y=\"214\" width=\"270\" height=\"110\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:2\"/><rect x=\"214\" y=\"224\" width=\"246\" height=\"26\" rx=\"5\" style=\"fill:var(--marker)\"/><text x=\"222\" y=\"242\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">MSHR（L1 后门：在途快递簿）</text><text x=\"214\" y=\"271\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">登记所有未命中的 Load 与 Store</text><text x=\"214\" y=\"292\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">记着 A 所在缓存行正在取回途中</text><text x=\"214\" y=\"313\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">货一到就回填 L1，让 A 真正落盘</text><rect x=\"508\" y=\"214\" width=\"196\" height=\"110\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"522\" y=\"244\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">L2 与共享内存</text><text x=\"522\" y=\"273\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">真正存着 A 的下级仓库</text><text x=\"522\" y=\"297\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">把整条缓存行慢速送回 L1</text><path d=\"M 168 98 L 198 98\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#m-blue)\"/><path d=\"M 402 98 L 432 98\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#m-blue)\"/><path d=\"M 506 176 L 506 195 L 337 195 L 337 210\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2.2\" marker-end=\"url(#m-orange)\"/><path d=\"M 472 252 L 504 252\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2.2\" marker-end=\"url(#m-orange)\"/><path d=\"M 504 286 L 472 286\" fill=\"none\" style=\"stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#m-green)\"/></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Store Buffer（写缓冲区）"
+        },
+        {
+          "name": "MSHR（缺失状态保持寄存器）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "物理位置",
+          "values": [
+            "L1 缓存前面（CPU 流水线与 L1 之间）",
+            "L1 缓存里面/后面（L1 与 L2/内存之间）"
+          ]
+        },
+        {
+          "aspect": "管什么操作",
+          "values": [
+            "只管 Store（写指令），顺带给本核后续 Load 转发",
+            "既管 Load Miss（读缺失）也管 Store Miss（写缺失）"
+          ]
+        },
+        {
+          "aspect": "解决什么痛点",
+          "values": [
+            "让 CPU 不必等写进 L1 就能继续执行下条指令",
+            "让 L1 在等下级内存送货时不卡死，并合并同缓存行请求"
+          ]
+        },
+        {
+          "aspect": "会不会直接引起内存乱序",
+          "values": [
+            "会！因为数据留在核私有缓冲里，别核暂时看不见",
+            "本身只管取缓存行，但它让 L1 不阻塞，间接放行了后面的命中读写"
+          ]
+        }
+      ],
+      "bottom": "一句话串联：Store Buffer 让 CPU 先把写 A 甩手继续跑，MSHR 让 L1 在等 A 取回时不堵车——两者联手，才让后面的 flag = 1 得以超车先落盘！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 61,
+      "end": 125,
+      "text": "守在 L1 前门（CPU 流水线和 L1 之间）：专门替 CPU 兜住慢速的写操作，让流水线不必干等 L1 写完就能继续往下跑。"
+    },
+    {
+      "start": 126,
+      "end": 256,
+      "text": "MSHR（Miss Status Holding Register，缺失状态保持寄存器）守在 L1 后门（L1 和 L2/内存之间）：专门替 L1 缓存 登记「正在去 L2 取货的未命中请求」，让 L1 变成 Non-blocking Cache（非阻塞缓存）"
+    },
+    {
+      "start": 842,
+      "end": 862,
+      "text": "因为数据留在核私有缓冲里，别核暂时看不见"
+    }
+  ]
+}

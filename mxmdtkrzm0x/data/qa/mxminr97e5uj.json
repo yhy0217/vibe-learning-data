@@ -1,0 +1,60 @@
+{
+  "id": "mxminr97e5uj",
+  "at": "2026-12-14T00:10:24.571Z",
+  "q": "所以多核访存的时候 memory consistency model 是怎么确定的呢，你说软硬件之间定下的契约，这里的软件指的是哪个 layer 的软件..? OS 吗？",
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这个问题问到点子上了！回答分两半：\n1. **硬件的内存模型怎么确定？** 它不是运行时动态商量的，而是**出厂就写死在 ISA（Instruction Set Architecture，指令集架构）规范里**的——就像规定有哪些指令一样，x86 规范写死了 **TSO**，ARM 和 RISC-V 规范写死了 **Weak Ordering（弱序）**，所有做该芯片的厂商必须遵守。\n2. **「软硬件契约」里的软件是哪一层？** **不只是 OS**，真正直接和硬件签这份契约的，是所有**会生成或手写机器指令的底层软件**——主要是 **Compiler（编译器）**、**并发库 / 运行时（如 `std::atomic`、JVM、Go Runtime）** 和 **OS Kernel（操作系统内核）**。而上层应用程序员，其实签的是另一份更省心的「语言级契约」。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "两层契约：应用代码、编译器与 OS、CPU 硬件各管哪一摊",
+      "alt": "左侧自上而下是应用层代码、作为翻译官的编译器与并发库和 OS 内核、以及底层 CPU 硬件；右侧标出两层契约：上层是编程语言内存模型，底层是写死在 ISA 里的硬件内存模型。",
+      "svg": "<svg viewBox=\"0 0 720 365\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"d-arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"20\" y=\"18\" width=\"444\" height=\"82\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"36\" y=\"44\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">应用层代码（C++、Java、Rust、Go）</text><text x=\"36\" y=\"68\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">平时只管用 mutex 和 atomic，不需要背芯片是什么架构</text><text x=\"36\" y=\"88\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只需遵守这门编程语言规定的并发规则</text><line x1=\"242\" y1=\"100\" x2=\"242\" y2=\"128\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#d-arr)\"/><line x1=\"242\" y1=\"114\" x2=\"486\" y2=\"114\" style=\"stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5,4\"/><rect x=\"488\" y=\"72\" width=\"214\" height=\"84\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"500\" y=\"96\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">上层契约：Language Model</text><text x=\"500\" y=\"119\" font-size=\"13\" style=\"fill:var(--ink)\">语言规定程序员该怎么写</text><text x=\"500\" y=\"140\" font-size=\"13\" style=\"fill:var(--ink-2)\">例如 C++11、Java 内存模型</text><rect x=\"20\" y=\"132\" width=\"444\" height=\"98\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"36\" y=\"158\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">编译器、并发库与 OS 内核（核心翻译官）</text><text x=\"36\" y=\"181\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">真正直接面对硬件内存模型的「软件层」</text><text x=\"36\" y=\"202\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">编到 x86 省掉多余屏障，编到 ARM 自动插上 Fence 指令</text><text x=\"36\" y=\"221\" font-size=\"13\" style=\"fill:var(--ink-2)\">同时管住编译器自己：做代码优化时也不能违规重排</text><line x1=\"242\" y1=\"230\" x2=\"242\" y2=\"258\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#d-arr)\"/><line x1=\"242\" y1=\"244\" x2=\"486\" y2=\"244\" style=\"stroke:var(--r-causes);stroke-width:1.8;stroke-dasharray:5,4\"/><rect x=\"488\" y=\"202\" width=\"214\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:2\"/><rect x=\"496\" y=\"210\" width=\"198\" height=\"24\" rx=\"4\" style=\"fill:var(--marker)\"/><text x=\"502\" y=\"227\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">底层契约：ISA Memory Model</text><text x=\"500\" y=\"254\" font-size=\"13\" style=\"fill:var(--ink)\">芯片出厂时由 ISA 规范写死</text><text x=\"500\" y=\"274\" font-size=\"13\" style=\"fill:var(--ink-2)\">x86 是 TSO，ARM 是弱序</text><text x=\"500\" y=\"294\" font-size=\"13\" style=\"fill:var(--ink-2)\">硬件绝不突破这条底线</text><rect x=\"20\" y=\"262\" width=\"444\" height=\"86\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"36\" y=\"288\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">CPU 硬件（x86、ARM、RISC-V 芯片）</text><text x=\"36\" y=\"312\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">内部自由用 Store Buffer 与乱序执行来提速</text><text x=\"36\" y=\"334\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只要最终对外表现不违反 ISA 契约就完全合法</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以同一份用标准 `atomic` 写的 C++ 代码，拿到 Intel（x86）和 Apple Silicon（ARM）上都能正确跑通——靠的正是**编译器**帮你在底层把「语言级契约」翻译成了不同芯片的「ISA 硬件契约」。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：为什么 OS 内核和驱动开发躲不开底层硬件契约？",
+      "md": "1. **OS Kernel（操作系统内核）** 自己就是最底层软件：像 Linux 内核里的自旋锁（`spinlock`）、无锁队列（RCU）、以及和网卡/显卡寄存器打交道的 **MMIO 驱动**，没有现成上层库可用，内核开发者必须针对 x86、ARM、RISC-V 分别封装内存屏障宏（比如 Linux 里的 `smp_mb()`、`smp_rmb()`、`smp_wmb()`）。\n2. **重排其实有两道关**：不仅 **CPU 硬件**会在运行时重排指令，**Compiler（编译器）** 在把源码编成汇编时，为了提速也会先重排一遍！所以高级语言里的内存序标注（如 `memory_order_release`）其实是「一箭双雕」：既按住编译器别乱挪代码，又让编译器在必要时给 CPU 塞进硬件 **Fence** 指令。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 19,
+      "end": 96,
+      "text": "硬件的内存模型怎么确定？ 它不是运行时动态商量的，而是出厂就写死在 ISA（Instruction Set Architecture，指令集架构）规范里的"
+    },
+    {
+      "start": 161,
+      "end": 174,
+      "text": "所有做该芯片的厂商必须遵守"
+    },
+    {
+      "start": 193,
+      "end": 232,
+      "text": "不只是 OS，真正直接和硬件签这份契约的，是所有会生成或手写机器指令的底层软件"
+    },
+    {
+      "start": 234,
+      "end": 311,
+      "text": "主要是 Compiler（编译器）、并发库 / 运行时（如 std::atomic、JVM、Go Runtime） 和 OS Kernel（操作系统内核）"
+    },
+    {
+      "start": 395,
+      "end": 415,
+      "text": "平时只管用 mutex 和 atomic"
+    },
+    {
+      "start": 513,
+      "end": 531,
+      "text": "真正直接面对硬件内存模型的「软件层」"
+    }
+  ]
+}
