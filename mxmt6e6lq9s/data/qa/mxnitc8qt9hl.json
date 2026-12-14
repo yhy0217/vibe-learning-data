@@ -1,0 +1,42 @@
+{
+  "id": "mxnitc8qt9hl",
+  "at": "2026-12-14T17:02:31.226Z",
+  "q": "为什么这里 的 IS 是 8 而不是 CM（ADDI x2, x2, 8） + 1？",
+  "quotes": [
+    "5 / 8 / 9 / 10 / 23"
+  ],
+  "blocks": [
+    {
+      "t": "text",
+      "md": "因为这里要看的是**「生产数据的指令」是不是整数指令**，而不是看 `FLD` 自己：\n\n- 第 5 条 `FLD F1, 5(x2)` 真正等待的源操作数是基址 **`x2`**，而生产 `x2` 的是第 4 条 **`ADDI x2, x2, 8`（整数指令）**。\n- 题干专门对两类结果定了不同的规矩：**浮点结果**必须在 `CM` 呆满 1 拍才能被用（`IS = CM + 1`）；但 **整数结果**在 `EX` 算完后立刻就可以 **Bypass（旁路前递）**，不用等 `CM` 结束。\n- `ADDI` 在 **c7** 跑完 1 拍 `EX`，第 7 拍结束时新的 `x2` 就已经算出来了，所以第 8 拍一边做 `CM`，一边就能把 `x2` 旁路给 `FLD`，让 `FLD` 直接在 **c8** 发射（`IS = 8`）。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么整数生产者可以让下游早 1 拍发射：浮点 CM+1 vs 整数 EX 后 Bypass",
+      "alt": "上下两段周期时序对比图：上方展示浮点生产者 FLD 在 c3 执行、c4 呆满 CM 后，下游 FMUL.D 才能在 c5 发射；下方展示整数生产者 ADDI 在 c7 执行完后，通过黄色 Bypass 旁路箭头直接把结果递给同在 c8 发射的 FLD，不用等 c8 的 CM 结束",
+      "svg": "<svg viewBox=\"0 0 720 272\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"16\" y=\"24\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. 浮点生产者（写 F1）：必须在 Complete (CM) 呆满 1 拍</text><text x=\"16\" y=\"61\" font-size=\"14\" style=\"fill:var(--ink-2)\">Row 1 FLD</text><text x=\"16\" y=\"107\" font-size=\"14\" style=\"fill:var(--ink-2)\">Row 2 FMUL.D</text><rect x=\"175\" y=\"40\" width=\"90\" height=\"32\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"220\" y=\"61\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">c3: EX</text><rect x=\"281\" y=\"40\" width=\"90\" height=\"32\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"326\" y=\"61\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">c4: CM</text><rect x=\"387\" y=\"86\" width=\"90\" height=\"32\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"432\" y=\"107\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">c5: IS</text><path d=\"M 326 72 V 102 H 383\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-b)\"/><text x=\"492\" y=\"98\" font-size=\"14\" style=\"fill:var(--ink)\">等 c4 的 CM 走完才可用</text><text x=\"492\" y=\"118\" font-size=\"14\" style=\"fill:var(--ink-2)\">下游最早 c5 发射（CM + 1）</text><line x1=\"16\" y1=\"136\" x2=\"704\" y2=\"136\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"16\" y=\"160\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. 整数生产者（写 x2）：EX 算完直接 Bypass（旁路），不用等 CM</text><text x=\"16\" y=\"197\" font-size=\"14\" style=\"fill:var(--ink-2)\">Row 4 ADDI</text><text x=\"16\" y=\"243\" font-size=\"14\" style=\"fill:var(--ink-2)\">Row 5 FLD</text><rect x=\"175\" y=\"176\" width=\"90\" height=\"32\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"220\" y=\"197\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">c7: EX</text><rect x=\"281\" y=\"176\" width=\"90\" height=\"32\" rx=\"5\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:4,3\"/><text x=\"326\" y=\"197\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">c8: CM</text><rect x=\"281\" y=\"222\" width=\"90\" height=\"32\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"326\" y=\"243\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">c8: IS</text><path d=\"M 220 208 V 238 H 277\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2.4\" marker-end=\"url(#arr-o)\"/><text x=\"387\" y=\"197\" font-size=\"14\" style=\"fill:var(--ink-2)\">c8 同步做 CM，下游不必等它</text><text x=\"387\" y=\"234\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">c7 算完立刻 Bypass 递出 x2</text><text x=\"387\" y=\"254\" font-size=\"14\" style=\"fill:var(--ink-2)\">所以下游 c8 就能 IS（与 CM 同拍）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以做这道题时只要记住一条判断口诀：**下游什么时候能 `IS`，只看它等的那根数据线是谁算出来的**——整数指令算出来的，紧跟 `EX` 结束的下一拍就能 `IS`；浮点指令（含写浮点寄存器的 `FLD`）算出来的，必须拖到 `CM + 1`。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 63,
+      "end": 115,
+      "text": "真正等待的源操作数是基址 x2，而生产 x2 的是第 4 条 ADDI x2, x2, 8（整数指令）。"
+    },
+    {
+      "start": 133,
+      "end": 211,
+      "text": "浮点结果必须在 CM 呆满 1 拍才能被用（IS = CM + 1）；但 整数结果在 EX 算完后立刻就可以 Bypass（旁路前递），不用等 CM 结束。"
+    },
+    {
+      "start": 622,
+      "end": 713,
+      "text": "下游什么时候能 IS，只看它等的那根数据线是谁算出来的——整数指令算出来的，紧跟 EX 结束的下一拍就能 IS；浮点指令（含写浮点寄存器的 FLD）算出来的，必须拖到 CM + 1。"
+    }
+  ]
+}
