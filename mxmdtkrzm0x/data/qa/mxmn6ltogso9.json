@@ -1,0 +1,43 @@
+{
+  "id": "mxmn6ltogso9",
+  "at": "2026-12-14T02:17:02.460Z",
+  "q": "这种 interrupts 发生是不是说明这是一个 core 上面跑的两个 threads?",
+  "quotes": [
+    "就在 sw 前一瞬间触发了Interrupt（中断）"
+  ],
+  "thread": "mxmmry6ubiyr",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**单核上确实是这样，但多核上同样会发生——而且多核甚至不需要中断就会撞车。**在单核分时复用（**Multiplexed Uniprocessor**）里，一个核同一刻只能跑一个线程，必须靠 **Interrupt（中断）**让操作系统做 **Context Switch（上下文切换）**把 Thread 0 踢下来换上 Thread 1，才会出现半路插队；而在多核（**Multicore**）上，既可能是 Core 0 遇到中断被拖慢、让 Core 1 的 Thread 1 趁机跑完，也可能是两核**完全无中断**、同一瞬间一起 `lw` 读到旧值 `500` 而直接撞车。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "单核靠中断切线程 vs 多核不中断也能撞车",
+      "alt": "左右并排对比单核与多核发生竞态条件的方式：左侧单核必须由 Interrupt 触发上下文切换让 Thread 1 插队，右侧双核上两个 Core 既可能因中断错开，也可能在同一刻同时 lw 读出 500 而直接撞车",
+      "svg": "<svg viewBox=\"0 0 720 272\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"14\" y=\"12\" width=\"336\" height=\"248\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"182\" y=\"36\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">单核：1 个 Core 轮流跑两线程</text><text x=\"182\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">必须靠 Interrupt 才会切人插队</text><rect x=\"30\" y=\"72\" width=\"304\" height=\"174\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><rect x=\"44\" y=\"84\" width=\"276\" height=\"36\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"182\" y=\"107\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">Thread 0 跑完 0 到 3 行（算出 400）</text><rect x=\"44\" y=\"128\" width=\"276\" height=\"34\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.8\" stroke-dasharray=\"5,3\"/><text x=\"182\" y=\"150\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Interrupt 触发，OS 切走 T0 换上 T1</text><rect x=\"44\" y=\"170\" width=\"276\" height=\"64\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"182\" y=\"195\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">Thread 1 跑完 0 到 4 行（写回 400）</text><text x=\"182\" y=\"219\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">切回 Thread 0 后再 sw 覆盖写 400</text><rect x=\"370\" y=\"12\" width=\"336\" height=\"248\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.8\"/><text x=\"538\" y=\"36\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">多核：2 个 Core 同时各跑一线程</text><text x=\"538\" y=\"56\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-contrast)\">不用中断也能撞车，中断只会更易撞</text><rect x=\"384\" y=\"72\" width=\"146\" height=\"174\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"457\" y=\"94\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 0（跑 T0）</text><rect x=\"546\" y=\"72\" width=\"146\" height=\"174\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"619\" y=\"94\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1（跑 T1）</text><rect x=\"390\" y=\"104\" width=\"296\" height=\"28\" rx=\"6\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--marker);stroke-width:1.5\"/><text x=\"457\" y=\"123\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">lw 读出 500</text><text x=\"619\" y=\"123\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">同一刻 lw 读 500</text><text x=\"457\" y=\"154\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">sub 算出 400</text><text x=\"619\" y=\"154\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">sub 算出 400</text><text x=\"457\" y=\"184\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--r-causes)\">遇中断或稍慢一步</text><text x=\"619\" y=\"184\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">sw 先写回 400</text><text x=\"457\" y=\"222\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">sw 覆盖写 400</text><text x=\"619\" y=\"222\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">已执行完毕</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以无论底层的共享内存是单核分时复用还是多核真并行，只要两个线程共享同一份内存、并且没有锁保护临界区，这个 bug 都会出现。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 38,
+      "end": 173,
+      "text": "**在单核分时复用（Multiplexed Uniprocessor）里，一个核同一刻只能跑一个线程，必须靠 **Interrupt（中断）**让操作系统做 Context Switch（上下文切换）把 Thread 0 踢下来换上 Thread 1，才会出现半路插队；"
+    },
+    {
+      "start": 190,
+      "end": 272,
+      "text": "既可能是 Core 0 遇到中断被拖慢、让 Core 1 的 Thread 1 趁机跑完，也可能是两核完全无中断、同一瞬间一起 lw 读到旧值 500 而直接撞车。"
+    },
+    {
+      "start": 598,
+      "end": 635,
+      "text": "只要两个线程共享同一份内存、并且没有锁保护临界区，这个 bug 都会出现。"
+    }
+  ]
+}
