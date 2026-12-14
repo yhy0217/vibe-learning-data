@@ -1,0 +1,61 @@
+{
+  "id": "mxmj8d6ahxho",
+  "at": "2026-12-14T00:26:26.098Z",
+  "q": "你是说正是因为 unified PRF 的 in order commit 导致了 load 被 forward 看到的是 store buffer 里面的数据，然后还导致了 store 延迟修改内存，才导致了 SC 无法达成？\n我还是没有很懂这个部分， 请你用 更简单易懂直观的方式给我讲解",
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先帮你把因果掰正：**不是 Unified PRF 或 In-Order Commit 导致了 SC 失败**——恰恰相反，哪怕你把乱序执行和 Unified PRF 全拆掉，换成一个最老实的**单核顺序 CPU**，只要它为了提速加了一个 **Store Buffer（写缓冲区）**，多核一样满足不了 SC！\n\n用一句话分清两者管的事：**In-Order Commit（顺序提交）**只管「你在自己办公桌上**签字的顺序**」；而 **SC（顺序一致性）**管的是「**走廊公共公告栏**上，大家真正看到字条贴出来的顺序」。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "为什么两核都严格顺序提交，却还是打破了 SC",
+      "alt": "三步演示 Core 0 和 Core 1 各自按顺序完成写操作并丢进 Store Buffer 代寄筐，随即抬头看公共公告栏都读到旧值 0，最后代寄筐才把 1 贴上公告栏，直观说明单核 In-Order Commit 不等于多核 SC。",
+      "steps": [
+        {
+          "say": "两核都严格先完成了第 1 句（In-Order Commit 没毛病），但为了省时间，把写操作先丢进各自 Store Buffer（代寄筐）。"
+        },
+        {
+          "say": "紧接着两核都执行第 2 句，直接抬头看公告栏。因为对方的纸条还在代寄筐里没贴出来，两边竟然都读到了旧值 0！"
+        },
+        {
+          "say": "最后代寄筐才把 1 贴上公告栏。你看：单核提交顺序丝毫没乱，但全局却出现了 SC 绝不允许的「两边都读到 0」——这就是单核顺序提交不等于多核 SC！"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 370\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"s-org\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"s-red\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"14\" y=\"14\" width=\"152\" height=\"108\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"24\" y=\"36\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 0 办公桌</text><text x=\"24\" y=\"59\" font-size=\"13.5\" font-family=\"monospace\" style=\"fill:var(--ink)\">1. X = 1</text><text x=\"24\" y=\"80\" font-size=\"13.5\" font-family=\"monospace\" style=\"fill:var(--ink)\">2. 读 Y</text><text x=\"24\" y=\"105\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">✓ 严格顺序 Commit</text><rect x=\"180\" y=\"14\" width=\"152\" height=\"108\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"190\" y=\"36\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1 办公桌</text><text x=\"190\" y=\"59\" font-size=\"13.5\" font-family=\"monospace\" style=\"fill:var(--ink)\">1. Y = 1</text><text x=\"190\" y=\"80\" font-size=\"13.5\" font-family=\"monospace\" style=\"fill:var(--ink)\">2. 读 X</text><text x=\"190\" y=\"105\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">✓ 严格顺序 Commit</text><rect x=\"14\" y=\"136\" width=\"152\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"21\" y=\"155\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">代寄筐（Store Buffer）</text><g data-step=\"1-2\"><rect x=\"24\" y=\"163\" width=\"132\" height=\"23\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.3\"/><text x=\"42\" y=\"179\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">压着：X = 1</text></g><g data-step=\"3\"><rect x=\"24\" y=\"163\" width=\"132\" height=\"23\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.3;stroke-dasharray:4,3\"/><text x=\"42\" y=\"179\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">已贴上公告栏</text></g><rect x=\"180\" y=\"136\" width=\"152\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"187\" y=\"155\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">代寄筐（Store Buffer）</text><g data-step=\"1-2\"><rect x=\"190\" y=\"163\" width=\"132\" height=\"23\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.3\"/><text x=\"208\" y=\"179\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">压着：Y = 1</text></g><g data-step=\"3\"><rect x=\"190\" y=\"163\" width=\"132\" height=\"23\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ok);stroke-width:1.3;stroke-dasharray:4,3\"/><text x=\"208\" y=\"179\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">已贴上公告栏</text></g><g data-step=\"1-1\"><rect x=\"11\" y=\"133\" width=\"158\" height=\"64\" rx=\"10\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3.5\"/><rect x=\"177\" y=\"133\" width=\"158\" height=\"64\" rx=\"10\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3.5\"/></g><path d=\"M 90 122 L 90 134\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#s-org)\"/><path d=\"M 256 122 L 256 134\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#s-org)\"/><g data-step=\"2\"><rect x=\"14\" y=\"205\" width=\"152\" height=\"30\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"24\" y=\"225\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Core 0 读到 Y = 0！</text><rect x=\"180\" y=\"205\" width=\"152\" height=\"30\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"190\" y=\"225\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Core 1 读到 X = 0！</text><path d=\"M 90 248 L 90 237\" fill=\"none\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#s-red)\"/><path d=\"M 256 248 L 256 237\" fill=\"none\" style=\"stroke:var(--r-contrast);stroke-width:2\" marker-end=\"url(#s-red)\"/></g><rect x=\"14\" y=\"248\" width=\"318\" height=\"108\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"26\" y=\"271\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">走廊公告栏（所有核共用的内存）</text><rect x=\"26\" y=\"284\" width=\"138\" height=\"58\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"38\" y=\"306\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">公告栏上的 X</text><text data-step=\"1-2\" x=\"38\" y=\"330\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">值 = 0（旧值）</text><text data-step=\"3\" x=\"38\" y=\"330\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">值 = 1（贴上了）</text><rect x=\"180\" y=\"284\" width=\"138\" height=\"58\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"192\" y=\"306\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">公告栏上的 Y</text><text data-step=\"1-2\" x=\"192\" y=\"330\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">值 = 0（旧值）</text><text data-step=\"3\" x=\"192\" y=\"330\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">值 = 1（贴上了）</text><rect data-step=\"3-3\" x=\"23\" y=\"281\" width=\"298\" height=\"64\" rx=\"8\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3.5\"/><g data-say=\"1\"><text x=\"348\" y=\"32\" font-size=\"15\" style=\"fill:var(--ink)\">两核都严格先完成了第 1 句</text><text x=\"348\" y=\"53\" font-size=\"15\" style=\"fill:var(--ink)\">（<tspan font-weight=\"bold\">In-Order Commit</tspan> 没毛病），</text><text x=\"348\" y=\"74\" font-size=\"15\" style=\"fill:var(--ink)\">但为了省时间，把写操作先丢</text><text x=\"348\" y=\"95\" font-size=\"15\" style=\"fill:var(--ink)\">进各自 <tspan font-weight=\"bold\">Store Buffer</tspan>（代寄筐）。</text></g><g data-say=\"2\"><text x=\"348\" y=\"142\" font-size=\"15\" style=\"fill:var(--ink)\">紧接着两核都执行第 2 句，</text><text x=\"348\" y=\"163\" font-size=\"15\" style=\"fill:var(--ink)\">直接抬头看公告栏。因为对方</text><text x=\"348\" y=\"184\" font-size=\"15\" style=\"fill:var(--ink)\">的纸条还在代寄筐里没贴出来，</text><text x=\"348\" y=\"205\" font-size=\"15\" style=\"fill:var(--ink)\">两边竟然都读到了旧值 0！</text></g><g data-say=\"3\"><text x=\"348\" y=\"252\" font-size=\"15\" style=\"fill:var(--ink)\">最后代寄筐才把 1 贴上公告栏。</text><text x=\"348\" y=\"273\" font-size=\"15\" style=\"fill:var(--ink)\">你看：单核提交顺序丝毫没乱，</text><text x=\"348\" y=\"294\" font-size=\"15\" style=\"fill:var(--ink)\">但全局却出现了 <tspan font-weight=\"bold\">SC</tspan> 绝不允许的</text><text x=\"348\" y=\"315\" font-size=\"15\" style=\"fill:var(--ink)\">「两边都读到 0」——这就是</text><text x=\"348\" y=\"336\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">单核顺序提交 ≠ 多核 SC！</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以你现在可以把三件事彻底解绑：\n- **Unified PRF + In-Order Commit**：只是让单核自己「按顺序在桌上签字」，它从来不是罪魁祸首。\n- **Store Buffer（代寄筐）**：才是让「签完字的写操作」晚一步贴上公共公告栏、从而打破 **SC** 的直接元凶。\n- 至于「**Load 从 Store Buffer 转发（Forward）**」：那是当你自己刚把 `X = 1` 放进代寄筐，马上又自己去读 `X` 时，直接从自己筐里看一眼（免得读到公告栏上的旧值 `0`）——这是保证单核读自己不出错的优化，并不影响上面「两核互相看不见对方代寄筐」的核心矛盾。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 58,
+      "end": 144,
+      "text": "哪怕你把乱序执行和 Unified PRF 全拆掉，换成一个最老实的单核顺序 CPU，只要它为了提速加了一个 Store Buffer（写缓冲区），多核一样满足不了 SC！"
+    },
+    {
+      "start": 180,
+      "end": 196,
+      "text": "「你在自己办公桌上签字的顺序」；"
+    },
+    {
+      "start": 198,
+      "end": 238,
+      "text": "**SC（顺序一致性）**管的是「走廊公共公告栏上，大家真正看到字条贴出来的顺序"
+    },
+    {
+      "start": 654,
+      "end": 698,
+      "text": "全局却出现了 SC 绝不允许的「两边都读到 0」——这就是单核顺序提交 ≠ 多核 SC！"
+    },
+    {
+      "start": 782,
+      "end": 837,
+      "text": "Store Buffer（代寄筐）：才是让「签完字的写操作」晚一步贴上公共公告栏、从而打破 SC 的直接元凶。"
+    }
+  ]
+}
