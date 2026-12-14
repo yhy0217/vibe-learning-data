@@ -1,0 +1,50 @@
+{
+  "id": "mxmi7dxml3k6",
+  "at": "2026-12-13T23:57:40.810Z",
+  "q": "我应该怎么理解一个线程（的 context？）只需要 pc 和 RF 这个事情",
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "因为程序跑起来的全部家当其实只分两半：**大件全安稳躺在内存里不动，CPU 手里真正攥着的只有「书签」和「草稿纸」**。这就是硬件里说的 **Architectural State（体系结构状态）**——只要留住 **PC（Program Counter，程序计数器）** 和 **RF（Register File，寄存器堆）**，就能随时把一个线程完整冻结、随时原地复活。\n\n你可能最纳闷：「不是说每个线程还有自己私有的 **Stack（栈）** 吗，怎么不在里面？」关键就在这里——**栈本身躺在内存里，并不在 CPU 内部**。CPU 只在 RF 里拿一个叫 **Stack Pointer（`sp`，栈指针）** 的寄存器记着「我的栈顶在内存哪个地址」。所以只要把 RF 换掉，`sp` 就跟着换了，CPU 自动就接上了另一个线程的私有栈！"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 PC + RF 就能完整代表一个线程",
+      "alt": "左侧 CPU 核心里只保存 PC 和含 sp 栈指针的 Register File，下方是无状态的流水线与 ALU；右侧内存原地存放程序代码、线程私有栈与共享堆，PC 指向代码位置，sp 指向该线程的私有栈。",
+      "svg": "<svg viewBox=\"0 0 720 390\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-blue\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-orange\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"16\" y=\"18\" width=\"312\" height=\"354\" rx=\"12\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"32\" y=\"46\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">CPU 核心内部</text><rect x=\"30\" y=\"60\" width=\"284\" height=\"202\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"44\" y=\"84\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">Thread Context（线程上下文）</text><rect x=\"44\" y=\"96\" width=\"256\" height=\"58\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.4\"/><text x=\"56\" y=\"119\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">PC（程序计数器）</text><text x=\"56\" y=\"141\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">书签：指向下一条要执行的指令</text><rect x=\"44\" y=\"164\" width=\"256\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.4\"/><text x=\"56\" y=\"186\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Register File（RF，寄存器堆）</text><text x=\"56\" y=\"206\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">手里的草稿纸：存临时计算结果</text><rect x=\"54\" y=\"214\" width=\"236\" height=\"26\" rx=\"5\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.2\"/><text x=\"62\" y=\"232\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">含 sp（栈指针）：指向私有栈顶</text><rect x=\"30\" y=\"276\" width=\"284\" height=\"82\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4;stroke-dasharray:5,4\"/><text x=\"44\" y=\"301\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Pipeline &amp; ALU（流水线与运算器）</text><text x=\"44\" y=\"323\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只管算数的公用工作台，不存进度</text><text x=\"44\" y=\"343\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">换别的线程来用，这里无需备份</text><rect x=\"402\" y=\"18\" width=\"302\" height=\"354\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"418\" y=\"46\" font-size=\"17\" font-weight=\"bold\" style=\"fill:var(--ink)\">Memory（内存：原地不动）</text><rect x=\"418\" y=\"62\" width=\"270\" height=\"84\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.4\"/><text x=\"432\" y=\"86\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Code（程序指令）</text><text x=\"432\" y=\"109\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">整段代码都在内存里原地待命</text><text x=\"432\" y=\"130\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">靠 PC 就能精准找回执行位置</text><rect x=\"418\" y=\"160\" width=\"270\" height=\"102\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"432\" y=\"184\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Thread Stack（线程私有栈）</text><text x=\"432\" y=\"206\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">局部变量、函数调用链都在这</text><text x=\"432\" y=\"227\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">不在 CPU 里，靠 RF 里的 sp 定位</text><text x=\"432\" y=\"248\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">换掉 RF 就自动切到另一根栈</text><rect x=\"418\" y=\"276\" width=\"270\" height=\"82\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.4\"/><text x=\"432\" y=\"301\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Heap &amp; Globals（堆与全局变量）</text><text x=\"432\" y=\"323\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">同进程所有线程共用这份数据</text><text x=\"432\" y=\"343\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">RF 里的地址寄存器随时指向它</text><path d=\"M 300 125 C 348 125, 366 104, 414 104\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2.5\" marker-end=\"url(#arr-blue)\"/><path d=\"M 290 227 C 345 227, 366 210, 414 210\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:2.5\" marker-end=\"url(#arr-orange)\"/></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，无论是操作系统做 **Context Switching（上下文切换）**，还是 **Hardware Multithreading（硬件多线程）** 在芯片里多造一套上下文，**本质都只是在切「PC + RF」这几百字节的小包裹**——流水线和内存里的东西全不用搬家，线程切换才能这么轻快。"
+    },
+    {
+      "t": "fold",
+      "title": "严谨补充：除了 PC 和 RF，还有哪几样容易被忽略的细节？",
+      "md": "课件把线程上下文简化成 `PC + RF` 是抓住了 99% 的核心，真实芯片里还有三点顺手补齐：\n\n1. **极小的状态/控制寄存器（Status / Control Registers）**：比如 x86 的条件标志位 `EFLAGS`、浮点运算状态寄存器（RISC-V 干脆取消了整型条件标志位，所以更接近纯 `PC + RF`）。\n2. **跨进程切换才需要动的页表基址寄存器（`satp` / `CR3`）**：和你刚才问到的一样，**同一个进程**里的线程共用同一张 **Page Table（页表）**，切换它们时不需要动 `satp`/`CR3`；只有切换到**另一个进程**的线程时，才顺手把页表基址寄存器一起换掉。\n3. **为什么 Cache（缓存）不算 Context？** Cache 只是内存的「临时加速器」，不属于程序的正确性状态。哪怕线程 B 把线程 A 留在 Cache 里的数据全挤走了，线程 A 回来时最多多等几纳秒去内存重新取（Cache Miss），计算结果丝毫不会错。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 2,
+      "end": 56,
+      "text": "程序跑起来的全部家当其实只分两半：大件全安稳躺在内存里不动，CPU 手里真正攥着的只有「书签」和「草稿纸」。"
+    },
+    {
+      "start": 65,
+      "end": 92,
+      "text": "Architectural State（体系结构状态）"
+    },
+    {
+      "start": 94,
+      "end": 171,
+      "text": "只要留住 PC（Program Counter，程序计数器） 和 RF（Register File，寄存器堆），就能随时把一个线程完整冻结、随时原地复活。"
+    },
+    {
+      "start": 222,
+      "end": 341,
+      "text": "栈本身躺在内存里，并不在 CPU 内部。CPU 只在 RF 里拿一个叫 Stack Pointer（sp，栈指针） 的寄存器记着「我的栈顶在内存哪个地址」。所以只要把 RF 换掉，sp 就跟着换了，CPU 自动就接上了另一个线程的私有栈！"
+    }
+  ]
+}
