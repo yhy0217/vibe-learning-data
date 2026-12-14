@@ -1,0 +1,37 @@
+{
+  "schema": 2,
+  "slug": "mxmt6e6lq9s",
+  "title": "CPU动态调度与乱序执行",
+  "scope": "掌握 Scoreboard、P6 与 MIPS R10K 三种乱序执行微架构的核心机制、考点差异及周期表填表与停顿分析题的通用解法。",
+  "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
+  "sources": [
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxmt6e6lq9s/files/uploads/umxmt6e74d1gx-ooo_examples.pdf",
+      "note": "9页习题与标准答案，包含 RISC-V 下 Scoreboard、P6、R10K 三道乱序执行周期填表与停顿原因分析题"
+    },
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxmt6e6lq9s/files/uploads/umxmt6e788ziq-11_dynamic_scheduling_part1.pdf",
+      "note": "Unit 11 课件（32页，Hiren Patel），讲解动态调度动机、指令缓冲与 DS/IS 拆分、Scoreboard 数据结构及逐周期推演"
+    },
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxmt6e6lq9s/files/uploads/umxmt6e7cxzck-12_dynamic_scheduling_part2.pdf",
+      "note": "Unit 12 课件（68页，Hiren Patel），讲解精确状态、ROB、P6 风格 Tomasulo+ROB、MIPS R10K 物理寄存器重命名、P6 与 R10K 对比及 MOB 访存调度"
+    }
+  ],
+  "brief": "【定位与目标】本主题是计算机体系结构中的动态调度（Dynamic Scheduling / Out-of-Order Execution，乱序执行）。顺序流水线中只要一条长延迟指令发生数据冒险停顿，后面彼此独立的指令也会因单级流水寄存器结构冒险被整体卡死。动态调度通过硬件在运行时重排指令执行顺序，减少停顿、提高功能单元（FU）利用率并挖掘指令级并行，同时必须对外维持顺序（冯·诺依曼）执行语义（精确状态 Precise State）。核心做法是把译码阶段 ID 拆成两半：按程序顺序把指令放入指令缓冲的派发（DS，停顿会向后传播）和从缓冲中乱序送往功能单元的发射（IS，停顿不向后传播）。\n\n【核心架构演进与 ooo_examples 三大必考题型】\n1. Scoreboard（记分牌，Unit 11 + 例题1 p1-3）：最早的乱序执行方案（CDC 6600），集中式控制、无旁路、无寄存器重命名，不能消除 WAR/WAW 假依赖。例题配置：1-wide 按序 DS，无 CDB（各 FU 直写寄存器堆且写端口无限），FU 延迟为 Int ALU 1c、Load 1c、Store 1c、FAdd 3c、FMul 7c（各 1 个）。流水阶段：DS / IS / EX / WB，另填 FU、T1、T2（源操作数等待的 FU 标签，就绪填 -）。关键规则：FU 从 DS 一直占用到 WB；DS 检查结构冒险（FU 忙）与 WAW（目的寄存器已有未完成写入）；IS 检查 RAW（允许与生产者 WB 同周期）；WB 检查 WAR（最早在所有更老读该目的寄存器的指令 IS 之后的下一周期）；等资源的 DS 可与释放 FU/WAW 的 WB 同周期。例题1（6条指令 ID0-5）覆盖全部 4 类停顿：ID1 DS(WAW f1)、ID4/5 DS(Load FU 忙)、ID2/3 IS(RAW)、ID4 WB(WAR f3，等 ID3 c17 IS 后 c18 WB)。\n2. P6 风格 Tomasulo + ROB（Unit 12 + 例题2 p4-6）：用保留站（RS）+ 重排序缓冲（ROB）实现寄存器重命名（消除 WAR/WAW）并拆分 WB 为乱序完成（CM）和按序退休（RT）以支持精确状态。例题配置：2-wide DS，全流水 FU（FAdd 1RS/5c、FMul 2RS/9c、LSU 1RS/2c、Int ALU 1RS/2c），ROB 仅 3 项，单条 CDB（每周期最多 1 条需写结果的指令 CM，程序顺序更老者优先；Store 不用 CDB），每周期最多 1 条按序 RT。流水阶段：DS / IS / EX / CM / RT，另填 ROB#、T1、T2（等待的 ROB# 标签）。关键规则：标签用 ROB# 而非 RS#，因此 RS 在指令开始执行（IS 下一周期）即可释放；寄存器状态表带 ready-in-ROB 位（+），支持 ROB 旁路（已 CM 未 RT 的值直接读自 ROB，T1/T2 填 -）；RAW 相关 IS 可与生产者 CM 同周期；等资源的 DS 可与释放 RS（IS+1）或释放 ROB（RT）同周期。例题2 覆盖：ID3 DS 同时等 ROB 空位和 FAdd RS、ID5 DS 等 ROB、ID2/3 IS 等 RAW、ID4 CM 卡单 CDB（与 ID3 同在 c23 结束 EX，ID3 更老先 c24 CM，ID4 延至 c25）、ID5 RT 卡按序退休（c23 CM 但要等 ID3 c25、ID4 c26，自己 c27 RT）。\n3. MIPS R10K（Unit 12 + 例题3 p7-9）：针对 P6 数据搬运多、RS 混存值与标签的缺点，改用单一物理寄存器堆（PRF）存放所有数据，无独立架构寄存器堆，RS 和 CDB 只传标签不传值，实现真正的显式寄存器重命名。例题配置：2-wide DS，RS（FAdd 2/4c、FMul 2/7c、LSU 1/1c、Int ALU 1/3c），ROB 5 项，物理寄存器 P0-P10（初始映射 f0-f3,x1,x2→P0-P5；FIFO 空闲表 Free List 初始 P6 P7 P8 P9 P10），单 CDB，每周期最多 2 条按序 RT。流水阶段：DS / IS / EX / CM / RT，另填重命名后的物理寄存器 DST、SRC1、SRC2（有立即数放 SRC2），并写出最终映射表与 Free List。关键规则：DS 必须同时有 RS、ROB 和空闲物理寄存器，从 Free List 队头取新 PR，并把被覆盖的旧映射 Told 记入 ROB；旧物理寄存器 Told 直到当前指令 RT 退休时才归还到 Free List 队尾；读 PRF 在 IS，写 PRF 在 CM。例题3 覆盖：ID5 DS 卡 ROB 满与无空闲物理寄存器（c11 等 ID0/ID1 退休释放 ROB 并将 Told P3、P4 依次放回队尾，ID5 拿队头 P3）、ID4 CM 卡 CDB（与 ID1 同争 c6，ID1 先占）、ID1/ID4 RT 卡按序退休（c11 退 ID0+ID1，c27 退 ID3+ID4）。\n4. 精确状态恢复与 MOB（Unit 12）：异常或分支误预测都在指令到达 ROB 头部（RT）时处理。P6 恢复极简：清零 ROB、RS 和寄存器状态表即可；R10K 较复杂：需从 ROB 尾部逆序逐条把 Map Table 恢复为 Told 并把新分配的 T 放回 Free List（或使用 Checkpoint）。访存指令通过 MOB（Memory Ordering Buffer / LSQ）在 RT 时才把 Store 写入 D$，Load 并行查 D$ 与 MOB，命中更老 Store 地址则做 Store-to-Load Forwarding（多命中取最年轻的更老 Store）。\n\n【关键术语（附大白话）】\n- Dispatch (DS，派发)：按程序顺序把指令登记进调度结构并抢占缓冲资源。\n- Issue (IS，发射)：操作数全齐后，乱序把指令送进运算部件开始干活。\n- RAW / WAR / WAW：先写后读（真数据依赖，必须等）/ 先读后写（反依赖，防旧数据被提前覆盖）/ 先写后写（输出依赖，防最终结果写反）；后两者是因寄存器名字不够用造成的假依赖。\n- Register Renaming（寄存器重命名）：给每次写入换个临时马甲（P6 用 ROB#，R10K 用新物理寄存器），彻底消灭 WAR/WAW。\n- Reservation Station (RS，保留站)：指令进功能单元前的候车室，专门等源操作数就绪。\n- CDB（公共数据总线）：把算完的结果和标签广播给所有正在等的保留站的广播喇叭。\n- ROB（重排序缓冲）：按程序顺序排队的先进先出队列，记录每条指令状态，保证按序退休和出错能回滚。\n- Complete (CM，完成) vs Retire (RT，退休/提交)：CM 是算完后乱序广播并暂存结果；RT 是排到 ROB 队头后按序正式生效并释放旧资源。\n- Map Table / Free List / Told（R10K 三件套）：映射表记录逻辑寄存器当前对应哪个物理寄存器；空闲表是可用的物理寄存器队列；Told 是被当前指令顶替掉的旧物理寄存器编号。\n\n【常见误解与高频踩坑点】\n1. EX 结束周期算错：题目表填的是各阶段“完成”周期，IS 周期发出、IS+1 开始执行第 1 拍，耗时 L 拍则 EX = IS + L（不是 IS + L - 1）。\n2. 资源释放时机混淆：Scoreboard 的 FU 在 WB 才释放；P6/R10K 的 RS 在开始执行（IS+1）就释放；ROB 和 R10K 的 Told 在 RT 释放。\n3. 同周期规则记混：RAW 唤醒的 IS 可与 WB/CM 同周期；等资源的 DS 可与释放该资源的 WB/RT/IS+1 同周期；但 Scoreboard 的 WAR 解除后，WB 必须至少在更老读指令 IS 的下一周期。\n4. R10K 归还物理寄存器搞反：RT 退休时归还给 Free List 队尾的是 Told（旧寄存器），绝不是本指令新写的 DST（T）。\n5. 忽略 CDB 竞争与 Store 特例：单 CDB 每周期只能过 1 条指令，老指令优先；Store 不写寄存器，不占 CDB。\n6. P6 漏掉 ROB 旁路：某指令已 CM 还没 RT 时，新派发指令若读它，值已就绪在 ROB 里，T1/T2 应填 - 而不是 ROB#。\n\n【通用做题与动手验证方法】\n做任何周期填表题都用“逐周期逆序更新法”：维护三张小草稿（资源占用表、寄存器状态/Map Table、Free List），在每个周期 t 严格按以下顺序推进：①先算 RT（或 Scoreboard 的 WB）释放 ROB/Told/FU；②再算 CM（处理 CDB 竞争，按老到新选 1 条广播并置 ready）；③再算 EX 推进与释放 RS（上周期 IS 的指令本周期开跑，立刻腾出 RS）；④再算 IS（检查所有未发射指令是否无 RAW，含本周期刚 WB/CM 唤醒的）；⑤最后按序做 DS（不超过发射宽度，检查 FU/RS/ROB/Free List 与 WAW，利用本周期刚释放的资源）。每出现一次“本可进入下一阶段却进不去”就立刻在 Stall 表记下 ID、阶段与原因，即可 100% 核对无误。",
+  "starters": [
+    "Scoreboard 里为什么 WAW 要在派发阶段卡住，而 WAR 却拖到写回阶段才卡住？",
+    "做 P6 和 R10K 填表题时，RS、ROB 和物理寄存器分别在哪个周期释放？能拿例题一步步带我算一遍吗？",
+    "如果程序跑到一半突然遇到异常或分支预测错，P6 和 R10K 分别是怎么靠 ROB 恢复精确状态的？"
+  ],
+  "createdAt": "2026-12-14T05:04:50.253Z",
+  "threadSessions": {
+    "__root__": {
+      "id": "44e0855f-842d-4602-8a6e-9216695d13df",
+      "accountId": "acct-mxjkfxe0-9b5a",
+      "syncedAt": 1797224826353,
+      "profileHash": "718c11c25269",
+      "childIndexHash": ""
+    }
+  }
+}
