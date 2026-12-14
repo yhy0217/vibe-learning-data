@@ -1,0 +1,101 @@
+{
+  "id": "mxnr0sq7013j",
+  "at": "2026-12-14T20:52:16.111Z",
+  "q": "那 directory based coherence system 又会发生什么？question 1 （b)",
+  "thread": "mxnpknn2ksqx",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "换成 **Directory-Based Coherence（目录一致性协议）** 后，缓存槽位和 MSI 三态的规则完全没变，唯一的大变化是：**把“全员大喇叭广播总线”换成了“点对点交换网络 + 主存旁的目录账本”**。\n\n在 Question 1(b) 里，主存为每一块数据多记了两列账：**DSTATE（目录状态）**（`DI` 没人缓存 / `DS` 有人干净共享 / `DM` 唯独一人改脏）和 **Owner / Sharers（拥有者 / 共享者名单）**。以后哪个核缺数据或想写数据，先问目录；目录一翻账本，只给名单上的核**点对点**发通知，其他人全程不受打扰。\n\n顺着你刚才问的 `P15: WRITE 120, 80` 来看：在 1(b) 初始图里，目录记着 `120` 是 `(DS, {P15}, 00 20)`——目录一眼看出名单里**只有 `P15` 自己**，所以根本不会给 `P0` 或 `P1` 发任何作废消息，直接把账本改成 `(DM, P15, 00 20)`，让 `P15.B0` 升级成 `(M, 120, 00 80)` 就结束了。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "1(a) Bus-Based Snooping（总线嗅探）"
+        },
+        {
+          "name": "1(b) Directory-Based（目录协议）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "怎么通知别的核",
+          "values": [
+            "靠共享总线全员广播，所有核都要监听核对",
+            "靠 Switched Network 点对点只发给名单里的核"
+          ]
+        },
+        {
+          "aspect": "谁知道副本在哪",
+          "values": [
+            "没人统一记账，全靠各核自己听广播后举手",
+            "主存旁的 Directory 账本精确记录 Owner / Sharers"
+          ]
+        },
+        {
+          "aspect": "每次操作后主存要记什么",
+          "values": [
+            "只有数据被写回时，才更新主存 Data",
+            "只要副本归属或状态变了，就要更新目录的 DSTATE 与名单"
+          ]
+        },
+        {
+          "aspect": "别人来写脏块时，主存改不改",
+          "values": [
+            "写缺失后新核接手成 M，主存不存新值",
+            "题目明确规定不更新主存（M 里的 Data 保持旧值）"
+          ]
+        }
+      ],
+      "bottom": "总线协议靠「喊一嗓子全员听」，核一多就堵车；目录协议靠「查账本精准派单」，专门为多核扩展设计。"
+    },
+    {
+      "t": "text",
+      "md": "Question 1(b) 最核心、也最容易丢分的操作，是 **写别人手里的脏块**——比如第 `(iii)` 题 `P0: WRITE 128, 78`（此时 `128` 在 `P1` 手里是 `M` 态）。一步步看目录怎么处理："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "Question 1(b) 第 (iii) 题：P0 写入 P1 手里的脏块 128",
+      "alt": "四步展示 Directory-Based Coherence 处理 P0: WRITE 128, 78 的过程：P0 通过交换网络向目录发写请求，目录查账发现 Owner 是 P1 后点对点通知 P1，P1 交出最新数据并作废自己，P0 改成新值变 M，目录换 Owner 为 P0 但主存 Data 保持旧值 00 28 不更新。",
+      "steps": [
+        {
+          "say": "P0 要执行 WRITE 128, 78，不再全员广播，而是通过 Switched Network（交换网络）直接找主存旁的 Directory 查账。"
+        },
+        {
+          "say": "目录查到 128 是 DM（脏态），Owner 是 P1。于是只给 P1 点对点发通知，P15 全程免打扰。"
+        },
+        {
+          "say": "P1 收到通知后，交出最新数据 00 68，并把自己的副本改成 I（Invalid，无效）作废。"
+        },
+        {
+          "say": "P0 拿到数据把低位字改成 78，自己变 M；目录把 Owner 改成 P0，主存仍留旧值 00 28 不更新。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 430\"><defs><marker id=\"arrB\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arrO\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arrG\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><g><rect x=\"16\" y=\"24\" width=\"100\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"66\" y=\"45\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">P0（B1 槽位）</text><g data-step=\"1-3\"><text x=\"66\" y=\"70\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">S | 108 | 00 08</text><text x=\"66\" y=\"92\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">没有 128</text></g><g data-step=\"4\"><text x=\"66\" y=\"70\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">M | 128 | 00 78</text><text x=\"66\" y=\"92\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ok)\">低位字改为 78</text></g><rect x=\"126\" y=\"24\" width=\"100\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"176\" y=\"45\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">P1（B1 槽位）</text><g data-step=\"1-2\"><text x=\"176\" y=\"70\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">M | 128 | 00 68</text><text x=\"176\" y=\"92\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-causes)\">当前唯一脏副本</text></g><g data-step=\"3\"><text x=\"176\" y=\"70\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">I | 128 | 00 68</text><text x=\"176\" y=\"92\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-contrast)\">已交出并作废</text></g><rect x=\"236\" y=\"24\" width=\"96\" height=\"86\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"284\" y=\"45\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">P15（B1）</text><text x=\"284\" y=\"70\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">S | 108 | 00 08</text><text x=\"284\" y=\"92\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-3)\">全程免打扰</text><rect x=\"16\" y=\"178\" width=\"316\" height=\"40\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"174\" y=\"203\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">Switched Network（点对点交换网络）</text><rect x=\"16\" y=\"280\" width=\"316\" height=\"130\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"174\" y=\"304\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Memory + Directory（目录账本）</text><text x=\"52\" y=\"330\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">地址</text><text x=\"116\" y=\"330\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">DSTATE</text><text x=\"184\" y=\"330\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Owner</text><text x=\"268\" y=\"330\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">主存 Data</text><line x1=\"28\" y1=\"339\" x2=\"320\" y2=\"339\" style=\"stroke:var(--rule);stroke-width:1\"/><g data-step=\"1-3\"><text x=\"52\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">128</text><text x=\"116\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">DM</text><text x=\"184\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">P1</text><text x=\"268\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">00 28</text></g><g data-step=\"4\"><text x=\"52\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">128</text><text x=\"116\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">DM</text><text x=\"184\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">P0</text><text x=\"268\" y=\"366\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">00 28</text><text x=\"174\" y=\"396\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">主存仍留旧值 00 28（不写回）</text></g></g><g data-step=\"1\"><line x1=\"46\" y1=\"110\" x2=\"46\" y2=\"174\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arrB)\"/><line x1=\"46\" y1=\"218\" x2=\"46\" y2=\"276\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arrB)\"/><text x=\"54\" y=\"148\" font-size=\"13\" style=\"fill:var(--accent)\">请求写 128</text></g><rect data-step=\"1-1\" x=\"13\" y=\"21\" width=\"106\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><g data-step=\"2\"><line x1=\"164\" y1=\"280\" x2=\"164\" y2=\"222\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arrO)\"/><line x1=\"164\" y1=\"178\" x2=\"164\" y2=\"114\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arrO)\"/><text x=\"172\" y=\"254\" font-size=\"13\" style=\"fill:var(--r-causes)\">点名通知 Owner P1</text></g><rect data-step=\"2-2\" x=\"26\" y=\"345\" width=\"296\" height=\"32\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><g data-step=\"3\"><line x1=\"196\" y1=\"110\" x2=\"196\" y2=\"174\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arrG)\"/><line x1=\"94\" y1=\"178\" x2=\"94\" y2=\"114\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arrG)\"/><text x=\"204\" y=\"148\" font-size=\"13\" style=\"fill:var(--ok)\">转交 00 68</text></g><rect data-step=\"3-3\" x=\"123\" y=\"21\" width=\"106\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><g data-step=\"4-4\"><rect x=\"13\" y=\"21\" width=\"106\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect x=\"152\" y=\"345\" width=\"164\" height=\"32\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-say=\"1\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"42\">P0 执行 WRITE 128, 78，</text><text x=\"350\" y=\"64\">不广播，经 <tspan font-weight=\"bold\">Switched Network</tspan></text><text x=\"350\" y=\"86\">直接找主存旁的 <tspan font-weight=\"bold\">Directory</tspan></text><text x=\"350\" y=\"108\">（目录账本）查 128 归谁。</text></g><g data-say=\"2\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"152\">账本记着 128 是 <tspan font-weight=\"bold\">DM（脏态）</tspan>，</text><text x=\"350\" y=\"174\">Owner 为 P1，于是只给 P1</text><text x=\"350\" y=\"196\">点对点发通知，不打扰别人。</text></g><g data-say=\"3\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"240\">P1 交出最新数据 00 68，</text><text x=\"350\" y=\"262\">并把自己的副本改成</text><text x=\"350\" y=\"284\"><tspan font-weight=\"bold\">I（Invalid，无效）</tspan>作废。</text></g><g data-say=\"4\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"328\">P0 拿数据把低位字改成 78，</text><text x=\"350\" y=\"350\">变 <tspan font-weight=\"bold\">M</tspan>；目录把 Owner 换成 P0，</text><text x=\"350\" y=\"372\">主存仍留旧值 00 28 不更新。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "做完 Question 1(b) 全表，只要盯紧下面两条「遇到脏块（`DM`）」的分叉规律就绝不会错：\n- **别人来读脏块（`DM → DS`）**：如 `(ii)` 和 `(vii)`，原 Owner 降成 `S`，**必须把最新数据写回主存**（因为以后大家都是干净共享态，主存必须同步成最新值）。\n- **别人来写脏块（`DM → DM`）**：如 `(iii)` 和 `(viii)`，原 Owner 变 `I`、新核接手变 `M`，**主存 Data 不更新**（反正新核马上改脏，没必要白费一次慢速写主存）。\n\n另外别忘了审题规则：`(i)` 到 `(viii)` 各大行之间依然独立重置回 Figure 2，但 `(v)` 到 `(viii)` **同一行里的两条指令是先后连续执行的**。下面折叠块里帮你把 8 道小题的逐行拆解全整理好了。"
+    },
+    {
+      "t": "fold",
+      "title": "Question 1(b) 全部 8 道小题逐行答案与因果拆解（点击展开）",
+      "md": "初始状态均以 `a8-soln.pdf` **Figure 2** 为准（`100: DI, 00 00`｜`120: DS, {P15}, 00 20`｜`128: DM, P1, 00 28` 且 `P1.B1=(M, 128, 00 68)`）：\n\n| 题号 | 指令 | 最终变化（缓存 + 目录） | 为什么这样变 |\n| :--- | :--- | :--- | :--- |\n| **(i)** | `P0: READ 100` | `P0.B0: (S, 100, 00 00)`<br>`M: (100, DS, P0, 00 00)` | `100` 原是 `DI`（没人有），主存直接供数，目录记为 `DS` 且共享者为 `P0`。 |\n| **(ii)** | `P0: READ 128` | `P1.B1: (S, 128, 00 68)`<br>`P0.B1: (S, 128, 00 68)`<br>`M: (128, DS, {P1,P0}, 00 68)` | **读脏块（`DM → DS`）**：目录通知 `P1` 降为 `S`，把最新值 `00 68` 给 `P0` 并**写回主存**。 |\n| **(iii)** | `P0: WRITE 128, 78` | `P0.B1: (M, 128, 00 78)`<br>`P1.B1: (I, 128, 00 68)`<br>`M: (128, DM, P0, 00 28) †` | **写脏块（`DM → DM`）**：`P1` 交出数据并作废，`P0` 改成 `00 78` 变 `M`，**主存仍留旧值 `00 28`**。 |\n| **(iv)** | `P0: READ 120` | `P0.B0: (S, 120, 00 20)`<br>`M: (120, DS, {P15,P0}, 00 20)` | `120` 原是 `DS {P15}`，主存直接供数并把 `P0` 加入 Sharers 名单。 |\n| **(v)** | `P0: READ 120`<br>`P1: READ 120` | `P0.B0: (S, 120, 00 20)`<br>`P1.B0: (S, 120, 00 20)`<br>`M: (120, DS, {P15,P0,P1}, 00 20)` | 连续两次读干净块，目录依次把 `P0`、`P1` 加进 Sharers 名单，凑齐三人共享。 |\n| **(vi)** | `P0: READ 120`<br>`P1: WRITE 120, 80` | `P0.B0: (I, 120, 00 20)`<br>`P15.B0: (I, 120, 00 20)`<br>`P1.B0: (M, 120, 00 80)`<br>`M: (120, DM, P1, 00 20)` | 第一步变成 `DS {P15, P0}`；第二步 `P1` 要写，目录按名单给 `P0`、`P15` 发 **Invalidation（作废消息）**，两人变 `I`，`P1` 拿 `M` 写 `00 80`，主存保持 `00 20`。 |\n| **(vii)** | `P0: WRITE 120, 80`<br>`P1: READ 120` | `P15.B0: (I, 120, 00 20)`<br>`P0.B0: (S, 120, 00 80)`<br>`P1.B0: (S, 120, 00 80)`<br>`M: (120, DS, {P0,P1}, 00 80)` | 第一步 `P0` 写完作废 `P15`，自己成 `M (00 80)`；第二步 `P1` 来读脏块，触发 `DM → DS`，`P0` 降 `S` 并把 `00 80` **写回主存**。 |\n| **(viii)** | `P0: WRITE 120, 80`<br>`P1: WRITE 120, 90` | `P15.B0: (I, 120, 00 20)`<br>`P0.B0: (I, 120, 00 80)`<br>`P1.B0: (M, 120, 00 90)`<br>`M: (120, DM, P1, 00 20) †` | 第一步 `P0` 写完作废 `P15`，成 `M (00 80)`；第二步 `P1` 接着写脏块，触发 `DM → DM`，`P0` 变 `I`、`P1` 变 `M (00 90)`，**主存全程保持旧值 `00 20`**。 |\n\n> 小细节补充：在 `(ii)`、`(iii)` 里，`P0.B1` 原先装着干净的 `(S, 108, 00 08)` 被 `128` 顶掉了。因为是干净块，这道题默认采用 **Silent Eviction（静默替换）**，所以答案不额外改写 `108` 的目录行，只追踪当前指令操作的目标地址。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 138,
+      "end": 213,
+      "text": "DSTATE（目录状态）（DI 没人缓存 / DS 有人干净共享 / DM 唯独一人改脏）和 Owner / Sharers（拥有者 / 共享者名单）"
+    },
+    {
+      "start": 381,
+      "end": 440,
+      "text": "直接把账本改成 (DM, P15, 00 20)，让 P15.B0 升级成 (M, 120, 00 80) 就结束了。"
+    }
+  ]
+}
