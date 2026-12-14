@@ -1,0 +1,42 @@
+{
+  "id": "mxmp7kdi75db",
+  "at": "2026-12-14T03:13:46.470Z",
+  "q": "那所以自旋锁是不是本质上其实就实现不了锁的功能，为什么还在软件层面多用",
+  "thread": "mxmp6lr8iq5g",
+  "anchor": {
+    "qa": "mxmnh4mey6yt",
+    "start": 1210,
+    "end": 1816,
+    "text": "Slide 19 给出的 RISC-V 汇编非常直观：\n# acquire(lock):\nA0: lw   x6, 0(&lock)   # 把内存里的 lock 读进寄存器 x6\nA1: bne  x6, x0, A0     # 如果 x6 != 0（锁被人占着），跳回 A0 原地打转\nA2: addi x6, x6, 1      # 此时 x6 == 0，加 1 准备上锁\nA3: sw   x6, 0(&lock)   # 把 1 写回内存，宣布“锁归我了”\n\n# release(lock):\nR0: sw   x0, 0(&lock)   # RISC-V 中 x0 恒为 0，直接写回 0 解锁\n\n为什么错（Slide 20）？因为 A0（读）到 A3（写）之间是分开的四条指令，不具备 Atomicity（原子性，不可分割的整体操作）。Slide 20 的时序图画得很清楚：如果 lock 初始为 0，Thread 0 刚执行完 A0: lw 读到 0，还没来得及执行 A3: sw，Thread 1 也执行了 A0: lw 读到 0——结果两人双双通过 bne 检查，双双把 1 写回内存，一起冲进 CRITICAL_SECTION！本质讽刺：我们造锁本来是为了保护银行余额的“读-改-写”不被插队，结果锁自己的“读-改-写”照样被插队了（Same problem as before!）。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "错的不是 **Spin Lock（自旋锁，抢不到锁就在原地循环死等的策略）** 本身，而是 Slide 19 只用普通读/写指令拼出来的纯软件写法缺少 **Atomicity（原子性）**；只要把抢锁那一步换成硬件原子指令（如 `amoswap`、**LR/SC** 或优化后的 **TTAS**），它就是完全正确的自旋锁。软件层面（尤其是操作系统内核）依然大量用它，是因为当临界区很短时，原地空转等几纳秒，比把线程挂起睡觉再唤醒的 **Context Switch（上下文切换）** 开销小得多。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么自旋锁既能用又常用",
+      "alt": "上下两块对比：上面说明 Slide 19 失败是因为普通读写缺原子性，下面说明真正的自旋锁结合了硬件原子指令与原地空转，省去了线程切换开销",
+      "svg": "<svg viewBox=\"0 0 300 206\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"12\" y=\"12\" width=\"276\" height=\"74\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"24\" y=\"36\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">Slide 19 错在：普通 lw 和 sw</text><text x=\"24\" y=\"58\" font-size=\"13\" style=\"fill:var(--ink)\">读和写拆成两步，没有原子性会被插队</text><text x=\"24\" y=\"76\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">不是「原地死等」这个思路本身错了</text><rect x=\"12\" y=\"100\" width=\"276\" height=\"94\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"124\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">真正能用的 Spin Lock（自旋锁）</text><text x=\"24\" y=\"146\" font-size=\"13\" style=\"fill:var(--ink)\">靠硬件原子指令抢锁，抢不到原地空转</text><text x=\"24\" y=\"166\" font-size=\"13\" style=\"fill:var(--ink)\">免去线程挂起与唤醒的上下文切换开销</text><text x=\"24\" y=\"184\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">所以临界区极短时，在软件里反而最快</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 39,
+      "end": 86,
+      "text": "而是 Slide 19 只用普通读/写指令拼出来的纯软件写法缺少 Atomicity（原子性）"
+    },
+    {
+      "start": 87,
+      "end": 143,
+      "text": "只要把抢锁那一步换成硬件原子指令（如 amoswap、LR/SC 或优化后的 TTAS），它就是完全正确的自旋锁"
+    },
+    {
+      "start": 169,
+      "end": 227,
+      "text": "当临界区很短时，原地空转等几纳秒，比把线程挂起睡觉再唤醒的 Context Switch（上下文切换） 开销小得多。"
+    }
+  ]
+}
