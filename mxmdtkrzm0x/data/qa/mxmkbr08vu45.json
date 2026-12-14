@@ -1,0 +1,71 @@
+{
+  "id": "mxmkbr08vu45",
+  "at": "2026-12-14T00:57:03.608Z",
+  "q": "为什么 slide 10 要说 all 3 kinds of processor implementation support the shared memory programming model, 但是 shared memory programming model 不是底层的硬件和 message passing 是一样的吗",
+  "thread": "mxmghtgc0a06",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你这里其实把**「编程模型（软件怎么写）」**和**「底层硬件实现（芯片怎么造）」**这两层揉到一块了，一拆开就瞬间透亮：\n\n1. **为什么 Slide 10 说三种处理器实现都支持 Shared Memory Programming Model？**\n   因为 **Shared Memory Programming Model（共享内存编程模型）** 指的是**程序员写代码的方式**——多个线程直接用普通的 `load` / `store` 读写同一片共享地址空间（全局变量、堆）来沟通。Slide 10 想强调的是：**「写同一份多线程共享内存代码，底层不管是单核分时复用、硬件多线程，还是真多核，不用改一行代码全都能直接跑！」**（硬件形态变了，编程模型没变。）\n\n2. **Shared Memory 和 Message Passing 的底层硬件一样吗？**\n   **默认不一样，但你隐约觉得「底层好像都在传消息」这个直觉非常敏锐！** 真正区别在于**硬件有没有替你拼出「统一地址空间」**：\n   - **Message Passing（消息传递，Slide 12）** 典型硬件是**多台独立电脑组成的集群（Cluster）**，每台只有自己的私有内存，硬件上根本不认别人的内存地址，程序员必须显式写 `send()` / `recv()` 发消息。\n   - **Shared Memory（共享内存）** 硬件上把所有核连到**同一套统一地址空间**（哪怕是后面讲的大多核 DSM/NoC，底层物理线路上确实也在偷发 `GetS`/`Invalidate` 这类硬件消息，但硬件把这些全藏起来了），程序员看到的依然是「直接 `lw`/`sw` 就能读写」。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Shared Memory（共享内存）"
+        },
+        {
+          "name": "Message Passing（消息传递）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "程序员怎么写通信",
+          "values": [
+            "直接用 load / store 读写共享变量（全局变量、堆）",
+            "显式调用 send() / recv() 收发数据包"
+          ]
+        },
+        {
+          "aspect": "典型硬件形态",
+          "values": [
+            "单机：单核分时复用 / 硬件多线程 / 多核 CPU（含 NUMA）",
+            "集群（Cluster）：多台各自带独立内存的电脑用网络互连"
+          ]
+        },
+        {
+          "aspect": "底层硬件替你干了啥",
+          "values": [
+            "硬件提供统一地址空间 + 缓存一致性协议，隐藏底层通信",
+            "硬件只管传网络包，不管内存地址统一"
+          ]
+        },
+        {
+          "aspect": "能不能互相模拟？",
+          "values": [
+            "能！多核共享内存机器上很容易用内存队列实现 Message Passing",
+            "理论上软件也能模拟共享内存（软件 DSM），但性能太慢极少用"
+          ]
+        }
+      ],
+      "bottom": "核心分界线：看「硬件有没有替软件提供统一的共享地址空间」，而不是看物理电路上有没有发数据包。"
+    },
+    {
+      "t": "text",
+      "md": "所以 Slide 10 那句话的真正意图，是帮你建立一个极其重要的分层观：**「编程模型」和「处理器微架构实现」是解耦的**——软件按 **Shared Memory** 写好后，硬件从单核 → 超线程 → 多核一路升级，软件可以无缝享受算力红利，而代价就是硬件必须替你扛下后面三座大山（同步、缓存一致性、内存一致性模型）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 119,
+      "end": 221,
+      "text": "Shared Memory Programming Model（共享内存编程模型） 指的是程序员写代码的方式——多个线程直接用普通的 load / store 读写同一片共享地址空间（全局变量、堆）来沟通"
+    },
+    {
+      "start": 383,
+      "end": 407,
+      "text": "真正区别在于硬件有没有替你拼出「统一地址空间」："
+    }
+  ]
+}
