@@ -1,0 +1,37 @@
+{
+  "id": "mxmmu4ryxu1e",
+  "at": "2026-12-14T02:07:20.494Z",
+  "q": "说 accts 共享所以不能放进 register 是因为 register 属于某个 thread 的 私有 context 吗，所以所有全局变量都必须放在内存里吗？",
+  "thread": "mxmmry6ubiyr",
+  "anchor": {
+    "qa": "mxmdw8n99yw0",
+    "start": 2926,
+    "end": 3445,
+    "text": "1. 为什么共享内存会“写坏数据”？（Slide 13–18）\n课件用了一个极其经典的银行取款例子：账户 #241 里有 500 美元，两台 ATM（分别跑在两个线程/核上）同时各取 100 美元。因为账户数组 accts 是共享的，不能放进某个核私有的寄存器，每次都必须 lw（从内存读）→ blt（查余额）→ sub（减 100）→ sw（写回内存）。\n如果 Thread 0 刚读出 500 并在寄存器里算好 400，还没来得及写回就被打断（Interrupt），此时 Thread 1 也读出 500、算出 400 并写回内存；等 Thread 0 恢复后，把手里算好的 400 再次写回内存——取了两次 100，账户里却还剩 400！\n解决办法是引入 **Synchronization（同步）**来保证 Mutual Exclusion（互斥）：用一对锁操作 acquire(lock) 和 release(lock) 把“读-改-写”这段敏感代码包起来，这段受保护的区域就叫 Critical Section（临界区）。同一时刻只允许一个线程进入临界区，其他试图 acquire 的线程必须等待（Block / Spin）。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全正确！****Register（寄存器）**属于每个线程私有的 **Context（上下文，即线程独享的现场状态）**，多核下别的核物理上摸不到，单核切换时也会被操作系统打包换走，所以不能长期存共享数据。因此所有 **Global Variables（全局变量）**（如 `accts`）的“正式老家”都必须在 **Shared Memory（共享内存）**里；只是 CPU 做加减时仍得先 `lw` 临时借进寄存器算，算完立刻 `sw` 写回内存让别的线程看见。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么全局变量的老家必须在共享内存",
+      "alt": "画了两个线程各自私有的寄存器框与下方共享内存框的上下结构，展示寄存器互相不可见，全局变量存放在共享内存中并通过 lw 和 sw 临时借用与写回",
+      "svg": "<svg viewBox=\"0 0 300 220\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker></defs><rect x=\"8\" y=\"10\" width=\"134\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"75\" y=\"30\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Thread 0 私有</text><text x=\"75\" y=\"49\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Register（寄存器）</text><text x=\"75\" y=\"68\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">别人完全看不见</text><rect x=\"158\" y=\"10\" width=\"134\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"225\" y=\"30\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Thread 1 私有</text><text x=\"225\" y=\"49\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">Register（寄存器）</text><text x=\"225\" y=\"68\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">别人完全看不见</text><line x1=\"75\" y1=\"91\" x2=\"75\" y2=\"131\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-start=\"url(#a)\" marker-end=\"url(#a)\"/><line x1=\"225\" y1=\"91\" x2=\"225\" y2=\"131\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-start=\"url(#a)\" marker-end=\"url(#a)\"/><text x=\"150\" y=\"107\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--accent)\">lw 借进寄存器算</text><text x=\"150\" y=\"125\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--accent)\">sw 立刻写回共享</text><rect x=\"8\" y=\"136\" width=\"284\" height=\"74\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"150\" y=\"157\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Shared Memory（共享内存）</text><text x=\"150\" y=\"177\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">放 accts 等全局变量</text><text x=\"150\" y=\"197\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">所有线程都能读写，是数据的正式老家</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 7,
+      "end": 102,
+      "text": "****Register（寄存器）**属于每个线程私有的 Context（上下文，即线程独享的现场状态），多核下别的核物理上摸不到，单核切换时也会被操作系统打包换走，所以不能长期存共享数据。"
+    },
+    {
+      "start": 104,
+      "end": 174,
+      "text": "所有 Global Variables（全局变量）（如 accts）的“正式老家”都必须在 **Shared Memory（共享内存）**里"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "id": "mxmmyv8mxlql",
+  "at": "2026-12-14T02:11:01.414Z",
+  "q": "walk me through the example in slide 13 - 16",
+  "thread": "mxmmry6ubiyr",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "Slide 13 到 16 用一个「两台 ATM 同时取款」的例子，按四步讲清了一个核心问题：把共享账户的扣款拆给多线程并行跑时，哪怕代码逻辑完全正确，也会因为**读-改-写（Read-Modify-Write）**中间被人插队而「丢掉一次扣款」。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "一步步走完 Slide 13 到 16：两台 ATM 是怎么把钱算丢的",
+      "alt": "在上一轮的私有寄存器与共享内存模型上，分六步演示 Slide 13 到 16 的银行取款例子：先将扣款拆成五条 RISC-V 指令，对比 Slide 15 无插队的正确结果，再逐步演进 Slide 16 中 Thread 0 在 sw 前被中断、Thread 1 读到旧余额 500、最后 Thread 0 覆盖写回 400 导致丢扣款的竞态条件",
+      "steps": [
+        {
+          "say": "先看 Slide 13 和 14：用 TLP（线程级并行）把两笔取款分给两线程；扣款被拆成 5 条指令，必须靠 lw 和 sw 访存。"
+        },
+        {
+          "say": "Slide 15 是运气好的情况：T0 完整写回 400 后，T1 才去读，余额顺利从 500 降到 300。"
+        },
+        {
+          "say": "Slide 16 开始撞车：T0 读出 500 并在私有 x4 算好 400，但还没写回，内存里仍是 500。"
+        },
+        {
+          "say": "就在 sw 前一瞬间触发了 Interrupt（中断），T0 带着私有 x4 被挂起，内存还没更新。"
+        },
+        {
+          "say": "T1 趁机完整跑完 5 条指令：从内存读到旧的 500，减 100 算出 400，并 sw 写回内存。"
+        },
+        {
+          "say": "T0 恢复后只剩最后一步 sw，把自己手里早算好的 400 覆盖写回——取了两次钱却只扣一次，这就是 Race Condition。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 490\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"10\" y=\"12\" width=\"100\" height=\"70\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"60\" y=\"31\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Thread 0</text><text x=\"60\" y=\"48\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">私有 x4</text><text x=\"60\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink-3)\" data-step=\"1-2\">空闲</text><text x=\"60\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\" data-step=\"3\">400</text><rect x=\"10\" y=\"12\" width=\"100\" height=\"70\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3.5\" data-step=\"3-3\"/><rect x=\"118\" y=\"12\" width=\"100\" height=\"70\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"168\" y=\"31\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Thread 1</text><text x=\"168\" y=\"48\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">私有 x4</text><text x=\"168\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink-3)\" data-step=\"1-4\">空闲</text><text x=\"168\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\" data-step=\"5\">400</text><rect x=\"118\" y=\"12\" width=\"100\" height=\"70\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3.5\" data-step=\"5-5\"/><rect x=\"226\" y=\"12\" width=\"110\" height=\"70\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><rect x=\"226\" y=\"12\" width=\"110\" height=\"70\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2.5\" data-step=\"6\"/><text x=\"281\" y=\"31\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Shared Mem</text><text x=\"281\" y=\"48\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">accts[241]</text><text x=\"281\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\" data-step=\"1-4\">500</text><text x=\"281\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\" data-step=\"5-5\">400</text><text x=\"281\" y=\"71\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\" data-step=\"6\">400 ✗</text><rect x=\"226\" y=\"12\" width=\"110\" height=\"70\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3.5\" data-step=\"6-6\"/><g data-step=\"1\"><rect x=\"10\" y=\"94\" width=\"326\" height=\"124\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--rule);stroke-width:1.2\"/><text x=\"20\" y=\"113\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">每笔取款的 5 条 RISC-V 指令（x2 为 100）</text><text x=\"20\" y=\"134\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">0: addi x3,x1,accts</text><text x=\"195\" y=\"134\" font-size=\"13\" style=\"fill:var(--ink-2)\">算账户地址</text><text x=\"20\" y=\"153\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--r-contrast)\">1: lw   x4,0(x3)</text><text x=\"195\" y=\"153\" font-size=\"13\" style=\"fill:var(--ink-2)\">读余额进 x4</text><text x=\"20\" y=\"172\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">2: blt  x4,x2,done</text><text x=\"195\" y=\"172\" font-size=\"13\" style=\"fill:var(--ink-2)\">余额够不够</text><text x=\"20\" y=\"191\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--ink)\">3: sub  x4,x4,x2</text><text x=\"195\" y=\"191\" font-size=\"13\" style=\"fill:var(--ink-2)\">寄存器里减百</text><text x=\"20\" y=\"210\" font-size=\"13\" font-family=\"monospace\" style=\"fill:var(--r-contrast)\">4: sw   x4,0(x3)</text><text x=\"195\" y=\"210\" font-size=\"13\" style=\"fill:var(--ink-2)\">写回共享内存</text><rect x=\"10\" y=\"94\" width=\"326\" height=\"124\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"1-1\"/></g><g data-step=\"2\"><rect x=\"10\" y=\"226\" width=\"326\" height=\"46\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.8\"/><text x=\"20\" y=\"245\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">Slide 15 无插队：T0 完整写回 400 后</text><text x=\"20\" y=\"264\" font-size=\"13\" style=\"fill:var(--ink)\">T1 才读出 400 并写回 300（结果正确）</text><rect x=\"10\" y=\"226\" width=\"326\" height=\"46\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"2-2\"/></g><g data-step=\"3\"><rect x=\"10\" y=\"282\" width=\"326\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"20\" y=\"300\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">T0 跑完 0 到 3 行：读出 500</text><text x=\"20\" y=\"317\" font-size=\"13\" style=\"fill:var(--ink-2)\">在私有 x4 算出 400，尚未写回内存</text><rect x=\"10\" y=\"282\" width=\"326\" height=\"42\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"3-3\"/></g><g data-step=\"4\"><rect x=\"10\" y=\"332\" width=\"326\" height=\"36\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:2\" stroke-dasharray=\"5,3\"/><text x=\"173\" y=\"355\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">发生 Interrupt（中断），Thread 0 暂停</text><rect x=\"10\" y=\"332\" width=\"326\" height=\"36\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"4-4\"/></g><g data-step=\"5\"><rect x=\"10\" y=\"376\" width=\"326\" height=\"42\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"20\" y=\"394\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">T1 跑完 0 到 4 行：从内存读到旧值 500</text><text x=\"20\" y=\"411\" font-size=\"13\" style=\"fill:var(--ink-2)\">算出 400 并执行 sw 写回共享内存</text><rect x=\"10\" y=\"376\" width=\"326\" height=\"42\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"5-5\"/></g><g data-step=\"6\"><rect x=\"10\" y=\"426\" width=\"326\" height=\"48\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"20\" y=\"446\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">T0 恢复执行第 4 行 sw x4, 0(x3)</text><text x=\"20\" y=\"465\" font-size=\"13\" style=\"fill:var(--ink)\">把早算好的 400 覆盖写回，少扣了 100</text><rect x=\"10\" y=\"426\" width=\"326\" height=\"48\" rx=\"6\" style=\"fill:none;stroke:var(--marker);stroke-width:3\" data-step=\"6-6\"/></g><g data-say=\"1\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"26\">先看 Slide 13 和 14：用</text><text x=\"350\" y=\"46\"><tspan font-weight=\"bold\">TLP（线程级并行）</tspan>把两笔</text><text x=\"350\" y=\"66\">取款分给两线程；扣款拆成</text><text x=\"350\" y=\"86\">5 条指令，靠 lw 和 sw 访存。</text></g><g data-say=\"2\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"114\">Slide 15 是运气好的情况：T0</text><text x=\"350\" y=\"134\">完整写回 400 后，T1 才去读，</text><text x=\"350\" y=\"154\">余额顺利从 500 降到 300。</text></g><g data-say=\"3\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"186\">Slide 16 开始撞车：T0 读出</text><text x=\"350\" y=\"206\">500 并在私有 x4 算好 400，</text><text x=\"350\" y=\"226\">但还没写回，内存里仍是 500。</text></g><g data-say=\"4\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"258\">就在 sw 前一瞬间触发了</text><text x=\"350\" y=\"278\"><tspan font-weight=\"bold\">Interrupt（中断）</tspan>，T0 带着</text><text x=\"350\" y=\"298\">私有 x4 被挂起，内存未更新。</text></g><g data-say=\"5\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"330\">T1 趁机完整跑完 5 条指令：</text><text x=\"350\" y=\"350\">从内存读到旧的 500，减 100</text><text x=\"350\" y=\"370\">算出 400，并 sw 写回内存。</text></g><g data-say=\"6\" font-size=\"15\" style=\"fill:var(--ink)\"><text x=\"350\" y=\"402\">T0 恢复后只剩最后一步 sw，</text><text x=\"350\" y=\"422\">把手头早就算好的 400 覆盖</text><text x=\"350\" y=\"442\">写回——取两次钱只扣一次，</text><text x=\"350\" y=\"462\">这就是 <tspan font-weight=\"bold\">Race Condition</tspan>。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以只要对共享数据的**读-改-写（Read-Modify-Write）**不是不可打断的整体，两个线程就会各自拿着过期的私有副本互相覆盖；下一张 Slide 17 就是用 **Synchronization（同步）**与锁把这 5 条指令包成 **Critical Section（临界区）**，硬性规定同一时刻只准一个线程进场。"
+    },
+    {
+      "t": "fold",
+      "title": "完整对照：Slide 13–14 代码、寄存器分工与两个隐含细节（点击展开）",
+      "md": "### 1. Slide 13–14 寄存器分工对照\n\n| 寄存器 | 课件里的含义 | 本例中的值 |\n| :--- | :--- | :--- |\n| `x1` | `id`（账户编号） | `241` |\n| `x2` | `amt`（debit amount，取款金额） | `100` |\n| `x3` | `accts[id].bal` 的共享内存地址 | `&accts[241].bal` |\n| `x4` | 临时借到本线程寄存器里的余额副本 | 先 `500`，`sub` 后变 `400` |\n\n### 2. 课件里一笔带过的两个隐含细节\n\n1. **多核上不用 `Interrupt` 也会撞车**：Slide 16 画了 `<<< Interrupt >>>`，是为了让你在单核分时复用（操作系统切线程）下也能一眼看出交错；在真正的多核处理器上，Core 0 和 Core 1 可以在**同一纳秒同时执行 `lw x4, 0(x3)`**，压根不需要任何中断就会同时读到 `500`。\n2. **`0: addi x3, x1, accts` 是教学简化写法**：真实的 RISC-V 里，`int` 占 4 字节，且数组基址 `accts` 通常是 32/64 位地址不能直接塞进 `addi` 的 12 位立即数里；实际硬件会先把 `id` 左移 2 位（乘 4）再加上基址寄存器。课件简化成一行是为了把注意力集中在 `lw` 和 `sw` 之间的竞态窗口上。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 47,
+      "end": 124,
+      "text": "把共享账户的扣款拆给多线程并行跑时，哪怕代码逻辑完全正确，也会因为**读-改-写（Read-Modify-Write）**中间被人插队而「丢掉一次扣款」。"
+    }
+  ]
+}
