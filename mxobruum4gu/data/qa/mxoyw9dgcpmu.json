@@ -1,0 +1,40 @@
+{
+  "id": "mxoyw9dgcpmu",
+  "at": "2026-12-15T17:20:27.508Z",
+  "q": "哦所以是这样\n1. SC: 不允许 store -> load, 监视机制 -> make sure 如果程序顺序是先 store 后 load 即便可能硬件存在偷跑，对于外部核，访存顺序也一定是先 store 后 load；不允许 store -> store，即一定是 store 1 完整写入了之后才开始做 store 2，所以甚至不能用 store buffer, 所以对于外部核，访存顺序也一定是先 store 1 后 store 2 \n2. IBM 370 / TSO: 允许 store -> load, 如果程序顺序是先 store 后 load, 对于外部核，访存顺序也不一定是先 store 后 load\n但是你说它们不支持 store -> store, 但是我明明记得他们有 store buffer 还是什么的",
+  "thread": "mxoulrgyrnyn",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你记的一点都没错——TSO / IBM 370 确实有 Store Buffer，而且恰恰就是这个 Store Buffer 造就了 TSO！**\n\n你把两件事混成了一件事：**「有 Store Buffer」会导致 `Store → Load` 重排，但只要这个 Store Buffer 是 FIFO（先进先出单行道），它绝不会导致 `Store → Store` 重排！**"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "一图看穿：FIFO Store Buffer 为什么只让 Load 超车，不让 Store 超车",
+      "alt": "L1微架构图：左侧Core依次发出Store 1、Store 2和Load 3，上方两个Store进入FIFO单行道Store Buffer按序落盘到L1 Cache，下方Load 3绕过Store Buffer直通L1 Cache完成超车",
+      "svg": "<svg viewBox=\"0 0 760 282\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ai\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink)\"/></marker><marker id=\"ao\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-causes)\"/></marker></defs><text x=\"20\" y=\"24\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">为什么 TSO 有 Store Buffer，却「允许 Store → Load、禁止 Store → Store」？</text><rect x=\"20\" y=\"56\" width=\"126\" height=\"164\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><polygon points=\"20,200 30,206 20,212\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"34\" y=\"210\" font-size=\"11\" style=\"fill:var(--ink-3)\">CLK</text><text x=\"32\" y=\"78\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 发出顺序</text><text x=\"32\" y=\"104\" font-size=\"13\" style=\"fill:var(--ink)\">1. Store 1</text><text x=\"32\" y=\"128\" font-size=\"13\" style=\"fill:var(--ink)\">2. Store 2</text><text x=\"32\" y=\"196\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">3. Load 3</text><path d=\"M146,104 H212\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#ai)\"/><text x=\"154\" y=\"96\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">写进缓冲</text><rect x=\"215\" y=\"56\" width=\"285\" height=\"84\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><polygon points=\"215,122 225,128 215,134\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"229\" y=\"132\" font-size=\"11\" style=\"fill:var(--ink-3)\">CLK</text><text x=\"227\" y=\"76\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">FIFO Store Buffer（严格单行道排队）</text><rect x=\"227\" y=\"85\" width=\"108\" height=\"32\" rx=\"3\" style=\"fill:var(--paper);stroke:var(--ink-2);stroke-width:1.3\"/><text x=\"237\" y=\"105\" font-size=\"12.5\" style=\"fill:var(--ink)\">队尾: Store 2</text><path d=\"M335,101 H364\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#ai)\"/><rect x=\"367\" y=\"85\" width=\"118\" height=\"32\" rx=\"3\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"377\" y=\"105\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">队头: Store 1</text><path d=\"M500,104 H582\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#ai)\"/><text x=\"508\" y=\"96\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">按序落盘</text><rect x=\"215\" y=\"147\" width=\"285\" height=\"24\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.3\"/><text x=\"357\" y=\"163\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ok)\">单行道堵死：Store 2 绝不能超 Store 1（保住 S→S）</text><path d=\"M146,198 H582\" style=\"fill:none;stroke:var(--r-causes);stroke-width:2.2\" marker-end=\"url(#ao)\"/><rect x=\"215\" y=\"184\" width=\"285\" height=\"27\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.4\"/><text x=\"357\" y=\"202\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load 3 不进写缓冲，直接读 L1（超了 Store 1 的车！）</text><text x=\"357\" y=\"233\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">↑ 只要加上这个 FIFO Store Buffer，就天然变成 TSO！</text><rect x=\"585\" y=\"56\" width=\"155\" height=\"164\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"605\" y=\"79\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 Data Cache</text><rect x=\"597\" y=\"90\" width=\"131\" height=\"44\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.1\"/><text x=\"607\" y=\"109\" font-size=\"12\" style=\"fill:var(--ink)\">1. Store 1 先写入</text><text x=\"607\" y=\"126\" font-size=\"12\" style=\"fill:var(--ink)\">2. Store 2 后写入</text><rect x=\"597\" y=\"174\" width=\"131\" height=\"34\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.2\"/><text x=\"607\" y=\"196\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load 3 抢先读走！</text><text x=\"20\" y=\"266\" font-size=\"12\" style=\"fill:var(--ink-2)\">只有把上面的「FIFO 单行道」改成「允许插队的乱序 Write Buffer」，才会进一步允许 Store → Store 重排（如 RISC-V / ARM）。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "把你说的两条稍微修正一处，整个体系就彻底闭环了：\n\n1. **为什么 TSO / IBM 370 有 Store Buffer，却依然禁止 `Store → Store`？**\n   因为它们的 Store Buffer 是 **FIFO（先进先出）**！`Store 1` 堵在队头，`Store 2` 排在队尾，两个 Store 之间**无法互相超车**；但后面的 `Load 3` **不进 Store Buffer**，直接绕道去读 L1 Cache，所以只有 `Load` 超了 `Store` 的车（即允许 `Store → Load`，禁止 `Store → Store`）。\n2. **SC 也不是「绝对不能用 Store Buffer」**：\n   - 教科书里为了好理解，常把 SC 等价于「没用 Store Buffer，每次 Store 都等落盘」；\n   - 但在真实高性能 SC 芯片里，**同样可以放一个 FIFO Store Buffer**（比如用来藏住 `Store` 后面 `ADD`/`MUL` 等非访存指令的延迟），只要同时做到：① Store Buffer 严格 **FIFO**（保住 `Store → Store`），② 后面偷跑的 Load 挂在 **Load Queue 监视窗口**里盯防（保住 `Store → Load`），对外表现依然是 100% 严格的 SC！"
+    },
+    {
+      "t": "fold",
+      "title": "小补充：IBM 370 和 x86-TSO 唯一的细微差别（考题 Q4 偶尔会考）",
+      "md": "- 两者都用 **FIFO Store Buffer**，所以都**允许 `Store → Load`（不同地址）**且**禁止 `Store → Store`**。\n- 唯一差别在于 **同地址的 `Store X → Load X`**：\n  - **x86-TSO** 允许本核的 `Load X` 直接从自己的 **Store Buffer 前递（Store-to-Load Forwarding）** 读到刚写的 `X`（哪怕 `X` 还没刷进 L1 Cache、别的核还看不见）；\n  - **经典 IBM 370** 连本核自己也不准提前从 Store Buffer 读，必须等 `Store X` 刷进全网可见后，本核的 `Load X` 才能读。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 84,
+      "end": 179,
+      "text": "「有 Store Buffer」会导致 Store → Load 重排，但只要这个 Store Buffer 是 FIFO（先进先出单行道），它绝不会导致 Store → Store 重排！"
+    },
+    {
+      "start": 1208,
+      "end": 1273,
+      "text": "两者都用 FIFO Store Buffer，所以都允许 Store → Load（不同地址）且禁止 Store → Store。"
+    }
+  ]
+}
