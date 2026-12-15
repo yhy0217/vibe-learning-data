@@ -1,0 +1,72 @@
+{
+  "id": "mxoxjxxb7nbq",
+  "at": "2026-12-15T16:42:53.183Z",
+  "q": "所以不允许 Store → Load 重排 的意思单核内就是不仅不允许在 store 程序顺序后的，数据依赖 store 的 load 在 store 之前做（RAW），还不允许在 store 程序顺序后的，不数据依赖的 load 超过 store？也就是所有在 store 程序顺序后的 load 都必须在 store 彻底提交 + 访存结束真正写入之后才能开始？\n不允许 Store → Store 重排 的意思就是单核内所有在 store 程序顺序后的 store 都必须在前一个 store 彻底提交 + 访存结束真正写入之后才能开始？",
+  "thread": "mxoulrgyrnyn",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**前半句 100% 正确！** 同地址的 `Store X → Load X`（**RAW，Read-After-Write 写后读依赖**）是单核最基本的正确性底线，任何内存模型都绝不允许违反；而 Memory Consistency 讨论的「不允许 **Store → Load** / **Store → Store** 重排」，专门指的就是**不同地址、毫无数据依赖的 `X` 和 `Y`**，也不允许互相超车。\n\n至于后半句——「是不是必须等前一条 `Store` 彻底提交并真正写入生效后，下一条指令才能**开始**？」要分两层来看，分清了这两层，你就彻底站到芯片架构师的视角了：\n\n1. **在「对外语义（Architectural Semantics）」上：完全可以这么理解！**\n   从全网旁观者的视角看，禁止 `Store X → Load Y` 重排，意思就是 **`Load Y` 拍下数据快照的逻辑时刻，必须晚于 `Store X` 变成 Globally Visible（全网可见）的时刻**；禁止 `Store X → Store Y` 重排，意思就是 **`Store Y` 变成全网可见的时刻，必须晚于 `Store X`**。你用这个标准去推 Q4 的 SC / TSO 题，100% 不会错。\n2. **在「硬件物理实现（Microarchitecture）」上：不需要真的等到写完才「开始」，只要保证「生效效果等价（As-If）」就行！**\n   如果每条指令真都傻等到上一条 `Store` 走完总线、写完 Cache 才敢起步，CPU 性能就废了。现代 CPU 会把**「提前偷偷开工」**和**「正式按序生效」**拆开——下表一眼看清区别："
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "禁止 Store X → Load Y 重排（如 SC）"
+        },
+        {
+          "name": "禁止 Store X → Store Y 重排（如 SC / TSO）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "管的地址关系",
+          "values": [
+            "不同地址、无数据依赖的写后读（X ≠ Y）",
+            "不同地址、无数据依赖的写后写（X ≠ Y）"
+          ]
+        },
+        {
+          "aspect": "对外语义（做题准绳）",
+          "values": [
+            "Load Y 的生效时刻，必须晚于 Store X 变成全网可见",
+            "Store Y 变成全网可见的时刻，必须晚于 Store X"
+          ]
+        },
+        {
+          "aspect": "最朴素的硬件做法",
+          "values": [
+            "Store X 还没彻底刷进 L1 Cache 前，死锁住后面的 Load Y 不准发",
+            "Store X 还没彻底刷进 L1 Cache 前，Store Y 不准进 Cache"
+          ]
+        },
+        {
+          "aspect": "现代 CPU 的偷跑优化",
+          "values": [
+            "Speculative Load（推测读）：提前去 L1 Cache 读 Y，同时靠总线监听盯着 Y；若在 Store X 刷完前没人改过 Y 就白赚，若收到 Invalidate(Y) 就冲刷重读",
+            "FIFO Store Buffer：Store Y 可以提前算好地址、数据甚至提前退休排队（还可提前预取 M 权限），只要严格按 FIFO 顺序在 Store X 之后刷进 L1 Cache 即可"
+          ]
+        }
+      ],
+      "bottom": "一句话区分：Memory Consistency 锁死的是「对全网生效（Perform）的先后顺序」，而不是锁死「指令物理上何时开始执行」。"
+    },
+    {
+      "t": "fold",
+      "title": "顺手补全：4 种跨地址重排与常见内存模型（SC / TSO / Weak）对照表（点击展开）",
+      "md": "把单核内**不同地址（`X ≠ Y`）**的 4 种访存组合放在一起看，就能一眼对应到各大架构和试卷 Q4：\n\n| 跨地址组合 | **SC**（最严） | **TSO**（x86） | **Weak / RVWMO**（RISC-V / ARM） | 常见硬件罪魁祸首 |\n|---|---|---|---|---|\n| **Load X → Load Y** | 禁止 | 禁止 | **允许** | 乱序 Load Queue（命中快的先读） |\n| **Load X → Store Y** | 禁止 | 禁止 | **允许** | 乱序执行（Store 提前生效） |\n| **Store X → Store Y** | 禁止 | 禁止（靠 FIFO） | **允许** | Non-FIFO / 写合并 Store Buffer |\n| **Store X → Load Y** | 禁止 | **允许** | **允许** | Load 绕过 Store Buffer 直接读 L1 Cache |\n\n- 所以你看 **TSO（x86）** 为什么好记：它只放开了一道口子——**Store → Load**（因为允许 Load 绕过 Store Buffer），其余三种全禁（靠 FIFO Store Buffer 守住 Store → Store，靠监听冲刷守住 Load → Load）。\n- 而 **RISC-V（RVWMO）** 四道口子全放开，换取最高硬件自由度与低功耗，需要顺序的地方全部交给软件用 `FENCE` 或 `.aq / .rl` 精准把关。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 89,
+      "end": 185,
+      "text": "而 Memory Consistency 讨论的「不允许 Store → Load / Store → Store 重排」，专门指的就是不同地址、毫无数据依赖的 X 和 Y，也不允许互相超车。"
+    },
+    {
+      "start": 266,
+      "end": 309,
+      "text": "在「对外语义（Architectural Semantics）」上：完全可以这么理解！"
+    }
+  ]
+}
