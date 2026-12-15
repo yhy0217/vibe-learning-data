@@ -1,0 +1,85 @@
+{
+  "id": "mxp33jw2pfcd",
+  "at": "2026-12-15T19:18:06.194Z",
+  "q": "那这种题里面 IBM 370 会有什么不同的行为\nTSO 是不是允许转发？那 TSO 不就是已经像 part C 描述的一样了吗",
+  "thread": "mxp1m7s5jee7",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你问到了内存一致性里**最容易混、也最值钱**的区分点：\n\n1. **TSO 的「转发」≠ Part C 的 PC**：TSO 允许的 **Store-Buffer Forwarding（写缓冲转发）** 只能**自己偷看自己刚写的**（**Read Own Write Early**），绝不允许别的核提前偷看；而 Part C 的 **PC** 放开的是**提前偷看别人写的**（**Read Others' Write Early**），直接打破了全局写原子性。\n2. **IBM 370 比 TSO 更严格一步**：它连「自己偷看自己写的」都禁止；但具体到 **Question 4** 这道题里，因为没有任何一个核「先写某个地址、再自己读同一地址」，所以 **IBM 370 和 TSO 在本题表现完全一样**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "一张图分清 IBM 370、TSO 与 PC 的「偷看权限」",
+      "alt": "三列并排对比 IBM 370、TSO、PC 对核 A 写缓冲区的读取权限：IBM 370 自己和别人都禁止偷看；TSO 只允许核 A 自己转发偷看、禁止核 B 偷看；PC 连核 B 也能提前偷看导致核 C 仍看到旧值",
+      "svg": "<svg viewBox=\"0 0 720 286\"><defs><marker id=\"pg\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"pr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"224\" height=\"262\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.6\"/><text x=\"124\" y=\"36\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">IBM 370</text><text x=\"124\" y=\"56\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">谁都不能提前偷看</text><rect x=\"28\" y=\"70\" width=\"192\" height=\"46\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.6\"/><text x=\"124\" y=\"98\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">核 A 写缓冲：暂存 X 为 1</text><line x1=\"74\" y1=\"116\" x2=\"74\" y2=\"169\" marker-end=\"url(#pr)\" style=\"stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:4,3\"/><line x1=\"174\" y1=\"116\" x2=\"174\" y2=\"169\" marker-end=\"url(#pr)\" style=\"stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:4,3\"/><text x=\"74\" y=\"148\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">✕ 禁止转发</text><text x=\"174\" y=\"148\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">✕ 等进主存</text><rect x=\"28\" y=\"174\" width=\"90\" height=\"40\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"73\" y=\"199\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">核 A 自己读</text><rect x=\"130\" y=\"174\" width=\"90\" height=\"40\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"175\" y=\"199\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">核 B 别人读</text><text x=\"124\" y=\"240\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">必须等写进公共内存后</text><text x=\"124\" y=\"259\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">自己和别人才一起看到 1</text><rect x=\"248\" y=\"12\" width=\"224\" height=\"262\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"360\" y=\"36\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--accent)\">TSO</text><text x=\"360\" y=\"56\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只许自己转发偷看</text><rect x=\"264\" y=\"70\" width=\"192\" height=\"46\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"360\" y=\"98\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">核 A 写缓冲：暂存 X 为 1</text><line x1=\"310\" y1=\"116\" x2=\"310\" y2=\"169\" marker-end=\"url(#pg)\" style=\"stroke:var(--ok);stroke-width:2.2\"/><line x1=\"410\" y1=\"116\" x2=\"410\" y2=\"169\" marker-end=\"url(#pr)\" style=\"stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:4,3\"/><text x=\"310\" y=\"148\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">✓ 允许转发</text><text x=\"410\" y=\"148\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">✕ 等进主存</text><rect x=\"264\" y=\"174\" width=\"90\" height=\"40\" rx=\"7\" style=\"fill:var(--marker);stroke:var(--ok);stroke-width:1.6\"/><text x=\"309\" y=\"199\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">核 A 自己读</text><rect x=\"366\" y=\"174\" width=\"90\" height=\"40\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.4\"/><text x=\"411\" y=\"199\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">核 B 别人读</text><text x=\"360\" y=\"240\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">对别的核仍保持写原子性</text><text x=\"360\" y=\"259\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">核 B 和核 C 必然同时看到</text><rect x=\"484\" y=\"12\" width=\"224\" height=\"262\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"596\" y=\"36\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">PC（Part C）</text><text x=\"596\" y=\"56\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">连别人也能提前偷看</text><rect x=\"500\" y=\"70\" width=\"192\" height=\"46\" rx=\"8\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.6\"/><text x=\"596\" y=\"98\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">核 A 写缓冲：暂存 X 为 1</text><line x1=\"546\" y1=\"116\" x2=\"546\" y2=\"169\" marker-end=\"url(#pg)\" style=\"stroke:var(--ok);stroke-width:2.2\"/><line x1=\"646\" y1=\"116\" x2=\"646\" y2=\"169\" marker-end=\"url(#pg)\" style=\"stroke:var(--ok);stroke-width:2.2\"/><text x=\"546\" y=\"148\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">✓ 允许转发</text><text x=\"646\" y=\"148\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">✓ 提前偷看</text><rect x=\"500\" y=\"174\" width=\"90\" height=\"40\" rx=\"7\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"545\" y=\"199\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">核 A 自己读</text><rect x=\"602\" y=\"174\" width=\"90\" height=\"40\" rx=\"7\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"647\" y=\"199\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">核 B 别人读</text><text x=\"596\" y=\"240\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">打破全局写原子性</text><text x=\"596\" y=\"259\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">核 B 看到 1 时，核 C 仍见 0</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 一、为什么 TSO 的转发和 Part C 的 PC 完全是两码事？\n\n- **TSO 的转发 = Read Own Write Early（本地转发）**：\n  - 每个核的 **Store Buffer（写缓冲区）** 是**私有的**。你写了 `[X] = 1` 还没刷进主存，你自己紧接着读 `[X]` 时，可以直接从自己的写缓冲区转发拿走 `1`。\n  - **但是别的核碰不到你的写缓冲区！** 一旦 `[X] = 1` 刷进共享内存（或总线广播），它对**所有其他核**（比如 `CPUB` 和 `CPUC`）是**同一瞬间生效的**——这叫 **Multi-Copy Atomicity（多副本写原子性，准确说是 Other-Multi-Copy Atomicity）**。\n  - 所以在 Question 4 里，如果 `CPUB` 已经看到了 `CPUA` 的 `a1 ([X]=1)`（`m=1`），那 `a1` 一定早就刷进主存了；紧接着 `b2` 写 `Y=1`、`c2` 读到 `p=1`，此时 `CPUC` 再去读 `q=[X]` 绝不可能读回旧值 `0`——因此 `(1, 1, 1, 0)` 在 TSO 下依然非法！\n- **PC 的放松 = Read Others' Write Early（提前读别人写的）**：\n  - 像某些带共享 L2 Cache 或无全局原子广播的多核互连结构，允许 **`CPUB` 提前读到 `CPUA` 写的 `X=1`**，此时 `X=1` 还没传到 `CPUC` 那边。\n  - 于是 `CPUB` 提前看到 `m=1`，立刻写 `Y=1` 通知 `CPUC`，`CPUC` 读到 `p=1` 后去读 `X`，结果 `a1` 的更新还没送到 `CPUC`，`q` 居然读到 `0`！这就是 Part C 题干说的 *\"allows reads of **others'** writes early\"*。\n\n---\n\n### 二、IBM 370 在这种题里什么时候会和 TSO 不同？\n\n- **IBM 370 的规则**：允许不同地址的 `Store → Load` 乱序（和 TSO 一样），**但禁止 Read Own Write Early**——也就是说，如果你先写 `[X]=1`，接着**你自己**读 `[X]`，硬件必须硬等 `[X]=1` 刷进主存、对全系统所有核都可见后，才准你自己读到这个 `1`。\n- **在 Question 4 这道题里**：\n  - 检查一下三个核：`CPUB` 写 `Y` 读 `Z`、`CPUC` 写 `Z` 读 `Y`、`CPUA` 只写 `X`——**没有一个核存在「先写某地址、再自己读同一地址」**！\n  - 所以 **IBM 370 在 Question 4 里的行为和 TSO 100% 相同**（同样允许 `(0, 0, 0, 0)`，同样禁止 `(1, 1, 1, 0)`）。\n- **只有当题目里出现「同核先写某地址、紧接着自己又读同一地址、再读别的地址」时**（见下方折叠块里的经典考题），IBM 370 才会比 TSO 更严格，把 TSO 允许的一组结果判为非法！"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "SC"
+        },
+        {
+          "name": "IBM 370"
+        },
+        {
+          "name": "TSO"
+        },
+        {
+          "name": "PC"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "异址 Store → Load 乱序",
+          "values": [
+            "禁止",
+            "允许",
+            "允许",
+            "允许"
+          ]
+        },
+        {
+          "aspect": "Read Own Write Early（自己转发）",
+          "values": [
+            "禁止",
+            "禁止",
+            "允许",
+            "允许"
+          ]
+        },
+        {
+          "aspect": "Read Others' Write Early（别人提前读）",
+          "values": [
+            "禁止",
+            "禁止",
+            "禁止",
+            "允许"
+          ]
+        },
+        {
+          "aspect": "Question 4 合法结果数",
+          "values": [
+            "10 组",
+            "14 组（同 TSO）",
+            "14 组（新增 n=p=0）",
+            "16 组（全通，含 1110）"
+          ]
+        }
+      ],
+      "bottom": "从左到右逐级放松：IBM 370 放开写后读，TSO 再放开「自己转发」，PC 再放开「别人提前读」。"
+    },
+    {
+      "t": "fold",
+      "title": "经典考题：什么时候 IBM 370 非法、但 TSO 合法？（点击展开）",
+      "md": "只要把题目改成**同核先写再自己读同一地址**，IBM 370 和 TSO 立刻分出高下：\n\n- **CPUA**：`a1: [X] = 1` → `a2: r1 = [X]` → `a3: r2 = [Y]`\n- **CPUB**：`b1: [Y] = 1` → `b2: r3 = [Y]` → `b3: r4 = [X]`\n\n问：结果 **`(r1, r2, r3, r4) = (1, 0, 1, 0)`** 是否合法？\n- **TSO ✅ 合法**：`CPUA` 把 `[X]=1` 扔进写缓冲，通过**本地转发（Read Own Write Early）**让 `a2` 读到 `r1=1`，同时 `a3` 绕过写缓冲读主存拿到 `r2=0`；`CPUB` 对称拿到 `r3=1, r4=0`。\n- **IBM 370 ❌ 非法**：IBM 370 禁止本地提前转发！`a2` 要想读到 `r1=1`，必须等 `a1 ([X]=1)` **已经对全局可见**；同理 `b2` 读到 `r3=1` 说明 `b1 ([Y]=1)` 已对全局可见。而 `Load → Load`（`a2→a3`、`b2→b3`）又不能乱序，于是 `a1 → a2 → a3 → b1 → b2 → b3 → a1` 撞出死环，绝对非法！"
+    }
+  ]
+}
