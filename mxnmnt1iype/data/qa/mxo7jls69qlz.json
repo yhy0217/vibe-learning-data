@@ -1,0 +1,29 @@
+{
+  "id": "mxo7jls69qlz",
+  "at": "2026-12-15T04:34:47.430Z",
+  "q": "但是即便是 SC model, 本来 dependency 也是 A1，B1 一定先于 B2，C3 一定先于 C4, 那如果 B1 发生在 A1 之前不就变成 u 的读数是 0 了吗",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你说得完全对！**在 **SC（顺序一致性）**下，`A1` 和 `B1` 在两个不同的核上，它们之间**本来没有任何天然的先后规定**——如果 P2 跑得快，`B1` 完全可以发生在 `A1` 之前，此时 `u` 读到的确实就是 **`0`**，而且在 SC 下 **100% 合法**！\n\nPart A 里之所以把 `A1` 锁在 `B1` 前面，**不是因为 SC 规定 `A1` 必须先于 `B1`，而是因为 Part A 的题干用了「事后破案倒推」的问法**：题目开头说 *“**Suppose** P2's read of X (B1) and P3's read of Y (C3) **returns the value 1**”*——也就是**强行限定了「我们只看那些碰巧跑出 `u=1, v=1` 的运行结果」**。既然 `X` 初始是 `0`、全系统只有 `A1` 会把 `X` 改成 `1`，那只要**已知**这次 `u` 读到了 `1`，就反推出这次运行里 `B1` 肯定没抢在 `A1` 前面，一定是 **`A1` 先发生了、`B1` 后发生**！"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "分清两种箭头：SC 自带的硬规矩 vs Part A 已知结果反推的先后",
+      "alt": "左右对比图：左半边展示一般 SC 自由交错下只锁死核内实线 B1→B2 和 C3→C4，跨核的 B1 完全可以抢在 A1 前面合法读出 u=0；右半边展示 Part A 强行给定已知结果 u=1 和 v=1 后，像破案一样反推出跨核虚线 A1⇢B1 和 B2⇢C3，才把五条指令串成唯一链条逼出 w=1",
+      "svg": "<svg viewBox=\"0 0 720 280\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"18\" y=\"14\" width=\"330\" height=\"252\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:2\"/><text x=\"183\" y=\"42\" text-anchor=\"middle\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">平时自由运行（SC 允许的所有情况）</text><text x=\"34\" y=\"74\" font-size=\"14\" style=\"fill:var(--ink)\">SC 真正写死的只有两条核内实线：</text><text x=\"183\" y=\"100\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">B1 → B2    和    C3 → C4</text><text x=\"34\" y=\"132\" font-size=\"14\" style=\"fill:var(--ink-2)\">A1 和 B1 在不同核上，谁先谁后随便！</text><text x=\"34\" y=\"158\" font-size=\"14\" style=\"fill:var(--ink-2)\">比如序列：B1 → B2 → C3 → C4 → A1</text><rect x=\"34\" y=\"182\" width=\"298\" height=\"66\" rx=\"7\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"183\" y=\"208\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">B1 抢在 A1 之前完全合法！</text><text x=\"183\" y=\"232\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">此时 u 读到的就是 0（产出 u=0, v=1, w=0）</text><rect x=\"372\" y=\"14\" width=\"330\" height=\"252\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:2\"/><text x=\"537\" y=\"42\" text-anchor=\"middle\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">Part A 破案倒推（题目先给了结果）</text><text x=\"388\" y=\"74\" font-size=\"14\" style=\"fill:var(--ink)\">题干先拍板：这次碰巧跑出了 u=1, v=1</text><text x=\"388\" y=\"104\" font-size=\"14\" style=\"fill:var(--ink-2)\">• 已知 u=1 → 反推这次必有 A1 ⇢ B1</text><text x=\"388\" y=\"130\" font-size=\"14\" style=\"fill:var(--ink-2)\">• 已知 v=1 → 反推这次必有 B2 ⇢ C3</text><text x=\"388\" y=\"158\" font-size=\"14\" style=\"fill:var(--ink-2)\">（已经把所有 u=0 的情况全排除掉了）</text><rect x=\"388\" y=\"182\" width=\"298\" height=\"66\" rx=\"7\" style=\"fill:var(--marker);fill-opacity:0.3;stroke:var(--r-causes);stroke-width:1.2\"/><text x=\"537\" y=\"208\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">硬规矩 + 倒推虚线 = 唯一死链</text><text x=\"537\" y=\"232\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">A1 ⇢ B1 → B2 ⇢ C3 → C4，逼死 w = 1</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "以后画依赖图时，把这两种箭头在脑子里彻底分开，就再也不会晕了：\n- **实线箭头（Program Order，核内顺序）**：是**模型天生自带的硬规矩**，不管跑出什么数都永远在那里（比如 SC 下永远有 `B1 → B2` 和 `C3 → C4`）。\n- **虚线箭头（Read-from / From-read，跨核顺序）**：**不是模型规定的**，而是**由「读到的结果」倒推出来的**——读到 `1` 就画 `W ⇢ R`（说明这次写跑在了读前面），读到 `0` 就反着画 `R ⇢ W`（说明这次读抢在了写前面）。\n\n所以，如果把 Part A 的前提改成「已知 `u = 0` 且 `v = 1`」，那 `B1 ⇢ A1` 就完全合法，`A1` 可以插在 `C4` 前面也可以排在 `C4` 后面，这时 `w` 就既可以是 `0` 也可以是 `1` 了！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 60,
+      "end": 119,
+      "text": "如果 P2 跑得快，B1 完全可以发生在 A1 之前，此时 u 读到的确实就是 0，而且在 SC 下 100% 合法！"
+    }
+  ]
+}
