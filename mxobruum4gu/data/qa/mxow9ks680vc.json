@@ -1,0 +1,73 @@
+{
+  "id": "mxow9ks680vc",
+  "at": "2026-12-15T16:06:49.974Z",
+  "q": "哦是因为放锁和抢锁这件事情本身也就是写 cache 涉及到 memory 对么",
+  "thread": "mxoulrgyrnyn",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全正确，你一下子把最核心的那层窗户纸捅破了！**\n\n在硬件眼里，根本不存在什么特殊的「锁硬件」——**一把锁（Lock）在内存里就是一个普普通通的整型变量**（比如内存地址 `0x2000` 里的 4 个字节：`0` 代表空闲，`1` 代表被占）。\n\n正因为**抢锁、放锁本身就是对 `0x2000` 做内存读写（Load / Store）**，所以会一口气引出前面讲的全部联系：\n\n1. **它必须走 Cache 和 Cache Coherence**：抢锁写 `1`、放锁写 `0` 都要先改本核的 **L1 Cache**，自然会触发 **MSI / MESI** 协议的 `GetM / Invalidate`——所以 **LR / SC** 才能直接借用 Cache Coherence 的独占态 `M` 来判断有没有人插队。\n2. **它也会受 Memory Consistency 摆布**：在硬件的 **Store Buffer（写缓冲区）** 和乱序执行单元眼里，锁地址 `0x2000` 和共享数据地址 `0x1000` **地位完全平等**，硬件根本不知道谁在保护谁。所以必须由软件通过 `.aq` / `.rl` 或 `FENCE` 明确告诉硬件：「别把 `0x1000` 的读写重排到 `0x2000` 的锁外面去！」\n\n看下面这 7 行真实 RISC-V 自旋锁代码，你会发现**放锁甚至就是一条最普通的 `sw`（Store Word）指令**（因为此时只有持锁核自己会改锁，不存在竞争，不需要 `LR / SC`）："
+    },
+    {
+      "t": "view",
+      "kind": "instance",
+      "title": "RISC-V 自旋锁：抢锁、改数据、放锁全是普通内存读写（设 a0=Lock地址, a1=Data地址, t1=1）",
+      "lang": "asm",
+      "code": "try: lr.w.aq t0, (a0)\n     bnez    t0, try\n     sc.w    t2, t1, (a0)\n     bnez    t2, try\n     sw      s0, (a1)\n     fence   rw, w\n     sw      x0, (a0)",
+      "marks": [
+        {
+          "line": 1,
+          "note": "抢锁读：读 Lock 地址(a0)，.aq 拦住第 5 行提前偷跑"
+        },
+        {
+          "line": 3,
+          "note": "抢锁写：把 1 写进 Lock 地址(a0)，靠 Cache Coherence 判胜负"
+        },
+        {
+          "line": 5,
+          "note": "临界区：普通写 Data 地址(a1)，硬件眼里它和 Lock 地位平等"
+        },
+        {
+          "line": 6,
+          "note": "内存屏障：逼 Store Buffer 先把第 5 行 Data 刷到全网可见"
+        },
+        {
+          "line": 7,
+          "note": "放锁写：普通 Store 把 0 写进 Lock 地址(a0)，写完即放锁"
+        }
+      ]
+    },
+    {
+      "t": "fold",
+      "title": "顺便避一个小坑：抢锁放锁写 Cache 时，真的要写回主存（DRAM）吗？（点击展开）",
+      "md": "**逻辑上属于写内存（Memory），但物理上通常只写到 L1 Cache 就停了，不会真的去碰慢吞吞的主存（DRAM）！**\n\n- 在主流的 **Write-Back（写回）** 缓存 + **MESI / MOESI** 协议下，Core A 放锁执行 `sw x0, (a0)` 时，只要 `Lock` 所在缓存行在它自己的 L1 Cache 里处于 **M（Modified）** 状态，直接改完 L1 Cache 就算写完了，主存 DRAM 里还是旧的 `1`。\n- 下一刻 Core B 抢锁发 `GetM` 时，Core A 监听到总线请求，直接通过 **Cache-to-Cache Transfer（缓存间直传）** 把最新的 `0` 递给 Core B（在经典 MSI 里也会顺带写回一下主存，而在带 **O 态的 MOESI** 里甚至连主存都不用写回）。\n- 所以记住：**架构上**锁是内存变量，走的是完整的 **Memory Subsystem（内存子系统 = Store Buffer + Cache + Coherence + DRAM）**；**性能上**高并发抢锁全在核与核的 L1/L2 Cache 之间高速传递，几乎不落盘到 DRAM。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 47,
+      "end": 112,
+      "text": "一把锁（Lock）在内存里就是一个普普通通的整型变量（比如内存地址 0x2000 里的 4 个字节：0 代表空闲，1 代表被占）。"
+    },
+    {
+      "start": 113,
+      "end": 171,
+      "text": "正因为抢锁、放锁本身就是对 0x2000 做内存读写（Load / Store），所以会一口气引出前面讲的全部联系："
+    },
+    {
+      "start": 173,
+      "end": 322,
+      "text": "它必须走 Cache 和 Cache Coherence：抢锁写 1、放锁写 0 都要先改本核的 L1 Cache，自然会触发 MSI / MESI 协议的 GetM / Invalidate——所以 LR / SC 才能直接借用 Cache Coherence 的独占态 M 来判断有没有人插队。"
+    },
+    {
+      "start": 350,
+      "end": 497,
+      "text": "在硬件的 Store Buffer（写缓冲区） 和乱序执行单元眼里，锁地址 0x2000 和共享数据地址 0x1000 地位完全平等，硬件根本不知道谁在保护谁。所以必须由软件通过 .aq / .rl 或 FENCE 明确告诉硬件：「别把 0x1000 的读写重排到 0x2000 的锁外面去！」"
+    },
+    {
+      "start": 527,
+      "end": 591,
+      "text": "放锁甚至就是一条最普通的 sw（Store Word）指令（因为此时只有持锁核自己会改锁，不存在竞争，不需要 LR / SC）："
+    }
+  ]
+}
