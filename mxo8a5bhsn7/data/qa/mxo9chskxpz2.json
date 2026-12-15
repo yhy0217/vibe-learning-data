@@ -1,0 +1,22 @@
+{
+  "id": "mxo9chskxpz2",
+  "at": "2026-12-15T05:25:14.900Z",
+  "q": "为什么起点是 0\n如果是 finish 的时间不是应该是 1 吗\n还有 free Preg 的时间应该是RT 对吧",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "两个都答到点子上了：\n1. **为什么起点是 `0`**：试卷第 3 页表格把 ID 0 的 `DS` 预填成了 **`0`**，说明这道题采用 **0-indexed（从 Cycle 0 开始编号）**——填 `0` 不是“花了 0 拍”，而是“**在 Cycle 0 这一整拍的末尾完成**”。\n2. **释放物理寄存器（Free Preg）确实是在 `RT`**：在 **R10K** 里，只有在 **RT (Retire，退休提交)** 时才安全释放被覆写的**旧物理寄存器（`T_old`）**，并且按本题规则，等寄存器的下一条指令在**同一个周期**就能直接拿走它完成 **DS**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "0-indexed 时间轴（以 ID 0 为例）：每格是一整拍，RT 释放旧 Preg",
+      "alt": "横向画出 Cycle 0 到 Cycle 7 共 8 个时间格，展示 ID 0 的 DS(0)、IS(1)、EX(2到5，共4拍)、CM(6)、RT(7)，并在 Cycle 7 高亮标出 RT 释放旧物理寄存器 P2 并同拍交给 ID 2 的 DS",
+      "svg": "<svg viewBox=\"0 0 720 225\"><text x=\"360\" y=\"24\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">ID 0 (flw F2, 4(X1))：从 Cycle 0 开始数，每格占满 1 拍</text><text x=\"80\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 0</text><text x=\"160\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 1</text><text x=\"240\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 2</text><text x=\"320\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 3</text><text x=\"400\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 4</text><text x=\"480\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 5</text><text x=\"560\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">Cy 6</text><text x=\"640\" y=\"50\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cy 7</text><rect x=\"40\" y=\"60\" width=\"78\" height=\"52\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"79\" y=\"91\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">DS</text><rect x=\"120\" y=\"60\" width=\"78\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"159\" y=\"91\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">IS</text><rect x=\"200\" y=\"60\" width=\"318\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"359\" y=\"91\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">EX（LSU 延迟 4 拍：Cy 2 ~ 5）</text><rect x=\"520\" y=\"60\" width=\"78\" height=\"52\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"559\" y=\"91\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">CM</text><rect x=\"600\" y=\"58\" width=\"80\" height=\"56\" rx=\"6\" style=\"fill:var(--code-bg);stroke:var(--marker);stroke-width:3\"/><text x=\"640\" y=\"91\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ok)\">RT</text><text x=\"79\" y=\"132\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--accent)\">填 0</text><text x=\"159\" y=\"132\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">填 1</text><text x=\"480\" y=\"132\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">结束于 Cy 5 → 填 5</text><text x=\"559\" y=\"132\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">填 6</text><text x=\"640\" y=\"132\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">填 7</text><rect x=\"40\" y=\"152\" width=\"640\" height=\"54\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"360\" y=\"175\" text-anchor=\"middle\" font-size=\"14.5\" style=\"fill:var(--ink)\">为什么非要等到 <tspan font-weight=\"bold\">RT</tspan> 才能 Free Preg？因为 RT 前可能发生异常或分支猜错要回滚，</text><text x=\"360\" y=\"196\" text-anchor=\"middle\" font-size=\"14.5\" style=\"fill:var(--ink)\">必须留着旧值 <tspan font-weight=\"bold\">T_old (P2)</tspan> 兜底；到了 Cy 7 确认安全，立刻还回 Freelist 给 ID 2 的 DS。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以记住这两点就不会乱：编号从 0 开始只是把整张表整体减了 1（**两阶段之间的差值完全不变**，比如 `EX - IS = Latency`）；而 **R10K** 永远是 **RT 时释放 `T_old`（被覆写的旧寄存器）**，千万别误释放成指令自己新写的 `DST`！"
+    }
+  ]
+}

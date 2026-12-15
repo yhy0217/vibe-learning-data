@@ -1,0 +1,22 @@
+{
+  "id": "mxo9hyjt47za",
+  "at": "2026-12-15T05:29:29.897Z",
+  "q": "操作数对应的 Preg 什么时候能够 RT？",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先分清一个小词：**RT (Retire)** 是**指令**的动作，物理寄存器（**Preg**）对应的动作是**被释放（Freed，还回 Freelist）**。\n\n一个被当成源操作数读的 Preg，**不是**在造出它的指令 RT 时释放，也**不是**在读它的指令 RT 时释放，而是在**下一条把同一个架构寄存器覆写掉的指令（Overwrite 指令）RT 的那一拍**才被释放。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "以 Part B 的 P9 为例：一个 Preg 什么时候才能安全释放？",
+      "alt": "横向展示物理寄存器 P9 的四个生命节点：ID 1 分配 P9 给 X1、ID 2 把 P9 当操作数读、ID 3 覆写 X1 为 P6 并记下旧值 T_old=P9、ID 3 走到 RT 时安全把 P9 还回 Freelist；下方用两个色块说明为什么前后指令都不会再用 P9",
+      "svg": "<svg viewBox=\"0 0 720 275\"><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0 1 L10 5 L0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><text x=\"360\" y=\"24\" text-anchor=\"middle\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">P9（X1 的一任物理寄存器）的一生：谁来决定它何时释放？</text><rect x=\"22\" y=\"46\" width=\"154\" height=\"86\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"99\" y=\"70\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">① 出生</text><text x=\"99\" y=\"94\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">ID 1: addi X1, ...</text><text x=\"99\" y=\"116\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">分到 P9（X1→P9）</text><line x1=\"176\" y1=\"89\" x2=\"192\" y2=\"89\" stroke-width=\"2\" marker-end=\"url(#a)\" style=\"stroke:var(--ink-3)\"/><rect x=\"194\" y=\"46\" width=\"154\" height=\"86\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"271\" y=\"70\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">② 被当操作数读</text><text x=\"271\" y=\"94\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">ID 2 读 X1（P9）</text><text x=\"271\" y=\"116\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">ID 1、2 RT 都不放</text><line x1=\"348\" y1=\"89\" x2=\"364\" y2=\"89\" stroke-width=\"2\" marker-end=\"url(#a)\" style=\"stroke:var(--ink-3)\"/><rect x=\"366\" y=\"46\" width=\"154\" height=\"86\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3)\"/><text x=\"443\" y=\"70\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">③ 被新写手覆写</text><text x=\"443\" y=\"94\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">ID 3 写 X1→P6</text><text x=\"443\" y=\"116\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">记下 T_old = P9</text><line x1=\"520\" y1=\"89\" x2=\"536\" y2=\"89\" stroke-width=\"2\" marker-end=\"url(#a)\" style=\"stroke:var(--ink-3)\"/><rect x=\"538\" y=\"42\" width=\"158\" height=\"94\" rx=\"8\" style=\"fill:var(--code-bg);stroke:var(--marker);stroke-width:3\"/><text x=\"617\" y=\"68\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">④ 正式释放！</text><text x=\"617\" y=\"92\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">ID 3 走到 RT (Cy 15)</text><text x=\"617\" y=\"116\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">P9 还回 Freelist</text><rect x=\"22\" y=\"158\" width=\"420\" height=\"94\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"232\" y=\"184\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">为什么不用担心读者还没读完 P9？</text><text x=\"232\" y=\"209\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">因为 CPU 是 <tspan font-weight=\"bold\">In-order Retirement</tspan>（按程序顺序退休）：</text><text x=\"232\" y=\"233\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">既然 ID 3 都能退休了，排在它前面的 ID 2 早就读完退休了。</text><rect x=\"456\" y=\"158\" width=\"240\" height=\"94\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"576\" y=\"184\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">那 ID 3 后面的指令呢？</text><text x=\"576\" y=\"209\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink)\">ID 3 派发时早就把表改成了</text><text x=\"576\" y=\"233\" text-anchor=\"middle\" font-size=\"14\" style=\"fill:var(--ink-2)\">X1 → P6，后面没人会找 P9。</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果某个架构寄存器（比如本题里的 `F0`、`F1`，或者 ID 8 之后再也没被改写过的 `F3`）后面**一直没有新指令来覆写它**，那它对应的 Preg 就**永远不会被释放**，一直好好保存在物理寄存器堆里，等着后面的指令随时去读。"
+    }
+  ]
+}
