@@ -1,0 +1,80 @@
+{
+  "id": "mxosfd2mcnmf",
+  "at": "2026-12-15T14:19:21.454Z",
+  "q": "Cache Capacity\nAssociativity\n=\n512\n B\n2\n=\n256\n B\n≤\n4\n kB\n=\nPage Size\nAssociativity\nCache Capacity\n​\n = \n2\n512 B\n​\n =256 B≤4 kB=Page Size\n\n这个怎么理解？",
+  "thread": "mxos7mkq9jxm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这个不等式是 **VIPT（Virtually Indexed, Physically Tagged，虚拟索引、物理标签）** 的成立条件，翻译成大白话只有一句话：**「让 Cache 选组用的所有地址位，全都落在虚拟地址翻译时『原封不动』的那一段里」**。这样 **TLB（地址翻译快表）** 还在翻译高位页号时，Cache 就能**同时并行**用低位先把对应组（Set）取出来，不用干等翻译结束。"
+    },
+    {
+      "t": "view",
+      "kind": "formula",
+      "tex": "2^{\\text{Index} + \\text{Offset}} = \\frac{\\text{Cache Capacity}}{\\text{Associativity}} = \\frac{512\\text{ B}}{2} = 256\\text{ B} \\le 4\\text{ kB} = 2^{\\text{Page Offset}} = \\text{Page Size}",
+      "parts": [
+        {
+          "sym": "\\text{Cache Capacity} / \\text{Associativity}",
+          "means": "单路容量（1 Way Size）= 组数 × 块大小，也就是 Index 和 Block Offset 共同能寻址的字节数"
+        },
+        {
+          "sym": "\\text{Page Size}",
+          "means": "页大小（4 kB），也就是虚拟地址和物理地址完全相同的 Page Offset（页内偏移，12 位）能覆盖的范围"
+        },
+        {
+          "sym": "\\le",
+          "means": "要求 Index + Offset 的总位数（8 位）不超过 Page Offset 的位数（12 位），保证 Set Index 不会越界踩进需要翻译的 VPN 里"
+        }
+      ],
+      "read": "把 Cache 总容量除以路数，算出「单路容量」是 256 字节（需要 8 位地址）；它不超过 4 kB 的页大小（12 位不变的页内偏移），所以选组用的 4 位 Set Index 翻译前后绝对不变，Cache 和 TLB 可以放心同时开工。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么「单路容量 ≤ 页大小」就能让 TLB 和 Cache 并行？",
+      "alt": "上半部分把 16 位地址画成对齐的位宽尺子，展示 Set Index 和 Block Offset 共 8 位（单路 256 B）完全落在 12 位不变的 Page Offset（4 kB）内；下半部分是 L1 微架构原理图，展示 VPN 进 TLB 翻译的同时 Set Index 直接进 2-Way Cache 取数据，最后用物理 Tag 经比较器控制梯形 MUX 选出命中数据",
+      "svg": "<svg viewBox=\"0 0 840 426\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a1\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"a2\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"20\" y=\"26\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">① 位宽对齐：单路容量 ≤ 页大小，等价于 Set Index 完全躲在不变的 Page Offset 里</text><text x=\"20\" y=\"69\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">虚拟内存切法 (VA)</text><text x=\"20\" y=\"117\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Cache 切法 (PA)</text><rect x=\"175\" y=\"46\" width=\"160\" height=\"36\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"255\" y=\"69\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">VPN [15:12]（需翻译）</text><rect x=\"335\" y=\"46\" width=\"480\" height=\"36\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"575\" y=\"69\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Page Offset [11:0]（12 位 · 翻译前后完全不变 · 4 kB）</text><rect x=\"175\" y=\"94\" width=\"320\" height=\"36\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.6\"/><text x=\"335\" y=\"117\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">Tag [15:8]（8 位 · 等翻译完再比对）</text><rect x=\"495\" y=\"94\" width=\"160\" height=\"36\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.8\"/><text x=\"575\" y=\"117\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Set Index [7:4]</text><rect x=\"655\" y=\"94\" width=\"160\" height=\"36\" rx=\"4\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.6\"/><text x=\"735\" y=\"117\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">Block Offset [3:0]</text><line x1=\"335\" y1=\"40\" x2=\"335\" y2=\"168\" style=\"stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5,4\"/><path d=\"M 495 135 V 144 H 815 V 135\" style=\"fill:none;stroke:var(--ok);stroke-width:2\"/><text x=\"655\" y=\"164\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">Index + Offset = 8 位 → 256 B（单路容量）≤ 4 kB</text><text x=\"325\" y=\"164\" text-anchor=\"end\" font-size=\"13\" style=\"fill:var(--ink-2)\">不越过虚线边界，不用等翻译</text><line x1=\"20\" y1=\"182\" x2=\"820\" y2=\"182\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"20\" y=\"208\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">② 硬件微架构：TLB 翻译高位的同时，Cache 直接用 Set Index 选组（并行）</text><text x=\"820\" y=\"208\" text-anchor=\"end\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">实线 = Datapath · 虚线 = Control</text><text x=\"18\" y=\"296\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">VA</text><text x=\"18\" y=\"312\" font-size=\"12\" style=\"fill:var(--ink-2)\">[15:0]</text><path d=\"M 46 300 H 68 M 68 254 V 370\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\"/><circle cx=\"68\" cy=\"254\" r=\"3.2\" style=\"fill:var(--ink)\"/><circle cx=\"68\" cy=\"298\" r=\"3.2\" style=\"fill:var(--ink)\"/><circle cx=\"68\" cy=\"370\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 68 254 H 146\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><text x=\"107\" y=\"246\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-causes)\">VPN [15:12]</text><rect x=\"150\" y=\"230\" width=\"126\" height=\"48\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"213\" y=\"251\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">TLB</text><text x=\"213\" y=\"269\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">查表把 VPN 译成 PPN</text><path d=\"M 276 250 H 338\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><text x=\"306\" y=\"242\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">PPN</text><path d=\"M 68 298 H 314 V 264 H 338\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#a1)\"/><text x=\"190\" y=\"291\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--accent)\">VA[11:8]（不需翻译直接拼接）</text><rect x=\"342\" y=\"238\" width=\"126\" height=\"34\" rx=\"5\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"405\" y=\"260\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Phys Tag [15:8]</text><path d=\"M 68 370 H 146\" style=\"fill:none;stroke:var(--marker);stroke-width:7;opacity:0.75\"/><path d=\"M 68 370 H 146\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><text x=\"107\" y=\"360\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Index [7:4]</text><rect x=\"150\" y=\"328\" width=\"204\" height=\"82\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"252\" y=\"345\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">2-Way Cache（不等 TLB 先选组）</text><rect x=\"160\" y=\"352\" width=\"184\" height=\"23\" rx=\"3\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"252\" y=\"368\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">Way 0：Tag | 16B Data</text><rect x=\"160\" y=\"380\" width=\"184\" height=\"23\" rx=\"3\" style=\"fill:var(--paper);stroke:var(--rule)\"/><text x=\"252\" y=\"396\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">Way 1：Tag | 16B Data</text><path d=\"M 468 255 H 556\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><circle cx=\"528\" cy=\"255\" r=\"3.2\" style=\"fill:var(--ink)\"/><path d=\"M 528 255 V 306 H 556\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><path d=\"M 354 358 H 484 V 267 H 556\" style=\"fill:none;stroke:var(--ink);stroke-width:1.7\" marker-end=\"url(#a1)\"/><path d=\"M 354 386 H 504 V 318 H 556\" style=\"fill:none;stroke:var(--ink);stroke-width:1.7\" marker-end=\"url(#a1)\"/><rect x=\"560\" y=\"242\" width=\"62\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.7\"/><text x=\"591\" y=\"263\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">== 0</text><rect x=\"560\" y=\"294\" width=\"62\" height=\"32\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.7\"/><text x=\"591\" y=\"315\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">== 1</text><path d=\"M 622 258 H 706 V 336\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,4\" marker-end=\"url(#a2)\"/><path d=\"M 622 310 H 696 V 340\" style=\"fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5,4\"/><text x=\"668\" y=\"250\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--accent)\">Way Select</text><path d=\"M 354 368 H 686\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><path d=\"M 354 396 H 686\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a1)\"/><polygon points=\"690,340 724,352 724,398 690,410\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"702\" y=\"371\" font-size=\"12\" style=\"fill:var(--ink)\">0</text><text x=\"702\" y=\"398\" font-size=\"12\" style=\"fill:var(--ink)\">1</text><path d=\"M 724 375 H 770\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#a1)\"/><text x=\"776\" y=\"372\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">Hit Data</text><text x=\"776\" y=\"389\" font-size=\"12\" style=\"fill:var(--ink-2)\">交给 CPU</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "所以，如果**单路容量超过了 Page Size**（比如把 Cache 扩大到 16 kB 但仍是 2 路，单路变成 $8\\text{ kB} > 4\\text{ kB}$），`Set Index` 的最高位就会越界踩进 `VPN` 里；一旦两个不同虚拟地址映射到同一块物理内存，它们就会因为 `VPN` 不同被放进**两个不同的 Set**，导致同一份数据在 Cache 里出现两份互相打架的副本——这就是经典的 **Cache Aliasing（缓存别名 / Synonym 问题）**。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸：现代 CPU 的 L1 Cache 动辄 32 kB / 48 kB，页还是 4 kB，怎么满足这个条件？",
+      "md": "你可能会发现：现代 CPU 的 1 级缓存（L1 Cache）早就超过 4 kB 了，而操作系统默认页大小依然是 4 kB，它们是怎么继续并行查 TLB 的？答案就藏在这个公式的**分母**里：\n\n1. **提高 Associativity（路数）**：只要把路数拉高，就能把「单路容量」压回 4 kB 以内！\n   - 典型例子：**32 kB L1 Cache + 8-Way（8 路组相联）** $\\Rightarrow \\frac{32\\text{ kB}}{8} = 4\\text{ kB} \\le 4\\text{ kB}$，刚好卡在红线上！\n   - 现代 Intel 处理器把 L1D 做到 **48 kB** 时，专门设计成 **12-Way（12 路）**，就是为了继续维持 $\\frac{48\\text{ kB}}{12} = 4\\text{ kB}$。\n2. **更大的 Page Size**：比如 Apple Silicon（M 系列芯片）在 macOS 下默认使用 **16 kB 页**，于是单路可以做到 16 kB，8 路就能轻松支持 **128 kB** 的超大 L1 Cache。\n3. **操作系统配合（Page Coloring，页着色）**：如果硬件单路确实超过页大小，OS 在分配物理页时会强行约束物理页号低位和虚拟页号低位相同，但会增加软件约束，所以硬件优先选提高路数。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 925,
+      "end": 935,
+      "text": "单路容量 ≤ 页大小"
+    },
+    {
+      "start": 936,
+      "end": 954,
+      "text": "就能让 TLB 和 Cache 并行"
+    },
+    {
+      "start": 1177,
+      "end": 1181,
+      "text": "单路容量"
+    },
+    {
+      "start": 1584,
+      "end": 1630,
+      "text": "一旦两个不同虚拟地址映射到同一块物理内存，它们就会因为 VPN 不同被放进两个不同的 Set"
+    },
+    {
+      "start": 1874,
+      "end": 1901,
+      "text": "只要把路数拉高，就能把「单路容量」压回 4 kB 以内"
+    },
+    {
+      "start": 2317,
+      "end": 2348,
+      "text": "OS 在分配物理页时会强行约束物理页号低位和虚拟页号低位相同，"
+    }
+  ]
+}
