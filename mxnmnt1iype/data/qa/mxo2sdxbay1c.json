@@ -41,5 +41,12 @@
       "title": "延伸辨析：Load 走这条路有什么不同？以及 Store Buffer 和 MSHR 为什么不能合二为一？",
       "md": "### 1. 如果是读指令（`Load Y`），走这条路有什么不同？\n- `Load Y` **不进 Post-Commit Store Buffer**（因为它是读，不是写）。\n- 它在单核里算出地址 `Y` 后，先按模型规矩检查是否能越过 Store Buffer（TSO 允许越过异地址、同地址直接转发自读），然后直接去查 **L1 Data Cache**：\n  - **命中（M/E/S 态）**：直接拿数据回流水线，结束。\n  - **缺失（I 态）**：一样要登记进 **MSHR**，然后由 **MSHR** 触发 MESI 控制器在 **Shared Bus** 上广播 `GetS`，等别的核或下级缓存/主存把数据送回填进 L1 后，再把值交回给 `Load Y`。\n\n---\n\n### 2. Store Buffer 和 MSHR 都在「等写完」，为什么不能合二为一？\n\n| 维度 | Post-Commit Store Buffer（提交后写缓冲区） | MSHR（缺失状态保持寄存器） |\n| :--- | :--- | :--- |\n| **守在哪道门** | CPU 核心（ROB 出口） ↔ L1 Cache 之间 | L1 Cache ↔ 下级缓存 / Shared Bus 之间 |\n| **服务对象** | **只管 Store（写）** | **Load（读）和 Store（写）的缺失都管** |\n| **存的粒度** | 按**字节 / 字**存（如「把 `1` 写到地址 `X` 的这 4 字节」） | 按**整条 Cache Line**存（如「地址 `X` 所在的 64B 块正在路上」） |\n| **核心职责** | 解放 ROB 不被写延迟卡死；维护写的程序顺序；支持 TSO 同地址转发自读 | 实现 **Non-Blocking Cache（非阻塞缓存）**；把对同一条 Cache Line 的多次并发缺失合并成一个总线请求（Secondary Miss 合并），避免重复占总线 |"
     }
+  ],
+  "marks": [
+    {
+      "start": 506,
+      "end": 513,
+      "text": "或只有 S 态"
+    }
   ]
 }
