@@ -1,0 +1,65 @@
+{
+  "id": "mxo7xsuddv44",
+  "at": "2026-12-15T04:45:49.765Z",
+  "q": "这个部分 slides 有 cover 应该怎么算吗",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**很诚实地说：课件 `13_multicore1.pdf` 并没有系统教「画依赖图找环 + 逐层剪边」这套算法。**\n\n我通读了课件里整个 Memory Consistency 章节（PDF 第 114–154 页，slide 123–168），教授讲怎么算时，用的都是更朴素的 **「试排 Visibility Order（V-order，可见序）法」**——也就是直接把指令编号排成一排，看能不能凑出一条不违规的序列：\n\n- **Strict Consistency（PDF p.129–130 / slide 138–139）**：直接按时间轴写出 `V-order: a1, b1, b2` 或 `b1, a1, b2`，对照物理时间判断合不合法。\n- **SC 两道例题（PDF p.133–138 / slide 142–148）**：\n  - 合法时（如 `(1,1)`、`(1,0)`）：直接给出一行 `V-order: a1, a2, b1, b2` / `a2, b2, a1, b1`；\n  - 非法时（如 `(0,0)`）：写出它唯一需要的 `V-order: b1, b2, a1, a2`，然后指出「违反了 CPU1 和 CPU2 的 program order，不存在合法的 V-order」。\n- **SC 写原子性（PDF p.142–143 / slide 152–153）**：用文字模拟「消息在互连网络里先到 CPU2、晚到 CPU3」，这其实就是你卷子 **Part A** 的原型。\n- **IBM 370 vs TSO（PDF p.146–150 / slide 157–161）**：先用文字定义两条规则（IBM 370 禁转发自读，TSO 允许 `Read own write early`），然后在 slide 161 对 `(1,1,0,0)` 直接写了三行简略结论：`SC` 和 `IBM370` 写 `V-order: c1, c2, ...`（排不下去所以不行），`TSO` 给出 **`V-order: b1, b2, c1, c2, a1, a2`**。\n\n课件没有教**「怎么证明真的排不出来」**，也没有教**「核一多（比如 Part D 三核 9 条指令）怎么系统枚举」**——这正是很多同学只看 slides，一换题就容易凭感觉猜错（甚至连 Part D 的参考答案自己都猜错了）的根本原因。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "课件里的「试排 V-order 法」"
+        },
+        {
+          "name": "我们刚才的「依赖图判环 + 剪边法」"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "核心思路",
+          "values": [
+            "直接拿指令编号凑一条全局队列",
+            "先画核内实线 + 跨核虚线，判环定生死"
+          ]
+        },
+        {
+          "aspect": "证明「合法（Yes）」",
+          "values": [
+            "写出一行 V-order 就铁证如山（满分写法）",
+            "无环时顺着箭头拓扑排序，自动产出 V-order"
+          ]
+        },
+        {
+          "aspect": "证明「非法（No）」",
+          "values": [
+            "核一多很容易「试不出来但心里没底」",
+            "只要抓出一个红环，数学上 100% 证明绝无合法 V-order"
+          ]
+        },
+        {
+          "aspect": "对比 SC / IBM 370 / TSO",
+          "values": [
+            "需要靠记忆规则每次重新硬凑",
+            "只拿 SC 枪毙的红环过 3 把剪刀，绝不漏情况"
+          ]
+        },
+        {
+          "aspect": "考场最佳定位",
+          "values": [
+            "写在答题纸上的「最终标准答案格式」",
+            "画在草稿纸上的「思考与验算引擎」"
+          ]
+        }
+      ],
+      "bottom": "最佳考场配合：草稿纸上用「依赖图判环 + 剪边」算得 100% 准确，答题纸上照着课件风格写出「V-order」或「成环无合法 V-order」拿满分！"
+    },
+    {
+      "t": "text",
+      "md": "所以你完全不用担心「用了课件没讲的方法考试会不会不认」——**两者在数学上是完全等价的**（有向图无环 $\\iff$ 存在拓扑序，而拓扑序就是课件里的 **V-order**！）。\n\n考试落笔时记住这个「**草稿用图、卷面写 V-order**」的黄金配合：\n- **答 Yes（合法）**：从无环依赖图顺手抄一条拓扑序，直接写 `Yes, a valid V-order is: ...`（完全贴合 slide 146、slide 161 和 `Memory consistency.pdf` Part A 的满分模板）；\n- **答 No（非法）**：把红环翻译成一句因果链写出来（例如 `c1 must precede a2, a2 precedes b2 precedes c2, c2 precedes a1, a1 precedes b1 precedes c1 — cycle / contradiction, so no valid V-order exists`），教授一眼就能看出你彻底懂了！"
+    }
+  ]
+}

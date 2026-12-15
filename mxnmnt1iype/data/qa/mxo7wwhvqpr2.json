@@ -1,0 +1,27 @@
+{
+  "id": "mxo7wwhvqpr2",
+  "at": "2026-12-15T04:45:07.843Z",
+  "q": "对于这类型的题目，我应该怎么分析出来各种 memory consistency  model 允许的值？",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "既然你已经悟出了 **$\\text{SC} \\subseteq \\text{IBM 370} \\subseteq \\text{TSO} \\subseteq \\text{Weak}$** 这条超集链，那分析所有模型允许的值就**绝对不要每个模型从头重算一遍**！\n\n最稳、最省力、绝不漏解的通用做法只有两句话：**先算出最严的 SC 合法集合（剩下的自动被标记成「红环待复活名单」），然后每换一个更宽松的模型，就掏出这个模型专属的「剪刀」，只去剪那些红环——哪条红环被剪断了，对应的结果就在这一层解锁！**"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "通用解题流水线：从 SC 出发，用「三把剪刀」逐层算出各模型允许的值",
+      "alt": "四层竖向决策流程图：第 1 步先在 SC 下画死所有核内实线，分出 SC 合法集合（更宽模型全继承）与红环待复活名单；第 2 步用 IBM 370 剪刀尝试剪断不同地址的 W→R 边；第 3 步用 TSO 剪刀尝试借转发自读绕开同地址的 W(X)→R(X) 边；第 4 步用 Weak 剪刀剪断 R→R、R→W、W→W 或写原子性边",
+      "svg": "<svg viewBox=\"0 0 720 420\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ad\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"20\" y=\"14\" width=\"680\" height=\"76\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"36\" y=\"40\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">第 1 步：算 SC 基准（一把剪刀也不用，锁死所有核内实线 →）</text><text x=\"36\" y=\"66\" font-size=\"13.5\" style=\"fill:var(--ink)\">• 无环的组合 = <tspan font-weight=\"bold\" style=\"fill:var(--ok)\">SC 合法</tspan>（IBM 370 / TSO / Weak 自动全部合法，不用再验！）</text><text x=\"36\" y=\"83\" font-size=\"13.5\" style=\"fill:var(--r-contrast)\">• 有死环的组合 = SC 非法，丢进「红环待复活名单」，交给下面逐层剪！</text><line x1=\"360\" y1=\"90\" x2=\"360\" y2=\"112\" style=\"stroke:var(--ink-2);stroke-width:2.2\" marker-end=\"url(#ad)\"/><rect x=\"20\" y=\"116\" width=\"680\" height=\"76\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.8\"/><text x=\"36\" y=\"142\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">第 2 步：换到 IBM 370（掏第 1 把剪刀：只剪不同地址的 W(X) → R(Y)）</text><text x=\"36\" y=\"166\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只检查名单里的红环：环里是否包含至少一条直接的「不同地址先写后读」实线？</text><text x=\"36\" y=\"184\" font-size=\"13.5\" style=\"fill:var(--ok)\">✓ 有 → 剪断破环，IBM 370 解锁合法！（如 Part C 的 (0,0,0)）   ✕ 无 → 留在名单</text><line x1=\"360\" y1=\"192\" x2=\"360\" y2=\"214\" style=\"stroke:var(--ink-2);stroke-width:2.2\" marker-end=\"url(#ad)\"/><rect x=\"20\" y=\"218\" width=\"680\" height=\"76\" rx=\"10\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:2\"/><text x=\"36\" y=\"244\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">第 3 步：换到 TSO（掏第 2 把剪刀：剪同地址 W(X) → R(X) 转发自读）</text><text x=\"36\" y=\"268\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只检查剩下的红环：环是不是刚好卡在「先写 X → 自读 X → 读 Y」的三明治上？</text><text x=\"36\" y=\"286\" font-size=\"13.5\" style=\"fill:var(--ok)\">✓ 是 → 写进箱子延后刷出、自读偷看箱子，TSO 解锁！（如 slide 160 的 (1,1,0,0)）</text><line x1=\"360\" y1=\"294\" x2=\"360\" y2=\"316\" style=\"stroke:var(--ink-2);stroke-width:2.2\" marker-end=\"url(#ad)\"/><rect x=\"20\" y=\"320\" width=\"680\" height=\"82\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"36\" y=\"346\" font-size=\"15.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">第 4 步：换到 Weak / Relaxed（掏第 3 把剪刀：剪 R→R / R→W / W→W 或写原子性）</text><text x=\"36\" y=\"370\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只检查连 TSO 都破不了的红环：环里有没有无数据依赖的 R→R、R→W、W→W？</text><text x=\"36\" y=\"390\" font-size=\"13.5\" style=\"fill:var(--ok)\">✓ 有 → 剪断破环，Weak 模型解锁合法！（如 Part A/B 的 (1,1,0)）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 具体落到草稿纸上，怎么做才不会漏、不费时？\n\n#### 技巧 1：算 SC 时，用「排除法」别用「枚举法」\n如果题目有 3 个读寄存器（一共 $2^3 = 8$ 种组合），千万别傻傻去写 8 条交错序列，而是**直接盯紧最容易成环的 2 种可疑模式**去抓死环：\n- **可疑模式 1（交叉读旧值）**：只要出现 `核1写X读Y` 配 `核2写Y读X`（或三核循环写 `X, Y, Z` 再交叉读），立刻拿「**全读 0**」去画虚线，几乎一画一个准（如 Part C 的 `(0,0)`、Part D 的 `r1=r2=r3=0`）。\n- **可疑模式 2（传递链断尾）**：只要出现「核 2 读了核 1 写的 `X` 再写 `Y`，核 3 读了 `Y` 再读 `X`」，立刻测「**前面都读 1、最后一个读 0**」（如 Part A 的 `(1, 1, 0)`）。\n- 抓完死环后，把剩下的组合随便找一两个心算排一下顺序（确认确实无环），**SC 基准集合就搞定了**！\n\n#### 技巧 2：画跨核虚线 `⇢` 时，牢记「读 1 往前指，读 0 往后指」\n- 某条读拿到了新值 `1`（**Read-from**）：写必须先发生 $\\implies$ **`W(1) ⇢ R(1)`**。\n- 某条读拿到了初始值 `0`（**From-read**）：读必须抢在写生效前 $\\implies$ **`R(0) ⇢ W(1)`**。\n\n#### 技巧 3：换模型时，只拿「红环」过安检，绝不回头看合法集合\n- 问 **IBM 370**？只看红环里有没有**直接的**不同地址 `W → R`。\n- 问 **TSO**？在 IBM 370 的基础上，再看剩下的红环里有没有**同地址 `W(X) → R(X)`**（如果写 `X` 留在缓冲箱里最后再刷出、同时 `R(X)` 转发拿 `1` 就能把环拆开，那 TSO 就合法）。\n- 问 **Weak**？再看剩下的红环里有没有不同地址的 `R→R`、`R→W`、`W→W`（或是否依赖全局写原子性）。"
+    },
+    {
+      "t": "fold",
+      "title": "点击展开：考试最容易栽跟头的 3 个边界陷阱（避坑必看）",
+      "md": "1. **陷阱 1：同一个地址的核内顺序，任何模型都绝不能剪！**\n   - 哪怕是最宽松的 Weak 模型，单核自己看自己对**同一个地址 `X`** 的操作（比如先写 `X=1` 再写 `X=2`，或者先读 `X` 再写 `X=1`），对外表现都必须保持单核语义（称为 **Per-location Coherence**），**绝不能**把同地址的 `R(X)→W(X)` 或 `W(X)→W(X)` 剪断。\n2. **陷阱 2：有「数据/地址依赖」的边，Weak 模型也不能剪！**\n   - 比如 `r1 = [X]; [Y] = r1;`——后一条写 `Y` 的值直接取决于前一条读出来的 `r1`，硬件就算再想乱序，也不可能在还没读出 `r1` 之前就凭空把 `r1` 写进 `Y`。这种带**数据依赖（Data Dependency）**的实线边永远焊死。\n3. **陷阱 3：如果「同一个变量被多个核同时写成 1」，虚线怎么画？（如 Part D 里的 `Z`）**\n   - 在 Part D 里，`P1` 的 `A3: [Z]=1` 和 `P3` 的 `C1: [Z]=1` 都往 `Z` 写 `1`。\n   - 当 `P2` 的 `B2: r2 = [Z]` 读到 **`0`** 时，说明它抢在了**所有**写 `Z=1` 之前，必须**同时画两条虚线**：`B2 ⇢ A3` **且** `B2 ⇢ C1`！\n   - 反过来，当 `B2` 读到 **`1`** 时，它只要排在 **`A3` 或 `C1` 其中任意一个之后**就行（二选一，只要有一种选法不成环，就合法！）。"
+    }
+  ]
+}
