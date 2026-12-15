@@ -1,0 +1,58 @@
+{
+  "id": "mxo58js538uy",
+  "at": "2026-12-15T03:30:12.389Z",
+  "q": "这个部分是什么意思？",
+  "quotes": [
+    "管核与核之间「共享黑板是不是同一份」。"
+  ],
+  "thread": "mxnxira8rqtk",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这句话对应的真术语叫 **Multi-Copy Atomicity（多副本原子性，也叫 Write Atomicity / 写原子性）**。用大白话说，它管的是一个特别反直觉的问题：**就算每个单核都是绝对老实的模范生、一条指令都没乱序，两个不相干的核同时往外写数据时，其他旁观的核看到的「先后顺序」是不是一定一样？**"
+    },
+    {
+      "t": "text",
+      "md": "### 用一个 4 核经典实验（IRIW）一秒看懂「黑板分裂」\n\n假设共享内存里初始 `X = 0, Y = 0`，现在有 4 个核各自严格按顺序干活（**没有任何一个单核发生乱序**）：\n- **Core 1** 只干一件事：写 `X = 1`\n- **Core 2** 只干一件事：写 `Y = 1`\n- **Core 3（旁观者 A）**：先读 `X`，再读 `Y`\n- **Core 4（旁观者 B）**：先读 `Y`，再读 `X`\n\n现在问题来了：有没有可能 **Core 3 读到 `(X = 1, Y = 0)`**，同时 **Core 4 读到 `(Y = 1, X = 0)`**？\n\n- **如果「共享黑板只有同一份」（满足 Multi-Copy Atomicity）**：**绝对不可能！**\n  - 因为全教室真的只有**一块公共大黑板**（硬件上对应一根统一广播的 Shared Bus 或统一的裁决点）。Core 1 写 `X = 1` 和 Core 2 写 `Y = 1` 到达黑板时，**必须先分出个谁先谁后**——比如 `X = 1` 先写上黑板、`Y = 1` 后写上黑板，并且一写上去，**所有其他核在同一逻辑时刻同时看见**。\n  - 所以只要黑板是同一份，Core 3 和 Core 4 看到的先后历史就必须一致，不可能一个说「`X` 先发生」，另一个说「`Y` 先发生」。\n\n- **如果「共享黑板不是同一份」（Non-Multi-Copy Atomic，非多副本原子）**：**真的可能出现！**\n  - 真实多核芯片里并没有「瞬间把新值同步给全世界」的魔法。写更新必须沿着芯片里的网格或缓存层级**分头送快递**：\n    1. **物理距离与堵车**：Core 1 离 Core 3 近，`X = 1` 的消息先送到 Core 3，去 Core 4 的路上堵车了；与此同时 Core 2 离 Core 4 近，`Y = 1` 先送到 Core 4，去 Core 3 的路上堵车了。\n    2. **更常见的真实硬件原因——局部共享缓存**：比如 Core 1 和 Core 3 **共用一块私有 L2 Cache**（或同一物理核上的两个超线程共用缓冲区）。Core 1 刚把 `X = 1` 写进同屋的 L2，同屋的 Core 3 立刻提前偷看到了，而外屋的 Core 4 还得等总线上报！\n  - 结果就是：Core 3 和 Core 4 仿佛各自盯着一块**更新顺序完全相反的假黑板**——明明没有任何单核乱序，世界却分裂成了两个平行宇宙。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "什么是「共享黑板是不是同一份」？（4 核 IRIW 对比）",
+      "alt": "左右对比图：左侧展示 Multi-Copy Atomic（黑板是同一份），Core 1 写 X=1 和 Core 2 写 Y=1 先汇入中间唯一公共大黑板定出唯一先后顺序，再统一广播给 Core 3 和 Core 4，两人看到的历史完全一致；右侧黄色高亮展示 Non-Multi-Copy Atomic（黑板分裂），X=1 近路先到 Core 3 却远路堵车晚到 Core 4，Y=1 近路先到 Core 4 却远路堵车晚到 Core 3，导致四个核各自都没乱序却分裂出相反历史",
+      "svg": "<svg viewBox=\"0 0 740 370\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"b-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"b-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"b-con\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"18\" y=\"16\" width=\"332\" height=\"338\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.6\"/><text x=\"184\" y=\"42\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">黑板是同一份（Multi-Copy Atomic）</text><rect x=\"36\" y=\"60\" width=\"128\" height=\"46\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"100\" y=\"88\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1: 写 X = 1</text><rect x=\"204\" y=\"60\" width=\"128\" height=\"46\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"268\" y=\"88\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 2: 写 Y = 1</text><path d=\"M 100,106 L 146,142\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#b-ok)\"/><path d=\"M 268,106 L 222,142\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#b-ok)\"/><rect x=\"54\" y=\"144\" width=\"260\" height=\"58\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:2\"/><text x=\"184\" y=\"168\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">唯一公共大黑板（统一裁决点）</text><text x=\"184\" y=\"190\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ok)\">全网公认唯一顺序：① X = 1 → ② Y = 1</text><path d=\"M 146,202 L 100,238\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#b-ok)\"/><path d=\"M 222,202 L 268,238\" style=\"fill:none;stroke:var(--ok);stroke-width:2\" marker-end=\"url(#b-ok)\"/><rect x=\"36\" y=\"240\" width=\"128\" height=\"62\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"100\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 3 (先X后Y)</text><text x=\"100\" y=\"286\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">读到 X=1, Y=0</text><rect x=\"204\" y=\"240\" width=\"128\" height=\"62\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"268\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 4 (先Y后X)</text><text x=\"268\" y=\"286\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ok)\">见 Y=1 时 X 必为 1</text><text x=\"184\" y=\"334\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">所有人看到的先后历史完全一致</text><rect x=\"370\" y=\"16\" width=\"352\" height=\"338\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.8\"/><text x=\"546\" y=\"42\" text-anchor=\"middle\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">黑板分裂（Non-Multi-Copy Atomic）</text><rect x=\"398\" y=\"60\" width=\"128\" height=\"46\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><text x=\"462\" y=\"88\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1: 写 X = 1</text><rect x=\"566\" y=\"60\" width=\"128\" height=\"46\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><text x=\"630\" y=\"88\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 2: 写 Y = 1</text><path d=\"M 432,106 V 236\" style=\"fill:none;stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#b-acc)\"/><text x=\"400\" y=\"166\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">近路</text><text x=\"400\" y=\"182\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">先到</text><path d=\"M 660,106 V 236\" style=\"fill:none;stroke:var(--accent);stroke-width:2.2\" marker-end=\"url(#b-acc)\"/><text x=\"692\" y=\"166\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">近路</text><text x=\"692\" y=\"182\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">先到</text><path d=\"M 490,106 L 602,236\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#b-con)\"/><path d=\"M 602,106 L 490,236\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:5,4\" marker-end=\"url(#b-con)\"/><rect x=\"494\" y=\"158\" width=\"104\" height=\"26\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.2\"/><text x=\"546\" y=\"175\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">远路堵车晚到</text><rect x=\"398\" y=\"240\" width=\"128\" height=\"62\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"462\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 3: X=1, Y=0</text><text x=\"462\" y=\"286\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">「X 先、Y 后！」</text><rect x=\"566\" y=\"240\" width=\"128\" height=\"62\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"630\" y=\"264\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 4: Y=1, X=0</text><text x=\"630\" y=\"286\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">「Y 先、X 后！」</text><text x=\"546\" y=\"334\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">四个核各自都没乱序，却分裂出两份相反历史</text></svg>"
+    },
+    {
+      "t": "fold",
+      "title": "精确细节：x86-TSO 允许自己提前偷看快递箱，那它算不算「黑板是同一份」？",
+      "md": "这里有一个非常精妙的区分，刚好连回你最开始问的 **TSO 转发自读（Store-Buffer Forwarding）**：\n\n1. **Strict Multi-Copy Atomicity（严格多副本原子，如 SC）**\n   - 一条写操作要么**谁都看不见**，要么**全世界所有人（包括写它的核自己）在同一瞬间同时看见**。\n   - 显然，只要允许 TSO 转发自读，就不满足「严格」多副本原子，因为写它的核自己抢先从快递箱里看到了。\n\n2. **Other-Multi-Copy Atomicity（rMCA，他核多副本原子，如 x86-TSO、ARMv8、RISC-V）**\n   - 现代主流架构采用的折中方案：**只允许「写它的核自己」提前从自己的 Store Buffer 里偷看**；但只要这条写操作一走出本核大门，**所有其他核**必须同时看到它（绝不允许同屋的 Core 3 提前看到、外屋的 Core 4 看不到）！\n   - 在这个折中方案下，上面图里的 4 核 IRIW 平行宇宙分裂**依然被彻底禁止**！\n\n3. **Non-Multi-Copy Atomic（非多副本原子，如早期 PowerPC、ARMv7）**\n   - 连「其他核必须同时看到」都不保证了。程序员写并发算法时噩梦级难写，所以 ARM 在 **ARMv8** 架构修订时，专门咬牙改回了 **Other-Multi-Copy Atomic**，把「共享黑板」重新焊回同一份！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 11,
+      "end": 152,
+      "text": "Multi-Copy Atomicity（多副本原子性，也叫 Write Atomicity / 写原子性）。用大白话说，它管的是一个特别反直觉的问题：就算每个单核都是绝对老实的模范生、一条指令都没乱序，两个不相干的核同时往外写数据时，其他旁观的核看到的「先后顺序」是不是一定一样？"
+    },
+    {
+      "start": 397,
+      "end": 442,
+      "text": "如果「共享黑板只有同一份」（满足 Multi-Copy Atomicity）：绝对不可能！"
+    },
+    {
+      "start": 461,
+      "end": 492,
+      "text": "硬件上对应一根统一广播的 Shared Bus 或统一的裁决点"
+    },
+    {
+      "start": 718,
+      "end": 769,
+      "text": "真实多核芯片里并没有「瞬间把新值同步给全世界」的魔法。写更新必须沿着芯片里的网格或缓存层级分头送快递："
+    },
+    {
+      "start": 908,
+      "end": 962,
+      "text": "比如 Core 1 和 Core 3 共用一块私有 L2 Cache（或同一物理核上的两个超线程共用缓冲区）"
+    }
+  ]
+}
