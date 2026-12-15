@@ -1,0 +1,37 @@
+{
+  "schema": 2,
+  "slug": "mxo8a5bhsn7",
+  "title": "超标量乱序执行与寄存器重命名",
+  "scope": "弄懂超标量乱序执行处理器中 P6 与 R10K 两种寄存器重命名机制，以及流水线逐周期调度与停顿分析。",
+  "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
+  "sources": [
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxo8a5bhsn7/files/uploads/umxo8a5bsvyat-superscalar.pdf",
+      "note": "本次题目原件 PDF，包含 Part A（P6 风格寄存器重命名填表）与 Part B（R10K 风格 2 发射超标量流水线逐周期执行与停顿分析）。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/Register_renaming",
+      "note": "寄存器重命名原理，以及 P6（数据存于 ROB）与 R10K（统一物理寄存器堆 + Free List）两种经典微架构的对比。"
+    },
+    {
+      "url": "https://en.wikipedia.org/wiki/Tomasulo%27s_algorithm",
+      "note": "动态调度、保留站（RS）、公共数据总线（CDB）与重排序缓冲区（ROB）的经典工作流程。"
+    }
+  ],
+  "brief": "【题目背景】用户上传了 superscalar.pdf，是一道典型的计算机体系结构“超标量乱序执行（Superscalar Out-of-Order Execution）”大题，共 20 分，分为 Part A（4 分）和 Part B（16 分），使用同一段 10 条 RISC-V 指令序列（ID 0~9）：\n0: flw F2, 4(X1)\n1: addi X1, X1, 4\n2: flw F3, 4(X1)\n3: addi X1, X1, 4\n4: fsub F3, F2, F3\n5: fsub F4, F3, F0\n6: fsw F4, 0(X1)\n7: add X2, X1, X2\n8: fmul F3, F1, F3\n9: fsub F2, F2, F1\n\n【Part A 详解（P6-style 寄存器重命名）】\n设定：单发射（single-issue）、P6 风格乱序核；功能单元、保留站、ROB 均无限；ROB 初始为空，按序分配 ROB#0, ROB#1, ...。\n考察时刻：指令 ID 6 刚派发（dispatched）进 ROB，且指令 ID 0 正在提交（committing）其结果；ROB 中其余指令（ID 1~6）均在执行中或等待操作数。要求填写此时的 Register Status Table（各架构寄存器的 T+ 标签，即指向最新写它的 ROB 项）。\n逐条推导：\n- ID 0 (flw F2, 4(X1)) -> ROB#0，写 F2，映射 F2=ROB#0。\n- ID 1 (addi X1, X1, 4) -> ROB#1，写 X1，映射 X1=ROB#1。\n- ID 2 (flw F3, 4(X1)) -> ROB#2，写 F3，映射 F3=ROB#2。\n- ID 3 (addi X1, X1, 4) -> ROB#3，写 X1，覆盖为 X1=ROB#3。\n- ID 4 (fsub F3, F2, F3) -> ROB#4，写 F3，覆盖为 F3=ROB#4。\n- ID 5 (fsub F4, F3, F0) -> ROB#5，写 F4，映射 F4=ROB#5。\n- ID 6 (fsw F4, 0(X1)) -> ROB#6，浮点存内存指令，不写任何架构寄存器，映射表不变。\n- ID 7~9 尚未派发，不影响表。\n- 关键动作：ID 0 提交时把结果写入架构寄存器堆（ARF）的 F2，并检查映射表中 F2 当前是否仍指向 ROB#0。因为 ID 1~6 均未改写 F2，映射仍为 ROB#0，故提交后 F2 的 T+ 栏清空（表示最新值已在 ARF 中，不再等 ROB）。\n最终 Part A 答案（Reg. Status 表 T+ 列）：F0 空、F1 空、F2 空（因 ROB#0 提交清空）、F3=ROB#4、F4=ROB#5、F5 空、X1=ROB#3、X2 空。\n\n【Part B 概览（R10K-style 2 发射流水线执行）】\n设定：2-wide 超标量、R10K 风格 RISC-V 乱序核，ROB 共 16 项。所有功能单元全流水（fully pipelined）：FPU 加减器（3 RS，延迟 3 周期）、FPU 乘法器（1 RS，延迟 6 周期）、Load/Store 单元（1 RS，延迟 4 周期）、整数 ALU（2 RS，延迟 3 周期）。\n物理寄存器共 10 个（P0~P9）；初始映射 F0~F5->P0~P5，X1->P6，X2->P7；FIFO 空闲列表（Free List）初始为 [P8, P9]（队头 P8）。\n关键时序规则：每周期最多派发 2 条（DS）、按序退休 1 条（RT）；仅 1 条公共数据总线（CDB），每周期最多 1 条需要写回的指令完成（CM），冲突时程序序更早者优先；RS 在 EX 结束时释放；结构冒险解除（释放 RS 或释放物理寄存器）当周期即可 DS；RAW 数据冒险在生产者 CM 当周期即可 IS；支持通过 ROB 旁路；无内存别名；fsw 需等要存的数据就绪后才能 IS。题目要求填每条指令完成 DS/IS/EX/CM/RT 的周期号、重命名后的 DST/SRC1/SRC2，并在第 4 页逐条说明每次停顿原因。\n\n【核心真术语与大白话】\n- Out-of-Order Execution（乱序执行）：不死等前面卡住的指令，谁的数据齐了谁先算，但最后按原顺序交卷。\n- Register Renaming（寄存器重命名）：指令里写的是同一个寄存器名字，硬件偷偷给它们分配不同的内部编号，消除“撞名”造成的假依赖。\n- RAW / WAR / WAW（真依赖 / 反依赖 / 输出依赖）：RAW 是后一条真要用前一条算出的数；WAR 是前一条还没读、后一条想覆盖；WAW 是两条都要往同一个名字里写。重命名能消灭 WAR 和 WAW，消灭不了 RAW。\n- ROB（Reorder Buffer，重排序缓冲区）：按程序原顺序排队的“暂存与交卷区”，保证乱序算完也能按序提交（Commit/Retire）。\n- P6-style（ROB 存数据式重命名）：架构寄存器堆（ARF）和 ROB 分开，没提交的新结果先存在 ROB 里，映射表（RAT/Reg. Status）指向 ROB 编号；提交时把值搬进 ARF 并清理映射。\n- R10K-style（统一物理寄存器堆式重命名）：不再分 ARF 和 ROB 存值，所有新旧值都放在统一的物理寄存器堆（PRF）里，靠 Free List（空闲编号池）借号、退休时把旧号还回池子。\n- Reservation Station（RS，保留站）：功能单元门口的“候诊室”，指令派发进来等操作数齐了再发射（Issue）去算。\n- CDB（Common Data Bus，公共数据总线）：算完结果后向全芯片广播的“大喇叭”，只有一条时同周期算完的多条指令得排队抢。\n\n【常见误解】\n1. 以为 fsw 会改写寄存器映射：store 指令只读源寄存器写内存，没有目标架构寄存器，不更新 Reg. Status，也不消耗物理寄存器。\n2. 漏掉 ID 0 提交时清空 F2：误把 ROB#0 留在 F2 栏里；或者反过来，不懂得“如果后面已有指令覆盖了 F2，老指令提交时不能清空 F2”。\n3. WAW 覆盖写错：X1 被 ID 1 和 ID 3 写过，F3 被 ID 2 和 ID 4 写过，表里只保留最新已派发指令的 ROB 编号（ROB#3、ROB#4）。\n4. 混淆 P6 和 R10K：Part A 用的是 ROB# 编号，Part B 才是 P0~P9 物理寄存器编号，且 Part B 只有 2 个空闲物理寄存器（P8、P9），很快会因为 Free List 空了而在 Dispatch 阶段卡住。\n\n【动手验证办法】\n1. 对 Part A，用纸笔从 ID 0 到 ID 6 逐行模拟：每派发一条就更新目标寄存器的 T+，最后模拟 ID 0 提交时比对 `RegStatus[F2] == ROB#0` 来决定是否清空。\n2. 对 Part B，可以手画每周期的 RS 占用、Free List 队列、CDB 竞争表，或写一小段 Python 周期模拟器核对每条指令的 DS/IS/EX/CM/RT 周期与停顿原因。",
+  "starters": [
+    "为什么 ID 0 提交时 F2 在表里要清空，如果后面有指令改写过 F2 就不清空呢？",
+    "Part A 的 P6 风格和 Part B 的 R10K 风格，在寄存器重命名上到底有什么区别？",
+    "Part B 那个超标量流水线周期表该怎么一步步填，哪些地方最容易发生停顿？"
+  ],
+  "createdAt": "2026-12-15T04:55:25.806Z",
+  "threadSessions": {
+    "__root__": {
+      "id": "2af19857-9da6-48a1-85e8-1d2dbdc0748d",
+      "accountId": "acct-mxjkfxe0-9b5a",
+      "syncedAt": 1797310601862,
+      "profileHash": "718c11c25269",
+      "childIndexHash": ""
+    }
+  }
+}
