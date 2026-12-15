@@ -1,0 +1,84 @@
+{
+  "id": "mxo70qz4wxrc",
+  "at": "2026-12-15T04:20:07.696Z",
+  "q": "从这个题的角度给我讲解一下如果是在不同的 memory consistency model 下会有什么不同",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "如果把 **Memory Consistency Model（内存一致性模型）**比作「**允许硬件偷懒的松紧度**」，那从这道题的角度看，不同模型的区别其实非常直观：**模型越宽松，硬件能剪断的顺序限制就越多，原本不可能跑出来的「反直觉结果」就会像过关一样，一层一层被解锁。**\n\n最有趣的是，这份卷子的 **Part A/B、Part C、Part D** 刚好分别卡在不同的「关卡」上——换一个模型，有的题结果纹丝不动，有的题瞬间多出一堆新结果："
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "同一张卷子在不同 Memory Consistency Model 下的「结果解锁阶梯」",
+      "alt": "四层横向对比图：从上到下依次展示 SC、IBM 370、TSO（x86）、Weak/Relaxed（ARM/RISC-V）四个由严到宽的模型，左侧写每个模型放宽了哪条规则，右侧对应写清它在 Part A/B、Part C、Part D 上分别解锁了哪些原本非法的输出组合",
+      "svg": "<svg viewBox=\"0 0 720 396\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ak\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><text x=\"18\" y=\"30\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">从严到宽换模型：这份卷子里的「反直觉结果」是在哪一层被解锁的？</text><rect x=\"18\" y=\"46\" width=\"246\" height=\"74\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"32\" y=\"72\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Strict / SC（最严基准）</text><text x=\"32\" y=\"96\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">锁死所有核内顺序 + 全局写原子性</text><line x1=\"266\" y1=\"83\" x2=\"288\" y2=\"83\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#ak)\"/><rect x=\"292\" y=\"46\" width=\"410\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.5\"/><text x=\"306\" y=\"72\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">全部「怪结果」一律禁止：</text><text x=\"306\" y=\"96\" font-size=\"13.5\" style=\"fill:var(--ink)\">Part A/B 禁 (1,1,0)；Part C 禁 (0,0,0)；Part D 禁 r1=r2=r3=0</text><rect x=\"18\" y=\"132\" width=\"246\" height=\"74\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"32\" y=\"158\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. IBM 370（放宽 W→R）</text><text x=\"32\" y=\"182\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">允许不同地址读超车写，禁自读转发</text><line x1=\"266\" y1=\"169\" x2=\"288\" y2=\"169\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#ak)\"/><rect x=\"292\" y=\"132\" width=\"410\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"306\" y=\"158\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ok)\">解锁 Part C 的 (0,0,0) 与 Part D 的 (0,0,0,0,0)！</text><text x=\"306\" y=\"182\" font-size=\"13.5\" style=\"fill:var(--ink)\">但 Part A/B 没有 W→R，所以 (1,1,0) 依然严格禁止</text><rect x=\"18\" y=\"218\" width=\"246\" height=\"74\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:2\"/><text x=\"32\" y=\"244\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. TSO（x86，+ 转发自读）</text><text x=\"32\" y=\"268\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">W→R + 允许偷看自家写缓冲箱</text><line x1=\"266\" y1=\"255\" x2=\"288\" y2=\"255\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#ak)\"/><rect x=\"292\" y=\"218\" width=\"410\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"306\" y=\"244\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">本题四问结论同 IBM 370（Part A/B 仍禁 (1,1,0)）</text><text x=\"306\" y=\"268\" font-size=\"13.5\" style=\"fill:var(--ink)\">若把自读夹在 W 与 R 之间（课件 slide 160），TSO 多解锁 (1,1,0,0)</text><rect x=\"18\" y=\"304\" width=\"246\" height=\"74\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:2\"/><text x=\"32\" y=\"330\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">4. Weak / Relaxed（ARM）</text><text x=\"32\" y=\"354\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">放宽 R→R / R→W / W→W 或写原子性</text><line x1=\"266\" y1=\"341\" x2=\"288\" y2=\"341\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#ak)\"/><rect x=\"292\" y=\"304\" width=\"410\" height=\"74\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"306\" y=\"330\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">终于解锁 Part A/B 的 (u,v,w) = (1,1,0)！</text><text x=\"306\" y=\"354\" font-size=\"13.5\" style=\"fill:var(--ink)\">P3 可提前读 X=0 再读 Y=1，或不同核先后看到 P1 的写</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "下面我们按着卷子的三个代码片段，具体看**换模型时到底发生了什么事**：\n\n### 1. 看 Part A & Part B（三核链条）：为什么 SC、IBM 370、TSO 表现完全一样，只有 Weak 模型才变？\n这段代码里，P2 是 **`R → W`**（先读 X 再写 Y），P3 是 **`R → R`**（先读 Y 再读 X），**全程一条 `W → R` 都没有**。\n- **Strict Consistency（严格一致性）**：最死板。不但禁止 `(1, 1, 0)`，而且如果按墙上的真实时钟 `P1` 在 10:00:01 写了 `X=1`，那 `P2` 在 10:00:02 读 `X` 就**必须**读到 `1`，连 `(0, ...)` 都不允许（因为不能把逻辑顺序排到真实物理时间前面）。\n- **SC（顺序一致性）**：不看物理墙钟，只要求存在一种合理的逻辑排队，所以 8 种组合里除了 `(1, 1, 0)` 之外的 7 种都合法。\n- **IBM 370 & TSO（x86）**：虽然比 SC 多了 **Store Buffer（写缓冲箱）**，但它们**只允许 `W → R` 超车**，依然死守 **`R → W`**、**`R → R`** 以及 **Write Atomicity（写原子性）**。既然代码里根本没有 `W → R` 可偷懒，而且 `P2` 一旦看到 `X=1` 就说明 `X=1` 已经刷上公共白板、全员可见了，所以 **`(1, 1, 0)` 依然绝对不可能**——结果集和 SC 一字不差！\n- **Weak / Relaxed Model（如 ARM / RISC-V，或课件 slide 153 的非写原子性优化）**：**到这里就完全不同了！**只要硬件允许以下任意一种偷懒，**`(1, 1, 0)` 立刻变合法**：\n  1. **放宽 `R → R`**：P3 乱序先把后面的 `w = [X]` 提前执行（读到旧值 `0`），再执行 `v = [Y]`（读到 `1`）；\n  2. **放宽写原子性（Non-Multi-copy Atomicity）**：P1 写 `X=1` 的消息先传到 P2（P2 读到 `u=1` 并立刻把 `Y=1` 传给 P3），P3 收到 `Y=1`（`v=1`）后马上去读 `X` 得到 `0`，而 P1 发往 P3 的 `X=1` 还在网络里堵车！\n\n### 2. 看 Part C（双核 Store Buffering）：为什么一从 SC 换到 IBM 370 / TSO，立刻冒出 `(0, 0, 0)`？\n因为 Part C 精准踩中了 **Store Buffer 开关**：P1 是 `[X]=1` 后跟 `a=[Y]`（**`W → R`**），P2 是 `[Y]=1` 后跟 `b=[X]`（**`W → R`**）。\n- **SC**：禁止读超车写，两边谁先执行都会把 `1` 拍到公共白板上，所以另一边至少有一个人会看到 `1`，**`(a, b) = (0, 0)` 绝对非法**。\n- **IBM 370 & TSO**：两边都可以把写先丢进自家写缓冲箱，让后面的读绕过箱子去公共白板抄 `0`，再让 P2 顺手读 `c = [Z] = 0`，于是 **`(a, b, c) = (0, 0, 0)` 立刻合法**！\n- **追问：那 IBM 370 和 TSO 的区别在哪？Part C 能区分它们吗？**\n  - 在 Part C 里，因为第三行 `[Z] = [X] + [Y]` 排在 `a = [Y]` 的**后面**，所以就算 IBM 370 禁止 P1 偷看自家写缓冲箱（必须等 `[X]=1` 刷上白板才能算 `[Z]`），`(0, 0, 0)` 甚至 `(0, 0, 1)` 在 IBM 370 下也都还能凑出来。\n  - 真正能把 **IBM 370 和 TSO 劈开**的，是把「读自己刚写的地址」**夹在「写 X」和「读 Y」中间**（课件 slide 160：`P1: X=1; u=X; w=Y` 与 `P2: Y=1; v=Y; x=X`）：\n    - **TSO** 允许 `u=X` 直接从自家缓冲箱转发拿到 `1`，不必把 `X=1` 刷给别人，所以后面的 `w=Y` 依然能读到 `0`，合法产出 `(1, 1, 0, 0)`；\n    - **IBM 370** 禁止转发自读，`u=X` 被逼着必须先等 `X=1` 刷上公共白板，这一刷就破了双边隐藏，所以 `(1, 1, 0, 0)` 在 IBM 370 下非法！\n\n### 3. 看 Part D（三核循环）：SC 锁死一半组合，TSO 一放开直接全通\nPart D 里三个核的前两行全都是不同地址的 **`W → R`**（`[X]=1 → r1=[Y]`、`[Y]=1 → r2=[Z]`、`[Z]=1 → r3=[X]`）：\n- **SC**：三核互相咬死成环，所以 `(r1, r2, r3) = (0, 0, 0)` 绝对非法（32 种组合只允许 16 种）；\n- **IBM 370 / TSO / Weak**：三条 `W → R` 全被写缓冲箱剪断！三个核把 `X=1, Y=1, Z=1` 全压在各自缓冲箱里不刷，后面的 5 次读全超车去公共白板读旧值，**`(0, 0, 0, 0, 0)` 瞬间变成合法结果**！"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "SC（顺序一致性）"
+        },
+        {
+          "name": "IBM 370"
+        },
+        {
+          "name": "TSO（x86）"
+        },
+        {
+          "name": "Weak / Relaxed（ARM）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "Part A/B：能否出现 (u,v,w)=(1,1,0)？",
+          "values": [
+            "非法",
+            "非法",
+            "非法",
+            "合法（放宽 R→R 或写原子性）"
+          ]
+        },
+        {
+          "aspect": "Part C：能否出现 (a,b,c)=(0,0,0)？",
+          "values": [
+            "非法",
+            "合法（放宽 W→R）",
+            "合法（放宽 W→R）",
+            "合法"
+          ]
+        },
+        {
+          "aspect": "Part D：能否出现 (0,0,0,0,0)？",
+          "values": [
+            "非法（三核死环）",
+            "合法（剪断三条 W→R）",
+            "合法（剪断三条 W→R）",
+            "合法"
+          ]
+        },
+        {
+          "aspect": "课件 slide 160：能否出现 (1,1,0,0)？",
+          "values": [
+            "非法",
+            "非法（禁自读转发）",
+            "合法（允许自读转发）",
+            "合法"
+          ]
+        }
+      ],
+      "bottom": "一句话记住不同模型在这张卷子上的分界：Part C/D 靠「W→R」区分 SC 和 TSO；课件 slide 160 靠「自读转发」区分 IBM 370 和 TSO；Part A/B 靠「R→R 与写原子性」区分 TSO 和 Weak 模型。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：如果我在 TSO / Weak 机器上，非要强行恢复成 SC 的效果怎么办？",
+      "md": "这就是课件 slide 164 讲的 **Fence（内存屏障，也叫 Memory Barrier）**：\n- **在 Part C 的 TSO 机器上**：只要在 P1 的 `[X]=1` 和 `a=[Y]` 之间、以及 P2 的 `[Y]=1` 和 `b=[X]` 之间各插一条 `fence`（x86 上是 `MFENCE`），`fence` 会强迫核暂停执行，直到**自家 Store Buffer 彻底排空刷上公共白板**才放行后面的读。这样 `W → R` 边就重新焊死了，`(0, 0, 0)` 再次变回非法。\n- **在 Part A/B 的 Weak 机器上**：在 P2 的 `B1` 和 `B2` 之间、P3 的 `C3` 和 `C4` 之间插内存屏障（或使用带 `acquire / release` 语义的原子操作），禁止 `R→W` 和 `R→R` 乱序，就能重新锁死 `w = 1`。\n- **代价**：插 `fence` 会让核白等缓冲箱排空，把硬件费劲做出来的性能优化吐回去，所以工程上只在锁的 `acquire / release` 或无锁并发协议的关键边界上精准插入。"
+    }
+  ]
+}
