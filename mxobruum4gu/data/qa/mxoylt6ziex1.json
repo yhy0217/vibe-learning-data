@@ -1,0 +1,55 @@
+{
+  "id": "mxoylt6ziex1",
+  "at": "2026-12-15T17:12:19.979Z",
+  "q": "所以 store -> store 在 RISC-V 里面允许是指允许提前发 GetM 预取目标行的独占权 M 态（只抢权限、不写数据）？",
+  "thread": "mxoulrgyrnyn",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**正好相反——步子比那大得多！**\n\n- **「只提前发 `GetM` 抢权限、不写数据」**：这连**禁止 `Store → Store` 重排的 SC 和 x86-TSO** 都完全允许，因为只要不把新数据写进 Cache，全网根本看不出乱序。\n- **RISC-V（RVWMO）真正「允许 `Store → Store` 重排」的意思是**：**允许 `Store 2` 直接把新数据插队写进 L1 Cache 并对全网生效，根本不用等 `Store 1` 落盘！**\n\n举个最直观的例子：假设 `Store 1` 发生 **Cache Miss** 卡在去主存拿数据的路上（要等 100 拍），而 `Store 2` 刚好 **Cache Hit** 且手里已经是 `M` 态——在 RISC-V 里，硬件的 **Non-FIFO Write Buffer（乱序/合并写缓冲）** 会直接放行 `Store 2` 把新数据写进 L1 Cache，别的核立刻就能读到 `Store 2` 的新值，而此时 `Store 1` 还在路上！如果程序员不希望别核看到这种「先 `Store 2` 后 `Store 1`」的颠倒，就必须自己显式加上 `FENCE w, w`（写屏障）或 `Store-Release (.rl)` 把插队闸门关上。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "禁止 Store → Store (SC / x86-TSO)"
+        },
+        {
+          "name": "允许 Store → Store (RISC-V / ARM)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "Store 2 提前发 GetM 抢 M 态权限？",
+          "values": [
+            "允许（不写数据，全网无感知）",
+            "允许"
+          ]
+        },
+        {
+          "aspect": "Store 2 提前把「新数据」插队写进 L1 Cache？",
+          "values": [
+            "严禁！必须等 Store 1 落盘（FIFO 排队）",
+            "允许！Store 1 未落盘也可先写入并全网可见"
+          ]
+        },
+        {
+          "aspect": "别核看到「Store 2 新值 + Store 1 旧值」",
+          "values": [
+            "绝对不允许（硬件违例）",
+            "完全合法（想禁止须加 FENCE w,w 或 .rl）"
+          ]
+        }
+      ],
+      "bottom": "一句话分清：提前抢权限（GetM）谁都行；允许 Store → Store 重排，指的是连「新数据本身」都可以插队落盘！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 149,
+      "end": 204,
+      "text": "允许 Store 2 直接把新数据插队写进 L1 Cache 并对全网生效，根本不用等 Store 1 落盘！"
+    }
+  ]
+}
