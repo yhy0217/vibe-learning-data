@@ -1,0 +1,55 @@
+{
+  "id": "mxo3prdbgul9",
+  "at": "2026-12-15T02:47:36.143Z",
+  "q": "ok 假设我们有 L1 + L2核私有，L3 + 主存共享，MSHR 每一级 cache 都有，但是 MESI 协议这个部分是在 L2 （核内）和 L3 （核外）边界做吗？",
+  "thread": "mxo3cr8nmiqv",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**你的直觉非常准，再补上一半就彻底完整了：跨核的 MESI 通信（发 `GetS`、`GetM`、收外部作废）确实发生在「私有 L2 与共享 L3 的边界」；但 L1 自己依然存有 MESI 状态位，只是 L1 不直接和核外说话，而是把 L2 当成整个核的「对外总管与盾牌」。**\n\n之所以这样分层，是因为 **L1 + L2 共同组成一个核的私有领地**：L1 紧贴 CPU 执行单元，速度要求极高（3~4 个时钟周期），如果每次别的核发来嗅探都要直接打扰 L1，CPU 就会被活活卡死。因此硬件把对外交涉的脏活全交给了边界上的 L2。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "L1 与 L2 核内协作、L2 与 L3 跨核 MESI 边界图",
+      "alt": "左侧是Core A核内私有领地，内含上下两层私有L1d与私有L2，两者通过核内请求与反向作废箭头相连；中间黄色虚线标出L2与L3之间的跨核MESI协议主边界；右侧是核外共享Shared L3目录裁判，负责协调其他核的L2并用L3 MSHR访问主存。",
+      "svg": "<svg viewBox=\"0 0 720 346\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-warn\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"12\" y=\"18\" width=\"404\" height=\"314\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"26\" y=\"42\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core A 核内私有领地（L1 与 L2 共同维护本核副本）</text><rect x=\"26\" y=\"54\" width=\"376\" height=\"86\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"38\" y=\"76\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">私有 L1d Cache（紧贴 CPU 执行单元）</text><text x=\"38\" y=\"98\" font-size=\"14\" style=\"fill:var(--ink-2)\">自带 MESI 状态与 L1 MSHR，只和本核 L2 对话</text><text x=\"38\" y=\"118\" font-size=\"14\" style=\"fill:var(--ink-2)\">最新写出的脏数据可能只留在 L1，还没写回 L2</text><line x1=\"46\" y1=\"140\" x2=\"46\" y2=\"202\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#arr)\"/><text x=\"56\" y=\"166\" font-size=\"14\" style=\"fill:var(--ink)\">L1 缺失或只有 S 态</text><text x=\"56\" y=\"186\" font-size=\"14\" style=\"fill:var(--ink-2)\">先向本核 L2 请求</text><line x1=\"214\" y1=\"204\" x2=\"214\" y2=\"142\" style=\"stroke:var(--r-causes);stroke-width:1.8\" marker-end=\"url(#arr-warn)\"/><text x=\"224\" y=\"166\" font-size=\"14\" style=\"fill:var(--r-causes)\">L2 收到外部作废或取数</text><text x=\"224\" y=\"186\" font-size=\"14\" style=\"fill:var(--r-causes)\">反向作废 L1 或抽回脏数据</text><rect x=\"26\" y=\"206\" width=\"376\" height=\"110\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"38\" y=\"228\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">私有 L2 Cache（本核对外总管与嗅探盾牌）</text><text x=\"38\" y=\"250\" font-size=\"14\" style=\"fill:var(--ink)\">自带 MESI 状态与 L2 MSHR，直接对接核外 L3</text><text x=\"38\" y=\"270\" font-size=\"14\" style=\"fill:var(--ink-2)\">若 L2 已有 M 或 E 态，核内直接授权 L1，不惊动 L3</text><text x=\"38\" y=\"290\" font-size=\"14\" style=\"fill:var(--ink-2)\">包含式下 L2 没命中，直接挡住外部嗅探不扰 L1</text><rect x=\"446\" y=\"22\" width=\"260\" height=\"60\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--marker);stroke-width:1.8\"/><text x=\"460\" y=\"46\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">跨核 MESI 协议主边界</text><text x=\"460\" y=\"68\" font-size=\"14\" style=\"fill:var(--ink-2)\">L2 与 L3 之间交换一致性消息</text><line x1=\"454\" y1=\"82\" x2=\"454\" y2=\"332\" style=\"stroke:var(--marker);stroke-width:3;stroke-dasharray:6,4\"/><line x1=\"402\" y1=\"236\" x2=\"502\" y2=\"236\" style=\"stroke:var(--accent);stroke-width:2\" marker-end=\"url(#arr-acc)\"/><text x=\"454\" y=\"226\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">发 GetS 与 GetM</text><line x1=\"504\" y1=\"286\" x2=\"404\" y2=\"286\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr-warn)\"/><text x=\"454\" y=\"276\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">收作废与转发</text><rect x=\"506\" y=\"136\" width=\"202\" height=\"180\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"520\" y=\"162\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">核外共享 Shared L3</text><text x=\"520\" y=\"188\" font-size=\"14\" style=\"fill:var(--ink-2)\">充当所有核的目录裁判</text><text x=\"520\" y=\"210\" font-size=\"14\" style=\"fill:var(--ink-2)\">登记哪块数据在哪个核</text><text x=\"520\" y=\"236\" font-size=\"14\" style=\"fill:var(--ink-2)\">向其他核 L2 发外部嗅探</text><text x=\"520\" y=\"264\" font-size=\"14\" style=\"fill:var(--ink-2)\">自身缺失时用 L3 MSHR</text><text x=\"520\" y=\"286\" font-size=\"14\" style=\"fill:var(--ink-2)\">往下找主存拿数据</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "把「往外发」和「往里收」两条路径走一遍，你就完全明白 L1、L2、L3 怎么分工了：\n\n### 1. 往外发请求（L1 → L2 → L3）：L2 能先帮你「核内自消化」\n当 CPU 要写地址 `X`，但 L1 没命中或者只有 `S` 态时，L1 记进 **L1 MSHR**，先把请求发给本核的 **私有 L2**：\n- **情况 A（核内自消化）**：如果 L2 里正好有 `X`，且状态已经是 **`M` 或 `E` 态**（说明整个核早就独占 `X` 了，比如刚才 L1 容积小把 `X` 踢到了 L2），L2 直接把数据和写权限交回 L1。**根本不用惊动 L2–L3 边界，也不用发任何跨核 MESI 消息。**\n- **情况 B（跨过 L2–L3 边界）**：如果 L2 也没命中，或者 L2 里也是 `S` 态（没写权限），L2 就记进 **L2 MSHR**，由 L2 代表本核跨过边界向 **Shared L3（目录）** 发起 `GetM`。\n\n### 2. 往里收外部嗅探（L3 → L2 → L1）：L2 是盾牌，必要时必须「反向穿透 L1」\n当别的核要读写 `X`，Shared L3 查目录后把外部请求（比如 `Inv` 作废通知，或 `Fwd-GetS` 转发读请求）发到了 Core A 的 **L2 边界**：\n- **第一步：L2 先当盾牌过滤（Snoop Filtering）**：L2 先查自己的标签阵列。如果 L2 是包含式缓存且没查到 `X`，L2 就能 100% 确定 L1 里也没有，直接挡在外面，**L1 连看都不用看一眼**。\n- **第二步：核内反向同步（Back-Invalidation / L1 Probe）**：如果 L2 查到本核确实持有 `X`，L2 绝不能自己改完状态就草草回复 L3，因为 **L1 里很可能还留着副本，甚至留着比 L2 更新的 `M` 态脏数据**（Write-Back L1 写完还没来得及刷到 L2）：\n  - **收到外部作废（`Inv`）**：L2 必须向上发一条 **Back-Invalidation（反向作废）** 通知 L1 把 `X` 标成 `I`；如果 L1 里是脏数据，L1 还要把最新脏数据吐给 L2。\n  - **收到外部读请求（`Fwd-GetS`）**：L2 向 L1 发起探查（Probe），把 L1 的状态降为 `S`，同时把 L1 里最新的脏数据抽出来合并，再把最新值送出 L2–L3 边界。\n- **铁律**：L2 必须**等 L1 确认已经作废或吐出最新脏数据后**，才能向 L3 回复 `InvAck` 或转发数据；否则就会出现「外面以为 Core A 交出权限了，结果 Core A 的 L1 还在偷偷读旧值」的严重 Bug。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与工程权衡：Inclusive（包含式）vs Non-Inclusive（非包含式）L2 怎么影响 L1 嗅探？",
+      "md": "你可能会追问：「刚才说包含式 L2 可以当盾牌挡住外部嗅探，那如果现代 CPU 的 L2 不是包含式的呢？」\n\n这正是真实 CPU 微架构里的经典权衡：\n- **Inclusive L2（包含式，L1 ⊂ L2）**：\n  - **优点**：L2 里的标签天然就是 L1 的超集，天然充当 **Snoop Filter（嗅探过滤器）**。外部嗅探查 L2 没命中，就绝对不用打扰 L1。\n  - **缺点**：L1 和 L2 存重复数据浪费容量；而且 L2 发生替换踢出某一行时，必须强制对 L1 发 **Back-Invalidation**，可能把 L1 里正在热用的数据误踢出去。\n- **Non-Inclusive / Exclusive L2（非包含或互斥式，如 AMD Zen 系列及近年 Intel 部分架构）**：\n  - **优点**：数据只在 L1 或 L2 存一份（L1 踢出来才放进 L2），有效总容量更大。\n  - **代价与解法**：L2 查不到 `X` 不代表 L1 没有！所以当 L3 发来外部嗅探时，为了不每次都硬闯 L1 抢占 CPU 端口，硬件通常会在 L2 控制器旁边维护一份极小的 **L1 Duplicate Tag（L1 标签副本）**，专门给外部嗅探查表用——只有确认 L1 真有这一行，才去打扰真正的 L1。\n\n> 补充一句关于 **L1i（指令缓存）**：L1i 平时只读不写，但依然挂在 L2 的保护伞下；只有在极少见的 **Self-Modifying Code（自修改代码，比如 JIT 编译器动态生成机器码）** 场景下，外部写入代码页时，L2 才会连带把 L1i 里的旧指令行反向作废。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 376,
+      "end": 400,
+      "text": "最新写出的脏数据可能只留在 L1，还没写回 L2"
+    },
+    {
+      "start": 460,
+      "end": 472,
+      "text": "本核对外总管与嗅探盾牌）"
+    },
+    {
+      "start": 771,
+      "end": 819,
+      "text": "但 L1 没命中或者只有 S 态时，L1 记进 L1 MSHR，先把请求发给本核的 私有 L2："
+    },
+    {
+      "start": 833,
+      "end": 916,
+      "text": "如果 L2 里正好有 X，且状态已经是 M 或 E 态（说明整个核早就独占 X 了，比如刚才 L1 容积小把 X 踢到了 L2），L2 直接把数据和写权限交回 L1。"
+    },
+    {
+      "start": 968,
+      "end": 1051,
+      "text": "如果 L2 也没命中，或者 L2 里也是 S 态（没写权限），L2 就记进 L2 MSHR，由 L2 代表本核跨过边界向 Shared L3（目录） 发起 GetM。"
+    }
+  ]
+}

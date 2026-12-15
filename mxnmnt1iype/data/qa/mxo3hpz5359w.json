@@ -1,0 +1,52 @@
+{
+  "id": "mxo3hpz5359w",
+  "at": "2026-12-15T02:41:21.089Z",
+  "q": "MSHR 和 cache controller 之间的关系是什么？这个 snooping 是 cache controller 在做吗？那比如说到了 L2 是不是就不需要做 MESI check 了？\nMSHR 本身是记录所有在途 / 未完成的访存信息嘛？是不是每一级的 cache 都有自己的 MSHR？Main memory 有 memory controller，是怎么 handle 这个部分的任务的？多核共享的 L3 呢？",
+  "thread": "mxo3cr8nmiqv",
+  "anchor": {
+    "qa": "mxo2sdxbay1c",
+    "start": 506,
+    "end": 513,
+    "text": "或只有 S 态"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "先抓一条总规律，你问的这几层就全通了：**防卡死（MSHR 记账）每一级都有，但防副本打架（MESI 嗅探）只在「多核各自私有」的层级才需要。**\n\n- **MSHR 与 Cache Controller（缓存控制器）的关系**：**Cache Controller** 是这一级缓存的「大管家」，**MSHR（缺失状态保持寄存器）** 是管家手里那本「在途缺货登记本」——它是控制器内部用来记账的硬件表格。\n- **Snooping（总线嗅探）谁来做**：就是 **Cache Controller** 在做。它盯着总线上的 `GetS` 与 `GetM`，同时查自己的缓存标签和 MSHR（防止正在路上的请求和别核撞车）。\n- **MSHR 记什么、是不是每级都有**：它只记**本级没命中或写权限不足、正在等下级回数据的在途请求**（当场命中的不进表）。现代非阻塞缓存里，**L1、L2、L3 每一级都有自己独立的 MSHR**。\n- **到了 L2 还要不要做 MESI**：看 L2 是私有还是共享。现代多核里 L2 通常是**每核私有**的，所以 **L2 依然要做 MESI 检查**；如果芯片把 L2 做成多核共享，那它本身就不用再和别人做 MESI。\n- **共享 L3（Shared LLC）做什么**：所有核共用同一份 L3，它自己不存在多副本打架，不需要同级 MESI；但它常充当「裁判长」（用目录或嗅探过滤器协调下面私有 L1 与 L2 的一致性），自己没命中时再用本级 MSHR 找主存。\n- **Memory Controller（内存控制器）做什么**：它完全不管 MESI，收到 L3 的缺失读或脏数据写回后，放进自己的**读写队列（Read/Write Queue）**里排序调度，翻译成 DRAM 的行、列电信号去读写，再把数据沿原路交回 L3 的 MSHR。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "各层级谁管 MESI、谁管 MSHR",
+      "alt": "自上而下三层方框：私有缓存（L1与私有L2）由Cache Controller同时负责MESI嗅探与本级MSHR；共享缓存（Shared L3）不做同级MESI，负责协调私有核并用本级MSHR访问主存；主存Memory Controller不管MESI，只用读写队列调度DRAM读写。",
+      "svg": "<svg viewBox=\"0 0 300 292\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"12\" y=\"12\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"24\" y=\"32\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">私有缓存（L1 与私有 L2）</text><text x=\"24\" y=\"52\" font-size=\"13\" style=\"fill:var(--ink-2)\">Cache Controller 负责 MESI 嗅探</text><text x=\"24\" y=\"70\" font-size=\"13\" style=\"fill:var(--ink-2)\">并用本级 MSHR 登记在途缺失</text><line x1=\"150\" y1=\"88\" x2=\"150\" y2=\"106\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"108\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"24\" y=\"128\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">共享缓存（Shared L3）</text><text x=\"24\" y=\"148\" font-size=\"13\" style=\"fill:var(--ink-2)\">所有核共用，不做同级 MESI</text><text x=\"24\" y=\"166\" font-size=\"13\" style=\"fill:var(--ink-2)\">协调私有核，用本级 MSHR 找主存</text><line x1=\"150\" y1=\"184\" x2=\"150\" y2=\"202\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\"/><rect x=\"12\" y=\"204\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"24\" y=\"224\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">主存（Memory Controller）</text><text x=\"24\" y=\"244\" font-size=\"13\" style=\"fill:var(--ink-2)\">不管 MESI，只按读写队列调度</text><text x=\"24\" y=\"262\" font-size=\"13\" style=\"fill:var(--ink-2)\">把地址转成 DRAM 行列信号读写</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 19,
+      "end": 69,
+      "text": "防卡死（MSHR 记账）每一级都有，但防副本打架（MESI 嗅探）只在「多核各自私有」的层级才需要。"
+    },
+    {
+      "start": 300,
+      "end": 337,
+      "text": "只记本级没命中或写权限不足、正在等下级回数据的在途请求（当场命中的不进表）"
+    },
+    {
+      "start": 424,
+      "end": 439,
+      "text": "L2 依然要做 MESI 检查"
+    },
+    {
+      "start": 496,
+      "end": 592,
+      "text": "所有核共用同一份 L3，它自己不存在多副本打架，不需要同级 MESI；但它常充当「裁判长」（用目录或嗅探过滤器协调下面私有 L1 与 L2 的一致性），自己没命中时再用本级 MSHR 找主存。"
+    },
+    {
+      "start": 650,
+      "end": 686,
+      "text": "放进自己的**读写队列（Read/Write Queue）**里排序调度"
+    }
+  ]
+}

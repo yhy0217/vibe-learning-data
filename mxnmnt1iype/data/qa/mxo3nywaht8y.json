@@ -1,0 +1,65 @@
+{
+  "id": "mxo3nywaht8y",
+  "at": "2026-12-15T02:46:12.586Z",
+  "q": "但是你不是说权限不足也是MSHR 管吗，但是如果权限不足，比如说要 Get M，难道不是要和平级的 其他核交流吗\n哦或者其他核也没有的时候 getM 会被下级存储接收，但是这个接收具体发生了什么",
+  "quotes": [
+    "只记本级没命中或写权限不足、正在等下级回数据的在途请求（当场命中的不进表）。现代非阻塞缓存里，L1、L2、L3 每一级都有自己独立的 MSHR。"
+  ],
+  "thread": "mxo3cr8nmiqv",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "刚才那句「等下级回数据」说得太省了，我给你补全最准确的真相：**MSHR（Miss Status Holding Register，缺失状态保持寄存器）登记的不是「只等下级搬数据」，而是「本级缓存无法当场完结、必须等外部（平级核或下级存储）给出数据或写权限确认的所有在途事务」。** 哪怕你手里已经有数据、只差一个写权限（**Upgrade Miss / Permission Miss，升级缺失**），只要还没拿到独占通行证，就必须先记进 MSHR，并把 `GetM` 交给统一的「裁判层」去和别的核以及下级存储交涉。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "权限不足发 GetM 时，MSHR、平级核与下级存储如何接力",
+      "alt": "左侧是Core A私有缓存与MSHR、中间共享总线或下级L3目录裁判层、底部平级Core B与下级存储的五步流转图；右侧同步逐页讲解MSHR登记、发GetM、别核作废回InvAck、下级更新目录并回授权或数据、最后升M并释放MSHR。",
+      "steps": [
+        {
+          "say": "Core A 想写 X，但只有 S 态。Cache Controller 先把它记进 MSHR，等写权限，不卡死缓存。"
+        },
+        {
+          "say": "MSHR 发出 GetM 请求，发给共享总线或下级 L3 目录，由这个裁判层统一决定先后顺序。"
+        },
+        {
+          "say": "若平级 Core B 有 S 副本，就通知它把副本标为 I 态作废，并回送 InvAck 作废确认。"
+        },
+        {
+          "say": "若其他核都没有，下级存储接单：把目录 Owner 改成 Core A；缺数据时送整行，只缺权限则只需回发 GrantM 写授权。"
+        },
+        {
+          "say": "Core A 收齐作废确认和授权，把新值写入缓存行升为 M 态，再把这条 MSHR 记录清空释放。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 442\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-ok\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker></defs><g><rect x=\"14\" y=\"16\" width=\"270\" height=\"110\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"24\" y=\"36\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core A 私有缓存与控制器</text><rect x=\"24\" y=\"46\" width=\"118\" height=\"68\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"32\" y=\"64\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">缓存行 X</text><g data-step=\"1-4\"><text x=\"32\" y=\"84\" font-size=\"13\" style=\"fill:var(--ink-2)\">状态：S 态只读</text><text x=\"32\" y=\"102\" font-size=\"13\" style=\"fill:var(--ink-3)\">有旧数据无写权</text></g><g data-step=\"5\"><text x=\"32\" y=\"84\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">状态：M 态独占</text><text x=\"32\" y=\"102\" font-size=\"13\" style=\"fill:var(--ok)\">写入新值完成</text></g><rect x=\"150\" y=\"46\" width=\"124\" height=\"68\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"158\" y=\"64\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">本级 MSHR 表</text><g data-step=\"1-4\"><text x=\"158\" y=\"84\" font-size=\"13\" style=\"fill:var(--ink)\">登记：X 升 M 态</text><text x=\"158\" y=\"102\" font-size=\"13\" style=\"fill:var(--ink-2)\">等授权与作废确认</text></g><g data-step=\"5\"><text x=\"158\" y=\"88\" font-size=\"13\" style=\"fill:var(--ink-3)\">条目已清空释放</text></g><rect data-step=\"1-1\" x=\"147\" y=\"43\" width=\"130\" height=\"74\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/><rect data-step=\"5-5\" x=\"21\" y=\"43\" width=\"256\" height=\"74\" rx=\"8\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"2\"><line x1=\"210\" y1=\"126\" x2=\"210\" y2=\"172\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#arr)\"/><text x=\"218\" y=\"154\" font-size=\"13\" style=\"fill:var(--ink)\">发出 GetM</text><rect x=\"14\" y=\"176\" width=\"270\" height=\"86\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"24\" y=\"198\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">共享总线或下级 L3 目录</text><text x=\"24\" y=\"218\" font-size=\"13\" style=\"fill:var(--ink-2)\">统一给所有核的请求排先后</text><text data-step=\"4\" x=\"24\" y=\"240\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">记录新归属：Owner 改为 Core A</text><rect data-step=\"2-2\" x=\"11\" y=\"173\" width=\"276\" height=\"92\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"3\"><line x1=\"78\" y1=\"262\" x2=\"78\" y2=\"308\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\" marker-start=\"url(#arr)\"/><rect x=\"14\" y=\"312\" width=\"130\" height=\"90\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"24\" y=\"332\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">平级 Core B</text><text x=\"24\" y=\"352\" font-size=\"13\" style=\"fill:var(--ink-2)\">若有 S 副本：</text><text x=\"24\" y=\"370\" font-size=\"13\" style=\"fill:var(--ink-2)\">标 I 作废并回</text><text x=\"24\" y=\"388\" font-size=\"13\" style=\"fill:var(--ink-2)\">送 InvAck 确认</text><rect data-step=\"3-3\" x=\"11\" y=\"309\" width=\"136\" height=\"96\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"4\"><line x1=\"218\" y1=\"262\" x2=\"218\" y2=\"308\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr)\" marker-start=\"url(#arr)\"/><rect x=\"154\" y=\"312\" width=\"130\" height=\"90\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"164\" y=\"332\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">下级 L3 或主存</text><text x=\"164\" y=\"352\" font-size=\"13\" style=\"fill:var(--ink-2)\">缺数据：送整行</text><text x=\"164\" y=\"370\" font-size=\"13\" style=\"fill:var(--ink-2)\">只缺权：只回</text><text x=\"164\" y=\"388\" font-size=\"13\" style=\"fill:var(--ink-2)\">GrantM 写授权</text><rect data-step=\"4-4\" x=\"151\" y=\"309\" width=\"136\" height=\"96\" rx=\"10\" style=\"fill:none;stroke:var(--marker);stroke-width:3\"/></g><g data-step=\"5\"><line x1=\"84\" y1=\"174\" x2=\"84\" y2=\"128\" style=\"stroke:var(--ok);stroke-width:2\" marker-end=\"url(#arr-ok)\"/><text x=\"16\" y=\"154\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">授权与数据</text></g><g data-say=\"1\"><text x=\"306\" y=\"32\" font-size=\"15.5\" style=\"fill:var(--ink)\">Core A 想写 X，但只有 S 态。</text><text x=\"306\" y=\"54\" font-size=\"15.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Cache Controller</tspan> 先把它记进</text><text x=\"306\" y=\"76\" font-size=\"15.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">MSHR</tspan>，等写权限，不卡死缓存。</text></g><g data-say=\"2\"><text x=\"306\" y=\"114\" font-size=\"15.5\" style=\"fill:var(--ink)\">MSHR 发出 <tspan font-weight=\"bold\">GetM</tspan> 请求，发给</text><text x=\"306\" y=\"136\" font-size=\"15.5\" style=\"fill:var(--ink)\">共享总线或下级 L3 目录，由这</text><text x=\"306\" y=\"158\" font-size=\"15.5\" style=\"fill:var(--ink)\">个裁判层统一决定先后顺序。</text></g><g data-say=\"3\"><text x=\"306\" y=\"196\" font-size=\"15.5\" style=\"fill:var(--ink)\">若平级 Core B 有 S 副本，就</text><text x=\"306\" y=\"218\" font-size=\"15.5\" style=\"fill:var(--ink)\">通知它把副本标为 I 态作废，</text><text x=\"306\" y=\"240\" font-size=\"15.5\" style=\"fill:var(--ink)\">并回送 <tspan font-weight=\"bold\">InvAck</tspan> 作废确认。</text></g><g data-say=\"4\"><text x=\"306\" y=\"278\" font-size=\"15.5\" style=\"fill:var(--ink)\">若其他核都没有，下级存储接单：</text><text x=\"306\" y=\"300\" font-size=\"15.5\" style=\"fill:var(--ink)\">把目录 Owner 改成 Core A；</text><text x=\"306\" y=\"322\" font-size=\"15.5\" style=\"fill:var(--ink)\">缺数据时送整行，只缺权限则</text><text x=\"306\" y=\"344\" font-size=\"15.5\" style=\"fill:var(--ink)\">只需回发 <tspan font-weight=\"bold\">GrantM</tspan> 写授权。</text></g><g data-say=\"5\"><text x=\"306\" y=\"382\" font-size=\"15.5\" style=\"fill:var(--ink)\">Core A 收齐作废确认和授权，</text><text x=\"306\" y=\"404\" font-size=\"15.5\" style=\"fill:var(--ink)\">把新值写入缓存行升为 M 态，</text><text x=\"306\" y=\"426\" font-size=\"15.5\" style=\"fill:var(--ink)\">再把这条 MSHR 记录清空释放。</text></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "把你最关心的两个细节拆透，你就彻底打通硬件底层了：\n\n### 1. 权限不足发 `GetM`，到底是在跟平级核聊，还是在跟下级聊？\n**答案是：逻辑上要通知平级核作废，但物理上绝不直接「点对点私聊」，必须先发给统一的串行化裁判点（Serialization Point）。**\n- **为什么不能直接私聊？** 你自己处于 `S` 态，根本不知道全局还有哪几个核也拿着 `S` 副本，更不知道此刻有没有另一个核也在同时发 `GetM` 抢写权限。必须有一个全系统公认的裁判来排先后顺序。\n- **两种常见硬件里的裁判长是谁**：\n  1. **Snooping Bus（嗅探总线，课件前半部分与练习题模型）**：共享总线本身就是裁判。谁抢到总线仲裁权，谁的 `GetM` 就先广播出去——**平级核和下级存储同时挂在这根总线上，大家一起听见**。\n  2. **Directory Protocol（目录协议，现代多核 Shared L3 模型）**：下级共享的 **Shared L3（或 Home Node）** 就是裁判。Core A 的 `GetM` 先发给下级 L3 的目录控制器，由 L3 查登记簿，再精准点对点向持有 `S` 副本的平级核发 **Invalidation（作废消息）**。\n\n### 2. 当其他核都没有副本时，下级存储「接收 `GetM`」具体发生了什么？\n假设 Core A 发了 `GetM`，而且其他核全都是 `I` 态，下级存储（比如 Shared L3 或主存）收到请求后，会严格按下面 4 步干活：\n1. **确认没人抢答 / 查目录表**：\n   - 在**嗅探总线**上，其他核查完自己的 Tag 和 MSHR 后都没有拉起「我手里有脏数据（Intervention / HitM）」信号，下级存储就知道：「行，这事归我接单了」。\n   - 在**目录协议**里，Shared L3 查这一行的 **Directory Entry（目录项）**，发现 `Sharers` 位图是空的（或者只剩 Core A 自己）。\n2. **更新归属权记录（仅目录架构）**：\n   - Shared L3 把目录项里的状态改成 `M`，把 **Owner（拥有者）** 记成 `Core A`。这样以后 Core B 再来读这一行，L3 就不会把自己的旧数据傻傻地给 B，而是知道「最新脏数据在 A 手里，得去找 A 要」。\n3. **判断要不要搬运数据（`I → M` 与 `S → M` 的关键区别）**：\n   - **如果是真缺失（`I → M`，Core A 没数据）**：下级存储必须去自己的数据阵列（Data Array）里把**整个 Cache Line（缓存行，比如 64B）**读出来，连同写授权一起发回给 Core A。如果这一级是 Shared L3 且 **L3 自己也没命中**，L3 的控制器就会把它记进 **L3 自己的 MSHR**，再往下向 **Memory Controller（内存控制器）** 发读请求去 DRAM 拿数据。\n   - **如果只是权限不足（`S → M`，Core A 已有干净数据）**：在优化协议里（比如发的是 `Upgrade` 或带标志的 `GetM`），下级存储知道 Core A 手里的数据和自己一模一样，**根本不需要重新搬运 64B 数据**，改完目录后直接回发一条极短的 **GrantM / Ack（纯写授权确认）** 即可，大幅省下片上带宽。\n4. **发起核的 MSHR 收尾转正**：\n   - Core A 的 Cache Controller 收到响应后，按地址匹配到 MSHR 里的那条记录：把返回的数据（若有）填进缓存行，再把之前憋在 Store Buffer 里的那笔新值覆盖写入，状态从等待中的瞬态正式变成稳定态 `M`，最后**释放该 MSHR 条目**。"
+    },
+    {
+      "t": "fold",
+      "title": "高阶边界推演：两个核同时从 S 态发 GetM 撞车怎么办？以及 M 态被截胡的细节",
+      "md": "### 边界 1：两个核同时处于 `S` 态想写同一行（`SM^AD` 撞车）\n这正是 **MSHR 必须参与监听嗅探（Snooping）** 的最核心原因！\n- 假设 Core A 和 Core B 都拿着 `X` 的 `S` 态，在同一拍里都要写 `X`。\n- 双方各自的 Cache Controller 都把请求记进自己的 MSHR，状态进入瞬态 **`SM^AD`**（含义：我正在从 `S` 升 `M`，等总线/目录确认，也等别核的作废确认）。\n- 裁判层（总线或 L3 目录）一定会排出先后，假设 **Core A 抢先赢了**，Core A 的 `GetM` 先广播出来。\n- 此时 Core B 的 Cache Controller 嗅探到了 `OtherGetM(X)`：它一查自己的 MSHR，发现「坏了！我正想把 `X` 从 `S` 升 `M`，结果 A 抢先拿到写权了，我手里这份 `S` 数据马上就要过期了！」\n- **化解方式**：Core B 立刻把自己手里的旧数据作废，把 MSHR 里的瞬态从 **`SM^AD` 降级为 `IM^AD`**（从「只缺权限」退化成「既缺权限又缺数据」），并给 Core A 回 `InvAck`。等 Core A 写完升成 `M` 后，轮到 Core B 的 `GetM` 生效时，Core B 就会从 Core A 手里把**刚写完的新数据**拿过来，再写入自己的值，绝不会丢更新！\n\n### 边界 2：如果其他核手里有 `M` 态脏数据，下级存储怎么不发旧数据？\n如果 Core A 是 `I → M` 发 `GetM`，而 Core B 正好握着 `M` 态（下级 L3 / 主存里存的是过期的旧数据）：\n- **嗅探总线架构**：Core B 嗅探到 `OtherGetM` 后，立刻拉高一条专用硬件线（叫 **HitM / Intervention 信号**），直接喊停主存：「别发了，你那是旧的！」随后 Core B 直接通过 **Cache-to-Cache Transfer（核间直传）** 把最新脏数据送给 Core A，自己变 `I`。\n- **目录架构（Shared L3）**：L3 查目录发现 `Owner = Core B`，根本不会读自己的旧数据，而是把 Core A 的请求打包成一条 **Fwd-GetM（转发写请求）** 发给 Core B，由 Core B 直接把最新数据转交 Core A 并标 `I`，同时 L3 把目录里的 Owner 改成 Core A。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 828,
+      "end": 839,
+      "text": "逻辑上要通知平级核作废"
+    },
+    {
+      "start": 1034,
+      "end": 1095,
+      "text": "共享总线本身就是裁判。谁抢到总线仲裁权，谁的 GetM 就先广播出去——平级核和下级存储同时挂在这根总线上，大家一起听见。"
+    },
+    {
+      "start": 1139,
+      "end": 1252,
+      "text": "下级共享的 Shared L3（或 Home Node） 就是裁判。Core A 的 GetM 先发给下级 L3 的目录控制器，由 L3 查登记簿，再精准点对点向持有 S 副本的平级核发 Invalidation（作废消息）。"
+    }
+  ]
+}
