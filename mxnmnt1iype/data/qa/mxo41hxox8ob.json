@@ -1,0 +1,68 @@
+{
+  "id": "mxo41hxox8ob",
+  "at": "2026-12-15T02:56:43.788Z",
+  "q": "这个目录是在 L3 中存储的吗，这个目录信息是在哪里查到的",
+  "quotes": [
+    "Shared L3 查目录后把外部请求（比如 Inv 作废通知，或 Fwd-GetS 转发读请求）发到了 Core A 的 L2 边界："
+  ],
+  "thread": "mxo3cr8nmiqv",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**是的！在现代单芯片多核 CPU（比如 Intel Core/Xeon、AMD Ryzen/EPYC）里，这份目录确实就是存在 Shared L3（末级共享缓存）里，或者存在 L3 控制器旁边的独立小表里。**\n\n查询它分两步走，就像查快递归属站点：**① 先按物理地址做固定哈希，直接算出这一行归哪一块 L3 切片（Home Node，归属节点）管；② 再去那块 L3 切片的 Tag Array（标签阵列）或目录表里按地址查表，读出「哪些核手里有副本」的位图。**"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "目录存在 Shared L3 的哪里、硬件怎么两步查到它",
+      "alt": "顶部Core B发出GetM后经地址哈希定位到对应的Home L3 Slice；中部放大该L3切片内部，左侧用黄色框标出Tag与Directory阵列（含Tag、目录状态和各核存在位图，核0为1、核1到核3为0），右侧是64B数据阵列；底部展示L3控制器根据位图精准向Core 0的L2发送Inv作废通知。",
+      "svg": "<svg viewBox=\"0 0 720 352\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-warn\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"16\" y=\"16\" width=\"232\" height=\"54\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"30\" y=\"48\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core B 发出 GetM（地址 X）</text><line x1=\"248\" y1=\"43\" x2=\"302\" y2=\"43\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"304\" y=\"16\" width=\"400\" height=\"54\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"318\" y=\"38\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">第一步：地址哈希定位归属节点（Home L3 Slice）</text><text x=\"318\" y=\"59\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">按物理地址固定映射，直接算出由哪块 L3 切片负责</text><line x1=\"504\" y1=\"70\" x2=\"504\" y2=\"100\" style=\"stroke:var(--ink-2);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"16\" y=\"104\" width=\"688\" height=\"148\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"30\" y=\"128\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">第二步：进入 Shared L3 Slice #k 内部查目录（目录与缓存行一一对应）</text><rect x=\"30\" y=\"140\" width=\"424\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--marker);stroke-width:2.5\"/><text x=\"42\" y=\"162\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Tag 标签</text><text x=\"140\" y=\"162\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">目录状态</text><text x=\"236\" y=\"162\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">核存在位图（Sharers 位图）</text><line x1=\"40\" y1=\"170\" x2=\"444\" y2=\"170\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"42\" y=\"196\" font-size=\"14\" style=\"fill:var(--ink)\">0x1000</text><text x=\"140\" y=\"196\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">Shared</text><rect x=\"236\" y=\"178\" width=\"48\" height=\"24\" rx=\"4\" style=\"fill:var(--marker);fill-opacity:0.35;stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"260\" y=\"195\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">核0: 1</text><rect x=\"288\" y=\"178\" width=\"48\" height=\"24\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"312\" y=\"195\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">核1: 0</text><rect x=\"340\" y=\"178\" width=\"48\" height=\"24\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"364\" y=\"195\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">核2: 0</text><rect x=\"392\" y=\"178\" width=\"48\" height=\"24\" rx=\"4\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1\"/><text x=\"416\" y=\"195\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">核3: 0</text><text x=\"42\" y=\"226\" font-size=\"13\" style=\"fill:var(--ink-2)\">包含式 L3 直接跟在 Tag 后；非包含式则存在旁边的 Snoop Filter</text><rect x=\"468\" y=\"140\" width=\"222\" height=\"98\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\"/><text x=\"482\" y=\"164\" font-size=\"14.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Data Array（数据本体）</text><text x=\"482\" y=\"190\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">存放 64B 实际缓存行数据</text><text x=\"482\" y=\"214\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">只有缺数据时才顺带读出</text><line x1=\"260\" y1=\"252\" x2=\"260\" y2=\"282\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr-warn)\"/><rect x=\"16\" y=\"286\" width=\"688\" height=\"54\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"30\" y=\"308\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">查表结果：只有「核 0」对应位为 1，说明全局只有 Core 0 持有副本</text><text x=\"30\" y=\"329\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">L3 控制器精准向 Core 0 的 L2 点对点发送 Inv 作废通知，完全不打扰核 1、核 2、核 3</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "具体到真实硬件和课件里，目录的存放位置有 **3 种主流落地方式**，把它们分清楚，你就再也不会把「单颗芯片的 L3 目录」和「课件里的主存目录」混在一起了：\n\n### 1. 寄生在包含式 L3 的 Tag Array 里（Embedded Directory in Inclusive LLC）\n这是最经典、最直觉的做法（例如早期 Intel Core / Xeon 的 Ring Bus 架构）：\n- **存在哪**：Shared L3 本来每行就有 **Tag Array（标签阵列，存地址标签和状态位）**，硬件直接在每行的 Tag 后面**顺手多焊几个 bit**，叫做 **Core Valid Bits / Presence Vector（核存在位图）**——比如 8 核就多加 8 个 bit，哪一位是 `1` 就代表对应的核可能有这一行。\n- **为什么不需要给几十 GB 的主存每行都建目录？** 因为包含式 L3 保证了「**只要任意一个核的 L1/L2 里有这一行，L3 里就一定有一份**」。反过来说，只要 L3 的 Tag 里查不到，就说明所有核里绝对都没有，完全不需要去管主存里剩下的几十 GB 数据。\n\n### 2. 存在 L3 旁边的独立「嗅探过滤器」里（Standalone Snoop Filter / Directory Cache）\n现代很多高端 CPU（如 Intel Skylake-X 之后、AMD Zen 系列）为了不浪费容量，把 L3 改成了 **Non-Inclusive（非包含式）**——L2 里的热数据不一定非要在 L3 里留一份拷贝。\n- **存在哪**：既然 L3 的数据行不再包揽所有 L2 的内容，目录就不能只寄生在 L3 的 Tag 里了。硬件会在 L3 控制器旁边（同样在片上 SRAM）单独放一张**只存 `Tag + 状态 + 核存在位图`、不存 64B 数据本体**的轻量表，叫 **Snoop Filter（嗅探过滤器）** 或 **Directory Cache（目录缓存）**。\n- **怎么查**：外部请求一到 Home L3 Slice，控制器同时查 L3 Tag 和 Snoop Filter——哪怕数据本体不在 L3 里，Snoop Filter 依然清清楚楚记着「这一行现在在 Core 0 的私有 L2 里，是 `M` 态」！\n\n### 3. 主存侧的归属节点目录（Memory-Side Home Directory，课件 `13_multicore1.pdf` 模型）\n如果你的机器不止一颗 CPU（比如双路、四路服务器 **NUMA** 架构，或者课件 `13_multicore1.pdf` 第 90–111 页讲的大规模多核模型）：\n- **存在哪**：单颗 CPU 的 L3 管不到另一颗插槽里的 CPU，所以最终兜底的「总户口本」是按物理地址切分、挂在各个节点的 **Home Node（归属节点）主存控制器 / DRAM 旁**（有时甚至巧妙地把几个目录位藏在内存条的 ECC 校验码空闲位里），同时片上再用一个小 Directory Cache 缓存最近常用的目录项以提速。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与权衡：如果 CPU 有 64 核甚至 128 核，每行存 128 bit 位图不会炸掉吗？",
+      "md": "你顺着刚才的画法往下想一步，马上就能碰到真实芯片架构师的痛点：\n- 4 核或 8 核时，每行 L3（64B = 512 bit）后面多挂 8 bit 位图，开销只有 **1.5%**，几乎白送。\n- 但如果是一颗 **128 核** 的服务器 CPU，每行挂 128 bit 位图，光目录就要吃掉 L3 容量的 **25%**，片上 SRAM 面积直接爆炸！\n\n真实芯片用 3 种经典工程技巧压缩目录体积：\n1. **Coarse Vector（粗粒度位图）**：不按单个核记，而是把每 4 个核或 8 个核编成一组（Cluster），1 个 bit 代表一整组。如果这一组位是 `1`，就给组里那 4 个核一起发小范围作废——用极少量多余嗅探，换目录体积缩小 4～8 倍。\n2. **Limited Pointer（有限指针）**：统计表明绝大多数缓存行平时只被 1～2 个核共享，极少被全芯片 128 个核同时读。所以目录里只存 2～3 个具体的「核编号」（比如 7 bit × 2），万一共享者超过上限，再降级成粗粒度位图或广播。\n3. **Snoop Filter 溢出淘汰（Back-Invalidation）**：独立的 Snoop Filter 容量有限，万一满了要踢出一条旧目录项时，必须先向该目录项记着的所有核发送 **Back-Invalidation（反向作废）**，把它们私有缓存里的对应行清干净，才能放心腾出目录位——这样就能严格保证「只要在某个核的私有缓存里，Snoop Filter 里就一定有账可查」。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 72,
+      "end": 80,
+      "text": "（末级共享缓存）"
+    },
+    {
+      "start": 84,
+      "end": 100,
+      "text": "存在 L3 控制器旁边的独立小表"
+    },
+    {
+      "start": 121,
+      "end": 169,
+      "text": "① 先按物理地址做固定哈希，直接算出这一行归哪一块 L3 切片（Home Node，归属节点）管"
+    },
+    {
+      "start": 212,
+      "end": 225,
+      "text": "「哪些核手里有副本」的位图"
+    },
+    {
+      "start": 513,
+      "end": 586,
+      "text": "查表结果：只有「核 0」对应位为 1，说明全局只有 Core 0 持有副本L3 控制器精准向 Core 0 的 L2 点对点发送 Inv 作废通知"
+    },
+    {
+      "start": 1193,
+      "end": 1256,
+      "text": "为了不浪费容量，把 L3 改成了 Non-Inclusive（非包含式）——L2 里的热数据不一定非要在 L3 里留一份拷贝。"
+    },
+    {
+      "start": 1286,
+      "end": 1307,
+      "text": "目录就不能只寄生在 L3 的 Tag 里了"
+    }
+  ]
+}

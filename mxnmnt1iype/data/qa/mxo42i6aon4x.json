@@ -1,0 +1,37 @@
+{
+  "id": "mxo42i6aon4x",
+  "at": "2026-12-15T02:57:30.754Z",
+  "q": "这个部分的概念和 write back, write allocate 的关系是？",
+  "thread": "mxo415m94wdn",
+  "anchor": {
+    "qa": "mxo3prdbgul9",
+    "start": 1857,
+    "end": 2303,
+    "text": "Inclusive L2（包含式，L1 ⊂ L2）：\n优点：L2 里的标签天然就是 L1 的超集，天然充当 Snoop Filter（嗅探过滤器）。外部嗅探查 L2 没命中，就绝对不用打扰 L1。\n缺点：L1 和 L2 存重复数据浪费容量；而且 L2 发生替换踢出某一行时，必须强制对 L1 发 Back-Invalidation，可能把 L1 里正在热用的数据误踢出去。\n\n\nNon-Inclusive / Exclusive L2（非包含或互斥式，如 AMD Zen 系列及近年 Intel 部分架构）：\n优点：数据只在 L1 或 L2 存一份（L1 踢出来才放进 L2），有效总容量更大。\n代价与解法：L2 查不到 X 不代表 L1 没有！所以当 L3 发来外部嗅探时，为了不每次都硬闯 L1 抢占 CPU 端口，硬件通常会在 L2 控制器旁边维护一份极小的 L1 Duplicate Tag（L1 标签副本），专门给外部嗅探查表用——只有确认 L1 真有这一行，才去打扰真正的 L1。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**Inclusion Policy（包含策略：Inclusive / Exclusive）**和 **Write Policy（写策略：Write-Back 写回 / Write-Allocate 写分配）**是互相独立的两套规则：前者管「L1 和 L2 之间要不要存重复副本」，后者管「写缺失时要不要先把数据拉进缓存、改完后何时写回下级」。在最常见的 **Write-Back + Write-Allocate** 组合下，选 **Inclusive L2** 时，L1 写缺失拉来的数据 L2 也要留一份占坑（等 L1 踢出脏行再写回更新 L2）；选 **Exclusive L2** 时，数据只进 L1，等 L1 装不下踢出来时 L2 才接盘收留。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "包含策略与 Write-Back / Write-Allocate 的配合",
+      "alt": "上下对比图：上方画 Inclusive L2 把 L1 套在里面，L1 写缺失拉入修改后通过 Write-Back 写回覆盖 L2 里的旧副本；下方画 Exclusive L2 与 L1 左右分开，L1 独占新数据，Write-Back 踢出时才移交给 L2。",
+      "svg": "<svg viewBox=\"0 0 300 236\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"12\" y=\"20\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Inclusive：L1 写缺失时，L2 也留一份</text><rect x=\"12\" y=\"28\" width=\"276\" height=\"76\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--accent);stroke-width:1.5\"/><rect x=\"22\" y=\"40\" width=\"114\" height=\"52\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.2\"/><text x=\"79\" y=\"61\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 缓存</text><text x=\"79\" y=\"80\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">写缺失拉入修改</text><line x1=\"136\" y1=\"66\" x2=\"162\" y2=\"66\" marker-end=\"url(#arr)\" style=\"stroke:var(--accent);stroke-width:1.8\"/><text x=\"170\" y=\"52\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">L2 里的旧副本</text><text x=\"170\" y=\"70\" font-size=\"13\" style=\"fill:var(--ink-2)\">Write-Back 时</text><text x=\"170\" y=\"88\" font-size=\"13\" style=\"fill:var(--ink-2)\">写回更新这里</text><text x=\"12\" y=\"132\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Exclusive：L1 写缺失只进 L1，不存 L2</text><rect x=\"12\" y=\"142\" width=\"114\" height=\"56\" rx=\"6\" style=\"fill:var(--marker);stroke:var(--ink);stroke-width:1.2\"/><text x=\"69\" y=\"165\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 缓存</text><text x=\"69\" y=\"185\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">独占新拉的数据</text><line x1=\"126\" y1=\"170\" x2=\"170\" y2=\"170\" marker-end=\"url(#arr)\" style=\"stroke:var(--accent);stroke-width:1.8\"/><rect x=\"174\" y=\"142\" width=\"114\" height=\"56\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"231\" y=\"165\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">L2 缓存</text><text x=\"231\" y=\"185\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">不留重复副本</text><text x=\"150\" y=\"220\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">Write-Back 踢出 L1 时，L2 才接盘收留</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 120,
+      "end": 140,
+      "text": "「L1 和 L2 之间要不要存重复副本」"
+    },
+    {
+      "start": 173,
+      "end": 209,
+      "text": "最常见的 Write-Back + Write-Allocate 组合下"
+    }
+  ]
+}

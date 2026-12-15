@@ -1,0 +1,32 @@
+{
+  "id": "mxo46usxjo0t",
+  "at": "2026-12-15T03:00:53.746Z",
+  "q": "为什么 non-inclusive 目录就不能只寄生在 L3 tag 里？",
+  "thread": "mxo45hq71ynb",
+  "anchor": {
+    "qa": "mxo41hxox8ob",
+    "start": 1150,
+    "end": 1420,
+    "text": "现代很多高端 CPU（如 Intel Skylake-X 之后、AMD Zen 系列）为了不浪费容量，把 L3 改成了 Non-Inclusive（非包含式）——L2 里的热数据不一定非要在 L3 里留一份拷贝。\n\n存在哪：既然 L3 的数据行不再包揽所有 L2 的内容，目录就不能只寄生在 L3 的 Tag 里了。硬件会在 L3 控制器旁边（同样在片上 SRAM）单独放一张只存 Tag + 状态 + 核存在位图、不存 64B 数据本体的轻量表，叫 Snoop Filter（嗅探过滤器） 或 Directory Cache（目录缓存）。"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "因为 **Non-Inclusive L3（非包含式末级缓存）** 允许把某行数据从 L3 踢出去腾空间，而它还留在某个核的 L2 里；如果目录只寄生在 L3 的 **Tag Array（标签阵列，记每行地址和归属的小本子）** 里，L3 一踢掉这行，目录记录就跟着清空了。之后别的核来读这个地址，L3 查不到 Tag 就会以为没人有副本，直接破坏 **Cache Coherence（缓存一致性）**，所以必须另配一张独立的 **Snoop Filter（嗅探过滤器）** 专门盯着各核 L2 里的副本。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么 Non-Inclusive 不能只靠 L3 的 Tag 当目录",
+      "alt": "从上到下对比 Core 0 的 L2 私有缓存、已踢出数据的 Non-Inclusive L3，以及 Core 1 来查表时因丢失 Tag 记录而漏掉副本的后果",
+      "svg": "<svg viewBox=\"0 0 300 258\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--r-contrast)\"/></marker></defs><rect x=\"15\" y=\"10\" width=\"270\" height=\"56\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"150\" y=\"31\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 0 的 L2 私有缓存</text><text x=\"150\" y=\"52\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">地址 X 的最新数据还留在这里</text><text x=\"150\" y=\"83\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-3)\">L2 和 L3 不强制保留同一份数据</text><rect x=\"15\" y=\"94\" width=\"270\" height=\"60\" rx=\"8\" stroke-dasharray=\"5 4\" style=\"fill:var(--paper);stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"150\" y=\"116\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Non-Inclusive L3（非包含式）</text><text x=\"150\" y=\"138\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">地址 X 和它的 Tag 已被腾位踢出</text><line x1=\"150\" y1=\"154\" x2=\"150\" y2=\"178\" style=\"stroke:var(--r-contrast);stroke-width:1.8\" marker-end=\"url(#arr)\"/><rect x=\"15\" y=\"182\" width=\"270\" height=\"64\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-contrast);stroke-width:1.5\"/><text x=\"150\" y=\"205\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1 来查 L3 时会直接失忆</text><text x=\"150\" y=\"229\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">查不到 Tag，就漏掉 Core 0 的副本</text></svg>"
+    }
+  ],
+  "marks": [
+    {
+      "start": 30,
+      "end": 128,
+      "text": "允许把某行数据从 L3 踢出去腾空间，而它还留在某个核的 L2 里；如果目录只寄生在 L3 的 Tag Array（标签阵列，记每行地址和归属的小本子） 里，L3 一踢掉这行，目录记录就跟着清空了"
+    }
+  ]
+}
