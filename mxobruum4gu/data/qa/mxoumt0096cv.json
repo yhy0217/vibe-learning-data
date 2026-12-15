@@ -1,0 +1,25 @@
+{
+  "id": "mxoumt0096cv",
+  "at": "2026-12-15T15:21:07.920Z",
+  "q": "怎么理解这道题的意思？",
+  "thread": "mxoulrgyrnyn",
+  "anchor": {
+    "qa": "mxot1pbxqwb4",
+    "start": 1411,
+    "end": 1435,
+    "text": "扩展 MSI 协议以支持原子指令 LR / SC"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这道题是在让你**借用现有的 MSI Cache Coherence Protocol（缓存一致性协议）**，不用加新硬件，就能实现原子指令对 **LR（Load-Reserved，带预留的读）** 和 **SC（Store-Conditional，条件写）**——也就是保证多核同时改同一个数时，只要读和写之间没人插队，写入才算数。核心窍门在于题目规定 **SC 不能发总线请求**，所以必须在 **LR** 时就提前抢到独占的 **M（Modified）** 状态，等 **SC** 时直接看状态还在不在 **M**，就能瞬间判断期间有没有被别的核动过。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "用 MSI 状态实现 LR 与 SC 的逻辑",
+      "alt": "三格分支图：上方 LR 先用 GetM 抢到 M 状态，下方分出 SC 时仍在 M 则成功、掉成 S 或 I 则失败两条路径",
+      "svg": "<svg viewBox=\"0 0 300 256\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"12\" y=\"10\" width=\"276\" height=\"58\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"24\" y=\"32\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. 执行 LR：发 GetM 抢到 M 状态</text><text x=\"24\" y=\"52\" font-size=\"13\" style=\"fill:var(--ink-2)\">先独吞这块缓存行，提前拿到写权限</text><text x=\"44\" y=\"88\" font-size=\"13\" style=\"fill:var(--ink-2)\">算完后执行 SC（不发总线请求）：</text><path d=\"M 24 68 V 212\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.6\"/><circle cx=\"24\" cy=\"130\" r=\"3\" style=\"fill:var(--ink-2)\"/><path d=\"M 24 130 H 41\" marker-end=\"url(#arr)\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.6\"/><path d=\"M 24 212 H 41\" marker-end=\"url(#arr)\" style=\"fill:none;stroke:var(--ink-2);stroke-width:1.6\"/><rect x=\"44\" y=\"98\" width=\"244\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6\"/><text x=\"56\" y=\"122\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">还在 M 状态：成功，SCRES 置 1</text><text x=\"56\" y=\"144\" font-size=\"13\" style=\"fill:var(--ink-2)\">说明没人插队，直接写入本地缓存</text><rect x=\"44\" y=\"180\" width=\"244\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.6\"/><text x=\"56\" y=\"204\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">变成 S 或 I：失败，SCRES 置 0</text><text x=\"56\" y=\"226\" font-size=\"13\" style=\"fill:var(--ink-2)\">说明期间有别的核动过，放弃重来</text></svg>"
+    }
+  ]
+}
