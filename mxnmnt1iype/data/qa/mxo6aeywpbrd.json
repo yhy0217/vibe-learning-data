@@ -1,0 +1,52 @@
+{
+  "id": "mxo6aeywpbrd",
+  "at": "2026-12-15T03:59:39.080Z",
+  "q": "hmm. 这个我还是没有太懂，请你用更直观易懂的方式呈现",
+  "quotes": [
+    "如果「共享黑板只有同一份」（满足 Multi-Copy Atomicity）：绝对不可能！\n\n因为全教室真的只有一块公共大黑板（硬件上对应一根统一广播的 Shared Bus 或统一的裁决点）。Core 1 写 X = 1 和 Core 2 写 Y = 1 到达黑板时，必须先分出个谁先谁后——比如 X = 1 先写上黑板、Y = 1 后写上黑板，并且一写上去，所有其他核在同一逻辑时刻同时看见。\n所以只要黑板是同一份，Core 3 和 Core 4 看到的先后历史就必须一致，不可能一个说「X 先发生」，另一个说「Y 先发生」。\n\n\n如果「共享黑板不是同一份」（Non-Multi-Copy Atomic，非多副本原子）：真的可能出现！\n\n真实多核芯片里并没有「瞬间把新值同步给全世界」的魔法。写更新必须沿着芯片里的网格或缓存层级分头送快递：\n物理距离与堵车：Core 1 离 Core 3 近，X = 1 的消息先送到 Core 3，去 Core 4 的路上堵车了；与此同时 Core 2 离 Core 4 近，Y = 1 先送到 Core 4，去 Core 3 的路上堵车了。\n更常见的真实硬件原因——局部共享缓存：比如 Core 1 和 Core 3 共用一块私有 L2 Cache（或同一物理核上的两个超线程共用缓冲区）。Core 1 刚把 X = 1 写进同屋的 L2，同屋的 Core 3 立刻提前偷看到了，而外屋的 Core 4 还得等总线上报！\n\n\n结果就是：Core 3 和 Core 4 仿佛各自盯着一块更新顺序完全相反的假黑板——明明没有任何单核乱序，世界却分裂成了两个平行宇宙。"
+  ],
+  "thread": "mxnxira8rqtk",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "刚才讲太抽象了，咱们换个一秒就懂的画面：**想象芯片里有左、右两间屋子，每间屋子各挂一块小黑板**（真实芯片里就是两块局部共享的 L2 缓存）。翻下面这 4 页慢动作，你一眼就能看清什么叫「黑板不是同一份」："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "4 步慢动作：为什么两间屋子会看到相反的历史？",
+      "alt": "四步连环图：左侧画左屋（Core 1 与 Core 3 共用左屋小黑板）与右屋（Core 2 与 Core 4 共用右屋小黑板），第 1 步两屋各自写下 X=1 和 Y=1 且通知对方的小哥还在走廊路上；第 2 步同屋的 Core 3 提前偷看左屋黑板读到 X=1、Y=0；第 3 步同屋的 Core 4 提前偷看右屋黑板读到 Y=1、X=0；第 4 步事后对账发现一个认为 X 先、一个认为 Y 先，直观展示 Non-Multi-Copy Atomic（黑板不是同一份）",
+      "steps": [
+        {
+          "say": "初始全为 0。现在 Core 1 把 X=1 写上左屋黑板，Core 2 把 Y=1 写上右屋黑板；互相通知对方的小哥还在走廊路上。"
+        },
+        {
+          "say": "同屋的 Core 3 提前看到左屋黑板：X 已变 1，但 Y 还没送到仍是 0！记下 (X=1, Y=0)。"
+        },
+        {
+          "say": "同一刻，同屋的 Core 4 看到右屋黑板：Y 已变 1，但 X 还没送到仍是 0！记下 (Y=1, X=0)。"
+        },
+        {
+          "say": "事后一对账彻底分裂：一个说 X 先，一个说 Y 先！这就是 Non-Multi-Copy Atomic（黑板不是同一份）。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 416\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"s-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--ink)\"/></marker><marker id=\"s-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"s-con\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 8 5 L 0 9 z\" style=\"fill:var(--r-contrast)\"/></marker></defs><g><rect x=\"18\" y=\"20\" width=\"144\" height=\"252\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"90\" y=\"38\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">左屋（共享 L2 A）</text><rect x=\"200\" y=\"20\" width=\"144\" height=\"252\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"272\" y=\"38\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">右屋（共享 L2 B）</text><rect x=\"24\" y=\"44\" width=\"132\" height=\"116\" rx=\"6\" data-step=\"1-1\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><rect x=\"206\" y=\"44\" width=\"132\" height=\"116\" rx=\"6\" data-step=\"1-1\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><rect x=\"28\" y=\"48\" width=\"124\" height=\"30\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"90\" y=\"68\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1: 写 X = 1</text><path d=\"M 90,78 V 95\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#s-ink)\"/><rect x=\"28\" y=\"98\" width=\"124\" height=\"56\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"90\" y=\"116\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">左屋小黑板</text><text x=\"90\" y=\"140\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--accent)\">X = 1<tspan style=\"fill:var(--ink-3);font-weight:normal\"> , Y = 0</tspan></text><rect x=\"210\" y=\"48\" width=\"124\" height=\"30\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"272\" y=\"68\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 2: 写 Y = 1</text><path d=\"M 272,78 V 95\" style=\"fill:none;stroke:var(--ink);stroke-width:1.8\" marker-end=\"url(#s-ink)\"/><rect x=\"210\" y=\"98\" width=\"124\" height=\"56\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:1.8\"/><text x=\"272\" y=\"116\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">右屋小黑板</text><text x=\"272\" y=\"140\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink-3)\"><tspan style=\"font-weight:normal\">X = 0 , </tspan><tspan style=\"fill:var(--accent)\">Y = 1</tspan></text><path d=\"M 152,116 H 188\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#s-con)\"/><path d=\"M 210,138 H 174\" style=\"fill:none;stroke:var(--r-contrast);stroke-width:1.8;stroke-dasharray:4,3\" marker-end=\"url(#s-con)\"/><text x=\"181\" y=\"164\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">在路上</text><g data-say=\"1\"><text x=\"362\" y=\"36\" font-size=\"15\" style=\"fill:var(--ink)\">初始全为 0。Core 1 把 X=1</text><text x=\"362\" y=\"56\" font-size=\"15\" style=\"fill:var(--ink)\">写上左屋黑板，Core 2 把 Y=1</text><text x=\"362\" y=\"76\" font-size=\"15\" style=\"fill:var(--ink)\">写上右屋黑板；互相通知的</text><text x=\"362\" y=\"96\" font-size=\"15\" style=\"fill:var(--ink)\">小哥还在走廊路上没送到。</text></g></g><g data-step=\"2\"><path d=\"M 90,154 V 181\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#s-acc)\"/><text x=\"112\" y=\"172\" font-size=\"11.5\" style=\"fill:var(--accent)\">提前看到</text><rect x=\"24\" y=\"180\" width=\"132\" height=\"82\" rx=\"6\" data-step=\"2-2\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><rect x=\"28\" y=\"184\" width=\"124\" height=\"74\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"90\" y=\"207\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 3 (先X后Y)</text><text x=\"90\" y=\"229\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">读到 X=1, Y=0</text><text x=\"90\" y=\"248\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">「X 先变、Y 还没变」</text><g data-say=\"2\"><text x=\"362\" y=\"132\" font-size=\"15\" style=\"fill:var(--ink)\">同屋的 <tspan font-weight=\"bold\">Core 3</tspan> 提前看到左屋</text><text x=\"362\" y=\"152\" font-size=\"15\" style=\"fill:var(--ink)\">黑板：X 已变 1，但 Y 还没</text><text x=\"362\" y=\"172\" font-size=\"15\" style=\"fill:var(--ink)\">送到仍是 0！记下 (X=1, Y=0)。</text></g></g><g data-step=\"3\"><path d=\"M 272,154 V 181\" style=\"fill:none;stroke:var(--accent);stroke-width:2\" marker-end=\"url(#s-acc)\"/><text x=\"294\" y=\"172\" font-size=\"11.5\" style=\"fill:var(--accent)\">提前看到</text><rect x=\"206\" y=\"180\" width=\"132\" height=\"82\" rx=\"6\" data-step=\"3-3\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><rect x=\"210\" y=\"184\" width=\"124\" height=\"74\" rx=\"4\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"272\" y=\"207\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 4 (先Y后X)</text><text x=\"272\" y=\"229\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">读到 Y=1, X=0</text><text x=\"272\" y=\"248\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">「Y 先变、X 还没变」</text><g data-say=\"3\"><text x=\"362\" y=\"214\" font-size=\"15\" style=\"fill:var(--ink)\">同一刻，同屋的 <tspan font-weight=\"bold\">Core 4</tspan> 看到</text><text x=\"362\" y=\"234\" font-size=\"15\" style=\"fill:var(--ink)\">右屋黑板：Y 已变 1，但 X</text><text x=\"362\" y=\"254\" font-size=\"15\" style=\"fill:var(--ink)\">还没送到仍是 0！记下 (Y=1, X=0)。</text></g></g><g data-step=\"4\"><rect x=\"14\" y=\"290\" width=\"334\" height=\"112\" rx=\"6\" data-step=\"4-4\" style=\"fill:none;stroke:var(--marker);stroke-width:4\"/><rect x=\"18\" y=\"294\" width=\"326\" height=\"104\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.8\"/><text x=\"181\" y=\"317\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">事后对账：黑板分裂成两个平行宇宙！</text><rect x=\"30\" y=\"328\" width=\"144\" height=\"36\" rx=\"4\" style=\"fill:var(--paper)\"/><text x=\"102\" y=\"351\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 3：X 先、Y 后</text><rect x=\"188\" y=\"328\" width=\"144\" height=\"36\" rx=\"4\" style=\"fill:var(--paper)\"/><text x=\"260\" y=\"351\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 4：Y 先、X 后</text><text x=\"181\" y=\"386\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">四个核各自都没乱序，只因两屋提前偷看了自家黑板</text><g data-say=\"4\"><text x=\"362\" y=\"310\" font-size=\"15\" style=\"fill:var(--ink)\">事后一对账彻底分裂：一个说</text><text x=\"362\" y=\"330\" font-size=\"15\" style=\"fill:var(--ink)\">X 先，一个说 Y 先！这就是</text><text x=\"362\" y=\"350\" font-size=\"15\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Non-Multi-Copy Atomic</tspan></text><text x=\"362\" y=\"370\" font-size=\"15\" style=\"fill:var(--ink)\">（黑板不是同一份）。</text></g></g></svg>"
+    },
+    {
+      "t": "text",
+      "md": "看明白这 4 步，你就瞬间懂了硬件怎么保证**「黑板只有同一份」（Multi-Copy Atomic）**：只要立一条死规矩——**Core 1 写 `X = 1` 时，必须先等跑腿小哥把右屋黑板上的旧 `X = 0` 彻底擦掉（MESI 发 `GetM` 收到全网作废确认），才能把 `X = 1` 公开给同屋的 Core 3 看！** 这样就绝不会出现「左屋已经看见新 `X`，右屋还在看旧 `X`」的撕裂瞬间。"
+    },
+    {
+      "t": "fold",
+      "title": "一句话对号入座：主流 CPU 怎么管这两块小黑板？",
+      "md": "1. **x86-TSO 和 ARMv8（满足 Other-Multi-Copy Atomic）**：\n   - **只允许 Core 1 自己**先偷看自己箱子里的 `X = 1`；\n   - 但哪怕 Core 3 就坐在 Core 1 隔壁、共用一块 L2 缓存，**Core 3 也绝不许提前偷看 `X = 1`**，必须等到全网其他屋子的旧 `X` 都被擦干净，所有外人才能**同时**看见 `X = 1`。\n   - 所以在 x86 和 ARMv8 上，上面这 4 步里的「两个平行宇宙」**绝对不会发生**。\n2. **早期 PowerPC / ARMv7（Non-Multi-Copy Atomic）**：\n   - 为了极致性能，真的允许同屋的 Core 3（或者近路的核）**抢先一步**看到 `X = 1`，不等右屋擦完旧值，于是上面 4 步里的分裂现象在真实机器上就会发生！"
+    }
+  ],
+  "marks": [
+    {
+      "start": 20,
+      "end": 67,
+      "text": "想象芯片里有左、右两间屋子，每间屋子各挂一块小黑板（真实芯片里就是两块局部共享的 L2 缓存）"
+    }
+  ]
+}
