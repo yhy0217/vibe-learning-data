@@ -1,0 +1,44 @@
+{
+  "schema": 2,
+  "slug": "mxobruum4gu",
+  "title": "RISC-V 流水线与分支预测",
+  "scope": "弄懂 RISC-V 五级标量流水线中的数据冒险、前递与停顿规则，以及 2 位饱和计数器分支预测器的状态机原理与常见陷阱。",
+  "learner": "没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。",
+  "sources": [
+    {
+      "path": "/Users/yhy0217/.vibe-learning/mxobruum4gu/files/uploads/umxobruv5bagp-example-final-questions.pdf",
+      "note": "学习者上传的期末示例试卷 PDF，共 6 道大题；第 2-6 页为 Question 1（Scalar Pipeline and Branch Prediction），其余为 Cache/虚存、超标量乱序、内存一致性、缓存一致性与流水线设计。"
+    },
+    {
+      "url": "https://riscv.org/technical/specifications/",
+      "note": "RISC-V 官方指令集规范（RV32I），可核对 ADDI、LB、SB、BNE、SLLI 等基础指令语义。"
+    },
+    {
+      "url": "https://github.com/mortbopet/Ripes",
+      "note": "开源 RISC-V 图形化处理器流水线模拟器 Ripes，可单步可视化五级流水线的旁路前递、停顿气泡与分支冲刷。"
+    }
+  ],
+  "brief": "【材料背景】学习者上传了一份计算机体系结构期末样卷（example-final-questions.pdf，共 6 题），当前聚焦第 2-6 页的 Question 1: Scalar Pipeline and Branch Prediction（15 分，分 Part A/B/C/D 四小问）。试卷其余题目涵盖 Q2 Cache 与虚拟内存、Q3 R10K 超标量乱序执行、Q4 内存一致性模型（SC/TSO/PC）、Q5 MESI 缓存一致性与 LR/SC、Q6 双周期 Data Cache 流水线改造，后续学习者可能会顺着继续问。\n\n【Question 1 程序与核心构成】\n一段 12 条 RV32I 指令的双层循环程序：1(START) ADDI x6,x0,3；2(L1) ADDI x3,x6,0；3(L2) LB x2,0(x3)；4 ADD x4,x2,x3；5 ADDI x5,x4,1；6 SB x5,0(x3)；7 ADDI x3,x3,-1；8(b0) BNE x0,x3,L2；9 ADDI x6,x6,-1；10(b1) BNE x0,x2,L1；11 ADDI x7,x0,21；12 SLLI x7,x7,1。\n- Part A（8 分）：五级标量流水线（F 取指、D 译码、X 执行、M 访存、W 写回）时序图与前递/停顿表，执行到第 4 条指令的第二次执行结束。关键约束：① 无前递到 D 阶段；② 无前递到分支比较单元；③ 存数指令（SB）要写入内存的值无前递到 X 阶段（但可前递到 M 阶段）；④ 分支方向与目标地址在 X 阶段确定；⑤ 设 b0 跳转（TAKEN）、b1 不跳（NOT TAKEN）。符号：* 表示停顿，- 表示冲刷。\n- Part A 关键依赖与冲突点：Inst1->2(x6)、Inst2->3(x3)、Inst4->5(x4) 均可走 M->X 前递；Inst3(LB x2)->Inst4(ADD) 为典型 Load-Use 冒险，必须停顿 1 周期（D*）再走 W->X 前递（第二次执行 Inst3->4 同理）；Inst5(ADDI x5)->Inst6(SB x5) 虽不能前递到 X，但写入内存的值在 M 阶段才需要，可走 W->M 前递不需停顿；Inst7(ADDI x3)->Inst8(BNE x0,x3,L2) 因分支比较单元无前递，Inst8 必须在 D 阶段停顿直到 Inst7 写回寄存器堆（具体停 2 还是 3 周期取决于是否假设同周期前半拍写回 W、后半拍读出 D，讲解时需显式说明该假设）；Inst8 在 X 阶段确认跳转后，已顺序取入的 Inst9、Inst10 被冲刷（-），下一周期取 L2 处的 Inst3。\n- Part B（4 分）：2 位饱和计数器分支预测器，b0 和 b1 各自独立计数，初始均 00，执行到 b1 为 NOT TAKEN 为止（即内层循环 x3 从 3 递减到 0：b0 依次 T、T、N，随后 b1 为 N）。题中状态机转移：00(N->00, T->01)、01(N->00, T->11)、11(T->11, N->10)、10(T->11, N->00)，预测规则竟按最低位 LSB 判断（X0 预测 N，X1 预测 T）。\n- Part C（1 分）：该预测器的设计缺陷在于用 LSB 而非 MSB（最高位）做预测，导致 00 遇一次 T 就切到 01 预测 T、11 遇一次 N 就切到 10 预测 N，完全丧失了 2 位饱和计数器「容忍一次异常跳转（滞后性）」的意义，退化成了 1 位预测器。修复方式：改为按 MSB 预测（00/01 预测 N，10/11 预测 T）。\n- Part D（2 分）：修复后对 Part A 这段程序反而不会更准（甚至更差）。因为 b0 初始在 00 且程序只跑了一轮外层循环（b0 序列为 T, T, N；b1 为 N），按 LSB 预测对 2/4 次，而按 MSB 预测需要两次 T 才从 00 预热到 11，导致第二次 T 也猜错，只对 1/4 次，且没有第二轮循环来体现滞后性优势。\n\n【真术语与大白话】\n- Scalar Pipeline（标量流水线）：每个时钟周期最多同时推进一条新指令进入流水线，像单车道装配线。\n- Data Hazard（数据冒险）：后面的指令要用到前面指令还没算完写回的结果。\n- Forwarding / Bypassing（前递/旁路）：不等结果写回寄存器堆，直接拉一根专线把刚算好的数据送给后面急用的阶段。\n- Load-Use Hazard（访存-使用冒险）：前面是读内存指令（如 LB），数据要到 M 阶段结束才拿到，紧跟的指令在 X 阶段就要用，前递也来不及，只能硬等 1 拍。\n- Stall / Bubble（停顿/气泡）：流水线卡住一拍不往前走，原地插一个空操作等数据就绪。\n- Flush（冲刷）：分支猜错了，把已经提前取进流水线的错误指令直接作废清空。\n- 2-bit Saturating Counter（2 位饱和计数器）：用两位二进制记分支历史，加到头（11）不溢出、减到头（00）不倒扣，核心价值是「错一次不急着翻脸」（Hysteresis 滞后性）。\n\n【常见误解】\n1. 看到「无前递到 X 阶段的 store 数据」就以为 SB 指令必须停顿——其实 SB 的基址寄存器 x3 在 X 阶段算地址，而被存的数据 x5 到 M 阶段才写入内存，可以 W->M 前递。\n2. 忽略「无前递到分支比较单元」这一特殊设定，误把 BNE 当成普通 ALU 指令走 M->X 前递。\n3. 没仔细看 Part B 的预测规则（LSB 而非 MSB），习惯性按教材默认 MSB 去填表，导致 Part B/C/D 全盘脱节。\n4. 以为 2 位预测器永远比 1 位准——忽略了初始状态预热（warm-up）开销与短循环场景。\n\n【动手验证】\n1. 用纸笔或表格逐周期画出 F/D/X/M/W，每拍核对「谁在 X/M 产生数据、谁在 D/X 需要数据」。\n2. 在 Ripes 模拟器中选择 5-stage processor（可切换有/无 Forwarding），粘贴这 12 条 RV32I 汇编代码单步运行，直观观察箭头连线（前递）和红色停顿/冲刷气泡。",
+  "starters": [
+    "为什么 SB 指令没有前递到 X 阶段，却不用停顿？",
+    "Part B 那个 2 位分支预测器到底错在哪儿，改成看最高位后为什么在这道题里反而更不准了？",
+    "如果我想把后面几道题（比如 Cache 和乱序执行）也顺便搞懂，下一步先看哪一题比较好？"
+  ],
+  "createdAt": "2026-12-15T06:33:10.895Z",
+  "threadSessions": {
+    "__root__": {
+      "id": "fa468551-8af8-4321-802e-fee74e614773",
+      "accountId": "acct-mxjkfxe0-9b5a",
+      "syncedAt": 1797316597838,
+      "profileHash": "718c11c25269",
+      "childIndexHash": ""
+    },
+    "mxobwcu48eve": {
+      "id": "4ccd18bb-77df-4f65-bded-da7cdc4e0a96",
+      "accountId": "acct-mxjkfxe0-9b5a",
+      "syncedAt": 1797316864902,
+      "profileHash": "718c11c25269",
+      "childIndexHash": ""
+    }
+  }
+}
