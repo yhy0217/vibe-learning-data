@@ -1,66 +1,16 @@
 {
   "id": "mxoc4d8g352r",
   "at": "2026-12-15T06:42:54.592Z",
-  "q": "这个相当于是说 load use 必须多一拍是吧",
+  "q": "他的 part A  是只需要写到 inst 4 的意思？",
   "thread": "mxobwcu48eve",
   "blocks": [
     {
       "t": "text",
-      "md": "**不是的，这是两码事——「Store 写入数据无 EX 旁路」并不会导致多停一拍。** 是否需要 **Stall（停顿）**，只看一件事：**前一条指令产出数据的时刻，有没有晚于后一条指令真正用到它的阶段。** `SB` 要写进内存的数（`rs2`）直到 **M 阶段**才真用，所以哪怕 EX 阶段不旁路，只要有 **W→M Forwarding（写回→访存旁路）**，照样 **0 拍停顿**；而 **Load-Use Hazard** 必须停 1 拍，是因为 `LB` 到 **M 结束**才读出数据，但后面的 `ADD` 在 **X 阶段**就要用，时间来不及。"
-    },
-    {
-      "t": "view",
-      "kind": "compare",
-      "items": [
-        {
-          "name": "ADDI → SB (存 rs2)"
-        },
-        {
-          "name": "LB → SB (存 rs2)"
-        },
-        {
-          "name": "LB → ADD (Load-Use)"
-        }
-      ],
-      "rows": [
-        {
-          "aspect": "前一条何时产出",
-          "values": [
-            "X 结束（ALU 算出）",
-            "M 结束（内存读出）",
-            "M 结束（内存读出）"
-          ]
-        },
-        {
-          "aspect": "后一条何时真用",
-          "values": [
-            "M 阶段（写入内存）",
-            "M 阶段（写入内存）",
-            "X 阶段（进 ALU 运算）"
-          ]
-        },
-        {
-          "aspect": "实际走的旁路",
-          "values": [
-            "W → M Forwarding",
-            "W → M Forwarding",
-            "停 1 拍后走 W → X"
-          ]
-        },
-        {
-          "aspect": "要不要停顿",
-          "values": [
-            "不用（0 拍）",
-            "不用（0 拍）",
-            "必须停 1 拍"
-          ]
-        }
-      ],
-      "bottom": "Store 要存的数据直到 M 阶段才用，所以无 EX 旁路改走 W→M 照样不卡；只有「M 才产出、X 就要用」才会触发 Load-Use 停顿。"
+      "md": "**不是只写到第一次 Inst 4，而是要写到「第二次执行 Inst 4 跑完（走到 W 阶段）」为止。** 题干原话是 *up to and including the second execution of instruction 4*——因为程序在第 8 条 `BNE`（`b0`）会跳回标签 `L2`（Inst 3），所以必须完整画出**第一轮循环 + 分支跳转冲刷 + 跳回后再跑完 Inst 3 和 Inst 4**。"
     },
     {
       "t": "text",
-      "md": "唯一会让 `LB → SB` 停 1 拍的情况，是 `LB` 读出来的是 `SB` 用来算地址的**基址 `rs1`**（例如 `LB x3` 紧跟 `SB x5, 0(x3)`）——因为算地址在 **X 阶段**就要进 ALU，这就变成了普通的 **Load-Use Hazard**。"
+      "md": "其实试卷第 3 页的空白表已经把这 **12 行** **Dynamic Instruction Sequence（动态指令序列，按时间先后真正流进流水线的指令）** 帮你预填好了：\n\n1. **Inst 1 → 8**：按顺序执行第一轮内层循环，到 Inst 8（`b0: BNE x0, x3, L2`）在 **X（Execute，执行）** 阶段确认跳转（TAKEN）。\n2. **Inst 9、10**：在 Inst 8 确认跳转前，流水线已经默认按顺序提前取进来的两条指令，随后会被 **Flush（冲刷，填 `-`）** 作废掉，这两行也要画在表里。\n3. **第二次 Inst 3 → 4**：跳回 `L2` 后重新取入 `LB` 和 `ADD`，一直画到**第二次 Inst 4 走完 W（Writeback，写回）阶段**才算结束。\n\n顺带提醒：第 4 页的 **Forwarding（前递）表** 和 **Stall（停顿）表** 里，题目特别加粗要求「同一条指令执行多次时，每次发生的停顿或前递都要单独填一行」，所以第二次执行 Inst 3 → Inst 4 产生的那次 **Load-Use Hazard（访存-使用冒险）** 停顿和 **W→X Forwarding** 别漏填。"
     }
   ]
 }
