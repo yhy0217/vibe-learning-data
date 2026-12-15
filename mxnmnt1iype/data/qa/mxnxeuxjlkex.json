@@ -1,7 +1,7 @@
 {
   "id": "mxnxeuxjlkex",
   "at": "2026-12-14T23:51:09.847Z",
-  "q": "请你根据 coherence 这份练习覆盖到的考点，给我讲解和深入分析需要重点关注的知识点，主要的题型和这些题型通用做题方法。你可以结合 multicore 的 slides 来分析。",
+  "q": "请你根据 memory consistency 这份练习覆盖到的考点，给我讲解和深入分析需要重点关注的知识点，主要的题型和这些题型通用做题方法。你可以结合 multicore 的 slides 来分析。",
   "attachments": [
     {
       "id": "umxnxdnzgm8a1",
@@ -24,8 +24,115 @@
   "blocks": [
     {
       "t": "text",
-      "md": "*已停止生成*"
+      "md": "如果说之前学的 **Cache Coherence（缓存一致性）**管的是「**同一个地址**改了以后，别的核怎么拿到最新值（How）」；那么这份 `Memory consistency.pdf` 考的 **Memory Consistency（内存一致性模型）**管的就是「**多个不同地址**的读写操作，按什么先后顺序被其他核看见（When / Order）」。\n\n为什么多核会出现违反直觉的「顺序倒挂」？因为现代 CPU 为了不让写操作拖慢流水线，在每个核门口都装了 **Store Buffer（写缓冲区）**——就像每个核门口放了个「待寄快递箱」，写操作先丢进箱子里，核不等它真正寄到主存就继续往下执行后面的读操作。单核自己看天衣无缝，但两个核互相看对方时，就会出现「后写的先被看见、先写的还在箱子里」的怪象。**Memory Consistency Model** 就是硬件和程序员签的一份合同，白纸黑字约定：**硬件最多允许把哪些顺序打乱**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "Memory Consistency 全景模型：Store Buffer 根源与四级一致性阶梯",
+      "alt": "上下两层结构图：上半区画 Core 1 通过 Store Buffer（写缓冲箱）连接 Shared Memory，展示读操作如何绕过写缓冲箱超车（W→R 重排）、TSO 如何允许从自家缓冲箱转发（Read own write early）以及 Fence 内存屏障如何排空缓冲箱；下半区横向排列 Strict Consistency、Sequential Consistency (SC)、IBM 370、TSO 四级从严到宽的模型阶梯",
+      "svg": "<svg viewBox=\"0 0 720 450\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-b\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"arr-g\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ok)\"/></marker><marker id=\"arr-o\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker><marker id=\"arr-k\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker></defs><rect x=\"14\" y=\"12\" width=\"692\" height=\"204\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.5\"/><text x=\"28\" y=\"36\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">硬件根源：Store Buffer（写缓冲箱）如何让不同地址的读写“倒挂”？</text><rect x=\"28\" y=\"54\" width=\"184\" height=\"66\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--accent);stroke-width:2\"/><text x=\"120\" y=\"78\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core 1（处理器核）</text><text x=\"120\" y=\"100\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">代码：先写 X=1，再读 Y</text><rect x=\"264\" y=\"54\" width=\"200\" height=\"66\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.28;stroke:var(--r-causes);stroke-width:2\"/><text x=\"364\" y=\"78\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Store Buffer（写缓冲箱）</text><text x=\"364\" y=\"100\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">X=1 暂存箱内，尚未全局生效</text><rect x=\"520\" y=\"54\" width=\"172\" height=\"144\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:2\"/><text x=\"606\" y=\"84\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">Shared Memory</text><text x=\"606\" y=\"106\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink-2)\">（共享缓存与主存）</text><text x=\"606\" y=\"136\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--r-contrast)\">其他核目前看到的：</text><text x=\"606\" y=\"158\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">X 依然是旧值 0</text><text x=\"606\" y=\"180\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">Y 依然是旧值 0</text><line x1=\"212\" y1=\"76\" x2=\"260\" y2=\"76\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr-o)\"/><text x=\"236\" y=\"68\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-causes)\">丢入</text><path d=\"M 264 102 Q 238 118 214 102\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3\" marker-end=\"url(#arr-b)\"/><text x=\"238\" y=\"134\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--accent)\">TSO 转发自读</text><line x1=\"464\" y1=\"86\" x2=\"516\" y2=\"86\" style=\"stroke:var(--r-causes);stroke-width:2;stroke-dasharray:5 3\" marker-end=\"url(#arr-o)\"/><text x=\"490\" y=\"76\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--r-causes)\">稍后刷出</text><path d=\"M 120 120 L 120 152 L 516 152\" fill=\"none\" style=\"stroke:var(--ok);stroke-width:2.2\" marker-end=\"url(#arr-g)\"/><text x=\"320\" y=\"146\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">读 Y 直接绕过缓冲箱超车去查内存（W→R 重排）</text><rect x=\"28\" y=\"168\" width=\"468\" height=\"34\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"262\" y=\"190\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Fence（内存屏障）：暂停核执行，等 Store Buffer 彻底排空后再继续</text><text x=\"18\" y=\"242\" font-size=\"16\" font-weight=\"bold\" style=\"fill:var(--ink)\">Memory Consistency Models（内存一致性模型）：从严到宽的四级阶梯</text><rect x=\"18\" y=\"258\" width=\"154\" height=\"172\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.5\"/><text x=\"95\" y=\"284\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">1. Strict</text><text x=\"95\" y=\"304\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">严格一致性</text><line x1=\"32\" y1=\"316\" x2=\"158\" y2=\"316\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"95\" y=\"340\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">需要全局物理时钟</text><text x=\"95\" y=\"364\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">写操作瞬间全网可见</text><text x=\"95\" y=\"398\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">现实硬件无法实现</text><line x1=\"174\" y1=\"344\" x2=\"192\" y2=\"344\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"196\" y=\"258\" width=\"156\" height=\"172\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:2\"/><text x=\"274\" y=\"284\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">2. SC</text><text x=\"274\" y=\"304\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">顺序一致性（基准）</text><line x1=\"210\" y1=\"316\" x2=\"338\" y2=\"316\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"274\" y=\"340\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">各核严守代码顺序</text><text x=\"274\" y=\"364\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">全局排成唯一序列</text><text x=\"274\" y=\"398\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--accent)\">最符合直觉，但性能低</text><line x1=\"354\" y1=\"344\" x2=\"372\" y2=\"344\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"376\" y=\"258\" width=\"156\" height=\"172\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-2);stroke-width:1.5\"/><text x=\"454\" y=\"284\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">3. IBM 370</text><text x=\"454\" y=\"304\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">放宽不同地址 W→R</text><line x1=\"390\" y1=\"316\" x2=\"518\" y2=\"316\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"454\" y=\"340\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">允许用 Store Buffer</text><text x=\"454\" y=\"364\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">不同地址读可超车写</text><text x=\"454\" y=\"398\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-contrast)\">禁止偷看自家未刷写</text><line x1=\"534\" y1=\"344\" x2=\"552\" y2=\"344\" style=\"stroke:var(--ink-2);stroke-width:2\" marker-end=\"url(#arr-k)\"/><rect x=\"556\" y=\"258\" width=\"150\" height=\"172\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.25;stroke:var(--r-causes);stroke-width:2\"/><text x=\"631\" y=\"284\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">4. TSO（x86）</text><text x=\"631\" y=\"304\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">全存储序（高频考点）</text><line x1=\"570\" y1=\"316\" x2=\"692\" y2=\"316\" style=\"stroke:var(--rule);stroke-width:1\"/><text x=\"631\" y=\"340\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">允许不同地址 W→R</text><text x=\"631\" y=\"364\" text-anchor=\"middle\" font-size=\"13.5\" style=\"fill:var(--ink)\">允许转发自读自家写</text><text x=\"631\" y=\"398\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--r-causes)\">仍保 R→R / R→W / W→W</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "结合 `13_multicore1.pdf`（slides 123–168）和 `Memory consistency.pdf`（Part A–D），真正需要吃透的核心知识点就 **4 块**：\n\n### 1. 两个基础概念：Program Order vs Visibility Order（课件 slide 137）\n- **Program Order（程序序）**：单个核自己代码里从上到下写的先后顺序。\n- **Visibility Order（可见序 / V-order）**：所有核的内存读写最终在全局生效、被大家「看见」的先后排列。\n\n### 2. Sequential Consistency (SC，顺序一致性) 的两条铁律（课件 slide 141–153）\nLeslie Lamport 定义的 SC 可以直接翻译成做题时的**两条硬约束**：\n1. **单核保序（Program Order）**：每个核自己的所有读写，在全局队列里必须严格保持代码里的先后顺序（`W→R`、`W→W`、`R→R`、`R→W` 四种组合**全都不准乱序**）。\n2. **全局原子性（Atomicity / Single Interleaving）**：所有核的操作就像洗扑克牌一样，合并成**唯一一条**全局顺序线；任何一次写操作一旦生效，**所有其他核**必须按同一个先后顺序看到它（不会出现「P2 已经看到 X=1 了，P3 却还能看到 X=0」的分裂）。\n\n### 3. TSO 与 IBM 370 到底放宽了什么、没放宽什么？（课件 slide 157–161）\n这是最容易搞混、也是考试最爱挖坑的地方：\n- **TSO (Total Store Order，全存储序)** 和 **IBM 370** 都**只放宽了一件事**：允许同核内的 **`W(X) → R(Y)`（先写地址 X，后读不同地址 Y）**重排——硬件上对应把写丢进 FIFO 的 **Store Buffer**，让后面的读绕过它先查缓存。\n- **TSO 依然严格锁死的三条线**（千万别以为 TSO 啥都能乱序！）：\n  - 同核的 **`R → R`**、**`R → W`**、**`W → W`** 全都**禁止重排**（因为 Store Buffer 是 FIFO 先进先出队列）；\n  - **Multi-copy Atomicity（写原子性）依然保留**：一个核的写只要还没刷出自己的 Store Buffer，**其他任何核都看不到它**；一旦刷出，所有其他核按同一全局顺序看到它（课件 slide 159）。\n- **IBM 370 和 TSO 的唯一区别**：能不能 **Read own write early（Store Buffer Forwarding，写缓冲转发）**。当本核先写 `X=1`、紧接着又自己读 `X` 时：\n  - **TSO 允许**直接从自家 Store Buffer 偷看拿到 `1`，然后让 `X=1` 继续留在缓冲箱里晚点再刷给别人（所以后续读 `Y` 还能读到旧值 `0`）；\n  - **IBM 370 禁止**偷看自家缓冲箱，本核读 `X` 必须等 `X=1` 刷出、对全网可见之后才能读。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "Strict Consistency"
+        },
+        {
+          "name": "Sequential (SC)"
+        },
+        {
+          "name": "IBM 370"
+        },
+        {
+          "name": "TSO（x86）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "需要全局物理时钟？",
+          "values": [
+            "需要（现实不可行）",
+            "不需要",
+            "不需要",
+            "不需要"
+          ]
+        },
+        {
+          "aspect": "允许不同地址 W → R 重排？",
+          "values": [
+            "禁止",
+            "禁止",
+            "允许（用 Store Buffer）",
+            "允许（用 Store Buffer）"
+          ]
+        },
+        {
+          "aspect": "允许同核转发自读（Read own write early）？",
+          "values": [
+            "禁止",
+            "禁止",
+            "禁止（必须等全局可见）",
+            "允许（Store Buffer Forwarding）"
+          ]
+        },
+        {
+          "aspect": "允许 R→R / R→W / W→W 重排？",
+          "values": [
+            "禁止",
+            "禁止",
+            "禁止",
+            "禁止"
+          ]
+        },
+        {
+          "aspect": "经典试金石输出",
+          "values": [
+            "依赖绝对物理时间",
+            "禁止 (u,v)=(0,0)（SB 模式）",
+            "允许 SB 的 (0,0)，禁止 slide 160 的 (1,1,0,0)",
+            "同时允许 SB 的 (0,0) 与 slide 160 的 (1,1,0,0)"
+          ]
+        }
+      ],
+      "bottom": "从 SC 到 IBM 370 再到 TSO，核心变化全围绕 Store Buffer：先放开不同地址的 W→R 超车，再放开同核对同一地址的缓冲转发。"
+    },
+    {
+      "t": "text",
+      "md": "### 4. 三大核心题型与通用解题方法：「四步依赖图判环法」\n\n`Memory consistency.pdf`（Part A–D）和课件里的所有例题，本质上都跑不出这 **3 种题型**：\n1. **SC 合法性 / 必得值推导题**（如 Part A、课件 slide 142–148）：给定部分读结果，推另一个寄存器必得什么值，或判断某组输出在 SC 下合不合法。\n2. **SC vs IBM 370 vs TSO 差异鉴别题**（如 Part B、Part C、课件 slide 158, 160–161）：问「有没有某组输出在 TSO 下合法、但在 SC 下非法？」\n3. **多核所有合法输出枚举题**（如 Part D）：问在 SC 下所有可能合法的寄存器组合有哪些。\n\n**通用做题方法——四步依赖图判环法（Dependency Graph / Cycle Detection）**，任何题型都能套：\n1. **第一步：按模型画核内 Program Order 边（实线 `→`）**\n   - 考 **SC**：每个核内，前一条指令无条件指向后一条指令。\n   - 考 **TSO / IBM 370**：把同核内「**先写后读不同地址 `W(X) → R(Y)`**」的实线箭头**拆掉**（允许超车）；其余 `R→R`、`R→W`、`W→W` 的箭头**全部保留**！\n   - 如果出现「同核先写 `X`、再读 `X`、再读 `Y`」：在 TSO 下允许 `R(X)` 转发拿到 `1` 且 `W(X)` 推迟到 `R(Y)` 之后全局生效；在 IBM 370 下不行。\n2. **第二步：按题目给定/假设的读结果，画跨核可见性边（虚线 `⇢`）**\n   - **读到新值（Read-from）**：某核读到 `1`，说明「写 `1`」一定排在「读 `1`」前面 $\\implies$ 画 `W(1) ⇢ R(1)`。\n   - **读到旧值（From-read）**：某核读到初始值 `0`（没看见某核的写 `1`），说明「读 `0`」一定抢在「写 `1`」生效之前 $\\implies$ 画 `R(0) ⇢ W(1)`。\n3. **第三步：找有没有环（Cycle）**\n   - **只要图中出现闭环**（例如 `A1 → A2 ⇢ B1 → B2 ⇢ A1`），就说明互相卡死、绝对排不出合法的 **Visibility Order** $\\implies$ **该结果非法**！\n   - **如果无环（DAG）**，顺着箭头做一次拓扑排序，随便写出一条不逆着箭头的序列，就是合法的 **Visibility Order** $\\implies$ **该结果合法**！\n4. **第四步：秒杀「TSO 合法但 SC 非法」题型的快筛口诀**\n   - 拿到题先扫一眼代码里有没有 **Store Buffering 模式**（至少两个核存在 `W(不同地址) → R(不同地址)` 交叉，如 `P1: X=1; a=Y` 和 `P2: Y=1; b=X`）。\n   - 如果整个程序里**根本没有 `W → R` 模式**（全是 `R→W`、`R→R` 或单条指令，就像 **Part B**），那 TSO 根本没有可放宽的边，合法结果集和 SC **完全一致**，直接答 **No**！"
+    },
+    {
+      "t": "fold",
+      "title": "点击展开：Memory consistency.pdf 四道题（Part A–D）逐题套用拆解（含 Part B 措辞说明与 Part D 答案勘误！）",
+      "md": "### Part A：三核传递性（SC 必得值推导）\n- **代码**：`P1: A1([X]=1)`；`P2: B1(u=[X]), B2([Y]=1)`；`P3: C3(v=[Y]), C4(w=[X])`。\n- **已知**：`u = 1` 且 `v = 1`，求 SC 下 `w` 的可能值。\n- **四步法推演**：\n  - `u = 1` $\\implies$ `A1 ⇢ B1`\n  - P2 程序序 $\\implies$ `B1 → B2`\n  - `v = 1` $\\implies$ `B2 ⇢ C3`\n  - P3 程序序 $\\implies$ `C3 → C4`\n  - 串成唯一强制链：`A1 → B1 → B2 → C3 → C4`。既然 `A1([X]=1)` 必然排在 `C4(w=[X])` 前面，且没人改回 0，所以 **`w` 只能是 1**（如果假设 `w = 0`，就会多出一条 `C4 ⇢ A1`，直接成环矛盾！）。\n\n---\n\n### Part B：同样代码下，有没有 TSO 合法但 SC 非法的 `(u, v, w)`？\n- **结论**：**No（没有）**。\n- **为什么？**\n  1. 先找 SC 下哪些组合非法：8 种组合里，**唯一非法**的是 Part A 刚排除的 `(1, 1, 0)`（其余 7 种都能轻松写出合法交错序列，例如 `(1, 0, 0)` 可由 `C3, C4, A1, B1, B2` 得到）。\n  2. 再看 `(1, 1, 0)` 在 TSO 下能不能合法：扫一眼三核代码——P1 只有 1 条写，P2 是 `R → W`（`B1 → B2`），P3 是 `R → R`（`C3 → C4`）。**全篇没有任何一条 `W → R` 边可以被 TSO 拆掉！** 而且 TSO 依然保留写原子性（P2 读到 `X=1` 说明 `A1` 已刷出 P1 的 Store Buffer 全局可见）。所以 `(1, 1, 0)` 在 TSO 下**同样成环非法**！\n- **读参考答案避坑**：PDF 上写的是 `No. All values are valid.`，这里的「All values are valid」意思其实是「所有在 TSO 下合法的值在 SC 下也都合法」，**千万别误以为 `(1, 1, 0)` 是合法值**。\n\n---\n\n### Part C：经典 Store Buffering 变体（TSO 合法但 SC 非法）\n- **代码**：`P1: [X]=1; a=[Y]; [Z]=[X]+[Y]`；`P2: [Y]=1; b=[X]; c=[Z]`。\n- **结论**：**Yes**，典型反例 **`(a, b, c) = (0, 0, 0)`**。\n- **为什么 SC 下非法？**\n  - 只要 `a = 0` 且 `b = 0`，立刻成环：`[X]=1 → a=[Y] ⇢ [Y]=1 → b=[X] ⇢ [X]=1`！无论 `c` 取什么，`(a, b) = (0, 0)` 在 SC 下绝对不可能。\n- **为什么 TSO 下合法？**\n  - P1 把 `[X]=1` 放进自己的 Store Buffer，还没刷到内存，后面的 `a=[Y]` 超车读到 `0`；\n  - 同时 P2 把 `[Y]=1` 放进自己的 Store Buffer，后面的 `b=[X]` 超车读到 `0`，紧接着 `c=[Z]` 也读到初始值 `0`；\n  - 最后两个 Store Buffer 才慢慢刷出。所以 `(0, 0, 0)` 在 TSO 下完全合法！\n  - *延伸思考*：在 TSO 下，P1 执行 `[Z]=[X]+[Y]` 时，如果 `[X]=1` 还在自家 Store Buffer 里，TSO 允许通过 **Store Buffer Forwarding** 读到 `X=1`，所以 `(0, 0, 1)` 和 `(0, 0, 2)` 在 TSO 下也都是合法的（但在 SC 下同样全非法）。\n\n---\n\n### Part D：三核组合枚举（⚠️ 重要发现：PDF 参考答案有勘误！）\n- **代码**：\n  - `P1`: `A1: [X]=1`, `A2: r1=[Y]`, `A3: [Z]=1`\n  - `P2`: `B1: [Y]=1`, `B2: r2=[Z]`, `B3: s2=[X]`\n  - `P3`: `C1: [Z]=1`, `C2: r3=[X]`, `C3: s3=[Y]`\n- **PDF 参考答案写的**：*All values and combinations of r1, r2, r3, s2, s3 are possible.*\n- **⚠️ 严格验证后的真相**：虽然 5 个寄存器**各自单独**都能取到 0 或 1，但它们的 **32 种组合并不是全合法**！经过 SC 全部交错序列穷举验证，**SC 下实际只有 16 种组合合法，有 16 种组合绝对不可能**！\n- **举两个一目了然的“死环反例”**：\n  1. **任何 `(r1, r2, r3) = (0, 0, 0)` 的组合全非法**：\n     - `r1=0` $\\implies$ `A2 ⇢ B1`；\n     - `r2=0` $\\implies$ `B2 ⇢ C1`（且 `B2 ⇢ A3`）；\n     - `r3=0` $\\implies$ `C2 ⇢ A1`；\n     - 加上核内程序序：`A1 → A2 ⇢ B1 → B2 ⇢ C1 → C2 ⇢ A1`，直接构成**三核死环**！\n  2. **`(r1, r2, r3, s2, s3) = (1, 1, 1, 0, 0)` 也非法**：\n     - `s2=0` $\\implies$ `B3 ⇢ A1`；`s3=0` $\\implies$ `C3 ⇢ B1`；\n     - 串上核内程序序：`C2 → C3 ⇢ B1 → B2 → B3 ⇢ A1`，推出 `C2(r3=[X])` 必须排在 `A1([X]=1)` 前面，所以 **`r3` 必然是 0**，不可能同时 `r3=1` 且 `s2=0, s3=0`！\n- **应试建议**：以后遇到这类多核输出枚举题，千万别凭直觉猜「全都可以」，先用依赖图检查一下有没有像 `r1=r2=r3=0` 这种对称的「首尾相咬」三核环。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：Coherence 和 Consistency 怎么配合？现实 CPU 怎么选？",
+      "md": "1. **不要把 Coherence 和 Consistency 混为一谈**：课件 slide 130–131 说得很透彻——**Cache Coherence 是底层实现手段**（对程序员透明，只保证单个地址的 MESI 副本不打架），**Memory Consistency 是架构级契约**（类似 ISA 说明书，决定软件多线程怎么写才安全）。哪怕一个系统跑着完美的 MESI 协议，只要核门口加了 Store Buffer，它依然会违反 SC！\n2. **现实世界里的取舍**：\n   - **x86 / x86-64（Intel / AMD）** 采用的就是 **TSO**——硬件帮你保住 `R→R`、`R→W`、`W→W` 和写原子性，只放宽 `W→R`，程序员写并发代码相对省心，只有在极少数无锁算法（如 Dekker 算法）里才需要手动插 `MFENCE`。\n   - **ARM / RISC-V** 走得更远，采用 **Weak / Relaxed Ordering（弱序模型）**，连 `R→R`、`W→W` 都允许乱序以换取更高能效和并行度，所以更依赖显式的 `fence` / `dmb` 指令或 C++/Java 里的 `acquire-release` 原子语义来恢复顺序。"
     }
   ],
-  "interrupted": "stopped"
+  "marks": [
+    {
+      "start": 738,
+      "end": 763,
+      "text": "需要全局物理时钟写操作瞬间全网可见现实硬件无法实现"
+    },
+    {
+      "start": 777,
+      "end": 793,
+      "text": "各核严守代码顺序全局排成唯一序列"
+    },
+    {
+      "start": 813,
+      "end": 823,
+      "text": "放宽不同地址 W→R"
+    }
+  ]
 }

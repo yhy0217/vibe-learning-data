@@ -1,0 +1,46 @@
+{
+  "id": "mxnxlznn1kdj",
+  "at": "2026-12-14T23:56:42.563Z",
+  "q": "什么是 TSO 转发自读，这个部分我需要了解的概念和类似的概念都有哪些？内存一致性模型可以理解为软件层给硬件的验收标准之类的东西吗\n请你用简单易懂的语言给我说吗",
+  "thread": "mxnxira8rqtk",
+  "anchor": {
+    "qa": "mxnxeuxjlkex",
+    "start": 602,
+    "end": 610,
+    "text": "TSO 转发自读"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**TSO 转发自读**（真名叫 **Store-Buffer Forwarding / Bypassing**，写缓冲区转发）就是：在 **TSO (Total Store Order，全存储序)** 模型下，一个核刚把 `X = 1` 放进自己门口的 **Store Buffer（写缓冲区，像待寄快递箱）**、还没来得及寄到共享内存时，如果**它自己**紧接着要读 `X`，可以直接从自己箱子里把刚写好的 `1` 拿回来用，不用傻等快递寄完。但与此同时，别的核看不见它的箱子，去主存读到的依然是旧值 `0`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "TSO 转发自读：自己能偷看箱子，别人还看不见",
+      "alt": "三层竖排结构图：Core P1 刚把写操作 X=1 放入本核的 Store Buffer（比喻为待寄快递箱），随后自己读 X 时通过转发自读直接从 Store Buffer 拿回 1，而下方的共享主存仍存着旧值 0，其他核此时还看不见新值",
+      "svg": "<svg viewBox=\"0 0 300 278\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-2)\"/></marker><marker id=\"arr-hot\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"14\" y=\"10\" width=\"272\" height=\"52\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"26\" y=\"30\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Core P1（正在执行的核）</text><text x=\"26\" y=\"50\" font-size=\"13\" style=\"fill:var(--ink-2)\">刚写了 X = 1，紧接着自己又要读 X</text><line x1=\"34\" y1=\"62\" x2=\"34\" y2=\"112\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#arr-ink)\"/><text x=\"44\" y=\"81\" font-size=\"13\" style=\"fill:var(--ink-2)\">写操作先丢进箱子</text><line x1=\"266\" y1=\"118\" x2=\"266\" y2=\"68\" style=\"stroke:var(--r-causes);stroke-width:2\" marker-end=\"url(#arr-hot)\"/><text x=\"256\" y=\"105\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"end\" style=\"fill:var(--r-causes)\">TSO 转发自读：直接拿回 1</text><rect x=\"14\" y=\"118\" width=\"272\" height=\"54\" rx=\"8\" style=\"fill:var(--marker);fill-opacity:0.22;stroke:var(--r-causes);stroke-width:1.8\"/><text x=\"26\" y=\"138\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Store Buffer（本核写缓冲区）</text><text x=\"26\" y=\"159\" font-size=\"13\" style=\"fill:var(--ink-2)\">暂存 X = 1，还没送达共享主存</text><line x1=\"34\" y1=\"172\" x2=\"34\" y2=\"206\" style=\"stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:4 3\" marker-end=\"url(#arr-ink)\"/><text x=\"44\" y=\"195\" font-size=\"13\" style=\"fill:var(--ink-2)\">稍后才刷入主存，此时别人看不见</text><rect x=\"14\" y=\"212\" width=\"272\" height=\"54\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.5\"/><text x=\"26\" y=\"232\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Shared Memory（共享主存）</text><text x=\"26\" y=\"253\" font-size=\"13\" style=\"fill:var(--ink-2)\">里面还是旧值 X = 0，其他核读到 0</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "你把 **Memory Consistency Model（内存一致性模型）**理解成「软件给硬件的验收标准」**非常准**，甚至更像一份**双向合同**：对硬件来说是验收底线（只要对外不违反约定，内部怎么用 Store Buffer 加速都行）；对软件来说是避坑说明书（明说哪些顺序可能被打乱，提醒程序员何时加屏障）。"
+    },
+    {
+      "t": "fold",
+      "title": "这一块必须一起懂的 4 个相关概念",
+      "md": "- **Store-to-Load Reordering（写后读重排）**：对**两个不同地址**先写后读（如先写 `X` 再读 `Y`），因为写进了 Store Buffer、读直接去内存，结果看起来像「后面的读插队到了前面的写之前」。这是 TSO 允许的唯一一种乱序。\n- **Sequential Consistency (SC，顺序一致性)**：最符合直觉的「严格基准模型」——不允许任何写后读重排，所有核就像排着队轮流操作同一块公共黑板。\n- **IBM 370 模型**：和 TSO 的核心区别就在「转发自读」——IBM 370 也允许不同地址的写后读重排，但**禁止提前自读**，自己刚写的数在真正刷入全局可见之前，连自己也必须等。\n- **Memory Fence / Barrier（内存屏障）**：程序员写代码时插的一道「清箱闸门」——强迫本核把 Store Buffer 里的写操作全部寄到主存，才准继续往下执行，用来在 TSO 机器上手动锁死顺序。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 469,
+      "end": 514,
+      "text": "对硬件来说是验收底线（只要对外不违反约定，内部怎么用 Store Buffer 加速都行）"
+    },
+    {
+      "start": 515,
+      "end": 551,
+      "text": "对软件来说是避坑说明书（明说哪些顺序可能被打乱，提醒程序员何时加屏障）。"
+    }
+  ]
+}
