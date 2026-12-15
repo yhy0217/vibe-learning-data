@@ -1,0 +1,112 @@
+{
+  "id": "mxoybmwvpeg2",
+  "at": "2026-12-15T17:04:25.279Z",
+  "q": "所以相当于说假设程序顺序是\nstore 1\nload 1\nload 2\nstore 2\nload 3\n他们之间都不存在数据依赖（读 / 写不同地址)\n不允许 store -> load means：load 1, load 2 的执行时间可能早早于 store1 写入完毕的那一刻，但是所有 [0, store1 写入完毕的那一刻] 的所有 store 1 顺序后的已经偷跑的 load (可能是 load 1, load 2, load 3) 都需要“等同于”重新再去重新读一遍 L1 Cache 做对比（我知道实际上不会这么做但是相当于重新检查），看看原来读到的数据和现在还是否一致 -> 为了避免做复杂比较，利用 cache coherence, 原来读到的数据和现在还一致 => S / E / M，不一致 => I；所有在 [store 1写入完毕的那一刻, store2 写入完毕的那一刻] 在 store 1 和 store 2 顺序之间的 load 在此区间内执行都是允许的；所有 [store1 写入完毕的那一刻, store2 写入完毕的那一刻] 的所有 store 2 顺序后的已经偷跑的 load (可能是 load 3) 都需要“等同于”重新再去重新读一遍 L1 Cache 做对比\n- 允许这个则意味着什么？\n不允许 store -> store means: 所有 [0, store1 写入完毕的那一刻] 的所有 store 1 顺序后的已经偷跑的 store (store2) 都需要“等同于”重新再去重新读一遍 L1 Cache 做对比, 看看是否还是原来写入的数据的数据和现在还是否一致 -> 利用 cache coherence, 原来读到的数据和现在还一致 => M，不一致 => I / E / S（I 就代表别核把数据写入过其他值了；S 有可能是别核拉走改过之后，这次 load share？E 有可能是别人改过之后 repl 了然后这次 load read exclusively？）",
+  "thread": "mxoulrgyrnyn",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你把 **`Store → Load`** 的分段监视窗口推得**几乎满分**（只差补一个「中间被掉包」的边界细节）；但你把同一套逻辑套到 **`Store → Store`** 上时，踩进了一个**计算机体系结构里最经典、也最有价值的不对称陷阱**：\n\n- **Load 是只读的（无副作用，可反悔）**：偷跑读错了，大不了本核自己 Flush 重跑，全网谁也没看见；\n- **Store 是写操作（有全网副作用，泼水难收）**：一旦 `Store 2` 真的「偷跑」把新数据写进了 L1 Cache，哪怕后来它一直是 `M` 态，只要别的核在 `Store 1` 落盘前读走了 `Store 2` 的新值，乱序就已经既成事实，**根本没法靠事后校验撤回！** 所以「不允许 `Store → Store`」在硬件上**绝不靠偷跑写入再校验**，而是靠 **FIFO Store Buffer（先进先出写缓冲）严格按序排队落盘**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "精讲对比：Store → Load（窗口监听）与 Store → Store（FIFO 排队 + 预取权限）的硬件不对称",
+      "alt": "上下分栏硬件原理图：上方展示五条指令在t1和t2两个落盘节点间的Load监视窗口时间轴及TSO取消窗口的对比；下方展示ROB、FIFO Store Buffer与L1 Cache的微架构连线，标出Store 2被禁止插队写数据但可发虚线Speculative GetM预取权限",
+      "svg": "<svg viewBox=\"0 0 860 482\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-ink\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--ink)\"/></marker><marker id=\"a-acc\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 Z\" style=\"fill:var(--accent)\"/></marker></defs><text x=\"20\" y=\"23\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">核心不对称：Load 可偷跑再反悔（靠监听窗口） · Store 泼水难收（靠 FIFO 排队）</text><rect x=\"20\" y=\"36\" width=\"820\" height=\"196\" rx=\"7\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"34\" y=\"57\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">① Store → Load：程序顺序 Store 1 → Load 1 → Load 2 → Store 2 → Load 3（均不同地址）</text><line x1=\"145\" y1=\"206\" x2=\"820\" y2=\"206\" style=\"stroke:var(--ink-2);stroke-width:1.5\" marker-end=\"url(#a-ink)\"/><text x=\"800\" y=\"223\" font-size=\"12\" style=\"fill:var(--ink-2)\">时间 t</text><line x1=\"420\" y1=\"70\" x2=\"420\" y2=\"206\" stroke-dasharray=\"5,4\" style=\"stroke:var(--accent);stroke-width:1.8\"/><text x=\"420\" y=\"223\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">t1: Store 1 落盘可见</text><line x1=\"650\" y1=\"70\" x2=\"650\" y2=\"206\" stroke-dasharray=\"5,4\" style=\"stroke:var(--accent);stroke-width:1.8\"/><text x=\"650\" y=\"223\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">t2: Store 2 落盘可见</text><text x=\"34\" y=\"100\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load 1 / Load 2</text><rect x=\"205\" y=\"84\" width=\"215\" height=\"22\" rx=\"3\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.3\"/><circle cx=\"205\" cy=\"95\" r=\"4\" style=\"fill:var(--r-causes)\"/><text x=\"216\" y=\"99\" font-size=\"11.8\" style=\"fill:var(--ink)\">监视窗口：全程不得收 Invalidate</text><rect x=\"420\" y=\"84\" width=\"145\" height=\"22\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.3\"/><text x=\"434\" y=\"99\" font-size=\"11.8\" font-weight=\"bold\" style=\"fill:var(--ok)\">t1 后毕业安全</text><text x=\"34\" y=\"138\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Load 3 (在S2后)</text><rect x=\"260\" y=\"122\" width=\"390\" height=\"22\" rx=\"3\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.3\"/><circle cx=\"260\" cy=\"133\" r=\"4\" style=\"fill:var(--r-causes)\"/><text x=\"288\" y=\"137\" font-size=\"11.8\" style=\"fill:var(--ink)\">连续监视窗口：跨过 t1，一直盯到 t2（Store 2 落盘）才结束</text><rect x=\"650\" y=\"122\" width=\"145\" height=\"22\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.3\"/><text x=\"668\" y=\"137\" font-size=\"11.8\" font-weight=\"bold\" style=\"fill:var(--ok)\">t2 后才毕业</text><text x=\"34\" y=\"176\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">若允许 S→L (TSO)</text><rect x=\"205\" y=\"160\" width=\"198\" height=\"22\" rx=\"3\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.5\"/><circle cx=\"205\" cy=\"171\" r=\"4\" style=\"fill:var(--ok)\"/><text x=\"216\" y=\"175\" font-size=\"11.8\" font-weight=\"bold\" style=\"fill:var(--ok)\">不设窗口！偷跑完立刻退休</text><text x=\"434\" y=\"175\" font-size=\"12\" style=\"fill:var(--ink-2)\">哪怕 t1 前收到 Invalidate 也不算违例，不重跑</text><rect x=\"20\" y=\"244\" width=\"820\" height=\"228\" rx=\"7\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.4\"/><text x=\"34\" y=\"265\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">② Store → Store：禁止插队写数据，但允许提前发 GetM 预取独占权（不污染全网）</text><rect x=\"34\" y=\"280\" width=\"132\" height=\"98\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><polygon points=\"34,361 44,367 34,373\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"48\" y=\"371\" font-size=\"11\" style=\"fill:var(--ink-3)\">CLK</text><text x=\"44\" y=\"300\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">ROB（提交）</text><text x=\"44\" y=\"323\" font-size=\"12.5\" style=\"fill:var(--ink)\">1. Store 1</text><text x=\"44\" y=\"345\" font-size=\"12.5\" style=\"fill:var(--ink)\">2. Store 2</text><path d=\"M166,328 H210\" style=\"fill:none;stroke:var(--ink);stroke-width:2\" marker-end=\"url(#a-ink)\"/><text x=\"171\" y=\"320\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">按序</text><rect x=\"212\" y=\"278\" width=\"232\" height=\"102\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><polygon points=\"212,363 222,369 212,375\" style=\"fill:none;stroke:var(--ink);stroke-width:1.5\"/><text x=\"226\" y=\"373\" font-size=\"11\" style=\"fill:var(--ink-3)\">CLK</text><text x=\"224\" y=\"298\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">FIFO Store Buffer（严禁插队）</text><rect x=\"222\" y=\"308\" width=\"102\" height=\"42\" rx=\"3\" style=\"fill:var(--marker);stroke:var(--r-causes);stroke-width:1.3\"/><text x=\"230\" y=\"325\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">队尾: Store 2</text><text x=\"230\" y=\"342\" font-size=\"11.5\" style=\"fill:var(--r-contrast)\">数据锁住禁写</text><rect x=\"332\" y=\"308\" width=\"102\" height=\"42\" rx=\"3\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.3\"/><text x=\"340\" y=\"325\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--ink)\">队头: Store 1</text><text x=\"340\" y=\"342\" font-size=\"11.5\" style=\"fill:var(--accent)\">优先刷入缓存</text><path d=\"M444,328 H524\" style=\"fill:none;stroke:var(--ink);stroke-width:2.2\" marker-end=\"url(#a-ink)\"/><line x1=\"476\" y1=\"334\" x2=\"484\" y2=\"322\" style=\"stroke:var(--ink);stroke-width:1.4\"/><text x=\"452\" y=\"318\" font-size=\"11.5\" style=\"fill:var(--ink-2)\">按 FIFO 写入</text><rect x=\"526\" y=\"278\" width=\"298\" height=\"102\" rx=\"5\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.8\"/><text x=\"538\" y=\"298\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">L1 Data Cache（对全网可见）</text><rect x=\"538\" y=\"307\" width=\"274\" height=\"24\" rx=\"3\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.1\"/><text x=\"546\" y=\"323\" font-size=\"12\" style=\"fill:var(--ink)\">Line 1：Store 1 拿到 M 态并写入新值</text><rect x=\"538\" y=\"337\" width=\"274\" height=\"34\" rx=\"3\" style=\"fill:var(--paper);stroke:var(--rule);stroke-width:1.1\"/><text x=\"546\" y=\"352\" font-size=\"12\" style=\"fill:var(--ink)\">Line 2：可提前预取为 M 态（仍存旧值）</text><text x=\"546\" y=\"366\" font-size=\"11\" style=\"fill:var(--ink-2)\">若排队时 M 被抢走，轮到时再发 GetM，零污染</text><path d=\"M273,380 V414 H640 V382\" stroke-dasharray=\"5,4\" style=\"fill:none;stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#a-acc)\"/><text x=\"285\" y=\"408\" font-size=\"12\" font-weight=\"bold\" style=\"fill:var(--accent)\">唯一允许的偷跑：发 Speculative GetM 提前抢权限（绝不提前写数据）</text><rect x=\"34\" y=\"432\" width=\"790\" height=\"28\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--rule);stroke-width:1.2\" stroke-dasharray=\"4,3\"/><text x=\"46\" y=\"450\" font-size=\"12\" style=\"fill:var(--ink-2)\">若模型「允许 Store → Store 重排」（如 RISC-V / ARM）：Store Buffer 改为乱序写缓冲，Store 2 命中时可直接插队先落盘！</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "### 一、核对你的「不允许 `Store → Load`」推导（对了 95%，补齐 1 个极隐蔽的边界）\n\n你对时间段 `[0, t1]` 和 `[t1, t2]` 的划分**完全精准**：\n- `Load 1`、`Load 2` 只要在 `Store 1` 落盘时刻 `t1` 之前偷跑了，就必须接受监视直到 `t1`；过了 `t1` 它们就正式「毕业」了，落在 `[t1, t2]` 区间内执行天然合法。\n- `Load 3` 因为排在 `Store 2` 后面，所以哪怕它早在 `t1` 之前就偷跑读了，它的监视窗口也是**从偷跑那一刻一路拉通到 `t2`（`Store 2` 落盘）**才关闭。\n\n**唯一要补齐的隐藏边界**：你说「`原来读到的数据和现在还一致 => S/E/M，不一致 => I`」，这里藏着一个**「`S → I → S` 掉包陷阱」**：\n- 假设 `Load 1` 偷跑读到 `Y = 0`（此时本核 Cache 为 `S` 态）；\n- 在 `t1` 之前，Core B 把 `Y` 改成了 `99`（本核收到 `Invalidate(Y)`，变成 `I` 态）；\n- 紧接着在 `t1` 之前，本核另一条指令又读了一次 `Y`，把最新的 `Y = 99` 重新拉回本核 Cache（状态又变回了 `S` 态！）。\n\n如果硬件只在 `t1` 那一拍回头瞄一眼「现在是不是 `S/E/M`」，就会被骗过去！所以真实硬件监听的是**窗口期间有没有发生过 `Invalidate` / 驱逐事件（Event）**，而不是只看窗口结束时的最终状态。\n\n---\n\n### 二、那「允许 `Store → Load` 重排（如 x86-TSO）」意味着什么？\n\n一句话：**直接把 `Store 1` 给后面 `Load` 设的那道监视窗口撤掉！**\n\n- **对外语义上**：`Load 1`、`Load 2` 被法律允许「逻辑上抢在 `Store 1` 之前生效」。\n- **硬件执行上**：`Store 1` 进了 **Store Buffer** 慢慢排队，而 `Load 1`、`Load 2` 偷跑读完 `L1 Cache` 后**不需要等 `t1`**，轮到 ROB 队头就**直接退休**，也不需要在 Load Queue 里因为 `Store 1` 而盯防。哪怕在 `t1` 之前别核发来了 `Invalidate(Y)`，也不算违例、绝不触发重跑！（注：如果该模型仍禁止 `Load → Load`，`Load 2` 只需盯防到 `Load 1` 读完，不必等 `Store 1`。）\n\n---\n\n### 三、为什么「不允许 `Store → Store`」绝不能像 Load 那样「偷跑写入再校验」？\n\n假设 `Store 2` 真的像你设想的那样「先偷跑把新值写进 L1 Cache，等 `Store 1` 写完再回头看 `Store 2` 还是不是 `M` 态」——马上就会出大事故：\n1. `Store 2` 把 `Data = 99` 偷跑写进本核 L1 Cache（此时 `Store 1` 还没写完）；\n2. 别的核 Core B 跑过来读 `Data`（读到了 `99`），或者哪怕 Core B 没修改 `Data`（本核只是从 `M → S`，甚至压根没人动过 `Data`），Core B 紧接着去读 `Store 1` 的地址，读到了**旧值**；\n3. 全网已经观测到了「**先 `Store 2`、后 `Store 1`**」的违规顺序！此时 `Store 1` 就算写完，你也**不可能时光倒流把 Core B 已经读走并算完的 `99` 收回来**。\n\n所以真实硬件对 `Store → Store` 遵循铁律：**数据落盘绝不偷跑，但权限可以提前预取**：\n- **数据落盘（Data Commit to Cache）**：`Store Buffer` 严格按 **FIFO（先进先出）** 顺序把数据刷进 `L1 Cache`，`Store 1` 没落盘，`Store 2` 的新数据死活锁在 Store Buffer 里，对外界完全隐身。\n- **权限预取（Speculative `GetM` / RFO，Read For Ownership）**：`Store 2` 在排队期间虽然不能写数据，但硬件可以**提前发 `GetM` 把目标缓存行的独占权 `M` 态先抢回本核 L1 Cache**（里面存的还是旧值！）。如果排队期间 `M` 态被别核抢走变成 `I` 或 `S`，完全没关系——因为新数据还没写进去，零污染，轮到 `Store 2` 排到队头时再发一次 `GetM` 抢回来写就行！"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "禁止 Store → Load (SC)"
+        },
+        {
+          "name": "允许 Store → Load (TSO)"
+        },
+        {
+          "name": "禁止 Store → Store (SC/TSO)"
+        },
+        {
+          "name": "允许 Store → Store (弱模型)"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "能否提前偷跑执行？",
+          "values": [
+            "能：提前读 L1 Cache",
+            "能：提前读 L1 Cache",
+            "数据不能写；仅能提前发 GetM 抢权限",
+            "能：Store 2 命中时可直接插队写进 L1"
+          ]
+        },
+        {
+          "aspect": "核心硬件机制",
+          "values": [
+            "Load Queue + Snoop 被动监听窗口",
+            "Store Buffer 放行，不设跨 Store 窗口",
+            "严格 FIFO Store Buffer 按序落盘",
+            "非 FIFO / 乱序合并 Write Buffer"
+          ]
+        },
+        {
+          "aspect": "窗口/排队结束时机",
+          "values": [
+            "前面 Store 彻底落盘 (t1/t2) 且本 Load 退休",
+            "Load 读完即可退休，不等 Store 落盘",
+            "前面 Store 拿到 M 态并彻底写完",
+            "各自独立落盘，互不等待"
+          ]
+        },
+        {
+          "aspect": "期间收到别核 Invalidate 怎么办？",
+          "values": [
+            "判定违例 → Flush / Replay 整段重跑",
+            "合法不违例 → 无事发生",
+            "零污染 → 轮到队头时重发 GetM 即可",
+            "不涉及重排违例（仅走正常一致性）"
+          ]
+        }
+      ],
+      "bottom": "一句话总规律：Load 靠「先偷跑 + 被动监听反悔」提速；Store 因为泼水难收，只能靠「FIFO 管住数据落盘 + 提前预取权限」提速。"
+    },
+    {
+      "t": "fold",
+      "title": "延伸与关联：顺便拆解你括号里关于 MESI 状态的细节猜想（M 态会不会变成 E 态？）",
+      "md": "你在最后括号里顺手推了一句：`I 代表别核写了，S 代表别核拉走改过，E 有可能是别人改过之后 repl 了然后这次 load read exclusively？`——这里顺便帮你把 **MESI 状态转换** 校准到 100% 严谨：\n\n1. **如果本核手里拿着 `M` 态（Modified，独占且脏），外部其他核的操作只能把它变成两种状态**：\n   - **别核发读请求（`GetS` / `BusRd`）** → 本核把最新脏数据提供出去（并写回内存或交由缓存间转发），本核从 **`M → S`**（注意：此时别核只是**读**，还没改过数据）。\n   - **别核发写请求（`GetM` / `BusRdX`）** → 本核把数据交出并作废自己的副本，本核从 **`M → I`**（说明别核要改数据了）。\n2. **本核的 `M` 态绝不会因为别核的操作直接变成 `E` 态**：\n   - `E`（Exclusive，独占且干净）**只能在本核自己发生读缺失（Read Miss）且总线上没有任何其他核持有该行**时才会进入。\n   - 所以如果要从 `M` 变成 `E`，中间一定经过了「本核先变成 `I`（被别核写走或被本核自己替换写回内存）→ 之后本核再次发读请求且别核刚好都没有该行 → 重新进入 `E`」的完整链条——这同样证明了上面讲的结论：**判断期间有没有出事，必须盯住中间有没有触发过 `Invalidate / Eviction` 事件，绝不能只看最后一眼的 MESI 字母！**"
+    }
+  ],
+  "marks": [
+    {
+      "start": 1638,
+      "end": 1700,
+      "text": "所以真实硬件监听的是窗口期间有没有发生过 Invalidate / 驱逐事件（Event），而不是只看窗口结束时的最终状态。"
+    },
+    {
+      "start": 1705,
+      "end": 1741,
+      "text": "「允许 Store → Load 重排（如 x86-TSO）」意味着什么"
+    },
+    {
+      "start": 1747,
+      "end": 1779,
+      "text": "直接把 Store 1 给后面 Load 设的那道监视窗口撤掉！"
+    },
+    {
+      "start": 1950,
+      "end": 1991,
+      "text": "哪怕在 t1 之前别核发来了 Invalidate(Y)，也不算违例、绝不触发重跑"
+    },
+    {
+      "start": 2815,
+      "end": 2903,
+      "text": "禁止 Store → Load (SC)允许 Store → Load (TSO)禁止 Store → Store (SC/TSO)允许 Store → Store (弱模型)"
+    }
+  ]
+}
