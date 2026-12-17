@@ -1,0 +1,30 @@
+{
+  "id": "mxryjn66ak4t",
+  "at": "2026-12-17T19:33:57.390Z",
+  "q": "那针对这个 PR 和整个 PR stack 的 scope，https://github.com/Faire/backend/pull/342816/changes/9c3f4968a9892777543bd38793e78d33633a852c，答案是？",
+  "thread": "mxryg1jz62ku",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "结论非常明确：**都可以改成 `internal`**——也就是把 `DbShippingProductOptionPrice` 整个实体类和里面的嵌套主键类 `ShippingProductOptionPriceId` **一起标成 `internal`**；而且顺着整条 M1 PR stack，把 6 张副本实体类统一成 `internal` 是最干净的做法。"
+    },
+    {
+      "t": "text",
+      "md": "核对完你 PR #342816 和整条 stack（#338540、#342532、#338548）的代码与构建配置，改成 `internal` 完全可行，原因有三条：\n\n1. **都在同一个 Bazel Target（构建目标，Kotlin 里就是 `internal` 的可见性边界）里**：6 张副本实体、模块注册类（`ShippingProductReplicationEntitiesModule`、`ShippingCatalogsEntitiesModule`）和后面的事件消费者（`ShippingProductOptionBatchReplicatedEntityEventConsumer` 等，本身就已经是 `internal`）全都编译在 `shipping` 主构建目标里；测试目标也都配置了 **`associates`（Kotlin 友元模块，允许测试代码访问主模块的 `internal` 类）**，所以生产代码和测试代码都完全看得到。\n2. **框架和注册模块都不要求 `public`**：Hibernate 和 `@YawnEntity` 都原生支持 `internal` 实体类（`ttzhou` 贴给你的 `layout` 里的 `DbProductOptionPrice` 就是现成先例）；`ShippingProductReplicationEntitiesModule` 虽然自己是公开的，但对外声明的类型是父类 `DbEntity`，往集合里塞 `internal` 子类的引用在 Kotlin 里完全合法。\n3. **符合最小可见性，且以后易放难收**：副本表本来就是 `shipping` 自己私有的本地缓存，未来 M2/M3 读它也都在 `shipping` 内部；你自己在 #338548 里给这个类写的构造器、`sync`、`Factory` 本来也全是 `internal`。万一以后真有别的构建目标要读，把 `internal` 改成 `public` 只要删一个词，反过来收紧就难多了。"
+    },
+    {
+      "t": "text",
+      "md": "不过动手改的时候，有 **2 个 Kotlin 编译器的联动坑** 要提前避开：\n\n- **PR #342816 内部必须一起改**：外层 `DbShippingProductOptionPrice` 的 `cid` 属性引用了 `ShippingProductOptionPriceId`，不能“外层 `public` + 里层 `internal`”，否则编译器会报错；必须外层实体类和嵌套主键类**同时标 `internal`**。\n- **下游 PR #342532 里的父实体必须跟着改**：你在 #342532 的 `DbShippingProductOption` 里声明了 `@OneToMany` 的 `var prices: MutableList<DbShippingProductOptionPrice>`。如果 #342816 把价格实体改成 `internal` 而父实体还是 `public`，rebase 到 #342532 时 Kotlin 会直接报错（公开属性不能暴露 `internal` 类型）。所以顺手把 stack 里其余实体类（`DbShippingProduct`、`DbShippingProductOption`、`DbShippingProductOptionVariation` 等）也统一改成 `internal` 就彻底对齐了。"
+    },
+    {
+      "t": "fold",
+      "title": "PR Stack 联动清单 & 回复 ttzhou 参考",
+      "md": "**1. 整条 PR Stack 建议统一改动：**\n- **#342816（当前 PR）**：`internal class DbShippingProductOptionPrice` + `internal data class ShippingProductOptionPriceId`。\n- **#338540 / #342846 / #342532 / #342546（同 stack 其余实体 PR）**：把 `DbShippingProduct`、`DbShippingProductOption`、`DbShippingProductOptionVariation` 及 fulfillment preferences 实体类也统一标成 `internal`（既解决 #342532 里 `prices` 属性的可见性编译报错，也让 6 张副本表风格一致）。\n- **#338548（消费者 PR）**：消费者和组件测试都在同一个 `:shipping` 模块或 `associates` 里，不需要额外改访问权限。\n\n**2. 可以直接这样回复 `ttzhou`：**\n> Good catch — both the model class and the nested ID class can be `internal`. All replica entities and their consumers live in the same `:shipping` target (and tests have it in `associates`), and nothing outside `shipping` should touch these replica tables. I'll make `DbShippingProductOptionPrice` and `ShippingProductOptionPriceId` `internal` here, and do the same across the rest of the replica entity PRs in this stack."
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么 ttzhou 会特意追问这一句",
+      "md": "- **他在担心什么**：防止把服务内部存储细节默认暴露成 `public` API（**API Surface Creep，接口面无意膨胀**）。一旦实体类是 `public`，日后其他子模块或跨团队代码可能会顺手 import 并直接耦合你的表结构，到时候改表就成了跨模块破坏性变更。\n- **这次卡在哪一维**：落在 **局部语境 / Codebase 既有 Pattern** + **底层编译规则**——在单仓库（Monorepo）+ Bazel 环境下，判断一个类能不能标 `internal`，看的是「调用方和它在不在同一个 Bazel `kt_jvm_library` 目标（或其 `associates` 里）」，而不是凭感觉猜“别的目录会不会用到”。\n- **下次提前自问**：新建数据库实体、内部 Helper 或注册组件前，先顺手问一句：**「所有读写它的代码都在当前 Bazel target（和 `associates` 测试）里吗？」** 只要答案是肯定的，默认起手写 `internal`，等真的有跨 target 需求再放开。"
+    }
+  ]
+}
