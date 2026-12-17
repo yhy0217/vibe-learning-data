@@ -1,0 +1,86 @@
+{
+  "id": "mxr7koi83hjv",
+  "at": "2026-12-17T06:58:56.144Z",
+  "q": "请你给我解释 https://github.com/Faire/backend/pull/338540 和子 stack下的所有 review - 给我解释有什么需要修改和注意的 patterns",
+  "thread": "mxgchldcyosm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "`#338540` 和它上面的 6 个子 PR 组成了一条完整的 **7 层 Stacked PRs（层叠 PR 链）**：底层 5 个极小纯实体 PR（`#338540` → `#342816` → `#342846` → `#342532` → `#342546`）+ 顶层 2 个消费者与真库测试 PR（`#338548` → `#334352`）。目前绝大多数 Review 意见都已经被你消化落实，**眼下真正需要动手处理的有 3 件事**：① 顺手 Resolve 掉 `#338540` 和 `#342816` 上已经改完但还开着的 3 条人工评论线程；② 把 3 个已经按新规范瘦身完的纯实体 Draft PR 转 Ready 推进合入；③ 提前检查顶层 `#338548`（+1,564 行）和 `#334352` 的测试模块——我刚核对过 `#338548` 的 diff，里面**确实还没加 `ReusableTestModule` 和 `misk_reuse_injector = True`**，很可能会再次触发同一个 CI 性能 Review。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "PR 与层级"
+        },
+        {
+          "name": "当前状态"
+        },
+        {
+          "name": "收到的 Review 核心"
+        },
+        {
+          "name": "你现在要做的动作"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "1. #338540（DbShippingProduct + 模块骨架）",
+          "values": [
+            "Ready，ttzhou & AI 已 Approve，已进 Trunk Merge",
+            "ttzhou/becassel 要求拆小并删冗余 CRUD 测试；hasRelevantChanges 挪去后续 PR；AI 提过币种解析与组件测试复用",
+            "代码已达标；去点 Resolve 关掉已过时的 1 条 ttzhou 线程（r4953452584）"
+          ]
+        },
+        {
+          "aspect": "2. #342816（DbShippingProductOptionPrice）",
+          "values": [
+            "Ready，AI 已 Approve，等人工 Approve",
+            "ttzhou 要求把未用的 normalize/helper 挪去后续 PR；AI 报 P1“有金额无币种”半残行",
+            "逻辑已挪去 #338548 并修好；回复并 Resolve 两条 ttzhou 线程，ping 复审"
+          ]
+        },
+        {
+          "aspect": "3–5. #342846 / #342532 / #342546（Variation / Option / Prefs+Barcode）",
+          "values": [
+            "均为 Draft，0 条 Review",
+            "已严格按新规范做成极简纯实体 PR（86–153 行），无多余逻辑",
+            "直接转 Ready 推进 Review，基本都是秒过体量"
+          ]
+        },
+        {
+          "aspect": "6. #338548（Product & Option 消费者 + 测试）",
+          "values": [
+            "Ready（+1,564 行），AI 已 Approve，等人工 Review",
+            "AI 报 P1“跳过无关改动不升 sourceVersion 的跨批乱序窗口”，已合理说明并 Resolved",
+            "① 补 ReusableTestModule + misk_reuse_injector = True；② 评估是否按需再拆小或在 PR 描述标清“490 行业务 + 1070 行测试”"
+          ]
+        },
+        {
+          "aspect": "7. #334352（FulfillmentPreferences 消费者 + 测试）",
+          "values": [
+            "Draft（+759 行），0 条 Review",
+            "尚未触发人工/AI Review",
+            "同步检查测试复用配置与非空/脏数据边界，等 #338548 稳住后转 Ready"
+          ]
+        }
+      ],
+      "bottom": "整个 Stack 的演进规律非常清晰：底层实体 PR 越“薄、纯、无死代码”，越容易被秒 Approve；所有业务逻辑、数据清洗和端到端测试都集中压在顶层消费者 PR 里一起接受检验。"
+    },
+    {
+      "t": "text",
+      "md": "### 一、逐个 PR 讲透每一条 Review 的来龙去脉\n\n#### 1. `#338540`（底座 PR，已获 `ttzhou` 与 AI Approve）\n这个 PR 经历了从“大而全”到“极简底座”的蜕变，一共收到 4 组关键意见：\n- **人工 Review（`ttzhou` + `becassel`）：删掉低价值 CRUD 测试 + 按依赖模型拆 PR**\n  - 之前 PR 里混了 6 张实体和一大批“写进去再读出来看能不能读到”的持久化测试。`becassel` 直言这类测试**信噪比低（Low Signal-to-Noise）**——本质上是在测 Hibernate 框架本身有没有坏，而不是测你的业务逻辑；加上文件太多难审，建议拆成多个小 PR。\n  - **现状**：你已经按“一组依赖模型一个 PR”拆成了 5 个 90–150 行的小 PR，效果立竿见影，`ttzhou` 直接点赞 `nice! 🚀`。\n- **人工 Review（`ttzhou`）：纯模型 PR 里不要提前塞没人调用的业务方法**\n  - `ttzhou` 看到 `DbShippingProduct.kt` 里带了 `hasRelevantChanges`（当时还没有消费者调它），建议挪去后面的消费者 PR；顺便问了一嘴要不要改名叫 `shouldSync`。\n  - 你用仓库先例稳稳顶了回去（`layout` 和 `catalogs` 里的 `DbReplicatedEntity` 统一叫 `hasRelevantChanges`），`ttzhou` 立刻买账，只要求把方法挪去后面的消费者 PR。\n  - **待收尾**：代码已经挪去 `#338548`，但 GitHub 上这条评论线程（`r4953452584`）还处于未 Resolve 状态，顺手点掉避免卡住 merge check。\n- **AI Review（P3）：组件测试每次重启 Misk 容器和 CRDB 迁移**\n  - 当时的持久化测试用了匿名 `KAbstractModule`，且 `BUILD.bazel` 没配 `misk_reuse_injector = True`，导致每个 `@Test` 方法都要从零启动一次注入器、重跑一遍 CRDB 建表迁移，白白拉长 CI。\n  - 虽然那个测试文件后来在 `#338540` 里删掉了，但**这个坑在你后面 `#338548` 的新组件测试里又原样出现了**（下面 Pattern 3 会专门提醒）。\n\n#### 2. `#342816`（`DbShippingProductOptionPrice`，Ready，AI 已 Approve）\n- **人工 Review（`ttzhou`）：同样原则——未用的 `normalize` 和 helper 挪走**\n  - `ttzhou` 在 `DbShippingProductOptionPrice.kt` 留了两条短评（`Move to later PR` 和 `What is this needed for?`）。你已经把 `Factory.normalize`、`sync(spec)`、`hasRelevantChanges(spec)` 全挪去了 `#338548`，现在 `#342816` 只剩 86 行纯实体。\n  - **待收尾**：那两条线程（`r4954975728`、`r4954977740`）还是未 Resolve，回复一句“Moved to #338548”并 Resolve 后 ping `ttzhou` 就能秒过。\n- **AI Review（P1 连续演进）：货币解析从“炸事件”到“混币种”再到“半残行”**\n  - 这是一次教科书级别的边界 Bug 演进，完整经历了三版：\n    1. **v1**：直接调 `CurrencyUnit.of(raw)` → 上游来一个非法币种字符串就抛异常，把整条 Option 事件（连带正常的价格和变体）全炸掉；\n    2. **v2**：加了 `runCatching`，但批发币种为空或非法时 fallback 去读 `retailPrice.currency` → **P1 严重 Bug**，如果批发价和零售价币种不同，就会把比如欧元的分值标成美元存进库；\n    3. **v3**：去掉了零售价 fallback，但如果 `parseCurrency` 返回 `null` 时还照样把 `wholesalePriceCents` 存进去 → **依然是 P1 Bug**，留下“有金额无币种”的半残行，别的读取方如果把 `null` 币种默认当 `USD`，还是会算错钱！\n  - **现状（已核对 `#338548` 最新 diff）**：你已经在 `#338548` 用最终正确写法修掉了——`val hasValidWholesalePrice = amountCents != null && currency != null`，两者必须同时合法才落库，否则双双置 `null`。可选小优化：遇到非空但解析失败的币种码时补一条 `warn` 日志，方便以后排查上游脏数据。\n\n#### 3. `#342846` / `#342532` / `#342546`（其余 3 个纯实体 Draft PR）\n- 我核对了 `#342532` 和 `#342546` 的 diff：全部保持在 86–153 行的纯实体声明（字段、复合主键、`@OneToMany(fetch = FetchType.LAZY)`、基础 `sync` 与模块注册），**完全没有混入未使用的业务方法**，非常符合 `ttzhou` 和 `becassel` 的口味，可以放心转 Ready。\n\n#### 4. `#338548` & `#334352`（顶层消费者 PR）\n- **AI Review（P1，`#338548` 已 Resolved）：跳过无关改动不推进 `sourceVersion` 的乱序窗口**\n  - AI 推演了一个很刁钻的时序：商品名字先后改过 `v1(A)` → `v2(B)` → `v3(A)`，假如跨批次乱序按 `v1`、`v3`、`v2` 到达——处理 `v3` 时因为名字还是 `A`（`hasRelevantChanges == false`）跳过了写库，`sourceVersion` 停在 `v1`；紧接着迟到的 `v2` 进来，因为 `2 >= 1` 通过版本校验，反而把名字写回旧值 `B`。\n  - 你的回应非常硬核且站得住脚：① 同批次内 `BatchReplicatedEntityUpdater.collapseEvents` 已经按最大版本号折叠，不会发生；② 跳过无关改动不写库正是 Gate 2 省掉 CRDB 写放大的核心设计（对齐 `layout` 既有消费者先例）；③ 跨批次恰好“改了又改回原值 + 乱序”属于极小概率事件，由 M1.1/M1.4 全量回填兜底自愈。AI 已经认可并给了 Approve。\n- **人工 Review 前你要提前防备的两件事**：\n  1. **测试启动性能坑**：我刚查了 `#338548` 的 diff，新加的 1,070 行组件测试里**既没有 `ReusableTestModule`，`BUILD.bazel` 里也没有 `misk_reuse_injector = True`**（大概率 `#334352` 也没加）。既然 AI 在 `#338540` 已经抓过一次，趁人工审之前先补上，能省掉一轮来回和大量 CI 时间。\n  2. **PR 体量观感**：`#338548` 目前 +1,564 行、15 文件。其实核心生产代码只有 ~490 行，大头是 1,070 行测试（其中 `OptionConsumerTest` 占 615 行）。建议在 PR 描述顶部加一行“Code breakdown: ~490 LOC prod + ~1,070 LOC component tests”帮 Reviewer 降心理压力；如果 `becassel`/`ttzhou` 还是嫌大，再按 `Product` 和 `ProductOption` 两个消费者一刀切开。"
+    },
+    {
+      "t": "text",
+      "md": "### 二、沉淀成 5 条以后都能直接套用的工程 Patterns\n\n1. **纯模型 PR 的「零死代码」原则（No Unused Helpers in Model PRs）**\n   - 拆分 Stacked PRs 时，底层实体 PR 只放“为了让它编译并注册进 Hibernate 所需的最小代码”（表结构映射、关系注解、模块注册）；任何 `hasRelevantChanges`、`normalize`、业务校验方法，**谁调用就放谁那个 PR**。这样 Reviewer 看底层 PR 时不需要脑补“这方法以后怎么用”，30 秒就能 Approve。\n2. **复合业务字段的「原子配对」原则（All-or-Nothing Invariant）**\n   - 像 `(amountCents, currency)`、`(lat, lng)`、`(startAt, endAt)` 这种拆开就没意义甚至会引发灾难的字段，**绝不能一个用新值、一个 fallback 借别人的值，也不能一个有值、一个为 `null`**。遇到脏数据时，要么整组丢弃/一起置 `null`（并打日志），要么明确失败告警，绝不制造“半残数据”。\n3. **组件测试默认开「注入器复用」（`ReusableTestModule` + `misk_reuse_injector = True`）**\n   - 在 Faire 的 Misk + CRDB 组件测试里，把测试模块写成 `ReusableTestModule` 并在 `BUILD.bazel` 开启 `misk_reuse_injector = True` 是标准做法（参考 `TestPalletShippingBrandEligibilityModule`）。否则 10 个 `@Test` 方法就会启动 10 次 Misk 和 10 轮建表迁移。同时只测**业务行为与边界条件**，不写“存进去再读出来”的框架 CRUD 测试。\n4. **最终一致性下的「写放大 vs 极罕见竞态」权衡（Explicit Trade-off）**\n   - Gate 2 跳过无关改动不写库，本质是用“极罕见跨批次 ABA 乱序靠回填自愈”，换取“日常 90%+ 无关改动 0 次 CRDB 写入”。碰到 Reviewer 或 AI 指出这种边缘竞态时，不要条件反射去加写库逻辑破坏原设计，而是讲清**三层防线（批内折叠 + 写放大收益 + 回填兜底）**并对齐仓库先例。\n5. **先例命名优先于个人偏好（Precedent-First Naming）**\n   - 像 `hasRelevantChanges` vs `shouldSync` 这类命名分歧，最省口舌的裁决标准不是“哪个听起来更好听”，而是“全仓同类接口（`DbReplicatedEntity`）都叫什么”。你在 `#338540` 里那句回复就是标准示范。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么 Reviewer 对“拆小 PR”和“挪走未用方法”这么执着",
+      "md": "- **他们在担心什么**：表面上是在挑行数和方法放哪，背后其实是在保护 **Review 认知带宽（Cognitive Load）与变更可验证性**——一个 1,500 行混着实体、业务清洗、低价值测试的 PR，审稿人很容易看疲惫而漏掉真正致命的 P1 Bug（比如这次的货币错配）；而把还没人调用的 helper 提前合进主干，在审稿那一刻根本无法验证调用方契约是否合理。\n- **这次卡在哪一维**：属于「局部语境 / Codebase 既有 Pattern（`ReusableTestModule`、`misk_reuse_injector`、`hasRelevantChanges` 惯例）」+「事前自问方法论（把复合字段当原子整体校验、按消费边界切分 PR）」。\n- **下次推 Stacked PR 前的 3 秒自查**：① 底层 PR 里有没有任何方法在这个 PR 内调用数为 0？有就挪去上层 PR；② 新写的 `componentTest` 有没有加 `ReusableTestModule` 和 `misk_reuse_injector = True`？③ 涉及金额/币种/单位转换时，有没有可能存出“一半合法、一半 null 或借用别字段”的半残行？"
+    }
+  ]
+}
