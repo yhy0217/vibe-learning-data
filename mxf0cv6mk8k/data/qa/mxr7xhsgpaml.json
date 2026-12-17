@@ -1,0 +1,74 @@
+{
+  "id": "mxr7xhsgpaml",
+  "at": "2026-12-17T07:08:53.968Z",
+  "q": "你认为现有的 tests 是否能够进一步压缩，现在他们反馈有很多 redundant logics",
+  "thread": "mxgchldcyosm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**能，而且可以非常干净地砍掉约 55%～60%（3 个消费者测试文件从 ~1,490 行直接压到 ~600 行），同时真正有价值的业务保护一点都不丢。** 我刚把 `#338548` 和 `#334352` 里全部 29 个测试方法拉出来对照了一遍，Reviewer 说“redundant logics”完全切中要害：近一半测试要么把**同一个共享过滤器抄了 3 遍**，要么在测 **Hibernate / `core-events` 平台框架本身**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "测试类别"
+        },
+        {
+          "name": "现在在 3 个文件里的数量"
+        },
+        {
+          "name": "为什么冗余"
+        },
+        {
+          "name": "建议动作（删 / 并 / 留）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "1. Gate 1 过滤测试（kill switch / 负缓存 / FBF 凭证 / per-brand 灰度）",
+          "values": [
+            "共 11 个重型 CRDB 测试（3 个文件各抄一遍）",
+            "3 个消费者调的是同一个共享类 ShippingProductReplicationEventFilter；且凭证过滤在 #338505 已测过",
+            "抽 1 份几十行的纯单测测透 Filter；每个消费者组件测试只留 1 个最小接线验证（或并入主测试）"
+          ]
+        },
+        {
+          "aspect": "2. “写了能通过 CrdbDefaultCustom 读出来”测试",
+          "values": [
+            "共 3 个测试（每文件 1 个）",
+            "纯测 Hibernate 框架 CRUD，正是 becassel 在 #338540 点名说“不有趣”的测试；主测试已读写验证",
+            "全部直接删除（-3 个测试）"
+          ]
+        },
+        {
+          "aspect": "3. 框架自带的同批次乱序去重（collapseEvents）与同版本回填",
+          "values": [
+            "共 6 个测试（每文件各 2 个）",
+            "collapseEvents 是 core-events 平台轮子的能力；同版本回填可直接并入主生命周期测试的 1 步",
+            "删掉重复的 collapseEvents 测试；同版本回填合并进主生命周期测试（-5~6 个测试）"
+          ]
+        },
+        {
+          "aspect": "4. 核心业务主生命周期 + P1 币种边界 + 无 N+1 批量抓取 + 事务分片",
+          "values": [
+            "共 8 个测试（每消费者 1~4 个）",
+            "直接保护你自家写的子表对账、Ordering、P1 货币原子配对、防 400 SQL 退化和分片边界",
+            "全部死守保留，一个都不删！"
+          ]
+        }
+      ],
+      "bottom": "砍完后：#338548 的测试从 966 行压到 ~370 行，#334352 的测试从 525 行压到 ~220 行，同时把 PR #338548 整体体量从 +1,564 行拉回 ~900 行以内，Review 阻力会瞬间减半。"
+    },
+    {
+      "t": "text",
+      "md": "### 具体怎么动这三刀（直接可照着改）\n\n#### 第一刀：把共享过滤器抽出去测一次，别在 3 个 CRDB 组件测试里各抄一遍（最肥的一块）\n- `ShippingProductReplicationEventFilter` 是 3 个消费者共用的 **Gate 1 过滤组件**。现在 `ProductTest`、`OptionTest`、`PreferencesTest` 三个重型 CRDB 测试文件里，各自把 `kill switch off`、`warm negative cache hit`、`FBF brand filter`、`per-brand rollout` 抄了 3 份，一共 11 个测试。\n- **改法**：\n  1. 写 1 个轻量纯单测 `ShippingProductReplicationEventFilterTest`（不启 CRDB、毫秒跑完），把开关、灰度、负缓存、凭证过滤一次性测穿；\n  2. 3 个消费者组件测试里，各自只保留 **1 个极短的 Wiring Smoke Test**（比如“关闭开关或非 FBF 品牌时 0 写入”），证明它确实把请求交给了 `eventFilter` 就够了。\n\n#### 第二刀：删掉 3 个 `persisted ... is readable via CrdbDefaultCustom transactor`\n- 这 3 个测试做的事就是“发事件写进库 → 用 `CrdbDefaultCustom` 读出来看字段对不对”。但每个文件里本来就已经有主生命周期测试把每列和子表全断言了一遍；且 `becassel` 在 `#338540` 已经明确表态这类测试没有信息量。**直接全删，零损失。**\n\n#### 第三刀：瘦身框架重复测试（`same-batch out-of-order` & `same-version backfill`）\n- `same-batch out-of-order deduplication` 测的是 `core-events` 平台基类 `BatchReplicatedEntityUpdater.collapseEvents` 的功能，不是你写的业务逻辑。3 个消费者各测一遍完全没必要——最多在 `ProductTest` 里留 1 个兜底（或全删）。\n- `same-version backfill republish` 本质只是主生命周期测试里的一个状态转移（同版本号：无改动跳过、有改动更新），把它作为 2 步直接并进主生命周期测试即可，省掉 3 份重复的造数样板代码。\n\n#### 顺手确认：哪些是“黄金测试”，千万别误删\n- **各消费者的主生命周期测试**（插入 → 无关改动 0 写 → 相关改动更新 → 子表增删改与 `@OrderBy` 顺序 → 忽略旧版本）；\n- **Option 的非法/缺失币种测试**（锁死 AI 抓出的 P1 金额+币种原子配对）；\n- **Option 与 Preferences 的 `without N+1 selects` 计数测试**（防止以后有人动了 `@OneToMany` 导致 SQL 爆炸）；\n- **Option 与 Preferences 的 `chunks large batches` 事务分片测试**（锁死你自家写的分片边界逻辑）。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：高信噪比测试的一条核心原则（Test Once at the Right Layer）",
+      "md": "- **为什么 Reviewer 一眼觉得测试冗余**：当 3 个上层组件共用 1 个下层模块（`EventFilter`）或继承 1 个框架基类（`BatchReplicatedEntityEventConsumer`）时，如果在 3 个上层重型测试里把下层的所有分支全重测一遍，就会造成 **Cartesian Product Explosion（笛卡尔积膨胀：3 个消费者 × 4 个过滤条件 = 12 份几乎一模一样的重型测试）**，改一行过滤规则要改 12 个测试。\n- **通用法则（Test Once at the Owner Layer）**：**谁拥有这段逻辑，就在谁那一层彻底测透；上层调用方只测“接线正确 + 自己独有的逻辑”**。就像你已经用 `DbFulfillmentCredentialsTest` 测透了 SQL，消费者层就不需要再造 5 种凭证去重测 SQL。\n- **下次写测试前顺手自问**：这个 `@Test` 是在测**这个类自己写的分支**，还是在重测**它调用的公共模块 / 底层框架**？如果是后者，删掉或下沉到公共模块的纯单测里。"
+    }
+  ]
+}

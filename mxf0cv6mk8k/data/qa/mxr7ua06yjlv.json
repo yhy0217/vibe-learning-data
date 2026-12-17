@@ -1,0 +1,77 @@
+{
+  "id": "mxr7ua06yjlv",
+  "at": "2026-12-17T07:06:23.910Z",
+  "q": "请你给我总结一下这里涉及到的通用 coding patterns",
+  "thread": "mxgchldcyosm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "把 `#338505` 和 `#338540` 这整串 PR 的 Review 剥掉业务外壳，沉淀下来的其实是 **5 条放进任何后端项目都通用的 Coding Patterns（通用编码范式）**——核心就一句话：**让数据的合法性、API 的隐含条件、测试的覆盖面、以及每个 PR 的边界全部“显性化、无暗箱”**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "通用 Pattern"
+        },
+        {
+          "name": "核心规律（大白话）"
+        },
+        {
+          "name": "这次刚踩过的坑 / 对应场景"
+        },
+        {
+          "name": "以后写代码的动作"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "1. Atomic Invariant（复合字段原子配对）",
+          "values": [
+            "互相依赖的字段（金额+币种、经纬度、起止时间）必须作为整体生效：要么一起合法，要么一起置空/丢弃",
+            "批发币种非法时借用零售币种 fallback，或只存金额不存币种，造出“半残数据”",
+            "先校验整组条件（如 amount != null && currency != null），不满足就整组置 null 并打 warn 日志"
+          ]
+        },
+        {
+          "aspect": "2. Self-Documenting API（显性语义命名）",
+          "values": [
+            "只要方法内部偷偷加了过滤条件（未删除、未解绑、有效状态），方法名就必须明说出来，不能装作全量查询",
+            "findBrandTokensByVendor 内部偷偷过滤了 unlinkedAt IS NULL，和同文件兄弟方法约定不一致",
+            "把隐含条件写进名字（如 findLinkedBrandTokensByVendor），并在 KDoc 标清边界（如包含过期 token）"
+          ]
+        },
+        {
+          "aspect": "3. Negative Caching + Invalidation（负缓存配失效策略）",
+          "values": [
+            "把“查不到 / false”也存进缓存以挡住 99% 无效穿透；但同时必须明确“从无变有”时的失效路径",
+            "缓存了非 FBF 品牌的 false 10 分钟，却漏了新接入品牌时的主动 invalidate 入口",
+            "凡写负缓存，必须同步决定：加 cache.delete(key) 主动失效，或显式文档化“可接受 TTL 盲窗”"
+          ]
+        },
+        {
+          "aspect": "4. Behavior Testing & No Over-Mocking（测行为、不把胶水 mock 掉）",
+          "values": [
+            "只测业务规则和边界，不测框架 CRUD；Mock 切口别太靠外，免得把自家胶水逻辑跳过；重型测试复用容器",
+            "① 写了“写入再读出”的框架测试；② mock 整个 transactor 跳过了传参 lambda；③ 组件测试未复用注入器",
+            "用真 DB/Fake 测关键业务链路；自问“把实现里的常量改错，测试会挂吗”；组件测试默认开容器复用"
+          ]
+        },
+        {
+          "aspect": "5. Minimal Verifiable PR & Precedent-First（零死代码 PR + 先例优先）",
+          "values": [
+            "拆 Stacked PRs 时，底层 PR 不放本 PR 调用数为 0 的 helper；命名分歧先看全仓同类先例",
+            "纯实体 PR 里提前塞了没人调的 hasRelevantChanges 和 normalize；讨论 shouldSync 命名",
+            "谁调用 helper 就放谁的 PR，让底层 PR 30 秒可秒批；命名先搜全仓同类接口直接对齐"
+          ]
+        }
+      ],
+      "bottom": "这 5 条本质上都在做同一件事：消灭“隐含假设”——不让下游猜半残数据、不让调用方猜隐藏过滤、不让测试假装通过、不让 Reviewer 脑补未调用的代码。"
+    },
+    {
+      "t": "text",
+      "md": "所以，下次写完一段逻辑准备提 PR 前，顺手用这 5 句话过一遍筛子（**字段配对了吗？名字藏条件了吗？负缓存怎么失效？改错一行实现测试会挂吗？有没被调用的死代码吗？**），基本就能在 Reviewer 开口之前把 80% 的高频工程坑自己提前扫干净。"
+    }
+  ]
+}
