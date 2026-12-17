@@ -1,0 +1,64 @@
+{
+  "id": "mxrxnrdg2qqi",
+  "at": "2026-12-17T19:09:09.844Z",
+  "q": "ttzhou\n1 hour ago\nCan we nest it inside the model, since the one I think you are copying (from layout, using geo_key) is nested?\n\n@ttzhou\nttzhou\n1 hour ago\nbackend/layout/src/main/kotlin/com/faire/layout/persistence/DbProductOptionPrice.kt\n\nLine 42 in 85dc8ab\n\n internal data class ProductOptionPriceId( \n\n这个部分我应该怎么理解呢",
+  "thread": "mxgchldcyosm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "`ttzhou` 的意思非常简单：**你现在把复合主键类 `ShippingProductOptionPriceId` 写在了实体类外面（顶层类），他建议你照着 `layout` 里的先例，把它挪进 `DbShippingProductOptionPrice` 类的花括号里面，变成一个 Nested Class（嵌套类，写在宿主类里面的专属小类）**。"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "当前写法（Top-level Class）"
+        },
+        {
+          "name": "ttzhou 建议（Nested Class）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "代码放哪",
+          "values": [
+            "和 DbShippingProductOptionPrice 平级，直接露在 persistence 包顶层",
+            "写进 class DbShippingProductOptionPrice { ... } 里面"
+          ]
+        },
+        {
+          "aspect": "语义与归属",
+          "values": [
+            "看起来像一个独立的公共类型，包里会多出一堆零散的 *Id 类",
+            "一眼看出它是价格表专属的复合主键，不污染包命名空间"
+          ]
+        },
+        {
+          "aspect": "仓库一致性",
+          "values": [
+            "和借鉴了 geo_key 的 layout 先例写法不统一",
+            "和 layout 里的 DbProductOptionPrice.ProductOptionPriceId 保持一致"
+          ]
+        }
+      ],
+      "bottom": "功能上完全等价，Hibernate 照样工作；嵌套写法更干净、归属更明确，也对齐仓库先例。"
+    },
+    {
+      "t": "text",
+      "md": "动手改的时候只要注意 **3 个小细节**：\n\n1. **千万别加 `inner` 关键字**：在 Kotlin 里，不写 `inner` 的类叫 **Nested Class（静态嵌套类，不持有外部类实例的引用）**，Hibernate 能正常单独构造主键；一旦错写成 `inner class`，就会因为必须先有外部实体才能造主键而直接报错。\n2. **可见性跟着主类走**：`layout` 里是因为整个实体类本身就是 `internal`（仅当前模块可见），所以主键类也标了 `internal`；你的 `DbShippingProductOptionPrice` 是公开的（给下游消费者用），嵌套进去的 `data class` 保持公开即可。\n3. **顺手检查同链的 Stacked PR**：挪进去后，下游消费者 PR 里的 import 要从 `ShippingProductOptionPriceId` 改成 `DbShippingProductOptionPrice.ShippingProductOptionPriceId`；如果你这串 PR 里还有其他复合主键表（比如变体表、条码表），顺手统一成嵌套写法，Reviewer 会更满意。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么 Reviewer 会留意一个「类放外面还是放里面」的小问题？",
+      "md": "- **他在担心什么**：不是代码有 Bug，而是 **Namespace Hygiene（命名空间整洁）** 和 **Precedent Consistency（对齐仓库先例）**——只服务于单一实体的辅助类散落在包顶层会增加后续阅读者的认知噪音，且你已经借鉴了 `layout` 的 `geo_key`，顺手对齐它的结构能让跨服务代码风格统一。\n- **这次卡在哪一维**：**局部语境 / Codebase 既有 Pattern**（参考了先例的数据结构，但漏掉了它把复合主键嵌套在实体内的代码组织习惯）。\n- **下次提前自问**：每当新建一个辅助小类（比如复合主键、局部配置、内部参数对象），先问一句：「这个类型离开它的宿主类还有独立存在的意义吗？没有的话，优先嵌套进宿主类里。」"
+    }
+  ],
+  "marks": [
+    {
+      "start": 1371,
+      "end": 1431,
+      "text": "而是 Namespace Hygiene（命名空间整洁） 和 Precedent Consistency（对齐仓库先例）"
+    }
+  ]
+}
