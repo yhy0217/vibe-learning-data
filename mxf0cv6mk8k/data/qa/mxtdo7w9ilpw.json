@@ -1,0 +1,83 @@
+{
+  "id": "mxtdo7w9ilpw",
+  "at": "2026-12-18T19:25:11.289Z",
+  "q": "我没有很明白 - 请你用简单易懂的方式呈现以上解释",
+  "thread": "mxgchldcyosm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "把所有专业名词先放一边，用一句大白话就能听懂：**`products` 这张表在数据库里只有 1 份，但 `shipping` 服务里有两个互不串门的“数据库管理员”，一个专管写、一个专管读；每个管理员只认自己手里那本登记簿上的表，所以同一张表必须把名字同时抄进两本登记簿里。** 点开下面的步骤一步步看："
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "一步步看懂：为什么同一张表要在两处注册",
+      "alt": "五步白板演化图：用“一座仓库 + 两位各拿一本登记簿的管理员”比喻 CockroachDB 的 products 表与 @CrdbReadWrite、@CrdbDefaultCustom 两套互不相通的 SessionFactory。",
+      "steps": [
+        {
+          "say": "第一步：products 表在 CockroachDB 里只有唯一一张表，就像唯一一座仓库。代码不能自己进库，必须找数据库管理员（Transactor）代为读写。"
+        },
+        {
+          "say": "第二步：写端找管理员 A（@CrdbReadWrite）。事件消费者继承的公共基类焊死了找管理员 A，而 A 只认登记簿 A（ShippingProductReplicationEntitiesModule）。"
+        },
+        {
+          "say": "第三步：读端找管理员 B（@CrdbDefaultCustom）。Fulfillment 读代码被检查规则（Detekt）规定只准找管理员 B，而 B 只认登记簿 B（ShippingCatalogsEntitiesModule）。"
+        },
+        {
+          "say": "第四步：关键就在这堵墙——管理员 A 和 B 虽然连着同一张表，但两本登记簿（SessionFactory）完全隔离、互不相通。删掉上面那本，写端立刻报错“不认识这张表”。"
+        },
+        {
+          "say": "第五步：为什么不干脆让写端也改找管理员 B？因为公共基类焊死了 A，且 Detekt 禁止消费者所在的包用 B。所以两本都登记，是现行架构下唯一能跑通的做法。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 480\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-b\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-g\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L9,5 L0,9 z\" style=\"fill:var(--ok)\"/></marker></defs><g><rect x=\"448\" y=\"56\" width=\"140\" height=\"118\" rx=\"10\" fill=\"none\" stroke-width=\"3\" data-step=\"1-1\" style=\"stroke:var(--marker)\"/><path d=\"M456,74 C456,64 580,64 580,74 L580,156 C580,166 456,166 456,156 Z\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.5\"/><ellipse cx=\"518\" cy=\"74\" rx=\"62\" ry=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.5\"/><text x=\"472\" y=\"108\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">CockroachDB</text><text x=\"478\" y=\"128\" font-size=\"14\" style=\"fill:var(--ink)\">products 表</text><text x=\"470\" y=\"148\" font-size=\"13\" style=\"fill:var(--ink-2)\">唯一一座仓库</text></g><g data-step=\"2\"><rect x=\"10\" y=\"12\" width=\"422\" height=\"84\" rx=\"8\" fill=\"none\" stroke-width=\"3\" data-step=\"2-2\" style=\"stroke:var(--marker)\"/><rect x=\"14\" y=\"18\" width=\"122\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"35\" y=\"42\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">事件消费者</text><text x=\"24\" y=\"62\" font-size=\"13\" style=\"fill:var(--ink-2)\">写端·基类焊死</text><text x=\"34\" y=\"79\" font-size=\"13\" style=\"fill:var(--accent)\">只找管理员 A</text><line x1=\"136\" y1=\"54\" x2=\"162\" y2=\"54\" stroke-width=\"2\" marker-end=\"url(#a-b)\" style=\"stroke:var(--accent)\"/><rect x=\"166\" y=\"16\" width=\"262\" height=\"76\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent)\"/><text x=\"176\" y=\"36\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">管理员 A（@CrdbReadWrite）</text><rect x=\"176\" y=\"44\" width=\"242\" height=\"40\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--accent)\"/><text x=\"184\" y=\"61\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">登记簿 A</text><text x=\"184\" y=\"78\" font-size=\"12\" style=\"fill:var(--ink-2)\">ShippingProductReplicationEntitiesModule</text><path d=\"M428,54 L452,96\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#a-b)\" style=\"stroke:var(--accent)\"/></g><g data-step=\"3\"><rect x=\"10\" y=\"134\" width=\"422\" height=\"84\" rx=\"8\" fill=\"none\" stroke-width=\"3\" data-step=\"3-3\" style=\"stroke:var(--marker)\"/><rect x=\"14\" y=\"140\" width=\"122\" height=\"72\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"25\" y=\"164\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">Fulfillment 读端</text><text x=\"28\" y=\"184\" font-size=\"13\" style=\"fill:var(--ink-2)\">Detekt 规定</text><text x=\"34\" y=\"201\" font-size=\"13\" style=\"fill:var(--ok)\">只准找管理员 B</text><line x1=\"136\" y1=\"176\" x2=\"162\" y2=\"176\" stroke-width=\"2\" marker-end=\"url(#a-g)\" style=\"stroke:var(--ok)\"/><rect x=\"166\" y=\"138\" width=\"262\" height=\"76\" rx=\"6\" style=\"fill:var(--paper);stroke:var(--ok)\"/><text x=\"176\" y=\"158\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">管理员 B（@CrdbDefaultCustom）</text><rect x=\"176\" y=\"166\" width=\"242\" height=\"40\" rx=\"4\" style=\"fill:var(--sheet);stroke:var(--ok)\"/><text x=\"184\" y=\"183\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">登记簿 B</text><text x=\"184\" y=\"200\" font-size=\"12\" style=\"fill:var(--ink-2)\">ShippingCatalogsEntitiesModule</text><path d=\"M428,176 L452,134\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#a-g)\" style=\"stroke:var(--ok)\"/></g><g data-step=\"4\"><line x1=\"14\" y1=\"115\" x2=\"436\" y2=\"115\" stroke-width=\"2.5\" stroke-dasharray=\"6,4\" style=\"stroke:var(--r-contrast)\"/><rect x=\"114\" y=\"101\" width=\"224\" height=\"28\" rx=\"14\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:2\"/><rect x=\"110\" y=\"97\" width=\"232\" height=\"36\" rx=\"16\" fill=\"none\" stroke-width=\"3\" data-step=\"4-4\" style=\"stroke:var(--marker)\"/><text x=\"132\" y=\"120\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">两本登记簿完全隔离·互不相通</text></g><g data-step=\"5\"><rect x=\"452\" y=\"184\" width=\"132\" height=\"34\" rx=\"6\" style=\"fill:var(--ok);fill-opacity:0.15;stroke:var(--ok);stroke-width:1.5\"/><rect x=\"448\" y=\"180\" width=\"140\" height=\"42\" rx=\"8\" fill=\"none\" stroke-width=\"3\" data-step=\"5-5\" style=\"stroke:var(--marker)\"/><text x=\"462\" y=\"206\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ok)\">结论：两边都要写</text></g><line x1=\"14\" y1=\"230\" x2=\"586\" y2=\"230\" stroke-width=\"1\" style=\"stroke:var(--rule)\"/><g data-say=\"1\"><text x=\"16\" y=\"252\" font-size=\"15\" style=\"fill:var(--ink)\">1. products 表在 <tspan font-weight=\"bold\">CockroachDB</tspan> 里只有 1 张，像唯一一座仓库；</text><text x=\"16\" y=\"272\" font-size=\"15\" style=\"fill:var(--ink)\">代码必须通过管理员（<tspan font-weight=\"bold\">Transactor</tspan>）和他的登记簿才能读写。</text></g><g data-say=\"2\"><text x=\"16\" y=\"299\" font-size=\"15\" style=\"fill:var(--ink)\">2. 写端消费者继承的公共基类焊死了找<tspan font-weight=\"bold\">管理员 A（@CrdbReadWrite）</tspan>，</text><text x=\"16\" y=\"319\" font-size=\"15\" style=\"fill:var(--ink)\">A 只认登记簿 A（ShippingProductReplicationEntitiesModule）。</text></g><g data-say=\"3\"><text x=\"16\" y=\"346\" font-size=\"15\" style=\"fill:var(--ink)\">3. 读端 Fulfillment 被 <tspan font-weight=\"bold\">Detekt</tspan> 规定只准找<tspan font-weight=\"bold\">管理员 B（@CrdbDefaultCustom）</tspan>，</text><text x=\"16\" y=\"366\" font-size=\"15\" style=\"fill:var(--ink)\">B 只认登记簿 B（ShippingCatalogsEntitiesModule）。</text></g><g data-say=\"4\"><text x=\"16\" y=\"393\" font-size=\"15\" style=\"fill:var(--ink)\">4. 两本登记簿（<tspan font-weight=\"bold\">SessionFactory</tspan>）完全隔离、互不相通——</text><text x=\"16\" y=\"413\" font-size=\"15\" style=\"fill:var(--ink)\">删掉登记簿 A，写端找管理员 A 就会直接报错“不认识这张表”。</text></g><g data-say=\"5\"><text x=\"16\" y=\"440\" font-size=\"15\" style=\"fill:var(--ink)\">5. 写端也没法改找 B（基类焊死 + Detekt 禁止），所以<tspan font-weight=\"bold\">两处都注册</tspan></text><text x=\"16\" y=\"460\" font-size=\"15\" style=\"fill:var(--ink)\">不是写重了，而是现行架构下必须如此，你的代码不用改。</text></g></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "管理员 A（@CrdbReadWrite）"
+        },
+        {
+          "name": "管理员 B（@CrdbDefaultCustom）"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "谁来找它干活？",
+          "values": [
+            "事件复制消费者（负责把商品写进库）",
+            "Fulfillment / ShipBob 业务代码（负责读库）"
+          ]
+        },
+        {
+          "aspect": "它看哪本登记簿？",
+          "values": [
+            "ShippingProductReplicationEntitiesModule",
+            "ShippingCatalogsEntitiesModule"
+          ]
+        },
+        {
+          "aspect": "如果删掉这本登记簿会怎样？",
+          "values": [
+            "消费者写库时直接报错 Not an entity",
+            "业务代码读库时直接报错 Not an entity"
+          ]
+        },
+        {
+          "aspect": "仓库里的现成先例",
+          "values": [
+            "DbShippingInventoryLocation（写入走 A）",
+            "DbShippingInventoryLocation（读取走 B）"
+          ]
+        }
+      ],
+      "bottom": "一句话记住：两位管理员管的是同一张 CRDB 表，但各自只认自己的登记簿，少写哪一本都会崩。"
+    },
+    {
+      "t": "text",
+      "md": "所以回过头看 B-Klassen 的那句评论，现在就完全透明了：\n- **他为什么问这句话？** 他在 `ShippingProductReplicationEntitiesModule` 这一行看到了普通基类 `AbstractEntitiesModule`，误以为你没把表放进始终安装的纯 CRDB 模块（或者以为写端也能直接走纯 CRDB 模块）。\n- **你需要改代码吗？** **不需要。** 你已经在两本登记簿里都写上了 `DbShippingProduct`，和仓库里已有的 `DbShippingInventoryLocation` 一模一样。\n- **怎么回复他？** 直接告诉他两句话就行：① `DbShippingProduct` **已经**加进始终安装的 `ShippingCatalogsEntitiesModule`（给读端用）；② 保留 `ShippingProductReplicationEntitiesModule` 是因为消费者基类硬编码走 `@CrdbReadWrite`，它的 `SessionFactory` 看不到 `ShippingCatalogsEntitiesModule`（直接用上一轮折叠块里的英文草稿发出去即可）。"
+    }
+  ]
+}

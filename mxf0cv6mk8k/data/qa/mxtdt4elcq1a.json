@@ -1,0 +1,17 @@
+{
+  "id": "mxtdt4elcq1a",
+  "at": "2026-12-18T19:29:00.045Z",
+  "q": "是这样吗？\nDbShippingProduct is actually registered in both CRDB entity sets bc the write and read paths live on two separate CRDB `SessionFactory`:\n\nwe have 1. the fulfillment read path (the transactor uses @CrdbDefaultCustom)\n2. consumer write path (the transactor uses @CrdbReadWrite)\n\nthe existing ref in the codebase:\nDbShippingInventoryLocation uses the exact same dual-channel registration (ShippingReplicatedTable -> ShippingCrdbReplicationEntitiesModule for @CrdbReadWrite writes, plus ShippingCatalogsEntitiesModule for @CrdbDefaultCustom read).",
+  "thread": "mxgchldcyosm",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**完全对，100% 抓到点子上了！** 你这段话已经把最核心的因果说得既准又干脆，而且读起来非常像真人工程师在 PR 里沟通的语气。\n\n如果要直接发给 B-Klassen，建议只在你原话里**顺手补两句极短的“防追问”**，就能一次性堵住他可能接着问的两个问题：\n1. **回应他问的「always installing」**：点一句 `ShippingCatalogsEntitiesModule` 已经通过 `ShippingCommonCrdbModule` **始终安装**了；`ShippingProductReplicationEntitiesModule` 只是在 `TestShippingAppModule` 里放进 `TestShippingCrdbDatabaseModule`（因为没有 MySQL 孪生表）。\n2. **堵住「那写端为什么不也用 `@CrdbDefaultCustom`？」**：在 `2. consumer write path` 后面补半句 `because CrdbBatchReplicatedExposedEntityEventConsumer hardcodes @CrdbReadWrite`。\n\n顺手帮你润色成一版保留你原本口吻、可以直接粘贴发送的版本："
+    },
+    {
+      "t": "fold",
+      "title": "基于你的原话微调的精简版（可直接粘贴回复）",
+      "md": "> Yes, `DbShippingProduct` is actually registered in both CRDB entity sets because the write and read paths live on two separate CRDB `SessionFactory`s:\n>\n> 1. **Fulfillment read path (`@CrdbDefaultCustom`)**: already registered in `ShippingCatalogsEntitiesModule`, which is always installed via `ShippingCommonCrdbModule`.\n> 2. **Consumer write path (`@CrdbReadWrite`)**: `CrdbBatchReplicatedExposedEntityEventConsumer` hardcodes `@CrdbReadWrite`, whose `SessionFactory` only reads the unqualified entity set from `AbstractEntitiesModule` (so we need `ShippingProductReplicationEntitiesModule`; in `TestShippingAppModule` it's only installed in `TestShippingCrdbDatabaseModule` since there's no MySQL twin table).\n>\n> Existing ref in the codebase: `DbShippingInventoryLocation` uses the exact same dual-channel registration (`ShippingReplicatedTable` -> `ShippingCrdbReplicationEntitiesModule` for `@CrdbReadWrite` writes, plus `ShippingCatalogsEntitiesModule` for `@CrdbDefaultCustom` reads)."
+    }
+  ]
+}
