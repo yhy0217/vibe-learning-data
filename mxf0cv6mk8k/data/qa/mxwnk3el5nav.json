@@ -1,0 +1,38 @@
+{
+  "id": "mxwnk3el5nav",
+  "at": "2026-12-21T02:25:13.533Z",
+  "q": "怎么理解这个通道？和它对应的是什么？",
+  "quotes": [
+    "@CrdbReadWrite"
+  ],
+  "thread": "mxwlyt62uuth",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "**`@CrdbReadWrite`** 不是什么神秘的硬件管道，它只是贴在 **`Transactor`（数据库事务管理器）**上的一个 **`@Qualifier`（限定标签 / 门牌号）**。在 `shipping` 这种同时连着 MySQL 和 CockroachDB 的双库服务里，代码向依赖注入框架要数据库连接时，贴上它就等于点名：**「直接给我连向 CockroachDB、且可读可写的那把钥匙，别走默认路由。」**"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "双库服务里的数据库通道标签（@Qualifier）对照",
+      "alt": "画了 shipping 代码通过不同 @Qualifier 标签向依赖注入框架获取 Transactor 的分流图：无标签走路由器，@MySqlReadWrite/@MySqlReadOnly 连 MySQL，@CrdbReadWrite/@CrdbReadOnly 和 @CrdbDefaultCustom 连 CockroachDB",
+      "svg": "<svg viewBox=\"0 0 840 326\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a-ink\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker><marker id=\"a-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker><marker id=\"a-org\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--r-causes)\"/></marker></defs><rect x=\"18\" y=\"108\" width=\"178\" height=\"112\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"107\" y=\"136\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\" style=\"fill:var(--ink)\">shipping 业务 / 消费者</text><text x=\"107\" y=\"160\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">向依赖注入框架要一个</text><text x=\"107\" y=\"181\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">Transactor（事务管理器）</text><text x=\"107\" y=\"203\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">靠 @Qualifier 标签点名</text><path d=\"M 196 164 L 220 164 L 220 46 L 243 46\" fill=\"none\" style=\"stroke:var(--ink-3);stroke-width:1.4\" marker-end=\"url(#a-ink)\"/><path d=\"M 220 124 L 243 124\" fill=\"none\" style=\"stroke:var(--ink-3);stroke-width:1.4\" marker-end=\"url(#a-ink)\"/><path d=\"M 220 164 L 220 204 L 243 204\" fill=\"none\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#a-acc)\"/><path d=\"M 220 204 L 220 283 L 243 283\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:1.4\" marker-end=\"url(#a-org)\"/><rect x=\"245\" y=\"14\" width=\"366\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink-3);stroke-width:1.3\"/><text x=\"261\" y=\"39\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">无标签 Transactor（走 TransactorRouter）</text><text x=\"261\" y=\"61\" font-size=\"13\" style=\"fill:var(--ink-2)\">交给路由器按配置决定去 MySQL 还是 CRDB</text><rect x=\"245\" y=\"92\" width=\"366\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.3\"/><text x=\"261\" y=\"117\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">@MySqlReadWrite  /  @MySqlReadOnly</text><text x=\"261\" y=\"139\" font-size=\"13\" style=\"fill:var(--ink-2)\">直连老单体 MySQL，按标签区分读写与只读</text><rect x=\"245\" y=\"170\" width=\"366\" height=\"68\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8\"/><text x=\"261\" y=\"196\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">@CrdbReadWrite  /  @CrdbReadOnly</text><text x=\"261\" y=\"218\" font-size=\"13\" style=\"fill:var(--ink)\">直连 CockroachDB；复制消费者基类目前走读写这条</text><rect x=\"245\" y=\"252\" width=\"366\" height=\"62\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5;stroke-dasharray:5,3\"/><text x=\"261\" y=\"276\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">@CrdbDefaultCustom</text><text x=\"261\" y=\"297\" font-size=\"13\" style=\"fill:var(--ink-2)\">shipping 给 CRDB-only 业务用的独立 CRDB 通道</text><path d=\"M 611 46 L 642 46 L 642 84 L 666 84\" fill=\"none\" style=\"stroke:var(--ink-3);stroke-width:1.3;stroke-dasharray:4,3\" marker-end=\"url(#a-ink)\"/><path d=\"M 642 46 L 642 198 L 666 198\" fill=\"none\" style=\"stroke:var(--ink-3);stroke-width:1.3;stroke-dasharray:4,3\" marker-end=\"url(#a-ink)\"/><line x1=\"611\" y1=\"124\" x2=\"666\" y2=\"124\" style=\"stroke:var(--ink-3);stroke-width:1.4\" marker-end=\"url(#a-ink)\"/><line x1=\"611\" y1=\"214\" x2=\"666\" y2=\"214\" style=\"stroke:var(--accent);stroke-width:1.8\" marker-end=\"url(#a-acc)\"/><path d=\"M 611 283 L 642 283 L 642 268 L 666 268\" fill=\"none\" style=\"stroke:var(--r-causes);stroke-width:1.5\" marker-end=\"url(#a-org)\"/><rect x=\"668\" y=\"56\" width=\"154\" height=\"92\" rx=\"12\" style=\"fill:var(--paper);stroke:var(--ink);stroke-width:1.4\"/><text x=\"745\" y=\"96\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--ink)\">老单体 MySQL</text><text x=\"745\" y=\"120\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">没有商品副本表</text><rect x=\"668\" y=\"182\" width=\"154\" height=\"116\" rx=\"12\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><text x=\"745\" y=\"222\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\" style=\"fill:var(--accent)\">CockroachDB</text><text x=\"745\" y=\"246\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">存放 6 张 CRDB-only</text><text x=\"745\" y=\"266\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">商品副本表</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "和 `@CrdbReadWrite` 对应的，其实有三个维度的「兄弟标签」：\n\n- **按数据库对应**：CRDB 这边是 `@CrdbReadWrite`，老 MySQL 那边就是 **`@MySqlReadWrite`**。\n- **按读写权限对应**：可读可写是 `@CrdbReadWrite`，只做查询不修改数据的是 **`@CrdbReadOnly`**（MySQL 侧对应 `@MySqlReadOnly`）。\n- **按用途对应**：不贴标签会走 **`TransactorRouter`** 自动路由；而在 `shipping` 里还有一条 **`@CrdbDefaultCustom`**，专门给只存在于 CRDB 的业务查询用。\n\n这也正好解释了你在 **PR #338540** 里看到的评审细节：当时复制消费者基类硬编码走了 `@CrdbReadWrite`，而 FBF 业务读副本表走的是 `@CrdbDefaultCustom`，两条通道背后各管一套 Hibernate 实体清单，所以 `DbShippingProduct` 才不得不两边都注册一份（评审人 `B-Klassen` 也因此提出后续会把消费者基类统一迁到 `@CrdbDefaultCustom`）。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 30,
+      "end": 80,
+      "text": "贴在 Transactor（数据库事务管理器）上的一个 @Qualifier（限定标签 / 门牌号）"
+    },
+    {
+      "start": 126,
+      "end": 142,
+      "text": "代码向依赖注入框架要数据库连接时"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "id": "mxwndy2q3pdu",
+  "at": "2026-12-21T02:20:26.690Z",
+  "q": "怎么理解这两个类的区别和他们已经实现的功能？",
+  "quotes": [
+    "基类 BatchReplicatedEntityEventConsumer，以及专门给双库服务写 CockroachDB 用的子类 CrdbBatchReplicatedExposedEntityEventConsumer"
+  ],
+  "thread": "mxwlyt62uuth",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "这两个类不是平级的两套东西，而是**父子继承、逐层填拼图**的关系：`BatchReplicatedEntityEventConsumer` 已经把 90% 的批量复制引擎写完了，`CrdbBatchReplicatedExposedEntityEventConsumer` 是在它下面（中间隔着一层按 Token 查库的类）只加了两块固定拼图——**自动用 `Token` 查旧行**，以及**强制把数据写进 CockroachDB**。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "消费者基类的三层继承与能力叠加",
+      "alt": "画了从最通用的 BatchReplicatedEntityEventConsumer 到 CrdbBatchReplicatedExposedEntityEventConsumer 再到 shipping 业务子类的四层继承结构，标出每一层已经实现的功能和新增的拼图",
+      "svg": "<svg viewBox=\"0 0 840 384\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr-d\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"20\" y=\"12\" width=\"800\" height=\"100\" rx=\"10\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.4\"/><line x1=\"404\" y1=\"24\" x2=\"404\" y2=\"100\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"36\" y=\"40\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">BatchReplicatedEntityEventConsumer</text><text x=\"36\" y=\"63\" font-size=\"13\" style=\"fill:var(--ink-2)\">第一层（抽象基类）：最通用的批量复制引擎</text><text x=\"36\" y=\"86\" font-size=\"12.5\" style=\"fill:var(--ink-3)\">故意留空：怎么按主键查旧行、写哪套数据库</text><text x=\"420\" y=\"36\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">已实现 90% 的核心复制流水线：</text><text x=\"420\" y=\"58\" font-size=\"13\" style=\"fill:var(--ink)\">• 过滤事件、防自发回环、同键只留最新版（Collapse）</text><text x=\"420\" y=\"78\" font-size=\"13\" style=\"fill:var(--ink)\">• 批量开事务 + 临时放行写入守卫（WriteEnforcer）</text><text x=\"420\" y=\"98\" font-size=\"13\" style=\"fill:var(--ink)\">• 按 sourceVersion 防乱序 + 同步主表与子表</text><line x1=\"210\" y1=\"112\" x2=\"210\" y2=\"130\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr-d)\"/><text x=\"222\" y=\"125\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">继承</text><rect x=\"20\" y=\"132\" width=\"800\" height=\"64\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.3\"/><line x1=\"404\" y1=\"144\" x2=\"404\" y2=\"184\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"36\" y=\"158\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">BatchReplicatedExposedEntityEventConsumer</text><text x=\"36\" y=\"180\" font-size=\"13\" style=\"fill:var(--ink-2)\">第二层（中间子类）：专管带对外 Token 的实体</text><text x=\"420\" y=\"158\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">补齐「怎么找旧行」：</text><text x=\"420\" y=\"180\" font-size=\"13\" style=\"fill:var(--ink)\">• 自动拿 event.token 当唯一键，批量去库里查旧记录</text><line x1=\"210\" y1=\"196\" x2=\"210\" y2=\"214\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr-d)\"/><text x=\"222\" y=\"209\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">继承</text><rect x=\"20\" y=\"216\" width=\"800\" height=\"68\" rx=\"10\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6\"/><line x1=\"404\" y1=\"228\" x2=\"404\" y2=\"272\" style=\"stroke:var(--accent);stroke-width:1;stroke-opacity:0.4\"/><text x=\"36\" y=\"243\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">CrdbBatchReplicatedExposedEntityEventConsumer</text><text x=\"36\" y=\"266\" font-size=\"13\" style=\"fill:var(--ink-2)\">第三层（CRDB 子类）：专给双库服务写 CRDB 用</text><text x=\"420\" y=\"243\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">只做了一处关键切换：</text><text x=\"420\" y=\"266\" font-size=\"13\" style=\"fill:var(--ink)\">• 把事务管理器换成 @CrdbReadWrite，强制只写 CRDB</text><line x1=\"210\" y1=\"284\" x2=\"210\" y2=\"302\" style=\"stroke:var(--ink-3);stroke-width:1.5\" marker-end=\"url(#arr-d)\"/><text x=\"222\" y=\"297\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">继承</text><rect x=\"20\" y=\"304\" width=\"800\" height=\"68\" rx=\"10\" style=\"fill:var(--sheet);stroke:var(--ok);stroke-width:1.6;stroke-dasharray:5,3\"/><line x1=\"404\" y1=\"316\" x2=\"404\" y2=\"360\" style=\"stroke:var(--rule);stroke-width:1.2\"/><text x=\"36\" y=\"331\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">shipping 自己的商品消费者（业务子类）</text><text x=\"36\" y=\"354\" font-size=\"13\" style=\"fill:var(--ink-2)\">最终落地：不用写 SQL，也不用管事务和防乱序</text><text x=\"420\" y=\"331\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">只需覆写两道业务门控：</text><text x=\"420\" y=\"354\" font-size=\"13\" style=\"fill:var(--ink)\">• Gate 1 过滤非 FBF + Gate 2（hasRelevantChanges）</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "为什么专门要有第三层？因为 `shipping` 是**双库服务（Dual-DB Service）**——同时连着老 MySQL 和新 CockroachDB。默认不带标签的 **`Transactor`（数据库事务管理器）**会走路由器，可能路由去老 MySQL；但我们的商品副本表只在 CRDB 里建了表（CRDB-only），所以必须继承 `CrdbBatchReplicatedExposedEntityEventConsumer`，把写入直接钉死在 **`@CrdbReadWrite`** 这条通道上。\n\n所以，你可以把 `BatchReplicatedEntityEventConsumer` 理解为「通用复制发动机」，而 `CrdbBatchReplicatedExposedEntityEventConsumer` 就是「装好 Token 查库接头 + 拧紧 CRDB 专属油管的整机」——拿到手后，我们只管往里面加自己的 Gate 1 和 Gate 2 就行。"
+    }
+  ],
+  "marks": [
+    {
+      "start": 136,
+      "end": 154,
+      "text": "中间隔着一层按 Token 查库的类"
+    },
+    {
+      "start": 166,
+      "end": 201,
+      "text": "自动用 Token 查旧行，以及强制把数据写进 CockroachDB"
+    },
+    {
+      "start": 599,
+      "end": 632,
+      "text": "把事务管理器换成 @CrdbReadWrite，强制只写 CRDB"
+    },
+    {
+      "start": 748,
+      "end": 978,
+      "text": "因为 shipping 是双库服务（Dual-DB Service）——同时连着老 MySQL 和新 CockroachDB。默认不带标签的 **Transactor（数据库事务管理器）**会走路由器，可能路由去老 MySQL；但我们的商品副本表只在 CRDB 里建了表（CRDB-only），所以必须继承 CrdbBatchReplicatedExposedEntityEventConsumer，把写入直接钉死在 @CrdbReadWrite 这条通道上。"
+    }
+  ]
+}
