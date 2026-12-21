@@ -1,0 +1,29 @@
+{
+  "id": "mxwm3jtp31d5",
+  "at": "2026-12-21T01:44:22.045Z",
+  "q": "这里为什么 gate2 不是直接靠CRDB 本地副本表有的那些字段来实现？即为什么不把本地副本表设计成只有有关字段？空版本是什么意思？你可以结合：https://github.com/Faire/backend/pull/338540 这个 PR 和 design doc 来分析",
+  "thread": "mxwlyt62uuth",
+  "anchor": {
+    "qa": "mxf0hwk8b0h2",
+    "start": 640,
+    "end": 676,
+    "text": "Gate1：缓存挡掉 99% 非 FBFGate2：无关字段与空版本跳过"
+  },
+  "blocks": [
+    {
+      "t": "text",
+      "md": "其实 CRDB 副本表（像 PR #338540 里的 `DbShippingProduct`）**本来就只存了 shipping 关心的字段**，早就没存图片或零售价。但「表里没存」挡不住无效写入，因为复制框架 **`BatchReplicatedEntityEventConsumer`** 默认每次都会更新元数据列 **`sourceVersion`**（上游版本号）。\n\n所谓**空版本（no-op version bump）**，就是上游只改了图片等无关字段，导致 `event.version` 涨了 1，但副本表关心的业务列一个字都没变。框架默认会先把 `sourceVersion` 改成新版本号再调用 `update`，Hibernate 看到这列变了就判成「脏数据」，照样往 CRDB 发一次白干的 `UPDATE`。"
+    },
+    {
+      "t": "view",
+      "kind": "draw",
+      "title": "为什么表里只有有关列，还得加 Gate 2",
+      "alt": "对比没加 Gate 2 时框架因更新 sourceVersion 触发空写，以及加上 Gate 2 后只比对业务列直接跳过写库",
+      "svg": "<svg viewBox=\"0 0 300 248\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker></defs><rect x=\"10\" y=\"10\" width=\"280\" height=\"52\" rx=\"8\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.2\"/><text x=\"150\" y=\"30\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--ink)\">catalogs 改了图片（无关字段）</text><text x=\"150\" y=\"49\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">副本表没存图片，但 event.version 仍涨了</text><line x1=\"150\" y1=\"62\" x2=\"150\" y2=\"81\" style=\"stroke:var(--ink-3);stroke-width:1.4\" marker-end=\"url(#arr)\"/><rect x=\"10\" y=\"84\" width=\"280\" height=\"64\" rx=\"8\" style=\"fill:var(--sheet);stroke:var(--r-contrast);stroke-width:1.4\"/><text x=\"150\" y=\"104\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--r-contrast)\">没加 Gate 2：框架默认写库</text><text x=\"150\" y=\"123\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">强行更新 sourceVersion（空版本递增）</text><text x=\"150\" y=\"140\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">Hibernate 判脏，白白发一次 UPDATE</text><line x1=\"150\" y1=\"148\" x2=\"150\" y2=\"167\" style=\"stroke:var(--ink-3);stroke-width:1.4\" marker-end=\"url(#arr)\"/><rect x=\"10\" y=\"170\" width=\"280\" height=\"66\" rx=\"8\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5\"/><text x=\"150\" y=\"190\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"bold\" style=\"fill:var(--accent)\">加上 Gate 2（hasRelevantChanges）</text><text x=\"150\" y=\"209\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink)\">只比对表里那几个业务列，忽略版本号</text><text x=\"150\" y=\"226\" text-anchor=\"middle\" font-size=\"13\" style=\"fill:var(--ink-2)\">业务列全一样就直接跳过，0 次写库</text></svg>"
+    },
+    {
+      "t": "text",
+      "md": "结合 **Design Doc (3.2 节)** 和 **PR #338540**：Design Doc 照搬 `layout` 服务的做法，在消费者里覆写 **`createOrUpdateExistingIfRelevant`** 并用 **`hasRelevantChanges(event)`**（只比对副本表存的那几列、故意忽略 `sourceVersion`）拦截空版本。PR #338540 只负责先合入 `DbShippingProduct` 纯实体定义，评审时 `ttzhou` 建议把 `hasRelevantChanges` 留到后面的消费者 PR 再加，所以它不在 #338540 的最终代码里。"
+    }
+  ]
+}
