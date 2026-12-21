@@ -1,0 +1,98 @@
+{
+  "id": "mxxo6d41vvxs",
+  "at": "2026-12-21T19:30:18.721Z",
+  "q": "所以请你总结通用的整个 flow 是怎样的，对应到这个项目中这整个 flow 是怎样的？我还是没那么理解这个从消费者 -> Guice -> transactor? session factory? -> entity classes? -> cockroach DB 这个 flow 中读写请求是怎么流动和被实现的",
+  "thread": "mxwlyt62uuth",
+  "blocks": [
+    {
+      "t": "text",
+      "md": "你觉得绕，核心原因只有一个：**你把「启动时只做一次的装水电（Startup Time）」和「平时来请求时拧水龙头（Runtime）」混在一条线里看了。**\n\n记住这条铁律就全通了：**Guice（依赖注入）只在服务启动时干活**——它把实体白名单交给 `SessionFactory`，装进 `Transactor`，再把 `Transactor` 塞到消费者手里，**然后 Guice 就下班了**。平时每来一条 Kafka 事件或业务查询，请求**根本不经过 Guice**，只沿着 `代码 → Transactor → SessionFactory / Session → Entity 翻译成 SQL → CockroachDB` 这一条线跑。"
+    },
+    {
+      "t": "view",
+      "kind": "steps",
+      "title": "从启动装配到一次真实读写：五步看清请求怎么流",
+      "alt": "分两阶段五步展示：第1步是启动时 Guice 把白名单、SessionFactory 和 Transactor 装配进消费者；第2到4步是运行时写路径（收事件过滤、开事务查旧行、过 Gate 2 更新并提交）；第5步是运行时 FBF 业务读路径",
+      "steps": [
+        {
+          "say": "Startup（启动装配）只跑一次：Guice 读白名单造 SessionFactory，装进 Transactor 塞给消费者就下班。"
+        },
+        {
+          "say": "Runtime（运行时）不经过 Guice：消费者先在内存过滤非 FBF 品牌，同一商品只留最新版本。"
+        },
+        {
+          "say": "调 Transactor 借连接、开事务；Hibernate 查白名单，把 Entity 译成 SELECT，从 CRDB 捞出本地旧行。"
+        },
+        {
+          "say": "过 Gate 2：业务列真变了才改对象；Hibernate 自动译成 UPDATE 发往 CRDB，事务结束自动 COMMIT。"
+        },
+        {
+          "say": "读路径完全同理，只是换了 @CrdbDefaultCustom 通道，查同一张 CRDB 表还原成对象。"
+        }
+      ],
+      "svg": "<svg viewBox=\"0 0 600 516\" xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"st-arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--ink-3)\"/></marker><marker id=\"st-acc\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 0 1 L 10 5 L 0 9 z\" style=\"fill:var(--accent)\"/></marker></defs><g><rect x=\"12\" y=\"10\" width=\"316\" height=\"82\" rx=\"9\" style=\"fill:var(--paper);stroke:var(--ink-3);stroke-width:1.3;stroke-dasharray:5,3\"/><text x=\"24\" y=\"29\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink-2)\">启动期（Startup，服务启动只跑一次）</text><rect x=\"22\" y=\"38\" width=\"62\" height=\"28\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.1\"/><text x=\"53\" y=\"57\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Guice</text><line x1=\"84\" y1=\"52\" x2=\"101\" y2=\"52\" style=\"stroke:var(--ink-3);stroke-width:1.3\" marker-end=\"url(#st-arr)\"/><rect x=\"103\" y=\"38\" width=\"108\" height=\"28\" rx=\"6\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.1\"/><text x=\"157\" y=\"57\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">SessionFactory</text><line x1=\"211\" y1=\"52\" x2=\"228\" y2=\"52\" style=\"stroke:var(--ink-3);stroke-width:1.3\" marker-end=\"url(#st-arr)\"/><rect x=\"230\" y=\"38\" width=\"88\" height=\"28\" rx=\"6\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2\"/><text x=\"274\" y=\"57\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Transactor</text><text x=\"170\" y=\"83\" text-anchor=\"middle\" font-size=\"12\" style=\"fill:var(--ink-2)\">同时把 Entity 白名单交給 SessionFactory 记住</text><rect data-step=\"1-1\" x=\"9\" y=\"7\" width=\"322\" height=\"88\" rx=\"11\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3\"/><g data-say=\"1\"><text x=\"342\" y=\"30\" font-size=\"14.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Startup（启动装配）</tspan>只跑一次：</text><text x=\"342\" y=\"52\" font-size=\"14.5\" style=\"fill:var(--ink)\">Guice 读白名单造 SessionFactory，</text><text x=\"342\" y=\"74\" font-size=\"14.5\" style=\"fill:var(--ink)\">装进 Transactor 塞给消费者就下班。</text></g></g><g data-step=\"2\"><line x1=\"12\" y1=\"104\" x2=\"328\" y2=\"104\" style=\"stroke:var(--rule);stroke-width:1.2;stroke-dasharray:4,3\"/><text x=\"170\" y=\"118\" text-anchor=\"middle\" font-size=\"11.5\" style=\"fill:var(--ink-3)\">▼ 运行期（Runtime）：每次来事件/请求都跑下面 ▼</text><rect x=\"12\" y=\"126\" width=\"316\" height=\"64\" rx=\"9\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"170\" y=\"150\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">消费者收到 Kafka 商品事件</text><text x=\"170\" y=\"174\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">Gate 1 缓存过滤非 FBF + 按 token 去重</text><rect data-step=\"2-2\" x=\"9\" y=\"123\" width=\"322\" height=\"70\" rx=\"11\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3\"/><g data-say=\"2\"><text x=\"342\" y=\"144\" font-size=\"14.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">Runtime（运行时）</tspan>不经过 Guice：</text><text x=\"342\" y=\"166\" font-size=\"14.5\" style=\"fill:var(--ink)\">消费者先在内存过滤非 FBF 品牌，</text><text x=\"342\" y=\"188\" font-size=\"14.5\" style=\"fill:var(--ink)\">同一商品只留最新版本。</text></g></g><g data-step=\"3\"><line x1=\"170\" y1=\"190\" x2=\"170\" y2=\"209\" style=\"stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#st-acc)\"/><rect x=\"12\" y=\"212\" width=\"316\" height=\"82\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--ink);stroke-width:1.3\"/><text x=\"170\" y=\"235\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--ink)\">Transactor (@CrdbReadWrite) 开事务</text><text x=\"170\" y=\"257\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">向 SessionFactory 要来一个 Session（会话）</text><text x=\"170\" y=\"279\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">Hibernate 译成 SELECT → 从 CRDB 捞旧行</text><rect data-step=\"3-3\" x=\"9\" y=\"209\" width=\"322\" height=\"88\" rx=\"11\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3\"/><g data-say=\"3\"><text x=\"342\" y=\"234\" font-size=\"14.5\" style=\"fill:var(--ink)\">调 <tspan font-weight=\"bold\">Transactor</tspan> 借连接、开事务；</text><text x=\"342\" y=\"256\" font-size=\"14.5\" style=\"fill:var(--ink)\">Hibernate 查白名单，把 Entity 译成</text><text x=\"342\" y=\"278\" font-size=\"14.5\" style=\"fill:var(--ink)\">SELECT，从 CRDB 捞出本地旧行。</text></g></g><g data-step=\"4\"><line x1=\"170\" y1=\"294\" x2=\"170\" y2=\"313\" style=\"stroke:var(--accent);stroke-width:1.6\" marker-end=\"url(#st-acc)\"/><rect x=\"12\" y=\"316\" width=\"316\" height=\"82\" rx=\"9\" style=\"fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4\"/><text x=\"170\" y=\"339\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--accent)\">Gate 2 改 DbShippingProduct → 提交</text><text x=\"170\" y=\"361\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">hasRelevantChanges 为真才修改并 update</text><text x=\"170\" y=\"383\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"bold\" style=\"fill:var(--ok)\">Hibernate 译成 UPDATE → CRDB COMMIT</text><rect data-step=\"4-4\" x=\"9\" y=\"313\" width=\"322\" height=\"88\" rx=\"11\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3\"/><g data-say=\"4\"><text x=\"342\" y=\"338\" font-size=\"14.5\" style=\"fill:var(--ink)\">过 <tspan font-weight=\"bold\">Gate 2</tspan>：业务列真变了才改对象；</text><text x=\"342\" y=\"360\" font-size=\"14.5\" style=\"fill:var(--ink)\">Hibernate 自动译成 UPDATE 发往</text><text x=\"342\" y=\"382\" font-size=\"14.5\" style=\"fill:var(--ink)\">CRDB，事务结束自动 COMMIT。</text></g></g><g data-step=\"5\"><rect x=\"12\" y=\"418\" width=\"316\" height=\"84\" rx=\"9\" style=\"fill:var(--sheet);stroke:var(--r-causes);stroke-width:1.5\"/><text x=\"170\" y=\"441\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"bold\" style=\"fill:var(--r-causes)\">另一侧：FBF 业务读路径（推 ShipBob）</text><text x=\"170\" y=\"463\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink)\">走 @CrdbDefaultCustom → SessionFactory #2</text><text x=\"170\" y=\"485\" text-anchor=\"middle\" font-size=\"12.5\" style=\"fill:var(--ink-2)\">SELECT 同一张 CRDB 表 → 还原成对象使用</text><rect data-step=\"5-5\" x=\"9\" y=\"415\" width=\"322\" height=\"90\" rx=\"11\" fill=\"none\" style=\"stroke:var(--marker);stroke-width:3\"/><g data-say=\"5\"><text x=\"342\" y=\"440\" font-size=\"14.5\" style=\"fill:var(--ink)\">读路径完全同理，只是换了</text><text x=\"342\" y=\"462\" font-size=\"14.5\" style=\"fill:var(--ink)\"><tspan font-weight=\"bold\">@CrdbDefaultCustom</tspan> 通道，</text><text x=\"342\" y=\"484\" font-size=\"14.5\" style=\"fill:var(--ink)\">查同一张 CRDB 表还原成对象。</text></g></g></svg>"
+    },
+    {
+      "t": "view",
+      "kind": "compare",
+      "items": [
+        {
+          "name": "通用后端分层角色"
+        },
+        {
+          "name": "本项目（shipping 商品复制）里的真身"
+        }
+      ],
+      "rows": [
+        {
+          "aspect": "1. 启动装配（DI）",
+          "values": [
+            "启动时把配置、连接池、实体清单组装好塞给业务类；运行时不参与",
+            "Google Guice + ShippingModule / 两个 EntitiesModule"
+          ]
+        },
+        {
+          "aspect": "2. 事务管家（Transactor）",
+          "values": [
+            "管借连接、开事务、提交、回滚与冲突重试",
+            "写副本走 @CrdbReadWrite；FBF 读副本走 @CrdbDefaultCustom"
+          ]
+        },
+        {
+          "aspect": "3. 翻译厂（SessionFactory）",
+          "values": [
+            "启动时背下 Entity 白名单；运行时开 Session 把对象和 SQL 互译",
+            "两套独立 SessionFactory，各自只认自己那份白名单"
+          ]
+        },
+        {
+          "aspect": "4. 实体类（Entity）",
+          "values": [
+            "代码里代表「数据库一张表里的一行」的 Kotlin 对象",
+            "DbShippingProduct 等 6 张 CRDB-only 副本实体"
+          ]
+        },
+        {
+          "aspect": "5. 写入口（Consumer）",
+          "values": [
+            "守着消息队列，批量过滤、去重后调事务写库",
+            "继承 CrdbBatchReplicatedExposedEntityEventConsumer（加 Gate 1 & 2）"
+          ]
+        },
+        {
+          "aspect": "6. 读入口（业务查询）",
+          "values": [
+            "开只读事务查表，把行还原成对象后做业务逻辑",
+            "SyncBrandProductsJob 等 FBF 任务（读副本算哈希推 ShipBob）"
+          ]
+        }
+      ],
+      "bottom": "通用后端的铁律：DI 在启动时把「工具」装好，运行时请求只在「业务代码 → Transactor → Session/Hibernate → DB」之间流转。"
+    },
+    {
+      "t": "fold",
+      "title": "资深视角拆解：为什么一开始容易把这条链路绕晕？",
+      "md": "- **这次卡在哪一维**：属于**心智模型缺口**——把「**启动期装配（Wiring / Startup Time）**」和「**运行期数据流（Execution / Runtime）**」画进了同一条箭头里，所以才会疑惑「请求怎么从消费者流进 Guice 又流进实体类」。\n- **实体类（Entity）不是通道上的一站**：它不是会发请求的组件，而是 Hibernate 手里那本**「对象 ↔ 数据库表行」的翻译字典**，也是查出来/改完后被传进传出的**数据包裹**。\n- **下次读任何后端代码前的事前自问**：拿到一个陌生服务，先拿剪刀把代码剪成两半——哪些 `Module` 只在启动时跑一次负责组装？哪些 `Consumer / Job / Handler` 会在每次请求时反复跑？剪开之后，整套架构瞬间就扁平了。"
+    }
+  ]
+}
