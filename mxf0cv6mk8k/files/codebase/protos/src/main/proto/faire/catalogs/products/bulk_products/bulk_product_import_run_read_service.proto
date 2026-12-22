@@ -1,0 +1,77 @@
+syntax = "proto2";
+
+package faire.catalogs.bulk_products;
+
+import "faire/common/token.proto";
+import "faire/proto-extensions/validation.proto";
+import "indigofair/products_data.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_outer_classname = "CatalogsBulkProductImportRunReadServiceProtos";
+option java_package = "com.faire.catalogs.proto.bulk_products";
+
+service CatalogsBulkProductImportRunReadApiRPCService {
+  // For replicated runs, the overview and logs can lag the run status by seconds.
+  // Callers needing a complete summary should request the overview and treat a COMPLETE run
+  // without one as not yet complete.
+  rpc GetImportRunsByTokens(GetImportRunsByTokensRequest) returns (GetImportRunsByTokensResponse);
+  rpc ExistsImportRunForBrandAndLinesheetType(ExistsImportRunForBrandAndLinesheetTypeRequest) returns (ExistsImportRunForBrandAndLinesheetTypeResponse);
+}
+
+message GetImportRunsByTokensRequest {
+  repeated string runTokens = 1 [
+    (.faire.common.tokenType) = BULK_PRODUCT_IMPORT_RUN,
+    (faire.validation.maxSize) = 100
+  ];
+  optional bool includeOverview = 2;
+  optional bool includeLogSummary = 3;
+}
+
+message GetImportRunsByTokensResponse {
+  repeated ImportRunSummary runs = 1;
+  repeated ImportRunLogSummary logSummaries = 2;
+}
+
+message ImportRunSummary {
+  optional string token = 1 [(.faire.common.tokenType) = BULK_PRODUCT_IMPORT_RUN];
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.BulkProductImportRun.ImportType type = 3;
+  optional indigofair.data.BulkProductImportRun.Mode mode = 4;
+  optional indigofair.data.BulkProductImportRun.ImportStatus status = 5;
+  optional indigofair.data.BulkProductImportRun.LinesheetConfigType linesheetType = 6;
+  optional int64 createdAt = 7;
+  optional int64 productsToProcessCount = 8;
+  optional string batchOperationToken = 9 [(.faire.common.tokenType) = BATCH_OPERATION];
+  optional string brandCatalogUpdateRequisitionToken = 10 [(.faire.common.tokenType) = BRAND_CATALOG_UPDATE_REQUISITION];
+  optional ImportRunOverviewSummary overview = 11;
+  optional indigofair.data.BulkProductImportRun.Mode resolvedMode = 12;
+}
+
+message ImportRunOverviewSummary {
+  optional bool fileIsInvalid = 1;
+  optional int64 productsWithErrorsCount = 2;
+  optional int64 productsCreatedCount = 3;
+  optional int64 productsUpdatedCount = 4;
+}
+
+message ImportRunLogSummary {
+  optional string runToken = 1 [(.faire.common.tokenType) = BULK_PRODUCT_IMPORT_RUN];
+  repeated ImportRunLogSummaryRow rows = 2;
+}
+
+message ImportRunLogSummaryRow {
+  optional indigofair.data.BulkProductImportRunLog.ImportStatus status = 1;
+  optional string errorColumnIdentifier = 2;
+  optional string englishStatusMessage = 3;
+  optional int64 distinctRowKeys = 4;
+}
+
+message ExistsImportRunForBrandAndLinesheetTypeRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.BulkProductImportRun.LinesheetConfigType linesheetType = 2;
+}
+
+message ExistsImportRunForBrandAndLinesheetTypeResponse {
+  optional bool exists = 1;
+}

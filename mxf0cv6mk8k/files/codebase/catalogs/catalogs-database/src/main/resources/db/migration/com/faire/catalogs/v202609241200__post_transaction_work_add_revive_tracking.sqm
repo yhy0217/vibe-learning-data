@@ -1,0 +1,9 @@
+-- Durable-work healer (BRA4-518) re-enqueues dead-lettered rows back to pending so the normal worker re-drives them.
+-- revive_count records how many times a row has been re-enqueued (never reset by re-enqueue) and last_revived_at when it
+-- last was, so a chronically-failing or recently-revived row stays visible even though re-enqueue resets its retry
+-- budget (attempt_count/reclaim_count) to 0. last_revived_at matches updated_at's millisecond precision; it is nullable
+-- with no default because a row that has never been revived has no revival time.
+ALTER TABLE post_transaction_work
+  ADD COLUMN revive_count INT8 NOT NULL DEFAULT 0,
+  ADD COLUMN last_revived_at TIMESTAMPTZ(3),
+  ADD CONSTRAINT chk_post_transaction_work_revive_count_non_negative CHECK (revive_count >= 0);

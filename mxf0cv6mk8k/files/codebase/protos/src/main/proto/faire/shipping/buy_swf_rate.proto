@@ -1,0 +1,64 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "easypost/easypost_enums.proto";
+import "faire/backend_shipping/buy_swf_rate_api.proto";
+import "faire/common/token.proto";
+import "faire/core/currency/currency.proto";
+import "faire/datetime/rfc3339.proto";
+import "faire/geography/currency_conversion.proto";
+import "faire/money/money.proto";
+import "faire/shipments/core_shipments/shipments.proto";
+import "faire/shipping/shipment_event_data.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+// Request to purchase a Ship With Faire shipping label.
+message BuySwfRateRpcRequest {
+  optional BuySwfRateBuyData buyData = 1;
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+  optional faire.currency.CurrencyUnit brandCurrency = 3;
+  optional faire.currency.CurrencyUnit retailerCurrency = 4;
+  optional indigofair.rfc3339.Timestamp currencyConversionDateTime = 5;
+  optional bool isFreeShipping = 6;
+  optional BuySwfRateConversionRates conversionRates = 7;
+  optional string originAddressToken = 8 [(.faire.common.tokenType) = ADDRESS];
+  optional string destinationAddressToken = 9 [(.faire.common.tokenType) = ADDRESS];
+  optional bool isPickupRequested = 10;
+  optional bool isSignatureRequired = 11;
+  optional bool isEligibleForPackagingAndHandlingCost = 12;
+  optional indigofair.data.Shipment.ShippingLabelPrintingPreference shippingLabelPrintingPreference = 13;
+  optional indigofair.data.FaireMoney shippingCostCapRetailerCurrency = 14;
+  // For logging purposes only
+  optional string primaryBrandOrderToken = 15 [(.faire.common.tokenType) = BRAND_ORDER];
+}
+
+// Response to purchasing a Ship With Faire shipping label
+message BuySwfRateRpcResponse {
+  repeated ShipmentEventData shipmentEvents = 1;
+  optional string carrier = 2;
+  optional string service = 3;
+  optional indigofair.data.FaireMoney shippingLabelCost = 4;
+  repeated faire.shipping.BuyShipWithFaireShippingRateResponse.PurchasedParcel purchasedParcels = 5;
+  // Retailer-currency shipping cost before the cap. Unlike shippingLabelCost this includes packaging and handling.
+  optional indigofair.data.FaireMoney uncappedRetailerCostInRetailerCurrency = 6;
+}
+
+message BuySwfRateBuyData {
+  optional indigofair.data.ShippingApiVendor apiVendor = 1;
+  optional string apiVendorOrderId = 2;
+  optional string apiVendorParcelId = 3;
+  optional string apiVendorRateId = 4;
+  optional string serviceName = 5;
+  optional string carrierName = 6;
+  optional indigofair.data.FaireMoney shippingAndHandlingCost = 7;
+  optional easypost.EasyPostUserType userType = 8 [deprecated = true];
+}
+
+message BuySwfRateConversionRates {
+  optional indigofair.data.CurrencyConversionRate brandToUsd = 1;
+  optional indigofair.data.CurrencyConversionRate brandToRetailer = 2;
+}

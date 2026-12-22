@@ -1,0 +1,38 @@
+load("//bazel:settings_generator.bzl", "settings_definitions_generator", "settings_fsl_generator", "settings_resources", "settings_runtime_library")
+
+alias(
+    name = "layout_settings",
+    actual = "//layout/layout-settings/src/main/kotlin:layout_settings",
+    visibility = ["//visibility:public"],
+)
+
+settings_definitions_generator(
+    name = "layout_settings_definitions",
+    project_path = ":layout:layout-settings",
+    target = "//layout/layout-settings/src/main/kotlin:layout_all_settings",
+)
+
+settings_fsl_generator(
+    name = "layout_settings_fsl",
+    definitions = "//layout/layout-settings/src/main/kotlin:layout_all_settings",
+    project_path = ":layout:layout-settings",
+    values = "//layout/layout-settings/src/settingsValues/kotlin:layout_settings_values",
+    visibility = ["//:__pkg__"],
+)
+
+# Library that includes the generated settings resources.
+# Tests that exercise code reading these settings via `SettingRegistry` (e.g. the conductor
+# eligibility checker) must depend on this so `settings.json.gz` is on the classpath; otherwise
+# the registry silently returns null and gated banners fall through their experiment gate.
+settings_resources(
+    name = "layout_settings_resources",
+    definitions = ":layout_settings_definitions",
+    visibility = ["//visibility:public"],
+)
+
+settings_runtime_library(
+    name = "layout_settings_runtime",
+    definitions = "//layout/layout-settings/src/main/kotlin:layout_all_settings",
+    values = "//layout/layout-settings/src/settingsValues/kotlin:layout_settings_values",
+    visibility = ["//visibility:public"],
+)

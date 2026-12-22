@@ -1,0 +1,57 @@
+syntax = "proto2";
+
+package faire.products.search_index;
+
+import "faire/common/token.proto";
+
+option java_package = "com.faire.proto.products.search_index";
+
+/**
+ * Durable post-transaction work payload for a brand product search index refresh.
+ *
+ * This is the wire form of `IndexUpdateRequest`; `IndexUpdateRequest.fromBrandProductSearchIndexRefresh`
+ * and `IndexUpdateRequest.toBrandProductSearchIndexRefresh` map between the two. The durable
+ * post-transaction work framework encodes this to bytes at publish time and decodes it on the worker, so
+ * it must stay backward-compatible: mixed-version publishers and workers can briefly coexist during a
+ * deploy.
+ */
+message BrandProductSearchIndexRefresh {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  /**
+   * Milliseconds since epoch when the triggering change was first detected (not when the work was
+   * published or processed). Drives end-to-end index latency metrics.
+   */
+  optional int64 eventTimestampMillis = 2;
+  /**
+   * The single indexing operation to perform. The worker expands it to the calculators to run at
+   * processing time, so callers describe what happened (e.g. FULL for a create) without assembling
+   * calculator sets that could over- or under-specify. Carrying the operation (not its calculators)
+   * also keeps intent stable across deploys: FULL is re-expanded when the work runs, so a create still
+   * runs every calculator even if FULL's membership changed after the row was enqueued.
+   */
+  optional UpdateScope updateScope = 3;
+
+  /**
+   * Mirror of `IndexUpdateRequest.UpdateScope` — the logical update groups triggers speak in (FULL for a
+   * full upsert/create, IS_SEARCHABLE for a no-field update, and per-area partials). The worker expands
+   * these to calculators via `IndexUpdateRequest.of(...)` at processing time. Kept in lockstep with
+   * `UpdateScope` by `IndexUpdateRequestTest`; add a value here whenever a group is introduced.
+   */
+  enum UpdateScope {
+    UPDATE_SCOPE_UNKNOWN = 0;
+    FULL = 1;
+    IS_SEARCHABLE = 2;
+    CORE_DATA = 3;
+    PRODUCT_TAGS = 4;
+    INVENTORY_UNITS = 5;
+    INVENTORY_SIGNALS = 6;
+    LISTING_QUALITY_ISSUES = 7;
+    LISTING_QUALITY_RECOMMENDATIONS = 8;
+    WEB_BRIDGE = 9;
+    BESTSELLER = 10;
+    PRODUCT_COLLECTIONS = 11;
+    DORMANT_STATUS = 12;
+    RELATIVE_POSITION = 13;
+    PUBLISH_READINESS = 14;
+  }
+}

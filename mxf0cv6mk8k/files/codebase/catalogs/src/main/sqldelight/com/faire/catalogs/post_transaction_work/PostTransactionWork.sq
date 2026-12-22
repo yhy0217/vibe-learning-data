@@ -1,0 +1,352 @@
+-- Durable post-transaction work intentionally uses SQLDelight for the hot CockroachDB claim path so the
+-- ordering, lifecycle filters, and RETURNING shape stay visible and compiler-checked. SQLDelight's
+-- CockroachDB dialect does not parse Cockroach FORCE_INDEX hints, so the query shape keeps the planner-facing
+-- partial-index predicates explicit instead of hiding this path behind Hibernate.
+--
+-- created_at and updated_at are DB-maintained audit columns: created_at defaults on insert and is never
+-- written again, while every lifecycle UPDATE below sets updated_at = CURRENT_TIMESTAMP so a row keeps a
+-- traceable last-write time even after it reaches a terminal state. A succeeded row's updated_at also drives its
+-- row-level TTL expiry (migration v202610051741), so the outcome write must keep stamping it.
+insertWork:
+INSERT INTO post_transaction_work (
+  claim_bucket,
+  queue_name,
+  subject,
+  origin,
+  payload,
+  next_attempt_at
+)
+VALUES (
+  :claimBucket,
+  :queueName,
+  :subject,
+  :origin,
+  :payload,
+  :nextAttemptAt
+)
+RETURNING work_id;
+
+getWork:
+SELECT
+  claim_bucket,
+  queue_name,
+  work_id,
+  subject,
+  origin,
+  payload,
+  state,
+  attempt_count,
+  reclaim_count,
+  next_attempt_at,
+  claim_token,
+  claim_expires_at IS NULL AS claim_expires_at_is_null,
+  COALESCE(claim_expires_at, CAST('1970-01-01T00:00:00Z' AS TIMESTAMPTZ)) AS claim_expires_at,
+  last_error,
+  created_at,
+  updated_at,
+  revive_count,
+  last_revived_at IS NULL AS last_revived_at_is_null,
+  COALESCE(last_revived_at, CAST('1970-01-01T00:00:00Z' AS TIMESTAMPTZ)) AS last_revived_at
+FROM post_transaction_work
+WHERE claim_bucket = :claimBucket
+  AND queue_name = :queueName
+  AND work_id = :workId;
+
+-- Per-subject claim serialization: when :subjectIsUnitOfWork is non-zero, a due row is skipped while its subject
+-- already has a live (claimed, unexpired) row, so at most one claim per subject is in flight at a time. This
+-- closes the lease-rebalance / claim-expiry window where a new record for an in-flight subject would be
+-- claimed and reindex it concurrently, and it orders inline writes for a subject. Rows with no subject are
+-- independent and never gated. Gated on the same PostTransactionWorkQueueConfig.subjectIsUnitOfWork opt-in and
+-- served by the existing state='claimed' partial index (idx_queue_name__claim_bucket__claim_expires_at) with
+-- subject as a residual filter -- cheap because the guard itself keeps at most one in-flight claim per subject.
+-- It is an integer 0/1 toggle rather than a boolean because the
+-- SQLDelight CockroachDB dialect has no boolean bind-parameter support here. Reclaim is a separate path, so a
+-- stuck handler past claim_expires_at can still be re-dispatched -- the residual this narrows but does not close.
+claimDueWork:
+UPDATE post_transaction_work
+SET state = 'claimed',
+    claim_token = gen_random_uuid(),
+    claim_expires_at = :claimExpiresAt,
+    updated_at = CURRENT_TIMESTAMP
+WHERE queue_name = :queueName
+  AND claim_bucket = :claimBucket
+  AND work_id IN (
+    SELECT due.work_id
+    FROM post_transaction_work AS due
+    WHERE due.queue_name = :queueName
+      AND due.claim_bucket = :claimBucket
+      AND due.state IN ('pending', 'retry_wait')
+      AND due.next_attempt_at <= :now
+      AND (
+        :subjectIsUnitOfWork = 0
+        OR due.subject IS NULL
+        OR NOT EXISTS (
+          SELECT 1
+          FROM post_transaction_work AS live
+          WHERE live.queue_name = :queueName
+            AND live.claim_bucket = :claimBucket
+            AND live.subject = due.subject
+            AND live.state = 'claimed'
+            AND live.claim_expires_at > :now
+        )
+      )
+    ORDER BY due.next_attempt_at, due.work_id
+    LIMIT :claimLimit
+  )
+RETURNING
+  claim_bucket,
+  queue_name,
+  work_id,
+  subject,
+  origin,
+  payload,
+  claim_token,
+  claim_expires_at,
+  attempt_count,
+  next_attempt_at,
+  created_at;
+
+-- Runs in the reclaim transaction, not the outcome path: the failures this bounds (JVM killed
+-- mid-handle, writeOutcome never committing) never reach writeOutcome. attempt_count is left
+-- untouched so a no-outcome dead-letter stays distinguishable from retry exhaustion. The
+-- reclaim_count + 1 guard matches the reclaim that would bring the count to maxReclaimCycles, so a
+-- stuck row is dead-lettered before that re-dispatch rather than after one more.
+-- Coalesces duplicate work for a subject: deletes every active (pending/retry_wait) row when a strictly-newer
+-- active row for the same subject exists (later created_at, work_id tie-break), so only the latest survives to
+-- be claimed. Scoped to one queue/bucket and run in the lease transaction before claimDueWork. Losers are
+-- deleted rather than parked in a terminal state -- the table keeps only unfinished work (plus dead-letters),
+-- and the deleted count is surfaced via a log line and the Coalesced metric. Only queues whose newest record
+-- subsumes the rest opt in (PostTransactionWorkQueueConfig.subjectIsUnitOfWork). The survivor must be the newest
+-- by created_at: for a queue that can carry an inline payload snapshot an older row is stale content, so
+-- newest-wins is a correctness rule, not just a tie-break. Millisecond created_at keeps that ordering
+-- unambiguous for sub-second same-subject updates.
+deleteRedundantWork:
+DELETE FROM post_transaction_work
+WHERE queue_name = :queueName
+  AND claim_bucket = :claimBucket
+  AND state IN ('pending', 'retry_wait')
+  AND subject IS NOT NULL
+  AND EXISTS (
+    SELECT 1
+    FROM post_transaction_work AS newer
+    WHERE newer.queue_name = :queueName
+      AND newer.claim_bucket = :claimBucket
+      AND newer.subject = post_transaction_work.subject
+      AND newer.state IN ('pending', 'retry_wait')
+      AND (
+        newer.created_at > post_transaction_work.created_at
+        OR (newer.created_at = post_transaction_work.created_at AND newer.work_id > post_transaction_work.work_id)
+      )
+  );
+
+forceDeadLetterExhaustedReclaims:
+UPDATE post_transaction_work
+SET state = 'dead_lettered',
+    claim_token = NULL,
+    claim_expires_at = NULL,
+    last_error = :lastError,
+    updated_at = CURRENT_TIMESTAMP
+WHERE queue_name = :queueName
+  AND claim_bucket = :claimBucket
+  AND work_id IN (
+    SELECT work_id
+    FROM post_transaction_work
+    WHERE queue_name = :queueName
+      AND claim_bucket = :claimBucket
+      AND state = 'claimed'
+      AND claim_expires_at <= :now
+      AND reclaim_count + 1 >= :maxReclaimCycles
+    ORDER BY claim_expires_at, work_id
+    LIMIT :claimLimit
+  )
+RETURNING
+  claim_bucket,
+  queue_name,
+  work_id;
+
+reclaimExpiredWork:
+UPDATE post_transaction_work
+SET state = 'claimed',
+    claim_token = gen_random_uuid(),
+    claim_expires_at = :claimExpiresAt,
+    reclaim_count = reclaim_count + 1,
+    updated_at = CURRENT_TIMESTAMP
+WHERE queue_name = :queueName
+  AND claim_bucket = :claimBucket
+  AND work_id IN (
+    SELECT work_id
+    FROM post_transaction_work
+    WHERE queue_name = :queueName
+      AND claim_bucket = :claimBucket
+      AND state = 'claimed'
+      AND claim_expires_at <= :now
+      AND reclaim_count + 1 < :maxReclaimCycles
+    ORDER BY claim_expires_at, work_id
+    LIMIT :claimLimit
+  )
+RETURNING
+  claim_bucket,
+  queue_name,
+  work_id,
+  subject,
+  origin,
+  payload,
+  claim_token,
+  claim_expires_at,
+  attempt_count,
+  next_attempt_at,
+  created_at;
+
+writeOutcome:
+UPDATE post_transaction_work
+SET state = :state,
+    attempt_count = :attemptCount,
+    next_attempt_at = :nextAttemptAt,
+    claim_token = NULL,
+    claim_expires_at = NULL,
+    last_error = :lastError,
+    updated_at = CURRENT_TIMESTAMP
+WHERE claim_bucket = :claimBucket
+  AND queue_name = :queueName
+  AND work_id = :workId
+  AND claim_token = :claimToken;
+
+-- Durable-work healer ("heal the backlog") primitives, distinct from the hot claim path above. The healer re-enqueues
+-- dead-lettered work back to pending so the normal worker re-drives it -- either a transient failure that has since
+-- cleared, or one whose handler bug is now fixed. It does not run handlers itself. Re-enqueue resets the retry budget
+-- (attempt_count/reclaim_count back to 0, next_attempt_at = now so the row is immediately due, claim ownership cleared)
+-- while recording the revival: revive_count is incremented (never reset here) and last_revived_at stamped, so a
+-- repeatedly-revived row stays visible even though its budget looks fresh. last_error is left intact.
+--
+-- These are keyed, not self-draining: a dead-lettered row's (created_at, work_id) is a stable ordering key (neither
+-- field changes on reset), so a Backfila backend can list a queue's partitions, page through its dead-letters by
+-- keyset, and reset each batch by key-range -- giving Backfila real counts, an accurate progress bar, and resume.
+-- Per-queue scans are served by the partial (queue_name, created_at, work_id) WHERE state = 'dead_lettered' index.
+
+-- Smallest (created_at, work_id) dead-letter key for one queue -- the low end of its partition range.
+deadLetteredFirstKey:
+SELECT created_at, work_id
+FROM post_transaction_work
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName
+ORDER BY created_at ASC, work_id ASC
+LIMIT 1;
+
+-- Largest (created_at, work_id) dead-letter key for one queue -- the high end of its partition range.
+deadLetteredLastKey:
+SELECT created_at, work_id
+FROM post_transaction_work
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName
+ORDER BY created_at DESC, work_id DESC
+LIMIT 1;
+
+-- Keyset page from and including (:fromCreatedAt, :fromWorkId), up to and including (:upToCreatedAt, :upToWorkId).
+scanDeadLetteredKeysFrom:
+SELECT created_at, work_id
+FROM post_transaction_work
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName
+  AND (
+    created_at > :fromCreatedAt
+    OR (created_at = :fromCreatedAt AND work_id >= :fromWorkId)
+  )
+  AND (
+    created_at < :upToCreatedAt
+    OR (created_at = :upToCreatedAt AND work_id <= :upToWorkId)
+  )
+ORDER BY created_at ASC, work_id ASC
+LIMIT :limit;
+
+-- Keyset page strictly after (:afterCreatedAt, :afterWorkId), up to and including (:upToCreatedAt, :upToWorkId).
+scanDeadLetteredKeysAfter:
+SELECT created_at, work_id
+FROM post_transaction_work
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName
+  AND (
+    created_at > :afterCreatedAt
+    OR (created_at = :afterCreatedAt AND work_id > :afterWorkId)
+  )
+  AND (
+    created_at < :upToCreatedAt
+    OR (created_at = :upToCreatedAt AND work_id <= :upToWorkId)
+  )
+ORDER BY created_at ASC, work_id ASC
+LIMIT :limit;
+
+-- Re-enqueue one queue's dead-lettered rows whose (created_at, work_id) key is in the inclusive range
+-- [(:startCreatedAt, :startWorkId), (:endCreatedAt, :endWorkId)]. Returns the number of rows re-enqueued.
+reEnqueueDeadLetteredInRange:
+UPDATE post_transaction_work
+SET state = 'pending',
+    attempt_count = 0,
+    reclaim_count = 0,
+    revive_count = revive_count + 1,
+    last_revived_at = :now,
+    next_attempt_at = :now,
+    claim_token = NULL,
+    claim_expires_at = NULL,
+    updated_at = CURRENT_TIMESTAMP
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName
+  AND (
+    created_at > :startCreatedAt
+    OR (created_at = :startCreatedAt AND work_id >= :startWorkId)
+  )
+  AND (
+    created_at < :endCreatedAt
+    OR (created_at = :endCreatedAt AND work_id <= :endWorkId)
+  );
+
+-- Count one queue's dead-lettered rows in the inclusive (created_at, work_id) range, for a dry-run batch that reports
+-- how many rows it would re-enqueue without mutating them. Mirrors reEnqueueDeadLetteredInRange's WHERE clause.
+countDeadLetteredInRange:
+SELECT COUNT(*)
+FROM post_transaction_work
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName
+  AND (
+    created_at > :startCreatedAt
+    OR (created_at = :startCreatedAt AND work_id >= :startWorkId)
+  )
+  AND (
+    created_at < :endCreatedAt
+    OR (created_at = :endCreatedAt AND work_id <= :endWorkId)
+  );
+
+-- Count one queue's dead-lettered rows, for dry-run and "is there more to re-enqueue?".
+countDeadLetteredForQueue:
+SELECT COUNT(*)
+FROM post_transaction_work
+WHERE state = 'dead_lettered'
+  AND queue_name = :queueName;
+
+-- Backlog snapshot for operational metrics, read periodically by one pod to emit backlog gauges. Each statement is
+-- scoped to one queue and matches one queue-prefixed partial index, so it reads that queue's rows in the index once
+-- and never touches succeeded rows. claim_bucket sits between queue_name and the time column in both indexes, so a
+-- time range is not one contiguous span; splitting each index's rows with CASE in a single pass avoids rescanning
+-- them per stage. The dead-letter count reuses countDeadLetteredForQueue.
+
+-- Active rows split at :now into due work, waiting for a worker, and failed work sitting out its retry backoff, plus
+-- the earliest next_attempt_at. That is the longest-waiting due row's due time whenever anything is due, since every
+-- due row precedes every backoff row; the store discards it when it is after :now. Served by
+-- idx_queue_name__claim_bucket__next_attempt_at.
+activeBacklog:
+SELECT
+  COUNT(CASE WHEN next_attempt_at <= :now THEN 1 END) AS due,
+  COUNT(CASE WHEN next_attempt_at > :now THEN 1 END) AS retry_backoff,
+  MIN(next_attempt_at) AS earliest_next_attempt_at
+FROM post_transaction_work
+WHERE queue_name = :queueName
+  AND state IN ('pending', 'retry_wait');
+
+-- Claimed rows split at :now into live leases, which a handler is running, and expired leases, abandoned by a worker
+-- that died or overran and awaiting reclaim. Served by idx_queue_name__claim_bucket__claim_expires_at.
+claimedBacklog:
+SELECT
+  COUNT(CASE WHEN claim_expires_at > :now THEN 1 END) AS in_flight,
+  COUNT(CASE WHEN claim_expires_at <= :now THEN 1 END) AS claim_expired
+FROM post_transaction_work
+WHERE queue_name = :queueName
+  AND state = 'claimed';

@@ -1,0 +1,636 @@
+diff --git a/core/core-events/core-events-e2e/src/componentTest/kotlin/com/faire/core/event/e2e/publishing/RealE2EEventServiceEventPublisherTest.kt b/core/core-events/core-events-e2e/src/componentTest/kotlin/com/faire/core/event/e2e/publishing/RealE2EEventServiceEventPublisherTest.kt
+index a9315d83ac572..1b13356ad3db0 100644
+--- a/core/core-events/core-events-e2e/src/componentTest/kotlin/com/faire/core/event/e2e/publishing/RealE2EEventServiceEventPublisherTest.kt
++++ b/core/core-events/core-events-e2e/src/componentTest/kotlin/com/faire/core/event/e2e/publishing/RealE2EEventServiceEventPublisherTest.kt
+@@ -13,6 +13,8 @@ import com.faire.core.event.PostEventsResponse
+ import com.faire.core.event.RealEventPublisherModule
+ import com.faire.core.event.SingleEventConsumer
+ import com.faire.core.event.SingleEventConsumerModule
++import com.faire.core.event.StartNamedEntityBackfillRequest
++import com.faire.core.event.StartNamedEntityBackfillResponse
+ import com.faire.core.event.e2e.E2EEventBusConfigKey
+ import com.faire.core.event.e2e.E2EEventBusModule
+ import com.faire.core.event.e2e.E2EEventConsumptionFutureCollector
+@@ -248,6 +250,10 @@ private abstract class EventRecordingService : EventBackfillClient {
+             left
+         }
+     }
++
++    override fun StartNamedEntityBackfill(): GrpcCall<StartNamedEntityBackfillRequest, StartNamedEntityBackfillResponse> {
++        throw UnsupportedOperationException("StartNamedEntityBackfill not implemented in EventRecordingService")
++    }
+ }
+ 
+ @DisableInjectorCache
+diff --git a/core/core-events/src/testFixtures/kotlin/com/faire/core/event/FakeEventBackfillClientFactory.kt b/core/core-events/src/testFixtures/kotlin/com/faire/core/event/FakeEventBackfillClientFactory.kt
+index 794676dff9f28..8e57c327de53c 100644
+--- a/core/core-events/src/testFixtures/kotlin/com/faire/core/event/FakeEventBackfillClientFactory.kt
++++ b/core/core-events/src/testFixtures/kotlin/com/faire/core/event/FakeEventBackfillClientFactory.kt
+@@ -9,6 +9,8 @@ import jakarta.inject.Singleton
+ @Singleton
+ class FakeEventBackfillClient @Inject constructor() : EventBackfillClient, ResettableFake {
+     val requests = mutableListOf<EventBackfillRequest>()
++    val startNamedEntityBackfillRequests = mutableListOf<StartNamedEntityBackfillRequest>()
++    var nextBackfillRunId = 1L
+ 
+     /** Responds like a receiver running code that predates [PostEventsRequest.excludedConsumerNames]. */
+     var ignoresExcludedConsumerNames = false
+@@ -28,8 +30,17 @@ class FakeEventBackfillClient @Inject constructor() : EventBackfillClient, Reset
+         }
+     }
+ 
++    override fun StartNamedEntityBackfill(): GrpcCall<StartNamedEntityBackfillRequest, StartNamedEntityBackfillResponse> {
++        return TestGrpcCall.makeGrpcCall { request ->
++            startNamedEntityBackfillRequests.add(request)
++            StartNamedEntityBackfillResponse(backfillRunId = nextBackfillRunId++)
++        }
++    }
++
+     override fun reset() {
+         requests.clear()
++        startNamedEntityBackfillRequests.clear()
++        nextBackfillRunId = 1L
+         ignoresExcludedConsumerNames = false
+     }
+ 
+diff --git a/infra-checker/src/test/kotlin/com/faire/eng/infra/ServiceBindingTest.kt b/infra-checker/src/test/kotlin/com/faire/eng/infra/ServiceBindingTest.kt
+index 13e7a875cb5b3..40ddf35d7d8d7 100644
+--- a/infra-checker/src/test/kotlin/com/faire/eng/infra/ServiceBindingTest.kt
++++ b/infra-checker/src/test/kotlin/com/faire/eng/infra/ServiceBindingTest.kt
+@@ -28,6 +28,7 @@ internal class ServiceBindingTest : ServiceBindingBaseTest(
+         "com.faire.misk.backfila.PrepareBackfillAction",
+         "com.faire.misk.backfila.RunBatchAction",
+         "com.faire.misk.event.EventBackfillAction",
++        "com.faire.misk.event.StartNamedEntityBackfillAction",
+         "com.faire.misk.tasks.TasksAction",
+         "com.faire.misk.timeturner.GetOwnedEntitiesAction",
+         // Only installed when RUN_WITH_OIDC_PROXY=true; the default ServiceBindingTest setup runs with
+diff --git a/misk-core/src/integrationTest/kotlin/com/faire/misk/event/BUILD.bazel b/misk-core/src/integrationTest/kotlin/com/faire/misk/event/BUILD.bazel
+index 9de5e3d862c4a..eb9f5fdb63a03 100644
+--- a/misk-core/src/integrationTest/kotlin/com/faire/misk/event/BUILD.bazel
++++ b/misk-core/src/integrationTest/kotlin/com/faire/misk/event/BUILD.bazel
+@@ -13,8 +13,12 @@ kt_jvm_test_faire(
+     auto_expand = True,
+     deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+         "//core/core-events/core-events-api/src/main/kotlin:core_events_api",
++        "//core/core-events/src/main/kotlin:core_events",
+         "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+         "//protos/src/main/proto/faire/event:faire_event_event_backfill_service_client_jar",  # unused_deps: keep
++        "@maven//:app_cash_backfila_client",
++        "@maven//:app_cash_backfila_client_base",
++        "@maven//:com_faire_yawn_yawn_api",
+     ],
+ )
+ 
+diff --git a/misk-core/src/integrationTest/kotlin/com/faire/misk/event/StartNamedEntityBackfillActionTest.kt b/misk-core/src/integrationTest/kotlin/com/faire/misk/event/StartNamedEntityBackfillActionTest.kt
+new file mode 100644
+index 0000000000000..50a87122b0cc9
+--- /dev/null
++++ b/misk-core/src/integrationTest/kotlin/com/faire/misk/event/StartNamedEntityBackfillActionTest.kt
+@@ -0,0 +1,379 @@
++package com.faire.misk.event
++
++import app.cash.backfila.client.BackfilaManagementClient
++import app.cash.backfila.client.Backfill
++import app.cash.backfila.protos.service.CheckBackfillStatusResponse
++import com.faire.api.BadRequestException
++import com.faire.api.ForbiddenException
++import com.faire.core.event.FakeEventBackfillClient
++import com.faire.core.event.NamedEventBackfillFilter
++import com.faire.core.event.NamedEventBackfillFilterModule
++import com.faire.core.event.PostEventsRequest
++import com.faire.core.event.StartNamedEntityBackfillRequest
++import com.faire.core.event.TokenNamedPublishableEntityBackfill
++import com.faire.core.event.TokenNamedPublishableEntityBackfillParameters
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.localization.NoopStringTranslatorModule
++import com.faire.misk.TestMiskCoreModule
++import com.faire.misk.validation.ValidationModule
++import com.faire.owned_tokens.SimpleFakeOwnedTokenHandlerServiceModule
++import com.faire.persistence.DbEntity
++import com.faire.persistence.ReadSession
++import com.faire.yawn.criteria.builder.EntityYawnQueryBuilder
++import com.google.inject.Key
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++import misk.MiskCaller
++import misk.scope.ActionScope
++import misk.testing.MiskTest
++import misk.testing.MiskTestModule
++import okio.ByteString
++import org.assertj.core.api.Assertions.assertThat
++import org.assertj.core.api.Assertions.assertThatThrownBy
++import org.junit.jupiter.api.BeforeEach
++import org.junit.jupiter.api.Test
++import kotlin.reflect.KClass
++
++private const val CUSTOM_TUNED_FILTER = "CUSTOM_TUNED_FILTER"
++private const val DEFAULT_TUNED_FILTER = "DEFAULT_TUNED_FILTER"
++
++@MiskTest(startService = true)
++@TagProductArea(ProductArea.EVENTS)
++internal class StartNamedEntityBackfillActionTest {
++    @MiskTestModule
++    private val module = object : KAbstractModule() {
++        override fun configure() {
++            install(TestMiskCoreModule())
++            install(NoopStringTranslatorModule)
++            install(SimpleFakeOwnedTokenHandlerServiceModule())
++            install(ValidationModule())
++            install(NamedEventBackfillFilterModule)
++            NamedEventBackfillFilterModule.bindFilter<CustomTunedNamedFilter>(binder(), CUSTOM_TUNED_FILTER)
++            NamedEventBackfillFilterModule.bindFilter<DefaultTunedNamedFilter>(binder(), DEFAULT_TUNED_FILTER)
++            bind<BackfilaManagementClient>().to<RecordingBackfilaManagementClient>()
++        }
++    }
++
++    @Inject
++    private lateinit var actionScope: ActionScope
++
++    @Inject
++    private lateinit var startNamedEntityBackfillAction: StartNamedEntityBackfillAction
++
++    @Inject
++    private lateinit var backfilaManagementClient: RecordingBackfilaManagementClient
++
++    @BeforeEach
++    fun setUp() {
++        backfilaManagementClient.reset()
++    }
++
++    @Test
++    fun `starts backfill with caller service, filter tuning, and excluded consumers`() {
++        val response = inCallerScope(MiskCaller(service = "shipping")) {
++            startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                StartNamedEntityBackfillRequest(
++                    filterName = CUSTOM_TUNED_FILTER,
++                    filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                    excludedConsumerNames = listOf("ShipBobPushConsumer", "SecondaryConsumer"),
++                ),
++            )
++        }
++
++        assertThat(response.backfillRunId).isEqualTo(1L)
++        assertThat(backfilaManagementClient.calls).containsExactly(
++            RecordedCreateAndStartCall(
++                backfillClass = TokenNamedPublishableEntityBackfill::class.java,
++                dryRun = false,
++                batchSize = 25L,
++                numThreads = 3,
++                extraSleepMs = 150L,
++                parameters = TokenNamedPublishableEntityBackfillParameters(
++                    filterName = CUSTOM_TUNED_FILTER,
++                    filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                    targetServiceName = "shipping",
++                    excludedConsumerNames = "ShipBobPushConsumer,SecondaryConsumer",
++                ),
++            ),
++        )
++    }
++
++    @Test
++    fun `starts backfill with default tuning, strips worker suffix, and handles empty excluded consumers`() {
++        val response = inCallerScope(MiskCaller(service = "shipping-worker")) {
++            startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                StartNamedEntityBackfillRequest(
++                    filterName = DEFAULT_TUNED_FILTER,
++                    filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                    excludedConsumerNames = listOf(),
++                ),
++            )
++        }
++
++        assertThat(response.backfillRunId).isEqualTo(1L)
++        assertThat(backfilaManagementClient.calls).containsExactly(
++            RecordedCreateAndStartCall(
++                backfillClass = TokenNamedPublishableEntityBackfill::class.java,
++                dryRun = false,
++                batchSize = 50L,
++                numThreads = 5,
++                extraSleepMs = null,
++                parameters = TokenNamedPublishableEntityBackfillParameters(
++                    filterName = DEFAULT_TUNED_FILTER,
++                    filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                    targetServiceName = "shipping",
++                    excludedConsumerNames = null,
++                ),
++            ),
++        )
++    }
++
++    @Test
++    fun `strips web container suffix from caller service`() {
++        val response = inCallerScope(MiskCaller(service = "shipping-web")) {
++            startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                StartNamedEntityBackfillRequest(
++                    filterName = DEFAULT_TUNED_FILTER,
++                    filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                ),
++            )
++        }
++
++        assertThat(response.backfillRunId).isEqualTo(1L)
++        assertThat(backfilaManagementClient.calls.single().parameters).isEqualTo(
++            TokenNamedPublishableEntityBackfillParameters(
++                filterName = DEFAULT_TUNED_FILTER,
++                filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                targetServiceName = "shipping",
++                excludedConsumerNames = null,
++            ),
++        )
++    }
++
++    @Test
++    fun `rejects missing or blank caller service without calling backfila`() {
++        val request = StartNamedEntityBackfillRequest(
++            filterName = CUSTOM_TUNED_FILTER,
++            filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++        )
++
++        assertThatThrownBy {
++            inCallerScope(null) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)
++            }
++        }.isInstanceOf(ForbiddenException::class.java)
++
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(user = "jane.doe@faire.com")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)
++            }
++        }.isInstanceOf(ForbiddenException::class.java)
++
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "   ")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)
++            }
++        }.isInstanceOf(ForbiddenException::class.java)
++
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "-web")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)
++            }
++        }.isInstanceOf(ForbiddenException::class.java)
++
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "-worker")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)
++            }
++        }.isInstanceOf(ForbiddenException::class.java)
++
++        assertThat(backfilaManagementClient.calls).isEmpty()
++    }
++
++    @Test
++    fun `rejects unknown or blank filterName with 400 without calling backfila`() {
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "shipping")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                    StartNamedEntityBackfillRequest(
++                        filterName = "UNKNOWN_FILTER",
++                        filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                    ),
++                )
++            }
++        }
++            .isInstanceOf(BadRequestException::class.java)
++            .hasMessageContaining("Unknown named event backfill filter: UNKNOWN_FILTER")
++
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "shipping")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                    StartNamedEntityBackfillRequest(
++                        filterName = "   ",
++                        filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++                    ),
++                )
++            }
++        }
++            .isInstanceOf(BadRequestException::class.java)
++            .hasMessageContaining("filterName is required")
++
++        assertThat(backfilaManagementClient.calls).isEmpty()
++    }
++
++    @Test
++    fun `rejects invalid filterParamsJson and proto validation violations with 400 without calling backfila`() {
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "shipping")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                    StartNamedEntityBackfillRequest(
++                        filterName = CUSTOM_TUNED_FILTER,
++                        filterParamsJson = "   ",
++                    ),
++                )
++            }
++        }
++            .isInstanceOf(BadRequestException::class.java)
++            .hasMessageContaining("filterParamsJson must not be blank")
++
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "shipping")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                    StartNamedEntityBackfillRequest(
++                        filterName = CUSTOM_TUNED_FILTER,
++                        filterParamsJson = "{not-json",
++                    ),
++                )
++            }
++        }
++            .isInstanceOf(BadRequestException::class.java)
++            .hasMessageContaining("Invalid filterParamsJson for PostEventsRequest")
++
++        val tooManyConsumers = (1..51).joinToString(",") { "\"Consumer$it\"" }
++        assertThatThrownBy {
++            inCallerScope(MiskCaller(service = "shipping")) {
++                startNamedEntityBackfillAction.StartNamedEntityBackfill(
++                    StartNamedEntityBackfillRequest(
++                        filterName = CUSTOM_TUNED_FILTER,
++                        filterParamsJson = """{"eventStreamName":"catalogs-products","excludedConsumerNames":[$tooManyConsumers]}""",
++                    ),
++                )
++            }
++        }
++            .isInstanceOf(BadRequestException::class.java)
++            .hasMessageContaining("excludedConsumerNames: must be at most 50")
++
++        assertThat(backfilaManagementClient.calls).isEmpty()
++    }
++
++    @Test
++    fun `fake event backfill client records startNamedEntityBackfill requests and resets`() {
++        val fakeClient = FakeEventBackfillClient()
++        val request = StartNamedEntityBackfillRequest(
++            filterName = CUSTOM_TUNED_FILTER,
++            filterParamsJson = """{"eventStreamName":"catalogs-products"}""",
++            excludedConsumerNames = listOf("ConsumerA"),
++        )
++
++        val firstResponse = fakeClient.StartNamedEntityBackfill().executeBlocking(request)
++        val secondResponse = fakeClient.StartNamedEntityBackfill().executeBlocking(request)
++
++        assertThat(firstResponse.backfillRunId).isEqualTo(1L)
++        assertThat(secondResponse.backfillRunId).isEqualTo(2L)
++        assertThat(fakeClient.startNamedEntityBackfillRequests).containsExactly(request, request)
++
++        fakeClient.reset()
++
++        assertThat(fakeClient.startNamedEntityBackfillRequests).isEmpty()
++        assertThat(fakeClient.StartNamedEntityBackfill().executeBlocking(request).backfillRunId).isEqualTo(1L)
++    }
++
++    private fun <T> inCallerScope(
++        caller: MiskCaller?,
++        block: () -> T,
++    ): T {
++        return actionScope.create(mapOf(Key.get(MiskCaller::class.java) to caller)).inScope(block)
++    }
++}
++
++private data class RecordedCreateAndStartCall(
++    val backfillClass: Class<out Backfill>,
++    val dryRun: Boolean,
++    val batchSize: Long?,
++    val numThreads: Int?,
++    val extraSleepMs: Long?,
++    val parameters: Any?,
++)
++
++@Singleton
++private class RecordingBackfilaManagementClient @Inject constructor() : BackfilaManagementClient {
++    val calls = mutableListOf<RecordedCreateAndStartCall>()
++    private var nextRunId = 1L
++
++    fun reset() {
++        calls.clear()
++        nextRunId = 1L
++    }
++
++    override fun checkBackfillStatus(backfill_run_id: Long): CheckBackfillStatusResponse.Status {
++        throw UnsupportedOperationException("checkBackfillStatus not expected in test")
++    }
++
++    override fun <B : Backfill> createAndStart(
++        backfillClass: Class<B>,
++        dry_run: Boolean,
++        num_threads: Int?,
++        parameters: Any?,
++        extra_sleep_ms: Long?,
++        backoff_schedule: String?,
++        batch_size: Long?,
++        scan_size: Long?,
++        pkey_range_start: ByteString?,
++        pkey_range_end: ByteString?,
++    ): Long {
++        calls.add(
++            RecordedCreateAndStartCall(
++                backfillClass = backfillClass,
++                dryRun = dry_run,
++                batchSize = batch_size,
++                numThreads = num_threads,
++                extraSleepMs = extra_sleep_ms,
++                parameters = parameters,
++            ),
++        )
++        return nextRunId++
++    }
++}
++
++private class CustomTunedNamedFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbEntity, String, PostEventsRequest> {
++    override val name: String = CUSTOM_TUNED_FILTER
++    override val entityClass: KClass<DbEntity> = DbEntity::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++    override val batchSize: Long = 25L
++    override val numThreads: Int = 3
++    override val extraSleepMs: Long = 150L
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbEntity, *> {
++        throw UnsupportedOperationException("buildCriteria not expected in RPC action test")
++    }
++}
++
++private class DefaultTunedNamedFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbEntity, String, PostEventsRequest> {
++    override val name: String = DEFAULT_TUNED_FILTER
++    override val entityClass: KClass<DbEntity> = DbEntity::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbEntity, *> {
++        throw UnsupportedOperationException("buildCriteria not expected in RPC action test")
++    }
++}
+diff --git a/misk-core/src/main/kotlin/BUILD.bazel b/misk-core/src/main/kotlin/BUILD.bazel
+index 71f35d82ea5e9..ee67e371cac98 100644
+--- a/misk-core/src/main/kotlin/BUILD.bazel
++++ b/misk-core/src/main/kotlin/BUILD.bazel
+@@ -56,6 +56,7 @@ kt_jvm_library_with_faire_plugins(
+     ],
+     deps = [
+         "//backfila/backfila-client-misk/src/main/kotlin:backfila_client_misk",
++        "//backfila/client/src/main/kotlin:client",
+         "//core/core-action-scope/src/main/kotlin:core_action_scope",
+         "//core/core-brands/core-brands-api/src/main/kotlin:core_brands_api",
+         "//core/core-cache/core-cache-api/src/main/kotlin:core_cache_api",
+@@ -155,6 +156,7 @@ kt_jvm_library_with_faire_plugins(
+         "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+         "//protos/src/main/proto/faire/writemode:com_faire_writemode",
+         "//settings-boss/settings-boss-client-misk/src/main/kotlin:settings_boss_client_misk",
++        "@maven//:app_cash_backfila_client",
+         "@maven//:app_cash_wisp_wisp_deployment",
+         "@maven//:com_datadoghq_dd_trace_api",
+         "@maven//:com_github_spullara_mustache_java_compiler",
+diff --git a/misk-core/src/main/kotlin/com/faire/misk/FaireMiskServiceModule.kt b/misk-core/src/main/kotlin/com/faire/misk/FaireMiskServiceModule.kt
+index dfdad937d76f0..a3d56c66b976d 100644
+--- a/misk-core/src/main/kotlin/com/faire/misk/FaireMiskServiceModule.kt
++++ b/misk-core/src/main/kotlin/com/faire/misk/FaireMiskServiceModule.kt
+@@ -30,6 +30,7 @@ import com.faire.core.env.ServiceName
+ import com.faire.core.env.SystemVars
+ import com.faire.core.event.DevelopmentEventsModule
+ import com.faire.core.event.EventEmptyMapBindingsModule
++import com.faire.core.event.NamedEventBackfillFilterModule
+ import com.faire.core.event.RealEventBackfillClientFactoryModule
+ import com.faire.core.event.RealEventPublisherModule
+ import com.faire.core.event.e2e.E2EEventBusModule
+@@ -70,6 +71,7 @@ import com.faire.misk.authentication.RequiresMfaModule
+ import com.faire.misk.backfila.FaireMiskBackfilaModule
+ import com.faire.misk.common.FaireMiskServiceAdapterModule
+ import com.faire.misk.event.EventBackfillAction
++import com.faire.misk.event.StartNamedEntityBackfillAction
+ import com.faire.misk.jobs.JobDlqManagementAction
+ import com.faire.misk.jobs.JobPublishAction
+ import com.faire.misk.sessions.MiskSessionsModule
+@@ -289,7 +291,9 @@ class FaireMiskServiceModule(
+             install(KafkaEventsModule(containerType))
+         }
+         install(RealEventPublisherModule())
++        install(NamedEventBackfillFilterModule)
+         install(WebActionModule.create<EventBackfillAction>())
++        install(WebActionModule.create<StartNamedEntityBackfillAction>())
+         install(WebActionModule.create<TasksAction>())
+         install(WebActionModule.create<JobDlqManagementAction>())
+         install(WebActionModule.create<JobPublishAction>())
+diff --git a/misk-core/src/main/kotlin/com/faire/misk/event/StartNamedEntityBackfillAction.kt b/misk-core/src/main/kotlin/com/faire/misk/event/StartNamedEntityBackfillAction.kt
+new file mode 100644
+index 0000000000000..cef3894f83168
+--- /dev/null
++++ b/misk-core/src/main/kotlin/com/faire/misk/event/StartNamedEntityBackfillAction.kt
+@@ -0,0 +1,83 @@
++package com.faire.misk.event
++
++import app.cash.backfila.client.BackfilaManagementClient
++import com.faire.api.ApiException
++import com.faire.backfila.client.createAndStartBackfill
++import com.faire.core.event.EventBackfillStartNamedEntityBackfillBlockingServer
++import com.faire.core.event.NamedEventBackfillFilter
++import com.faire.core.event.NamedEventBackfillFilterParamsDecoder
++import com.faire.core.event.StartNamedEntityBackfillRequest
++import com.faire.core.event.StartNamedEntityBackfillResponse
++import com.faire.core.event.TokenNamedPublishableEntityBackfill
++import com.faire.core.event.TokenNamedPublishableEntityBackfillParameters
++import com.faire.core.logging.LogRequest
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.misk.authentication.AnyServiceAccess
++import com.faire.validation.annotations.EnableInputValidation
++import com.squareup.wire.Message
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++import misk.MiskCaller
++import misk.scope.ActionScoped
++import misk.web.actions.WebAction
++
++/**
++ * Starts a [TokenNamedPublishableEntityBackfill] for a registered [NamedEventBackfillFilter], targeting the
++ * authenticated calling service resolved from [MiskCaller].
++ */
++@Singleton
++@TagProductArea(ProductArea.EVENTS)
++internal class StartNamedEntityBackfillAction @Inject constructor(
++    private val miskCaller: ActionScoped<MiskCaller?>,
++    private val filtersByName: Map<String, @JvmSuppressWildcards NamedEventBackfillFilter<*, *, *>>,
++    private val filterParamsDecoder: NamedEventBackfillFilterParamsDecoder,
++    private val backfilaManagementClient: BackfilaManagementClient,
++) : WebAction, EventBackfillStartNamedEntityBackfillBlockingServer {
++    @AnyServiceAccess
++    @LogRequest
++    @EnableInputValidation
++    override fun StartNamedEntityBackfill(
++        request: StartNamedEntityBackfillRequest,
++    ): StartNamedEntityBackfillResponse {
++        val callerService = miskCaller.get()?.service
++            ?.removeSuffix("-web")
++            ?.removeSuffix("-worker")
++            ?.takeIf { it.isNotBlank() }
++            ?: throw ApiException.forbidden("no calling service provided")
++
++        val filterName = request.filterName?.takeIf { it.isNotBlank() }
++            ?: throw ApiException.badRequest(message = "filterName is required", fieldName = "filterName")
++
++        val filter = filtersByName[filterName]
++            ?: throw ApiException.badRequest(
++                message = "Unknown named event backfill filter: $filterName",
++                fieldName = "filterName",
++            )
++
++        val filterParamsJson = request.filterParamsJson.orEmpty()
++        validateFilterParams(filter, filterParamsJson)
++
++        val backfillRunId = backfilaManagementClient.createAndStartBackfill<TokenNamedPublishableEntityBackfill>(
++            dryRun = false,
++            batchSize = filter.batchSize,
++            numThreads = filter.numThreads,
++            extraSleepMs = filter.extraSleepMs,
++            parameters = TokenNamedPublishableEntityBackfillParameters(
++                filterName = filterName,
++                filterParamsJson = filterParamsJson,
++                targetServiceName = callerService,
++                excludedConsumerNames = request.excludedConsumerNames.takeIf { it.isNotEmpty() }?.joinToString(","),
++            ),
++        )
++
++        return StartNamedEntityBackfillResponse(backfillRunId = backfillRunId)
++    }
++
++    private fun <M : Message<M, *>> validateFilterParams(
++        filter: NamedEventBackfillFilter<*, *, M>,
++        filterParamsJson: String,
++    ) {
++        filterParamsDecoder.decodeAndValidate(filter, filterParamsJson)
++    }
++}
+diff --git a/protos/src/main/proto/faire/event/event_backfill_service.proto b/protos/src/main/proto/faire/event/event_backfill_service.proto
+index 701e36142a73e..dfdb4a4138968 100644
+--- a/protos/src/main/proto/faire/event/event_backfill_service.proto
++++ b/protos/src/main/proto/faire/event/event_backfill_service.proto
+@@ -26,6 +26,23 @@ message PostEventsResponse {
+   optional bool excludedConsumerNamesApplied = 1;
+ }
+ 
++message StartNamedEntityBackfillRequest {
++  optional string filterName = 1 [
++    (.faire.validation.validationRule) = notNull,
++    (.faire.validation.minLength) = 1
++  ];
++  optional string filterParamsJson = 2 [
++    (.faire.validation.validationRule) = notNull,
++    (.faire.validation.minLength) = 1
++  ];
++  repeated string excludedConsumerNames = 3 [(.faire.validation.maxSize) = 50];
++}
++
++message StartNamedEntityBackfillResponse {
++  optional int64 backfillRunId = 1;
++}
++
+ service EventBackfill {
+   rpc PostEvents(PostEventsRequest) returns (PostEventsResponse) {}
++  rpc StartNamedEntityBackfill(StartNamedEntityBackfillRequest) returns (StartNamedEntityBackfillResponse) {}
+ }

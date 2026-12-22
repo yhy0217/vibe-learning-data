@@ -1,0 +1,121 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "easypost/easypost_address.proto";
+import "faire/backend_shipping/shipping_pickup_api.proto";
+import "faire/common/token.proto";
+import "faire/core/address/address.proto";
+import "faire/money/money.proto";
+import "faire/proto-extensions/protobuf.proto";
+import "faire/proto-extensions/sensitive.proto";
+import "faire/proto-extensions/validation.proto";
+import "indigofair/data.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+message GetOrCreateScheduledPickupRpcRequest {
+  optional string retailerToken = 1 [(.faire.common.tokenType) = RETAILER];
+  optional string shipmentToken = 2 [(.faire.common.tokenType) = SHIPMENT];
+  optional easypost.EasyPostAddress easyPostSenderAddress = 3;
+  optional string senderAddressToken = 4 [(.faire.common.tokenType) = ADDRESS];
+  optional string earliestLocalPickupAt = 5;
+  optional string latestLocalPickupAt = 6;
+  optional int64 earliestPickupAtMillis = 7 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 latestPickupAtMillis = 8 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+}
+
+message GetOrCreateScheduledPickupRpcResponse {
+  optional indigofair.data.ScheduledPickup scheduledPickup = 1;
+  optional string scheduledPickupEventJson = 2 [(indigofair.data.sensitive) = true];
+}
+
+message GetPickupRateRpcRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.Address pickupAddress = 2;
+  optional ShipmentPickupCarrier pickupCarrier = 3;
+  optional string pickupCarrierService = 4;
+  optional ShipmentPickupLocation pickupLocation = 5;
+  optional ShipmentPickupWindow pickupWindow = 6;
+  optional string brandCurrency = 7;
+}
+
+message GetPickupRateRpcResponse {
+  optional ShipmentPickupRate pickupRate = 1;
+}
+
+message GetPickupScheduleOptionsRpcRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.Address pickupAddress = 2;
+  optional ShipmentPickupCarrier pickupCarrier = 3;
+  optional string pickupCarrierService = 4;
+  /** ISO alpha-2 country code of the destination of the shipments, used to tell domestic from international pickups */
+  optional string destinationCountryCode = 5;
+  /** ISO dates (yyyy-MM-dd) in the pickup address timezone to check; empty to check the next business days */
+  repeated string dispatchDates = 6 [(faire.validation.maxSize) = 14];
+}
+
+message GetPickupScheduleOptionsRpcResponse {
+  optional GetShipmentPickupScheduleOptionsResponse scheduleOptions = 1;
+}
+
+message GetUpcomingPickupRpcRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string addressToken = 2 [(.faire.common.tokenType) = ADDRESS];
+  optional ShipmentPickupCarrier pickupCarrier = 3;
+  optional string pickupCarrierService = 4;
+}
+
+message GetUpcomingPickupRpcResponse {
+  optional ShipmentPickupInfo shipmentPickupInfo = 1;
+}
+
+message CreatePickupRpcRequest {
+  optional string brandOrderToken = 1 [(.faire.common.tokenType) = BRAND_ORDER];
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+  repeated string shipmentTokens = 3 [(.faire.common.tokenType) = SHIPMENT];
+  optional indigofair.data.Address pickupAddress = 4;
+  optional ShipmentPickupCarrier pickupCarrier = 5;
+  optional ShipmentPickupLocation pickupLocation = 6;
+  optional ShipmentPickupWindow pickupWindow = 7;
+  repeated ShipmentPickupItem pickupItems = 8;
+  optional ShipmentPickupCustomerInfo pickupCustomerInfo = 9;
+  optional indigofair.data.FaireMoney customsValue = 10;
+  optional string brandCurrency = 11;
+}
+
+message CreatePickupRpcResponse {
+  optional ShipmentPickupInfo pickupInfo = 1;
+  optional string scheduledPickupEventJson = 2 [(indigofair.data.sensitive) = true];
+}
+
+message CancelPickupRpcRequest {
+  optional string brandOrderToken = 1 [(.faire.common.tokenType) = BRAND_ORDER];
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+  repeated string shipmentTokens = 3 [(.faire.common.tokenType) = SHIPMENT];
+  optional string scheduledPickupToken = 4 [(.faire.common.tokenType) = SCHEDULED_PICKUP];
+  optional bool shouldCancelEntirePickup = 5;
+  optional string nextBrandOrderToBeCharged = 6 [
+    deprecated = true,
+    (.faire.common.tokenType) = BRAND_ORDER
+  ];
+}
+
+message CancelPickupRpcResponse {
+  optional bool isSuccess = 1;
+  optional string scheduledPickupEventJson = 2 [(indigofair.data.sensitive) = true];
+}
+
+message GetPickupAvailabilityRpcRequest {
+  optional string retailerToken = 1 [(.faire.common.tokenType) = RETAILER];
+  optional string carrier = 2;
+  optional string postalCode = 3;
+}
+
+message GetPickupAvailabilityRpcResponse {
+  optional bool isPostalCodeSupported = 1;
+  repeated string availablePickupDates = 2;
+  repeated string upcomingPickupDates = 3;
+}

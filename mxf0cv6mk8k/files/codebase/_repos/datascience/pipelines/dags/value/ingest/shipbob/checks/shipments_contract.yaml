@@ -1,0 +1,226 @@
+table_uri: raw_shipbob.shipbob_shipments
+description: >-
+  Shipbob shipments, one row per shipment. Structured layer of shipbob_ingest_orders,
+  rebuilt each run from RAW_SHIPBOB.SHIPBOB_RAW_ORDERS. A shipment carrying no
+  products appears here with N_PRODUCTS = 0 and has no rows in
+  RAW_SHIPBOB.SHIPBOB_SHIPMENT_LINE_ITEMS — that split is what keeps the line-item grain
+  free of nulls.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: SHIPMENT_ID
+    datatype: VARCHAR
+    description: Unique id of the shipment (Shipbob). Rebuild primary key.
+    not_null: true
+    unique: true
+
+  - name: ORDER_ID
+    datatype: VARCHAR
+    description: >-
+      Id of the order this shipment belongs to (Shipbob); joins to
+      RAW_SHIPBOB.SHIPBOB_ORDERS.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token.
+    not_null: true
+
+  - name: REFERENCE_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob: client-defined external unique id of the order this shipment belongs to.
+      Faire populates it with the fulfillment request token (`freq_` prefix).
+
+  - name: STATUS
+    datatype: VARCHAR
+    description: >-
+      Shipbob shipment state — None, Processing, Completed, Exception, OnHold,
+      Cancelled, CleanSweeped, LabeledCreated or ImportReview.
+    not_null: true
+
+  - name: CREATED_DATE
+    datatype: TIMESTAMP_NTZ
+    description: Date this shipment was created (Shipbob).
+    not_null: true
+
+  - name: LAST_UPDATE_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      Date this shipment was last updated (Shipbob). This is the field the
+      LastUpdateStartDate / LastUpdateEndDate fetch filter matches on.
+
+  - name: ESTIMATED_FULFILLMENT_DATE
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      The datetime of ShipBob's commitment for completing the shipment and handing to
+      the carrier for delivery.
+
+  - name: ESTIMATED_FULFILLMENT_DATE_STATUS
+    datatype: VARCHAR
+    description: >-
+      Shipbob status indicator for fulfillment timing — AwaitingInventoryAllocation,
+      AwaitingReset, Unavailable, PendingOnTime, FulfilledOnTime, PendingLate or
+      FulfilledLate.
+
+  - name: ACTUAL_FULFILLMENT_DATE
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      The datetime of ShipBob's completion of the fulfillment operation as promised.
+      Currently, this means the shipment has been picked, packed, and label has been
+      printed.
+
+  - name: DELIVERY_DATE
+    datatype: TIMESTAMP_NTZ
+    description: The datetime of Shipment delivered to customer.
+
+  - name: SHIP_OPTION
+    datatype: VARCHAR
+    description: Name of the shipping option used for this shipment (Shipbob).
+
+  - name: PACKAGE_MATERIAL_TYPE
+    datatype: VARCHAR
+    description: >-
+      Shipbob container type — Unknown, Box, BubbleMailer, PolyMailer, FragileBox,
+      PosterTube, Custom, Bookfold, OwnContainer or Undefined.
+
+  - name: REQUIRE_SIGNATURE
+    datatype: BOOLEAN
+    description: If a shipment requires signature (Shipbob).
+
+  - name: INSURANCE_VALUE
+    datatype: FLOAT
+    description: Monetary amount that this shipment was insured for (Shipbob).
+
+  - name: INVOICE_AMOUNT
+    datatype: FLOAT
+    description: >-
+      Monetary amount that was invoiced for this shipment (Shipbob), in
+      INVOICE_CURRENCY_CODE.
+
+  - name: INVOICE_CURRENCY_CODE
+    datatype: VARCHAR
+    description: Currency code for INVOICE_AMOUNT (Shipbob).
+
+  - name: IS_TRACKING_UPLOADED
+    datatype: BOOLEAN
+    description: >-
+      Indicates whether the Shipment was marked with tracking information uploaded to a
+      third-party system where the order originated.
+
+  - name: LAST_TRACKING_UPDATE_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      Timestamp for the last time this shipment had a tracking update (Shipbob).
+
+  - name: LOCATION_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob fulfillment center that shipped it. Location is a shipment attribute, not
+      a line-item one.
+
+  - name: LOCATION_NAME
+    datatype: VARCHAR
+    description: Name of the Shipbob fulfillment center that shipped it.
+
+  - name: ZONE_ID
+    datatype: NUMBER
+    description: >-
+      Shipbob's carrier zone for the shipment — the distance band between the
+      fulfillment center and the destination, which is a direct input to parcel cost.
+      Shipbob returns this on the shipment object but does not document it in the
+      published shipment schema, so the id values are not formally specified. Null on
+      shipments Shipbob has not zoned.
+
+  - name: MEASUREMENT_LENGTH_IN
+    datatype: FLOAT
+    description: Shipped package length, inches (Shipbob).
+
+  - name: MEASUREMENT_WIDTH_IN
+    datatype: FLOAT
+    description: Shipped package width, inches (Shipbob).
+
+  - name: MEASUREMENT_DEPTH_IN
+    datatype: FLOAT
+    description: Shipped package depth, inches (Shipbob).
+
+  - name: MEASUREMENT_TOTAL_WEIGHT_OZ
+    datatype: FLOAT
+    description: Shipped package total weight, ounces (Shipbob).
+
+  - name: CARRIER
+    datatype: VARCHAR
+    description: Carrier of the shipment (Shipbob).
+
+  - name: CARRIER_SERVICE
+    datatype: VARCHAR
+    description: The carrier's service which was used for this shipment.
+
+  - name: TRACKING_NUMBER
+    datatype: VARCHAR
+    description: Tracking number of the shipment (Shipbob).
+
+  - name: TRACKING_URL
+    datatype: VARCHAR
+    description: URL to the website where a shipment can be tracked.
+
+  - name: SHIPPING_DATE
+    datatype: TIMESTAMP_NTZ
+    description: Date freight was shipped on (Shipbob).
+
+  - name: RECIPIENT_CITY
+    datatype: VARCHAR
+    description: >-
+      Ship-to city on the shipment recipient address (Shipbob); can differ from the
+      order recipient.
+
+  - name: RECIPIENT_STATE
+    datatype: VARCHAR
+    description: Ship-to state or province on the shipment recipient address (Shipbob).
+
+  - name: RECIPIENT_ZIP_CODE
+    datatype: VARCHAR
+    description: Ship-to postal code on the shipment recipient address (Shipbob).
+
+  - name: RECIPIENT_COUNTRY
+    datatype: VARCHAR
+    description: Ship-to country on the shipment recipient address (Shipbob).
+
+  - name: N_PRODUCTS
+    datatype: NUMBER
+    description: >-
+      Count of products contained in the shipment. Zero is legitimate; such a shipment
+      has no rows in SHIPBOB_SHIPMENT_LINE_ITEMS.
+    not_null: true
+
+  - name: STATUS_DETAILS_JSON
+    datatype: VARCHAR
+    description: >-
+      Additional details about the shipment status (Shipbob), as JSON text. Populated on
+      problem shipments.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp carried from the raw row; freshness SLA candidate.
+    not_null: true
+
+
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'

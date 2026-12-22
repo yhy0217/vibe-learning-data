@@ -1,0 +1,14 @@
+-- Row-level TTL removes succeeded durable work about a day after it completes. Nothing reads succeeded rows -- the
+-- claim, coalescing, backlog, and dead-letter queries all use partial indexes that exclude them -- so they are kept
+-- only as a short debugging window; the worker's "Completed durable work" log is the lasting record. Every other state
+-- evaluates to NULL and never expires, so unfinished work and dead-letters stay until they are processed, revived, or
+-- deleted.
+--
+-- updated_at is stamped when the success is recorded. AT TIME ZONE 'UTC' keeps the expiry independent of the node's
+-- time zone, as the CockroachDB docs advise for TIMESTAMPTZ expressions. An expression TTL schedules a job and does not
+-- rewrite the table. The daily job runs at low priority and deletes only primary-index rows, since succeeded rows are in
+-- none of the table's partial indexes.
+--
+-- The literals inside the expression are dollar-quoted because SQLDelight, which parses these migrations, does not
+-- accept doubled single quotes inside a storage-parameter string.
+ALTER TABLE post_transaction_work SET (ttl_expiration_expression = 'CASE WHEN state = $$succeeded$$ THEN ((updated_at AT TIME ZONE $$UTC$$) + $$1 day$$::INTERVAL) AT TIME ZONE $$UTC$$ END', ttl_job_cron = '@daily');

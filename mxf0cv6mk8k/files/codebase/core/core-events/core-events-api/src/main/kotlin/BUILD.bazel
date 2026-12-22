@@ -1,0 +1,109 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+load("//core:detekt.bzl", "core_detekt_main")
+
+# Keep event contracts split by dependency weight so focused tests and leaf libraries can depend on the
+# smallest API surface they use. The compatibility umbrella below still exports every slice for existing callers.
+kt_jvm_library(
+    name = "core_events_base_api",
+    srcs = [
+        "com/faire/core/event/Event.kt",
+        "com/faire/core/event/GerCerVersionedEntityEvent.kt",
+        "com/faire/core/event/VersionedEntityEvent.kt",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["@maven//:javax_persistence_javax_persistence_api"],
+)
+
+kt_jvm_library(
+    name = "core_events_pre_publish_filter_api",
+    srcs = [
+        "com/faire/core/event/PrePublishEventFilter.kt",
+        "com/faire/core/event/PrePublishEventFilterSubject.kt",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["@maven//:org_jetbrains_kotlin_kotlin_stdlib"],
+)
+
+kt_jvm_library(
+    name = "core_events_publishable_api",
+    srcs = [
+        "com/faire/core/event/CerGerPublishableEntity.kt",
+        "com/faire/core/event/PublishableEntity.kt",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":core_events_base_api",
+        ":core_events_pre_publish_filter_api",
+        "//core/core-cache/core-cache-api/src/main/kotlin:core_cache_api",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "core_events_api",
+    srcs = glob(
+        ["**/*.kt"],
+        exclude = [
+            "com/faire/core/event/CerGerPublishableEntity.kt",
+            "com/faire/core/event/Event.kt",
+            "com/faire/core/event/GerCerVersionedEntityEvent.kt",
+            "com/faire/core/event/PrePublishEventFilter.kt",
+            "com/faire/core/event/PrePublishEventFilterSubject.kt",
+            "com/faire/core/event/PublishableEntity.kt",
+            "com/faire/core/event/VersionedEntityEvent.kt",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+    exports = [
+        ":core_events_base_api",
+        ":core_events_pre_publish_filter_api",
+        ":core_events_publishable_api",
+    ],
+    runtime_deps = [
+        "@maven//:com_google_inject_guice",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:com_squareup_moshi_moshi",
+        "@maven//:io_opentracing_opentracing_api",
+        "@maven//:io_opentracing_opentracing_util",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_jetbrains_kotlin_kotlin_reflect",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+        "@maven//:org_slf4j_slf4j_api",
+    ],
+    deps = [
+        ":core_events_base_api",
+        "//core/core-env/src/main/kotlin:core_env",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-gson/src/main/kotlin:core_gson",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+        "//core/core-logging/src/main/kotlin:core_logging",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-service-extraction/src/main/kotlin:migrating_entity_ownership_api",
+        "//core/core-webserver/core-webserver-api/src/main/kotlin:core_webserver_api",
+        "//protos/src/main/proto/faire/event:faire_event_event_backfill_service_client_jar",
+        "//protos/src/main/proto/faire/event:faire_event_replicated_entities_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:com_google_inject_guice",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:com_squareup_moshi_moshi",
+        "@maven//:com_squareup_wire_wire_runtime_jvm",
+        "@maven//:io_opentracing_opentracing_api",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:javax_persistence_javax_persistence_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_jetbrains_annotations",
+        "@maven//:org_jetbrains_kotlin_kotlin_reflect",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+core_detekt_main(
+    extra_srcjars = [
+        ":core_events_base_api-sources.jar",
+        ":core_events_pre_publish_filter_api-sources.jar",
+        ":core_events_publishable_api-sources.jar",
+    ],
+    main_kt_jvm_library = ":core_events_api",
+)

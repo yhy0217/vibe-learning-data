@@ -1,0 +1,95 @@
+-- Get first page of version IDs with their max timestamps.
+getVersionIdsForProductFirstPage:
+SELECT
+  version_id,
+  MAX(changed_at) AS max_changed_at
+FROM product_change_history_entries
+WHERE product_token = :productToken
+AND field_type IN :enabledFieldTypes
+GROUP BY version_id
+HAVING MAX(changed_at) >= :minChangedAt
+ORDER BY max_changed_at DESC, version_id DESC
+LIMIT :pageSize;
+
+-- Get subsequent page of version IDs with their max timestamps.
+getVersionIdsForProductNextPage:
+SELECT
+  version_id,
+  MAX(changed_at) AS max_changed_at
+FROM product_change_history_entries
+WHERE product_token = :productToken
+AND field_type IN :enabledFieldTypes
+GROUP BY version_id
+HAVING MAX(changed_at) >= :minChangedAt
+  AND ((MAX(changed_at) < :maxChangedAt)
+  OR (MAX(changed_at) = :maxChangedAt AND version_id < :maxVersionId))
+ORDER BY max_changed_at DESC, version_id DESC
+LIMIT :pageSize;
+
+insertEntryIfAbsent:
+INSERT INTO product_change_history_entries (
+  token,
+  product_token,
+  version_id,
+  changed_at,
+  entity_name,
+  entity_identifier,
+  change_operation,
+  change_source,
+  change_user_token,
+  change_api_partner_token,
+  product_option_token,
+  product_option_name,
+  field_name,
+  field_type,
+  before_value,
+  after_value,
+  mdc_op,
+  mdc_rop,
+  inventory_location_token,
+  expires_at
+)
+VALUES (
+  :token,
+  :productToken,
+  :versionId,
+  :changedAt,
+  :entityName,
+  :entityIdentifier,
+  :changeOperation,
+  :changeSource,
+  :changeUserToken,
+  :changeApiPartnerToken,
+  :productOptionToken,
+  :productOptionName,
+  :fieldName,
+  :fieldType,
+  :beforeValue,
+  :afterValue,
+  :mdcOp,
+  :mdcRop,
+  :inventoryLocationToken,
+  NULL
+)
+ON CONFLICT (product_token, token) DO NOTHING;
+
+/**
+ * Deletes up to 1000 entries of the given field types for the given products. Callers repeat it until it
+ * deletes nothing. The limit is a literal because SQLDelight can't bind a parameter in DELETE ... LIMIT.
+ */
+deleteEntriesForFieldTypes:
+DELETE FROM product_change_history_entries
+WHERE product_token IN :productTokens
+AND field_type IN :fieldTypes
+LIMIT 1000;
+
+/**
+ * Same as deleteEntriesForFieldTypes, limited to entries changed before changedAtBefore. It's a separate query
+ * because CockroachDB can't infer a type for a nullable placeholder in a `:changedAtBefore IS NULL` check.
+ */
+deleteEntriesForFieldTypesChangedBefore:
+DELETE FROM product_change_history_entries
+WHERE product_token IN :productTokens
+AND field_type IN :fieldTypes
+AND changed_at < :changedAtBefore
+LIMIT 1000;

@@ -1,0 +1,108 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/common/token.proto";
+import "faire/core/address/address.proto";
+import "faire/geography/iso3166.proto";
+import "faire/money/money.proto";
+import "faire/proto-extensions/proto_differ.proto";
+import "faire/shipments/core_shipments/shipments.proto";
+import "faire/shipments/core_shipments/shipping_cost_estimate.proto";
+import "faire/shipments/core_shipments/shipping_cost_explanation.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+message GetShippingEstimatesRequest {
+  optional string retailerToken = 1 [(.faire.common.tokenType) = RETAILER];
+  optional string retailerCurrency = 2;
+  // Logging-only key (cartToken id for cart/checkout flows, null for brand order flows)
+  optional string parentKey = 3;
+  optional ShippingCostEstimateAddress shippingAddress = 4;
+  optional bool isUpfunnel = 5;
+  // Each entry represents one inference unit: w/o brandOrderToken for cart flows,
+  // or w/ brandOrderToken for post cart (brand order) flows.
+  repeated ShippingInferenceUnitItems inferenceUnits = 6;
+  optional indigofair.data.ShippingEstimatePolicy shippingEstimatePolicy = 7;
+  reserved 8, 9, 10;
+  reserved "originAddress", "brandCurrency", "isInternal";
+  repeated BrandShippingInfo brandShippingInfos = 11;
+  optional indigofair.data.Address destinationAddress = 12;
+  optional RetailerContactInfo retailerContactInfo = 13;
+  // When true, Faire Source inference units are served the FBF stacked model even when the FBF
+  // checkout v2 model is the retailer's configured FBF model. Set by callers whose downstream
+  // adjustments are tuned against the stacked model's estimate.
+  optional bool useFbfStackedModel = 14;
+}
+
+message BrandShippingInfo {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.Address originAddress = 2;
+  optional string brandCurrency = 3;
+  optional bool isInternal = 4;
+  optional BrandContactInfo brandContactInfo = 5;
+}
+
+message BrandContactInfo {
+  optional string company = 1;
+  optional string email = 2;
+  optional string phoneNumber = 3;
+  optional string ownerName = 4;
+  optional string vat = 5;
+  optional string eori = 6;
+  optional string gst = 7;
+}
+
+message RetailerContactInfo {
+  optional string company = 1;
+  optional string email = 2;
+  optional string phoneNumber = 3;
+  optional string vat = 4;
+  optional string eori = 5;
+  optional string gst = 6;
+}
+
+message ShippingInferenceUnitItems {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.ShipWindow shippingWindow = 2;
+  // Present only for brand order flows
+  optional string brandOrderToken = 3 [(.faire.common.tokenType) = BRAND_ORDER];
+  repeated ShippingProductOptionInfo items = 4;
+  // When true, this inference unit is a Faire Source brand-window and the shipping cost estimator
+  // routes its post-processing through the FBF stacked model instead of the general / virtual-packer
+  // path. The caller is responsible for checking eligibility (brand FBF status, retailer FS
+  // eligibility, per-brand toggle) before setting this; the shipping service trusts the flag.
+  optional bool isFaireSource = 5;
+}
+
+message ShippingProductOptionInfo {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  optional string productOptionToken = 3 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional indigofair.data.FaireMoney wholesalePriceUsd = 4;
+  optional indigofair.data.FaireMoney wholesalePriceRetailerCurrency = 5;
+  optional int64 quantity = 6;
+  optional indigofair.iso3166.ISO3166Alpha3 brandShipsFromCountry = 7;
+  optional string taxonomyTypeToken = 8 [(.faire.common.tokenType) = TAXONOMY_TYPE];
+  optional bool isPreorderable = 9;
+  optional indigofair.data.ShipWindow shippingWindow = 10;
+}
+
+message GetShippingEstimatesRequestResponse {
+  repeated ShippingInferenceUnitResult results = 1;
+  optional string shippingInferenceToken = 2 [(faire.common.diffIgnore) = IF_NOT_NULL];
+  optional indigofair.data.ShippingCostExplanation shippingCostExplanation = 3;
+}
+
+message ShippingInferenceUnitResult {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.ShipWindow shippingWindow = 2;
+  optional string brandOrderToken = 3 [(.faire.common.tokenType) = BRAND_ORDER];
+  optional indigofair.data.ShippingCostResult costResult = 4;
+}
+
+message GetGuaranteedShippingEstimatesRequest {}
+
+message GetGuaranteedShippingEstimatesResponse {}

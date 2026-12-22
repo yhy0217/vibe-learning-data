@@ -1,0 +1,145 @@
+table_uri: core_value.fulfillment_brand_rate_card_history
+description: >-
+  Fulfilled by Faire rate card: the prices Faire charges brands for fulfillment, with one
+  row per line item version over a [VALID_FROM, VALID_TO) window. Global rates only;
+  brand-specific benefits and onboarding packages are applied downstream.
+
+  Includes a '-1' null record.
+
+tags:
+  - core_value
+  - value
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+where: fulfillment_brand_rate_card_key != '-1'
+
+columns:
+  - name: FULFILLMENT_BRAND_RATE_CARD_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key for one rate version: md5 of RATE_CARD_TYPE, COST_ITEM_CATEGORY,
+      COST_ITEM and VALID_FROM, so each new version of a line item gets a new key.
+    not_null: true
+    unique: true
+  - name: RATE_CARD_TYPE
+    datatype: VARCHAR
+    description: Rate card phase the price belongs to, such as pilot or transitional.
+    not_null: true
+  - name: COST_ITEM_CATEGORY
+    datatype: VARCHAR
+    description: >-
+      Top-level fulfillment cost category, such as receiving, storage, pick_and_pack or
+      surcharges. Called cost_item in the seed table.
+    not_null: true
+  - name: COST_ITEM
+    datatype: VARCHAR
+    description: >-
+      Specific chargeable line item within the category, such as mixed_pallet or
+      tier_1. Called charge_type in the seed table.
+    not_null: true
+  - name: MIN_CU_IN
+    datatype: NUMBER
+    description: >-
+      Inclusive lower bound of the cubic-inch size tier this rate covers. Set only on
+      tiered pick_and_pack rates.
+  - name: MAX_CU_IN
+    datatype: NUMBER
+    description: >-
+      Inclusive upper bound of the cubic-inch size tier this rate covers. Null on
+      untiered rates; the top tier uses 999999999 to mean unbounded.
+  - name: AMOUNT
+    datatype: NUMBER
+    description: Price Faire charges the brand for this line item, in CURRENCY.
+    not_null: true
+  - name: CURRENCY
+    datatype: VARCHAR
+    description: Currency AMOUNT is denominated in.
+    not_null: true
+  - name: VALID_FROM
+    datatype: TIMESTAMP_NTZ
+    description: When this rate took effect, inclusive.
+    not_null: true
+  - name: VALID_TO
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When this rate stopped applying, exclusive: a scheduled expiry or the next
+      version's VALID_FROM. 2099-12-31 while the rate is active with no known end.
+    not_null: true
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+statistics:
+  - description: "valid_from is always strictly before valid_to"
+    statistic: count_if(valid_from >= valid_to)
+    statistic_conditions:
+      - '= 0'
+
+custom:
+  - description: "fulfillment_brand_rate_card_key is unique and never null"
+    sql: |
+      select count(1) = count(distinct fulfillment_brand_rate_card_key)
+         and count(1) = count(fulfillment_brand_rate_card_key) as check_passes
+      from core_value.fulfillment_brand_rate_card_history
+
+  # At most one, not exactly one: a line item whose CSV declared an explicit
+  # expires_at that has since passed, with no successor rate, legitimately has
+  # zero open versions.
+  - description: "At most one open version per natural key"
+    sql: |
+      select count(1) = 0 as check_passes
+      from (
+          select rate_card_type
+               , cost_item_category
+               , cost_item
+          from core_value.fulfillment_brand_rate_card_history
+          where valid_to = '2099-12-31 00:00:00'::timestamp_ntz
+          group by 1, 2, 3
+          having count(1) > 1
+      )
+
+  # Mirrors the lead() form used by the seed_value contract. A gap between
+  # one version's valid_to and the next version's valid_from is fine; an
+  # overlap is not.
+  - description: "No natural key has overlapping [valid_from, valid_to) windows"
+    sql: |
+      with ordered_versions as (
+          select
+                rate_card_type
+              , cost_item_category
+              , cost_item
+              , valid_from
+              , valid_to
+              , lead(valid_from) over (
+                    partition by rate_card_type, cost_item_category, cost_item
+                    order by valid_from
+                ) as next_valid_from
+          from core_value.fulfillment_brand_rate_card_history
+      )
+      select count_if(next_valid_from is not null and valid_to > next_valid_from) = 0
+        as check_passes
+      from ordered_versions
+
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_brand_rate_card_key = '-1') = 1
+      from core_value.fulfillment_brand_rate_card_history
+
+  - description: "Row count matches the seed source exactly"
+    sql: |
+      select (
+          select count(1)
+          from core_value.fulfillment_brand_rate_card_history
+          where fulfillment_brand_rate_card_key != '-1'
+      ) = (
+          select count(1)
+          from seed_value.fulfillment_brand_rate_card_history
+      ) as check_passes

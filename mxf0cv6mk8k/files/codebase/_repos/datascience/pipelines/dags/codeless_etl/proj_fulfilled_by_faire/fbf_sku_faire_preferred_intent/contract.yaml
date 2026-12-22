@@ -1,0 +1,76 @@
+table_uri: proj_fulfilled_by_faire.fbf_sku_faire_preferred_intent
+description: >-
+  Faire preferred fulfillment intent, one row per live SKU (product option FOR_SALE or SALES_PAUSED on a PUBLISHED
+  product) of every Faire brand. Current state, rebuilt daily. Records how Faire wants each SKU fulfilled (FAIRE or
+  BRAND) regardless of what the brand does today: FAIRE when the SKU is inside the brand's top 80% of L180D GMV and
+  not excluded as custom, bulky or perishable. NEW_SKU marks SKUs first published under 30 days ago. Read next to
+  fbf_sku_brand_inferred_intent on product_option_token. Daily history is in fbf_sku_faire_preferred_intent_snapshots.
+  Methodology https://app.notion.com/p/4062efb5c25a81368b6afda27f55275c.
+
+tags:
+  - fulfilled_by_faire
+  - fbf_fulfillment_intent
+
+owners:
+  - 'somsakul.somboon@faire.com'
+
+subject_matter_experts:
+  - 'somsakul.somboon@faire.com'
+
+columns:
+  - name: AS_OF_DS
+    datatype: DATE
+    description: Build date. L180D GMV comes from canonical.product_options lookback as of its last refresh.
+  - name: PRODUCT_OPTION_TOKEN
+    datatype: VARCHAR
+    description: Product option (SKU) token. One row per token.
+  - name: PRODUCT_TOKEN
+    datatype: VARCHAR
+    description: Parent product token.
+  - name: BRAND_TOKEN
+    datatype: VARCHAR
+    description: Brand token (b_*).
+  - name: BRAND_NAME
+    datatype: VARCHAR
+    description: Brand name.
+  - name: FAIRE_PREFERRED_INTENT
+    datatype: VARCHAR
+    description: FAIRE, BRAND or NEW_SKU (first published under 30 days ago). Never null.
+  - name: PREFERRED_RULE
+    datatype: VARCHAR
+    description: >-
+      Rule that set the intent, checked in order. NEW_SKU, EXCLUDED_CUSTOM (BRAND), EXCLUDED_BULKY (BRAND),
+      EXCLUDED_PERISHABLE (BRAND), TOP_80_PCT_GMV (FAIRE), BOTTOM_20_PCT_GMV (BRAND, includes SKUs with no L180D sales).
+  - name: STATE
+    datatype: VARCHAR
+    description: Product option state, FOR_SALE or SALES_PAUSED.
+  - name: IS_PREORDER
+    datatype: BOOLEAN
+    description: Product option is preorderable.
+  - name: FIRST_PUBLISHED_DS
+    datatype: DATE
+    description: Later of the product's first published date and the option's creation date. Drives NEW_SKU.
+  - name: L180D_GMV_USD
+    datatype: FLOAT
+    description: Trailing 180-day GMV of the SKU, USD, from canonical.product_options.total_value_usd_lookback 180d. 0 when no sales.
+  - name: PRIOR_CUM_GMV_SHARE
+    datatype: FLOAT
+    description: >-
+      Share of the brand's total L180D GMV held by SKUs ranked above this one. Ranked by L180D GMV, highest first,
+      with custom, bulky and perishable SKUs sorted last, so excluded GMV fills the 20% non-FAIRE share. Under 0.80
+      means a stockable SKU is inside the top 80%.
+  - name: IS_CUSTOM
+    datatype: BOOLEAN
+    description: Custom product (canonical is_custom, production merchandising_type CUSTOM or custom) or customised at order in production.item_customizations.
+  - name: IS_BULKY
+    datatype: BOOLEAN
+    description: Over 50 lb or over 48 in on any side, from canonical.product_options weight_kg and length / width / height in cm. False when unmeasured.
+  - name: IS_PERISHABLE
+    datatype: BOOLEAN
+    description: Taxonomy group_name is one of 17 temperature-controlled or short-shelf-life categories from the Never Sent SKUs doc.
+  - name: TAXONOMY_GROUP_NAME
+    datatype: VARCHAR
+    description: production.taxonomy_types.group_name of the product.
+  - name: BUILT_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this rebuild ran.

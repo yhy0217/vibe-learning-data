@@ -1,0 +1,107 @@
+table_uri: core_value.fulfillment_unidentified_inbound_shipments
+description: >-
+  Inventory that reached a Fulfilled by Faire fulfillment center without an inbound
+  shipment to attach it to, with one row per ShipBob unidentified receiving order (URO).
+  An unlinked row is normal while ops has not yet attached it to an inbound shipment,
+  not a failure to resolve.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+
+where: fulfillment_unidentified_inbound_shipment_key != '-1'
+
+columns:
+  - name: FULFILLMENT_UNIDENTIFIED_INBOUND_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of SHIPBOB_URO_ID. Opaque: join on it, never compare it to an
+      id or token.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_URO_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob unidentified receiving order id, the natural id behind
+      FULFILLMENT_UNIDENTIFIED_INBOUND_SHIPMENT_KEY. All-numeric text.
+    not_null: true
+    unique: true
+
+  # '-1' is documented rather than asserted against: fulfillment_brands resolves brands
+  # from WRO and inventory SKUs, and a URO is by definition inventory that arrived
+  # without a WRO, so a brand can raise one before it has a row there.
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob brand whose inventory arrived; joins to core_value.fulfillment_brands.
+      '-1' when the brand is not yet in that table.
+    not_null: true
+
+  - name: LINKED_FULFILLMENT_INBOUND_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Inbound shipment ops later attached this inventory to; joins to
+      core_value.fulfillment_inbound_shipments. '-1' while still unlinked. One inbound
+      shipment can absorb several of these.
+    not_null: true
+
+  - name: VENDOR_REASON
+    datatype: VARCHAR
+    description: >-
+      ShipBob's reason the inventory could not be matched, such as Barcode Issue, WRO
+      Overage or No WRO. Dominated by the catch-all Other.
+    not_null: true
+
+  - name: CREATED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When ShipBob raised the unidentified receiving order, in UTC.
+    not_null: true
+
+  - name: LINKED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When ops linked it to an inbound shipment, in UTC. Null exactly while
+      LINKED_FULFILLMENT_INBOUND_SHIPMENT_KEY is '-1'; can lag CREATED_AT by months.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_unidentified_inbound_shipment_key = '-1') = 1
+      from core_value.fulfillment_unidentified_inbound_shipments
+
+  # Also the drift detector between this table and the inbound shipment dimension.
+  # LINKED_AT comes from the source's own link timestamp, so a row the source linked
+  # whose receiving order is missing from the dimension trips this rather than passing
+  # as merely unresolved.
+  - description: "a resolved link carries a link timestamp, and an unresolved one does not"
+    sql: |
+      select count_if((linked_fulfillment_inbound_shipment_key != '-1') != (linked_at is not null)) = 0
+      from core_value.fulfillment_unidentified_inbound_shipments
+
+  - description: "a shipment is not linked before it was raised"
+    sql: |
+      select count_if(linked_at < created_at) = 0
+      from core_value.fulfillment_unidentified_inbound_shipments
+
+statistics:
+  # Floor guards against upstream collapse, not growth.
+  - description: "At least 200 unidentified inbound shipments"
+    statistic: count(1)
+    statistic_conditions:
+      - '>= 200'

@@ -1,0 +1,61 @@
+table_uri: raw_shipbob.shipbob_raw_orders
+description: >-
+  Raw landing layer for shipbob_ingest_orders: one row per GET /2025-07/order record,
+  carrying that order's latest payload. Upserted on (USER_ID, ORDER_ID).
+  RAW_SHIPBOB.SHIPBOB_ORDERS / SHIPBOB_SHIPMENTS / SHIPBOB_SHIPMENT_LINE_ITEMS are
+  the structured tables consumers should query; all three rebuild from this one.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Half the upsert key.
+    not_null: true
+
+  - name: ORDER_ID
+    datatype: VARCHAR
+    description: >-
+      Unique id of the order (Shipbob), extracted from RAW_PAYLOAD. Half the upsert key.
+      The fetch task fails rather than landing an order without one.
+    not_null: true
+
+  - name: RAW_PAYLOAD
+    datatype: VARCHAR
+    description: Full record as returned by the API, stored as JSON text (PARSE_JSON on read).
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp for this row.
+    not_null: true
+
+
+
+statistics:
+  - description: "The upsert landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "No duplicate raw orders (unique by user_id + order_id)"
+    statistic: count(*) - count(distinct user_id, order_id)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "Shipbob order IDs are globally unique, not scoped per brand"
+    statistic: count(*) - count(distinct order_id)
+    statistic_conditions:
+      - '= 0'

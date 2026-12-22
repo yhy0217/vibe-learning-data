@@ -1,0 +1,30 @@
+/**
+ * Finds the recently purchasable cart items for a given cart that are not saved for later and restocked after a
+ * stock-out of at least the given seconds, most recently restocked first.
+ */
+findRecentlyPurchasableCartItems:
+SELECT
+    ci.token AS cartItemToken,
+    ci.product_option_token AS productOptionToken,
+    ci.brand_token AS brandToken,
+    ci.quantity AS quantity,
+    ci.added_to_cart_at AS addedToCartAt,
+    tracking.last_became_purchasable_at AS lastBecamePurchasableAt
+FROM cart_items ci
+INNER JOIN product_option_purchasability_tracking tracking
+    ON ci.product_option_token = tracking.product_option_token
+WHERE ci.cart_token = :cartToken
+    AND ci.added_to_cart_at > :addedToCartCutoff
+    AND ci.has_positive_quantity = TRUE
+    AND ci.saved_for_later = FALSE
+    AND tracking.last_became_purchasable_at IS NOT NULL
+    AND tracking.last_became_purchasable_at > tracking.last_became_unpurchasable_at
+    -- Epoch seconds rather than interval arithmetic, so that the same SQL runs on CockroachDB and on the H2 that
+    -- tests may run on, which cannot parse CockroachDB's INTERVAL '1 minute' literal.
+    AND EXTRACT(EPOCH FROM tracking.last_became_purchasable_at)
+        - EXTRACT(EPOCH FROM tracking.last_became_unpurchasable_at)
+        >= :minimumStockOutSeconds
+    AND tracking.last_became_purchasable_at > ci.added_to_cart_at
+    AND tracking.last_became_purchasable_at > :purchasableCutoff
+ORDER BY tracking.last_became_purchasable_at DESC, ci.token ASC
+LIMIT :limit;

@@ -1,0 +1,144 @@
+table_uri: core_value.fulfillment_invoice_transactions_by_shipment
+
+description: >-
+  What ShipBob billed Faire to ship each outbound Fulfilled by Faire shipment, by fee,
+  with one row per shipment that has an outbound line. Sums the Outbound Shipping Cost
+  lines of core_value.fulfillment_invoice_transactions on fulfillment_shipment_key, so
+  it covers only shipments the Faire backend recorded; sum the invoice fact for total
+  shipping spend. For every shipment, billed or not, read
+  core_value.fulfillment_shipments_summary.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'vasilis@faire.com'
+  - 'derek.dai@faire.com'
+
+columns:
+  - name: FULFILLMENT_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Outbound shipment the cost is for, from the invoice fact; joins to
+      core_value.fulfillment_shipments. Never '-1'.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_SHIPMENT_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the shipment, one to one with FULFILLMENT_SHIPMENT_KEY.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_BILLED_SHIPPING_COST
+    datatype: NUMBER
+    description: >-
+      What ShipBob billed Faire to ship this shipment to the retailer, in USD: the base
+      label plus every carrier surcharge, net of refunds, re-bills and credits given
+      back against that shipping. Can be negative. The fee columns below add up to it.
+    not_null: true
+
+  - name: SHIPBOB_BILLED_BASE_SHIPPING_COST
+    datatype: NUMBER
+    description: >-
+      The base Shipping fee alone, in USD, net of its refunds and re-bills but before
+      surcharges and credits, so it can exceed SHIPBOB_BILLED_SHIPPING_COST. Null
+      until ShipBob invoices the label, as when only a surcharge is invoiced so far.
+
+  - name: SHIPBOB_BILLED_FUEL_SURCHARGE
+    datatype: NUMBER
+    description: Outsourced Fuel Surcharge, in USD. 0 on a shipment without one.
+
+  - name: SHIPBOB_BILLED_RESIDENTIAL_SURCHARGE
+    datatype: NUMBER
+    description: >-
+      Residential Surcharge, in USD. 0 on a shipment without one. ShipBob
+      bills it in batches weeks after the label, so a 0 here is not final.
+
+  - name: SHIPBOB_BILLED_ADDITIONAL_HANDLING_SURCHARGE
+    datatype: NUMBER
+    description: >-
+      Additional Handling Surcharge, in USD, before its peak adder, which is in
+      SHIPBOB_BILLED_PEAK_SURCHARGE. 0 on a shipment without one.
+
+  - name: SHIPBOB_BILLED_LARGE_PACKAGE_SURCHARGE
+    datatype: NUMBER
+    description: >-
+      Large Package Surcharge, in USD, before its peak adder, which is in
+      SHIPBOB_BILLED_PEAK_SURCHARGE. 0 on a shipment without one.
+
+  - name: SHIPBOB_BILLED_PEAK_SURCHARGE
+    datatype: NUMBER
+    description: >-
+      Every peak-season line, in USD: the Large Package and Additional Handling peak
+      adders and the per-box Peak Season Surcharge. 0 on a shipment without one.
+
+  - name: SHIPBOB_BILLED_OTHER_SURCHARGES
+    datatype: NUMBER
+    description: >-
+      Every other outbound shipping fee, in USD, such as address correction, signature
+      required, dimension non-compliance and freight; whatever the named fee columns do
+      not cover. 0 on a shipment without one.
+
+  - name: SHIPBOB_BILLED_SHIPPING_CREDITS
+    datatype: NUMBER
+    description: >-
+      Credits ShipBob gave back against this shipment's shipping, in USD, which the
+      invoice fact limits to a No Carrier Tracking credit reversing the label. Zero or
+      negative. 0 on a shipment without one.
+
+  - name: SHIPBOB_LAST_INVOICED_DATE
+    datatype: DATE
+    description: >-
+      Latest invoice date of any line summed here. Test it against a settle lag to tell
+      whether the shipment's bill is likely final.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+custom:
+  - description: "no row for the null shipment"
+    sql: |
+      select count(1) = 0
+      from core_value.fulfillment_invoice_transactions_by_shipment
+      where fulfillment_shipment_key = '-1'
+
+  - description: "the fee columns add up to the billed total on every shipment"
+    sql: |
+      select count(1) = 0
+      from core_value.fulfillment_invoice_transactions_by_shipment
+      where shipbob_billed_shipping_cost
+          != coalesce(shipbob_billed_base_shipping_cost, 0)
+          + shipbob_billed_fuel_surcharge
+          + shipbob_billed_residential_surcharge
+          + shipbob_billed_additional_handling_surcharge
+          + shipbob_billed_large_package_surcharge
+          + shipbob_billed_peak_surcharge
+          + shipbob_billed_other_surcharges
+          + shipbob_billed_shipping_credits
+
+  # Lines keyed '-1' stay out by design, so this checks the keyed share rather than
+  # equality with the fact.
+  - description: "every billed dollar on a keyed shipment carried across"
+    sql: |
+      select
+          (
+              select coalesce(sum(shipbob_billed_shipping_cost), 0)
+              from core_value.fulfillment_invoice_transactions_by_shipment
+          )
+          = (
+              select coalesce(sum(amount), 0)
+              from core_value.fulfillment_invoice_transactions
+              where cost_category = 'Outbound Shipping Cost'
+                  and fulfillment_shipment_key != '-1'
+          )

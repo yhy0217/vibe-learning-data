@@ -1,0 +1,170 @@
+table_uri: core_value.fulfillment_inventory_daily_snapshot_items
+description: >-
+  The inventory items in each ShipBob slot location on each as-of day, with one row per
+  snapshot date per slot location per item; empty slots have no rows. Each row belongs to
+  one slot-day, so the table aggregates on its own; brand comes from
+  core_value.fulfillment_inventory_items.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+
+where: fulfillment_inventory_daily_snapshot_items_key != '-1'
+
+columns:
+  - name: FULFILLMENT_INVENTORY_DAILY_SNAPSHOT_ITEMS_KEY
+    datatype: VARCHAR
+    description: >-
+      The slot-day these items belong to; equals FULFILLMENT_INVENTORY_DAILY_SNAPSHOT_KEY on
+      core_value.fulfillment_inventory_daily_snapshot. Repeats for a slot holding several items.
+    not_null: true
+
+  - name: SNAPSHOT_DATE
+    datatype: DATE
+    description: >-
+      ShipBob's as-of day for the occupancy, as on core_value.fulfillment_inventory_daily_snapshot.
+    not_null: true
+
+  - name: FULFILLMENT_INVENTORY_ITEM_KEY
+    datatype: VARCHAR
+    description: >-
+      The item in core_value.fulfillment_inventory_items, resolved on SHIPBOB_INVENTORY_ID.
+      '-1' when the item is not in the dimension.
+    not_null: true
+
+  - name: SHIPBOB_INVENTORY_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's inventory id for the item, as reported in the occupancy snapshot.
+    not_null: true
+
+  - name: QUANTITY
+    datatype: NUMBER
+    description: >-
+      Pieces of this item in the slot that day, in ShipBob inventory units where a case
+      counts as one.
+    not_null: true
+
+  - name: QUANTITY_SHARE
+    datatype: NUMBER
+    description: >-
+      This item's share of the slot's total pieces that day, to eight decimals; sums to 1
+      within a slot-day.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      UTC time the Airflow amend wrote this row.
+    not_null: true
+
+statistics:
+  - description: "every quantity is positive"
+    statistic: count_if(quantity <= 0)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "At least 99% of rows resolve a real fulfillment_inventory_item_key"
+    statistic: count_if(fulfillment_inventory_item_key != '-1') / count(1)
+    statistic_conditions:
+      - '>= 0.99'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_inventory_daily_snapshot_items_key = '-1') = 1
+      from core_value.fulfillment_inventory_daily_snapshot_items
+
+  - description: "No duplicate (slot-day, item) pair"
+    sql: |
+      select count(1) = 0 as check_passes
+      from (
+          select fulfillment_inventory_daily_snapshot_items_key, shipbob_inventory_id
+          from core_value.fulfillment_inventory_daily_snapshot_items
+          where fulfillment_inventory_daily_snapshot_items_key != '-1'
+          group by 1, 2
+          having count(1) > 1
+      )
+
+  - description: "The items key recomputes from snapshot_date and the slot's shelf id"
+    sql: |
+      select count(1) = 0 as check_passes
+      from core_value.fulfillment_inventory_daily_snapshot_items i
+          join core_value.fulfillment_inventory_daily_snapshot f
+              on f.fulfillment_inventory_daily_snapshot_key = i.fulfillment_inventory_daily_snapshot_items_key
+          join core_value.fulfillment_slot_locations sl
+              on sl.fulfillment_slot_location_key = f.fulfillment_slot_location_key
+      where i.fulfillment_inventory_daily_snapshot_items_key != '-1'
+          and i.fulfillment_inventory_daily_snapshot_items_key
+              <> md5(concat_ws('|', to_char(i.snapshot_date, 'YYYY-MM-DD'), sl.shipbob_shelf_id))
+
+  - description: "quantity_share sums to 1 in every slot-day"
+    sql: |
+      select count(1) = 0 as check_passes
+      from (
+          select fulfillment_inventory_daily_snapshot_items_key
+          from core_value.fulfillment_inventory_daily_snapshot_items
+          where fulfillment_inventory_daily_snapshot_items_key != '-1'
+          group by 1
+          having abs(sum(quantity_share) - 1) > 0.00001
+      )
+
+  - description: "Slot-day items and quantities match the deduped raw occupancy"
+    sql: |
+      -- Same as-of rule and filters as the SQL: latest close per day, test account out,
+      -- zero-quantity rows out. Raw days before the table's first day were never in
+      -- scope for an amend.
+      with as_of_days as (
+          select max(source_snapshot_at) as source_snapshot_at
+          from raw_shipbob.shipbob_inventory_daily_snapshot
+          where source_snapshot_at::date >= (
+              select min(snapshot_date)
+              from core_value.fulfillment_inventory_daily_snapshot_items
+              where fulfillment_inventory_daily_snapshot_items_key != '-1'
+          )
+          group by source_snapshot_at::date
+      ),
+      raw as (
+          select
+                source_snapshot_at::date as snapshot_date
+              , count(1)                 as n_rows
+              , sum(quantity)            as quantity
+          from (
+              select
+                    s.source_snapshot_at
+                  , s.shelf_id
+                  , s.inventory_id
+                  , max(s.quantity::number(38, 0)) as quantity
+              from raw_shipbob.shipbob_inventory_daily_snapshot s
+                  join as_of_days d
+                      on d.source_snapshot_at = s.source_snapshot_at
+              where s.user_id <> '391537'
+                  and s.quantity::number(38, 0) > 0
+              group by 1, 2, 3
+          )
+          group by 1
+      ),
+      items as (
+          select
+                snapshot_date
+              , count(1)      as n_rows
+              , sum(quantity) as quantity
+          from core_value.fulfillment_inventory_daily_snapshot_items
+          where fulfillment_inventory_daily_snapshot_items_key != '-1'
+          group by 1
+      )
+      select count_if(
+          coalesce(i.n_rows, 0) <> coalesce(r.n_rows, 0)
+          or coalesce(i.quantity, 0) <> coalesce(r.quantity, 0)
+      ) = 0 as check_passes
+      from items i
+          full outer join raw r
+              on r.snapshot_date = i.snapshot_date

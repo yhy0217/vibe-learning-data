@@ -1,0 +1,32 @@
+package com.faire.layout_compiler.producers
+
+import com.faire.core.logging.TagProductArea
+import com.faire.core.logging.proto.ProductArea
+import com.faire.layout.browse_landing_page.global_layout_recommenders.BrowseTabC1C2ComponentsProducerRecommender
+import com.faire.layout.browse_landing_page.global_layout_recommenders.BrowseTabFeaturedCategoryComponentsProducerRecommender
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridBrandUpdatesBadge
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridBrandUpdatesBadgeProducer
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridBrandUpdatesImage
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridBrandUpdatesImageProducer
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridEntriesProducer
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridFaireSourceImage
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridFaireSourceImageProducer
+import com.faire.layout.browse_landing_page.retailer_layout_recommenders.BrowseTabTopGridProducerRecommender
+import com.faire.producers.api.Dependency
+import com.faire.producers.api.ProducerGraph
+
+/**
+ * Per-compiler [ViewLayoutProducerGraph] for [com.faire.layout.browse_landing_page.BrowseTabCompiler].
+ */
+@ProducerGraph
+@TagProductArea(ProductArea.NAVIGATION_TREE_UX)
+@LayoutCompilerExecutor
+@Dependency(BaseLayoutCompilerSubgraph::class)
+@Dependency(BrowseTabTopGridBrandUpdatesBadgeProducer::class, BrowseTabTopGridBrandUpdatesBadge::class)
+@Dependency(BrowseTabTopGridBrandUpdatesImageProducer::class, BrowseTabTopGridBrandUpdatesImage::class)
+@Dependency(BrowseTabTopGridEntriesProducer::class)
+@Dependency(BrowseTabTopGridFaireSourceImageProducer::class, BrowseTabTopGridFaireSourceImage::class)
+@Dependency(BrowseTabTopGridProducerRecommender::class)
+@Dependency(BrowseTabC1C2ComponentsProducerRecommender::class)
+@Dependency(BrowseTabFeaturedCategoryComponentsProducerRecommender::class)
+internal interface BrowseTabViewLayoutProducerGraph : ViewLayoutProducerGraph

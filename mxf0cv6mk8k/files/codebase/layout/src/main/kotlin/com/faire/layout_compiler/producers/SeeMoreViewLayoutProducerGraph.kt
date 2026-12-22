@@ -1,0 +1,25 @@
+package com.faire.layout_compiler.producers
+
+import com.faire.core.logging.TagProductArea
+import com.faire.core.logging.proto.ProductArea
+import com.faire.layout.see_more.recommenders.SeeMorePopularWithStoresLikeYoursSduiProducerRecommender
+import com.faire.layout.see_more.recommenders.SeeMoreRecentlyViewedSduiProducerRecommender
+import com.faire.layout.see_more.recommenders.SeeMoreStoresLikeYoursMatchesYourStyleSduiProducerRecommender
+import com.faire.layout.see_more.recommenders.SeeMoreStoresLikeYoursPopularNearYouSduiProducerRecommender
+import com.faire.layout.see_more.recommenders.SeeMoreStoresLikeYoursTopReorderedSduiProducerRecommender
+import com.faire.producers.api.Dependency
+import com.faire.producers.api.ProducerGraph
+
+/**
+ * Per-compiler [ViewLayoutProducerGraph] for [com.faire.layout.see_more.MigratedSeeMoreLayoutCompiler].
+ */
+@ProducerGraph
+@TagProductArea(ProductArea.SEE_MORE_PAGE)
+@LayoutCompilerExecutor
+@Dependency(BaseLayoutCompilerSubgraph::class)
+@Dependency(SeeMorePopularWithStoresLikeYoursSduiProducerRecommender::class)
+@Dependency(SeeMoreRecentlyViewedSduiProducerRecommender::class)
+@Dependency(SeeMoreStoresLikeYoursMatchesYourStyleSduiProducerRecommender::class)
+@Dependency(SeeMoreStoresLikeYoursPopularNearYouSduiProducerRecommender::class)
+@Dependency(SeeMoreStoresLikeYoursTopReorderedSduiProducerRecommender::class)
+internal interface SeeMoreViewLayoutProducerGraph : ViewLayoutProducerGraph

@@ -1,0 +1,73 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//bazel/test:kt_jvm_test_faire.bzl", "kt_jvm_test_faire")
+load("//misk-core:detekt.bzl", "misk_core_detekt_test")
+load("//misk-core/bazel:misk_integration_test_deps.bzl", "MISK_CORE_INTEGRATION_TEST_DEPS")
+
+kt_jvm_library(
+    name = "logging_integration_test_library",
+    testonly = True,
+    srcs = [
+        "MiskCoreIntegrationTestStringsBundleProvider.kt",
+        "RequestLoggingTestModuleBase.kt",
+        "TestEndpointInvokerJsonPost.kt",
+    ],
+    associates = [
+        "//misk-core/src/main/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_test_callbacks",
+    ],
+    visibility = ["//visibility:private"],
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + ["//core/core-action-scope/src/main/kotlin:core_action_scope"],
+)
+
+kt_jvm_test_faire(
+    name = "logging_integration_test",
+    size = "medium",
+    timeout = "moderate",
+    associates = [
+        "//misk-core/src/main/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_core",
+        ":logging_integration_test_library",
+    ],
+    auto_expand = True,
+    runtime_deps = ["//misk-core/src/integrationTest/resources:misk_core_integration_test_resources_lib"],
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+        "//core/core-action-scope/src/main/kotlin:core_action_scope",
+        "//core/core-brands/core-brands-api/src/main/kotlin:core_brands_api",
+        "//core/core-capabilities/core-capabilities-api/src/main/kotlin:core_capabilities_api",
+        "//core/core-kafka/core-kafka-settings/src/main/kotlin:core_kafka_settings",
+        "//core/core-kafka/src/testFixtures/kotlin:core_kafka",
+        "//core/core-latency/core-latency-settings/src/main/kotlin:core_latency_settings",
+        "//core/core-latency/src/main/kotlin:core_latency",
+        "//core/core-requests/core-requests-api/src/main/kotlin:core_requests_api",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//core/core-settings/core-settings-settings/src/main/kotlin:core_settings_settings",
+        "//core/core-webserver/src/main/kotlin:core_webserver",
+        "//core/vendor/amazon/dynamodb/dynamodb-fake/src/main/kotlin:dynamodb_fake",
+        "//core/vendor/amazon/kinesis-firehose/src/main/kotlin:kinesis_firehose",
+        "//protos/src/main/proto/faire/events:faire_events_endpoint_impression_jar",
+        "//protos/src/main/proto/faire/events:faire_events_latency_jar",
+        "//protos/src/main/proto/faire/geography:faire_geography_languages_jar",
+        "//protos/src/main/proto/faire/test_protos:faire_test_request_response_jar",
+        "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+        "//protos/src/main/proto/faire/wire-test/no_java_interop:converter_with_sensitive_fields_test_jar",
+        "//protos/src/main/proto/faire/writemode:com_faire_writemode",
+        "@maven//:com_squareup_misk_misk_api",
+        "@maven//:org_apache_kafka_kafka_clients",
+    ],
+)
+
+misk_core_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = [
+        "//misk-core/src/main/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_core",
+        ":logging_integration_test_library",
+        "//protos/src/main/proto/faire/wire-test/no_java_interop:converter_with_sensitive_fields_test_jar",
+    ],
+    friend_path_targets = [
+        "//misk-core/src/main/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_core",
+        ":logging_integration_test_library",
+    ],
+)

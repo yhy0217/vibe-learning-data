@@ -1,0 +1,121 @@
+/**
+  * Updates the cart token for a set of brand carts.
+  */
+updateBrandCartCartToken:
+UPDATE brand_carts
+SET cart_token = :cartTokenToUpdate, version = version + 1, updated_at = CURRENT_TIMESTAMP
+WHERE cart_token = :cartToken AND token IN :brandCartTokens;
+
+/**
+  * Updates the cart token, checked_out_at and state for a set of brand carts.
+  */
+checkoutBrandCart:
+UPDATE brand_carts
+SET cart_token = :cartTokenToUpdate, checked_out_at = :checkedOutAt, state = :state, requested_ship_date = NULL, version = version + 1, updated_at = CURRENT_TIMESTAMP
+WHERE cart_token = :cartToken AND token IN :brandCartTokens;
+
+/**
+ * Returns one keyset-paginated page of visible brand carts ordered across the three promo priority
+ * buckets (0 = ENDING_SOON, 1 = NEW, 2 = REST) via a single PK-scoped merge join on
+ * (brand_carts, brand_cart_details).
+ *
+ * Pagination is stateless and evaluates bucket membership against the request-time `:now` on each
+ * page without snapshot pinning: a cart that moves into an earlier bucket behind the cursor
+ * (e.g. REST -> ENDING_SOON) is skipped on subsequent pages, and a cart shown in an earlier bucket
+ * that ages into a later bucket (e.g. NEW -> REST) can repeat once pagination reaches that bucket.
+ */
+findPromoPrioritizedBrandCarts:
+WITH ranked AS (
+    SELECT
+        bc.token,
+        bc.last_updated_by_retailer_at,
+        bc.state,
+        CASE
+            WHEN bc.state = 'ACTIVE'
+                AND d.has_active_tiered_promo = TRUE
+                AND d.earliest_promo_end_at > :now
+                AND d.earliest_promo_end_at <= :endingSoonCutoff
+            THEN 0
+            WHEN bc.state = 'ACTIVE'
+                AND d.has_active_tiered_promo = TRUE
+                AND (d.has_open_ended_promo = TRUE OR d.latest_promo_end_at > :now)
+                AND d.latest_promo_start_at >= :newPromoCutoff
+                AND d.latest_promo_start_at <= :now
+            THEN 1
+            ELSE 2
+        END AS bucket,
+        d.earliest_promo_end_at,
+        d.latest_promo_start_at
+    FROM brand_carts bc
+    LEFT JOIN brand_cart_details d
+        ON d.cart_token = bc.cart_token AND d.token = bc.token
+    WHERE bc.cart_token = :cartToken
+        AND bc.checked_out_at IS NULL
+        AND (:onlyActive = FALSE OR bc.state = 'ACTIVE')
+        AND (bc.has_positive_quantity_item = TRUE OR bc.has_active_removal_resolution = TRUE)
+        AND (
+            :hasFbfBenefitsFilter = 'ANY'
+            OR (:hasFbfBenefitsFilter = 'ONLY_FBF' AND bc.fulfilled_by_faire_benefits_type = 'FULFILLED_BY_FAIRE_LAUNCH_BENEFITS')
+            OR (
+                :hasFbfBenefitsFilter = 'EXCLUDE_FBF'
+                AND (
+                    bc.fulfilled_by_faire_benefits_type IS NULL
+                    OR bc.fulfilled_by_faire_benefits_type != 'FULFILLED_BY_FAIRE_LAUNCH_BENEFITS'
+                )
+            )
+        )
+        AND (
+            :onlyContainsSale = FALSE
+            OR d.contains_sale = TRUE
+        )
+)
+SELECT
+    token,
+    last_updated_by_retailer_at,
+    state,
+    bucket,
+    CASE
+        WHEN bucket = 0 THEN earliest_promo_end_at
+        WHEN bucket = 1 THEN latest_promo_start_at
+        ELSE NULL
+    END AS promo_order_timestamp
+FROM ranked
+WHERE (
+    :cursorBucket < 0
+    OR bucket > :cursorBucket
+    OR (
+        bucket = 0 AND :cursorBucket = 0 AND (
+            earliest_promo_end_at > :cursorPromoTimestamp
+            OR (earliest_promo_end_at = :cursorPromoTimestamp AND last_updated_by_retailer_at < :cursorLastUpdatedAt)
+            OR (earliest_promo_end_at = :cursorPromoTimestamp AND last_updated_by_retailer_at = :cursorLastUpdatedAt AND token > :cursorToken)
+        )
+    )
+    OR (
+        bucket = 1 AND :cursorBucket = 1 AND (
+            latest_promo_start_at < :cursorPromoTimestamp
+            OR (latest_promo_start_at = :cursorPromoTimestamp AND last_updated_by_retailer_at < :cursorLastUpdatedAt)
+            OR (latest_promo_start_at = :cursorPromoTimestamp AND last_updated_by_retailer_at = :cursorLastUpdatedAt AND token > :cursorToken)
+        )
+    )
+    OR (
+        bucket = 2 AND :cursorBucket = 2 AND (
+            (:hasCursorState = TRUE AND (
+                state > :cursorState
+                OR (state = :cursorState AND last_updated_by_retailer_at < :cursorLastUpdatedAt)
+                OR (state = :cursorState AND last_updated_by_retailer_at = :cursorLastUpdatedAt AND token > :cursorToken)
+            ))
+            OR (:hasCursorState = FALSE AND (
+                last_updated_by_retailer_at < :cursorLastUpdatedAt
+                OR (last_updated_by_retailer_at = :cursorLastUpdatedAt AND token > :cursorToken)
+            ))
+        )
+    )
+)
+ORDER BY
+    bucket ASC,
+    CASE WHEN bucket = 0 THEN earliest_promo_end_at END ASC,
+    CASE WHEN bucket = 1 THEN latest_promo_start_at END DESC,
+    CASE WHEN bucket = 2 THEN state END ASC,
+    last_updated_by_retailer_at DESC,
+    token ASC
+LIMIT :limit;

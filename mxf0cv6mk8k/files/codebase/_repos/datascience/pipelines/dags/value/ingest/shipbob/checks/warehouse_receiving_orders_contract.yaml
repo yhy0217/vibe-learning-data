@@ -1,0 +1,151 @@
+table_uri: raw_shipbob.shipbob_warehouse_receiving_orders
+description: >-
+  Shipbob warehouse receiving orders (WROs), one row per order and account: a brand's
+  inbound shipment of inventory into a fulfillment center, as GET /receiving returns
+  it, with the order's scalar fields and fulfillment center typed into columns and
+  nothing derived. Structured layer of shipbob_ingest_warehouse_receiving_orders,
+  rebuilt each run from RAW_SHIPBOB.SHIPBOB_RAW_WAREHOUSE_RECEIVING_ORDERS. The
+  order's `inventory_quantities` are in SHIPBOB_WAREHOUSE_RECEIVING_ORDER_ITEMS and
+  its `status_history` in SHIPBOB_WAREHOUSE_RECEIVING_ORDER_STATUS_HISTORY.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: WRO_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob warehouse receiving order id. The Faire backend carries it as
+      fulfillment_inbound_shipments.external_id. Rebuild primary key with USER_ID:
+      unique in practice, bar ShipBob's own test shipment (840130), which it issued to
+      two accounts and which is kept as returned.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Rebuild primary key with WRO_ID.
+    not_null: true
+
+  - name: STATUS
+    datatype: VARCHAR
+    description: >-
+      Shipbob receiving state: Awaiting, PartiallyArrivedAtHub, ArrivedAtHub,
+      ProcessingAtHub, InternalTransfer, Arrived, PartiallyArrived, Processing,
+      Completed, Incomplete or Cancelled.
+    not_null: true
+
+  - name: PACKAGE_TYPE
+    datatype: VARCHAR
+    description: How the shipment travels (Shipbob) — Package, Pallet or FloorLoadedContainer.
+
+  - name: BOX_PACKAGING_TYPE
+    datatype: VARCHAR
+    description: >-
+      How items are packed across boxes (Shipbob) — EverythingInOneBox, OneSkuPerBox or
+      MultipleSkuPerBox.
+
+  - name: PURCHASE_ORDER_NUMBER
+    datatype: VARCHAR
+    description: Brand-supplied PO number for the shipment (Shipbob), as returned; empty when the brand left it blank.
+
+  - name: EXPECTED_ARRIVAL_DATE
+    datatype: TIMESTAMP_NTZ
+    description: Date the brand said all packages would have arrived (Shipbob).
+
+  - name: INSERT_DATE
+    datatype: TIMESTAMP_NTZ
+    description: When the order was created in Shipbob.
+    not_null: true
+
+  - name: LAST_UPDATED_DATE
+    datatype: TIMESTAMP_NTZ
+    description: When Shipbob last changed the order.
+    not_null: true
+
+  - name: EXTERNAL_SYNC_TIMESTAMP
+    datatype: TIMESTAMP_NTZ
+    description: When a third-party integrator marked the order as synced (Shipbob). Null when none has.
+
+  - name: BOX_LABELS_URI
+    datatype: VARCHAR
+    description: Shipbob URL of the packing slips to include in each box of the shipment.
+
+  - name: FC_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob id of the fulfillment center receiving the shipment; joins to
+      core_value.fulfillment_centers.shipbob_fc_id.
+
+  - name: FC_NAME
+    datatype: VARCHAR
+    description: Shipbob display name of the receiving fulfillment center.
+
+  - name: FC_ADDRESS1
+    datatype: VARCHAR
+    description: Street address line one of the receiving fulfillment center (Shipbob).
+
+  - name: FC_ADDRESS2
+    datatype: VARCHAR
+    description: Street address line two of the receiving fulfillment center (Shipbob).
+
+  - name: FC_CITY
+    datatype: VARCHAR
+    description: City of the receiving fulfillment center (Shipbob).
+
+  - name: FC_STATE
+    datatype: VARCHAR
+    description: State of the receiving fulfillment center (Shipbob).
+
+  - name: FC_ZIP_CODE
+    datatype: VARCHAR
+    description: Postal code of the receiving fulfillment center (Shipbob).
+
+  - name: FC_COUNTRY
+    datatype: VARCHAR
+    description: Country of the receiving fulfillment center (Shipbob).
+
+  - name: FC_TIMEZONE
+    datatype: VARCHAR
+    description: Time zone of the receiving fulfillment center, in Shipbob's own naming ("Central Standard Time").
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this run rebuilt the row; freshness SLA candidate.
+    not_null: true
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "One row per account and order"
+    statistic: count(*) - count(distinct user_id, wro_id)
+    statistic_conditions:
+      - '= 0'
+
+custom:
+  - description: "status is one Shipbob documents"
+    sql: |
+      select count_if(status not in (
+          'Awaiting', 'Processing', 'Completed', 'Cancelled', 'Incomplete', 'Arrived',
+          'PartiallyArrived', 'PartiallyArrivedAtHub', 'ArrivedAtHub', 'ProcessingAtHub',
+          'InternalTransfer'
+      )) = 0
+      from raw_shipbob.shipbob_warehouse_receiving_orders
+
+  - description: "an order is not updated before it is created"
+    sql: |
+      select count_if(insert_date > last_updated_date) = 0
+      from raw_shipbob.shipbob_warehouse_receiving_orders

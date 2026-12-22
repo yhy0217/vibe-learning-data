@@ -1,0 +1,87 @@
+table_uri: core_value.fulfillment_brands
+description: >-
+  Brands using Fulfilled by Faire, with one row per ShipBob brand, mapping ShipBob's
+  brand id to the Faire brand. Strictly one-to-one, so it joins from either side
+  without fan-out. ShipBob's brand id is not a Faire id: never join it to
+  canonical.brands.id.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+where: fulfillment_brand_key != '-1'
+
+columns:
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of SHIPBOB_BRAND_ID. Opaque: join on it, never compare it to an
+      id or token.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_BRAND_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's own id for the brand, called user_id in ShipBob feeds. Not a Faire id:
+      it collides with canonical.brands.id but lands on an unrelated brand.
+    not_null: true
+    unique: true
+
+  # Unique is a fact about the brands ShipBob has issued, not something the pipeline
+  # enforces. A Faire brand gaining a second ShipBob brand fails it; re-examine the
+  # grain rather than loosen the check. The SQL header covers the tiebreak for a
+  # ShipBob brand matching two Faire brand records.
+  - name: BRAND_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire brand token this ShipBob brand belongs to, resolved from the Faire product
+      option tokens on its SKUs, or from the products on its vendor matches when its
+      SKUs carry none (prepack-only brands). Unique: no Faire brand holds two ShipBob
+      brands.
+    not_null: true
+    unique: true
+
+  - name: FAIRE_BRAND_ID
+    datatype: NUMBER
+    description: >-
+      canonical.brands.id for BRAND_TOKEN, for joining to tables keyed on the numeric
+      Faire brand id. Unique for the same reason as BRAND_TOKEN.
+    not_null: true
+    unique: true
+
+  - name: BRAND_NAME
+    datatype: VARCHAR
+    description: >-
+      Faire brand name from canonical.brands. Can differ from the name ShipBob holds;
+      display only, never a join key.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+statistics:
+  # Floor guards against an upstream source collapsing, not against growth -- it sits
+  # well below the current account count and is not maintained as that count rises.
+  - description: "At least 150 fulfillment brands"
+    statistic: count(1)
+    statistic_conditions:
+      - '>= 150'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_brand_key = '-1') = 1
+      from core_value.fulfillment_brands

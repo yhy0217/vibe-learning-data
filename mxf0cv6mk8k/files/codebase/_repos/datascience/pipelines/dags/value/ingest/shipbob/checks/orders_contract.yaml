@@ -1,0 +1,167 @@
+table_uri: raw_shipbob.shipbob_orders
+description: >-
+  Shipbob orders, one row per order. Structured layer of shipbob_ingest_orders,
+  rebuilt each run from RAW_SHIPBOB.SHIPBOB_RAW_ORDERS. Shipment-level and
+  line-item-level detail live in RAW_SHIPBOB.SHIPBOB_SHIPMENTS and
+  RAW_SHIPBOB.SHIPBOB_SHIPMENT_LINE_ITEMS.
+  Recipient name and email are not projected here — see RAW_PAYLOAD if they are ever
+  genuinely needed.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: ORDER_ID
+    datatype: VARCHAR
+    description: Unique id of the order (Shipbob). Rebuild primary key with USER_ID.
+    not_null: true
+    unique: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token.
+    not_null: true
+
+  - name: ORDER_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Shipbob: user friendly orderId or store order number that will be shown on the
+      Orders Page. If not provided, referenceId will be used. Faire populates it with
+      the brand order token (`bo_` prefix).
+
+  - name: REFERENCE_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob: client-defined external unique id of the order. Faire populates it with
+      the fulfillment request token (`freq_` prefix), not an order token.
+
+  - name: STATUS
+    datatype: VARCHAR
+    description: >-
+      Shipbob: indicates order fulfillment state — Processing, Exception,
+      PartiallyFulfilled, Fulfilled, Cancelled or ImportReview.
+    not_null: true
+
+  - name: ORDER_TYPE
+    datatype: VARCHAR
+    description: >-
+      Shipbob: order type. DTC is a direct to consumer order. DropShip and B2B are
+      retailer program order types. Named for the reserved word `type`.
+
+  - name: CREATED_DATE
+    datatype: TIMESTAMP_NTZ
+    description: Date this order was created (Shipbob).
+    not_null: true
+
+  - name: PURCHASE_DATE
+    datatype: TIMESTAMP_NTZ
+    description: Date this order was purchase by the end user (Shipbob).
+
+  - name: SHIPPING_METHOD
+    datatype: VARCHAR
+    description: Client-defined shipping method (Shipbob).
+
+  - name: GIFT_MESSAGE
+    datatype: VARCHAR
+    description: Gift message associated with the order (Shipbob).
+
+  - name: CHANNEL_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob channel the order was created by. A brand may have more than one Faire
+      channel, and only Faire channels are ingested.
+
+  - name: CHANNEL_NAME
+    datatype: VARCHAR
+    description: Display name of the Shipbob channel.
+
+  - name: TOTAL_PRICE
+    datatype: FLOAT
+    description: >-
+      Shipbob: sum of all line item prices, discounts, and taxes in USD. The API does
+      not state whether the value is in major or minor units — confirm before using it
+      in money math.
+
+  - name: RECIPIENT_CITY
+    datatype: VARCHAR
+    description: Ship-to city on the order recipient address (Shipbob).
+
+  - name: RECIPIENT_STATE
+    datatype: VARCHAR
+    description: Ship-to state or province on the order recipient address (Shipbob).
+
+  - name: RECIPIENT_ZIP_CODE
+    datatype: VARCHAR
+    description: Ship-to postal code on the order recipient address (Shipbob).
+
+  - name: RECIPIENT_COUNTRY
+    datatype: VARCHAR
+    description: Ship-to country on the order recipient address (Shipbob).
+
+  - name: RECIPIENT_COMPANY_NAME
+    datatype: VARCHAR
+    description: Ship-to company name on the order recipient address (Shipbob).
+
+  - name: SHIPPING_CARRIER_TYPE
+    datatype: VARCHAR
+    description: >-
+      Shipbob shipping terms: Parcel or Freight. Populated for retailer program orders.
+
+  - name: SHIPPING_PAYMENT_TERM
+    datatype: VARCHAR
+    description: >-
+      Shipbob shipping terms: Collect, ThirdParty, Prepaid or MerchantResponsible.
+      Populated for retailer program orders.
+
+  - name: N_SHIPMENTS
+    datatype: NUMBER
+    description: >-
+      Count of shipments affiliated with the order. Zero is legitimate for an order
+      Shipbob has not split into shipments yet.
+    not_null: true
+
+  - name: ORDER_PRODUCTS_JSON
+    datatype: VARCHAR
+    description: >-
+      Shipbob: list of products included in the order, as JSON text. This is what was
+      ordered; what actually shipped is in SHIPBOB_SHIPMENT_LINE_ITEMS, and the two can
+      differ.
+
+  - name: RETAILER_PROGRAM_DATA_JSON
+    datatype: VARCHAR
+    description: >-
+      Shipbob: contains properties that needs to be used for fulfilling B2B/Dropship
+      orders, as JSON text.
+
+  - name: TAGS_JSON
+    datatype: VARCHAR
+    description: Client-defined order tags (Shipbob), as JSON text.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp carried from the raw row; freshness SLA candidate.
+    not_null: true
+
+
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "Every order resolves to exactly one raw row"
+    statistic: count(*) - count(distinct user_id, order_id)
+    statistic_conditions:
+      - '= 0'

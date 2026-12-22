@@ -1,0 +1,150 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//carts:detekt.bzl", "CARTS_DETEKT_INTEGRATION_TEST_CLASSPATH", "carts_detekt_test")
+load("//carts/bazel:kt_jvm_test_carts.bzl", "kt_jvm_test_carts_integration")
+
+kt_jvm_library(
+    name = "cost_prediction_helpers",
+    testonly = True,
+    srcs = ["CartsShippingCostTester.kt"],
+    associates = [
+        "//carts/src/integrationTest/kotlin/com/faire/carts:carts_integration_test_helpers",
+        "//carts/src/integrationTest/kotlin/com/faire/carts/retailers:retailers_helpers",
+        "//carts/src/integrationTest/kotlin/com/faire/carts/test:test_helpers",
+        "//carts/src/main/kotlin:carts",
+        "//carts/src/testFixtures/kotlin:carts",
+    ],
+    visibility = ["//carts/src/integrationTest/kotlin:__subpackages__"],
+    deps = [
+        "//core/core-dataprovider/src/main/kotlin:core_dataprovider",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+        "//core/core-machine-learning/src/testFixtures/kotlin:core_machine_learning",
+        "//core/core-ranking/core-ranking-api/src/main/kotlin:core_ranking_api",
+        "//core/core-risk/core-risk-settings:core_risk_settings_runtime",
+        "//core/core-shipments/core-shipments-model-names/src/main/kotlin:core_shipments_model_names",
+        "//core/core-shipments/src/main/kotlin:core_shipments_shipping_boosting_data_providers",
+        "//core/core-shipments/src/testFixtures/kotlin:core_shipments_test_helpers",
+        "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+        "//inference/inference-client/src/testFixtures/kotlin:inference_client",
+        "//protos/protos-core-ranking/src/main/proto:internal_features_jar",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_assertj_assertj_core",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+_COST_PREDICTION_INTEGRATION_ASSOCIATES = [
+    "//carts/src/integrationTest/kotlin/com/faire/carts/retailers:retailers_helpers",
+    "//carts/src/integrationTest/kotlin/com/faire/carts/test:test_helpers",
+    "//carts/src/integrationTest/kotlin/com/faire/shipments/cost_prediction:cost_prediction_helpers",
+]
+
+_COST_PREDICTION_INTEGRATION_DEPS = [
+    "//core/core-tasks/src/testFixtures/kotlin:core_tasks",  # unused_deps: keep
+    "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+    "@maven//:com_squareup_misk_misk_testing",
+    "@maven//:org_assertj_assertj_core",
+    "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    "@maven//:org_junit_jupiter_junit_jupiter_api",
+]
+
+kt_jvm_test_carts_integration(
+    name = "cost_prediction_integration_test",
+    associates = [
+        "//carts/src/integrationTest/kotlin/com/faire/carts/retailers:retailers_helpers",
+        "//carts/src/integrationTest/kotlin/com/faire/carts/test:test_helpers",
+        "//carts/src/integrationTest/kotlin/com/faire/shipments/cost_prediction:cost_prediction_helpers",
+    ],
+    exclude = ["CalculateCartShippingCostEstimationJobTest.kt"],
+    package = "com.faire.shipments.cost_prediction",
+    deps = _COST_PREDICTION_INTEGRATION_DEPS + [
+        "//core/core-clock/src/main/kotlin:core_clock",
+        "//core/core-clock/src/testFixtures/kotlin:core_clock",
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_base_api",
+        "//core/core-events/src/testFixtures/kotlin:core_events",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-logging/src/main/kotlin:core_logging",
+        "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-risk/core-risk-api/src/main/kotlin:core_risk_api",
+        "//core/core-risk/core-risk-settings/src/main/kotlin:core_risk_settings",
+        "//core/core-risk/src/testFixtures/kotlin:core_risk",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+        "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_cart_estimate_api",
+        "//core/core-shipments/src/main/kotlin:core_shipments",
+        "//core/core-tasks/core-tasks-api/src/main/kotlin:core_tasks_api",
+        "//events/events-brands/src/main/kotlin:events_brands",
+        "//events/src/main/kotlin:events",
+        "//protos/protos-core-machine-learning/src/main/proto:com_faire_proto_machine_learning",
+        "//protos/src/main/proto/faire/carts:faire_carts_cart_item_v2_jar",
+        "//protos/src/main/proto/faire/core/address:faire_users_address_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/money:faire_money_money_jar",
+        "//protos/src/main/proto/faire/risk:com_faire_proto_admin",
+        "//protos/src/main/proto/faire/shipments/core_shipments:faire_shipments_shipments_jar",
+        "@maven//:com_faire_yawn_yawn_api",
+        "@maven//:com_google_inject_guice",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_joda_joda_money",
+    ],
+)
+
+kt_jvm_test_carts_integration(
+    name = "calculate_cart_shipping_cost_estimation_job_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["CalculateCartShippingCostEstimationJobTest.kt"],
+    args = [
+        "--select-class=com.faire.shipments.cost_prediction.CalculateCartShippingCostEstimationJobWithProducersTest",
+        "--select-class=com.faire.shipments.cost_prediction.CalculateCartShippingCostEstimationJobWithoutProducersTest",
+    ],
+    associates = _COST_PREDICTION_INTEGRATION_ASSOCIATES,
+    auto_expand = False,
+    deps = _COST_PREDICTION_INTEGRATION_DEPS + [
+        "//carts/carts-settings:carts_settings_runtime",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_client_events",
+        "//core/core-clock/src/main/kotlin:core_clock",
+        "//core/core-clock/src/testFixtures/kotlin:core_clock",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+        "//core/core-jobs/src/testFixtures/kotlin:core_jobs",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-products/core-products-protos/src/main/kotlin:core_products_protos",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+        "//core/core-shipments/core-shipments-model-names/src/main/kotlin:core_shipments_model_names",
+        "//events/events-brands/src/main/kotlin:events_brands",
+        "//events/src/main/kotlin:events",
+        "//protos/src/main/proto/faire/carts:faire_carts_cart_item_v2_jar",
+        "//protos/src/main/proto/faire/carts:faire_carts_cart_lifecycle_requests_jar",
+        "//protos/src/main/proto/faire/carts:faire_carts_cart_operations_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/money:faire_money_money_jar",
+        "//protos/src/main/proto/faire/shipments/core_shipments:faire_shipments_shipments_jar",
+        "@maven//:com_faire_yawn_yawn_api",
+        "@maven//:com_google_inject_guice",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_joda_joda_money",
+    ],
+)
+
+carts_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = CARTS_DETEKT_INTEGRATION_TEST_CLASSPATH + [
+        "//core/core-tasks/src/testFixtures/kotlin:core_tasks",  # unused_deps: keep
+    ],
+    friend_path_targets = [
+        "//carts/src/integrationTest/kotlin/com/faire/carts/retailers:retailers_helpers",
+        "//carts/src/integrationTest/kotlin/com/faire/carts/test:test_helpers",
+        "//carts/src/integrationTest/kotlin/com/faire/shipments/cost_prediction:cost_prediction_helpers",
+    ],
+)

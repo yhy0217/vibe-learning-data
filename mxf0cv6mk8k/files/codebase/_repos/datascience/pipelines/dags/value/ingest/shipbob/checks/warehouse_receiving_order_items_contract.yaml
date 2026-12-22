@@ -1,0 +1,86 @@
+table_uri: raw_shipbob.shipbob_warehouse_receiving_order_items
+description: >-
+  Inventory items on Shipbob warehouse receiving orders: each order's
+  `inventory_quantities` from GET /receiving, one row per element, typed as returned
+  with the quantities the brand submitted and the warehouse received and stowed.
+  Structured layer of shipbob_ingest_warehouse_receiving_orders, rebuilt each run from
+  RAW_SHIPBOB.SHIPBOB_RAW_WAREHOUSE_RECEIVING_ORDERS. Order-level detail is in
+  RAW_SHIPBOB.SHIPBOB_WAREHOUSE_RECEIVING_ORDERS.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: WRO_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob warehouse receiving order the item is on; joins to
+      SHIPBOB_WAREHOUSE_RECEIVING_ORDERS. Rebuild primary key with USER_ID and
+      INVENTORY_ID.
+    not_null: true
+
+  - name: INVENTORY_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob inventory item id; joins to SHIPBOB_INVENTORY and
+      core_value.fulfillment_inventory_items. Rebuild primary key with USER_ID and
+      WRO_ID.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Rebuild primary key with WRO_ID and INVENTORY_ID.
+    not_null: true
+
+  - name: SKU
+    datatype: VARCHAR
+    description: >-
+      SKU of the item as it reads on the order today. Faire populates it with the
+      product option token (`po_` prefix); a brand's own code can appear on items
+      submitted before the brand went live.
+
+  - name: EXPECTED_QUANTITY
+    datatype: NUMBER
+    description: Units of the item the brand said it was sending (Shipbob).
+    not_null: true
+
+  - name: RECEIVED_QUANTITY
+    datatype: NUMBER
+    description: >-
+      Units of the item the warehouse counted on receipt (Shipbob). Can exceed
+      EXPECTED_QUANTITY on an over-shipment.
+    not_null: true
+
+  - name: STOWED_QUANTITY
+    datatype: NUMBER
+    description: Units of the item the warehouse has put away into storage (Shipbob).
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this run rebuilt the row.
+    not_null: true
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  # No dedupe in the rebuild, so this is a real test of the payload: an order that
+  # lists an item twice fails here rather than being silently collapsed.
+  - description: "An item appears once per account and order"
+    statistic: count(*) - count(distinct user_id, wro_id, inventory_id)
+    statistic_conditions:
+      - '= 0'

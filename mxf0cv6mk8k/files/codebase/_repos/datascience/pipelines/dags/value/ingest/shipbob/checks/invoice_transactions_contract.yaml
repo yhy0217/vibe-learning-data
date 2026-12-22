@@ -1,0 +1,151 @@
+table_uri: raw_shipbob.shipbob_invoice_transactions
+description: >-
+  Shipbob billing invoice line-item transactions, structured layer of
+  shipbob_ingest_invoices. Upserted from RAW_SHIPBOB.SHIPBOB_RAW_INVOICE_TRANSACTIONS
+  / the Billing API.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+  - finance
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: INVOICE_ID
+    datatype: VARCHAR
+    description: Shipbob invoice ID this transaction belongs to. Upsert key (composite).
+    not_null: true
+
+  - name: TRANSACTION_ID
+    datatype: VARCHAR
+    description: Shipbob transaction ID (ULID). Upsert key (composite), globally unique.
+    not_null: true
+    unique: true
+
+  - name: AMOUNT
+    datatype: FLOAT
+    description: Transaction amount.
+    not_null: true
+
+  - name: CHARGE_DATE
+    datatype: DATE
+    description: Date the charge occurred.
+    not_null: true
+
+  - name: CHARGE_START_DATE
+    datatype: DATE
+    description: >-
+      Start of the charge period, for transactions billed over a range. Null for
+      transactions billed on a single date.
+
+  - name: CHARGE_END_DATE
+    datatype: DATE
+    description: >-
+      End of the charge period, for transactions billed over a range. Null for
+      transactions billed on a single date.
+
+  - name: CURRENCY_CODE
+    datatype: VARCHAR
+    description: ISO currency code for AMOUNT.
+    not_null: true
+
+  - name: TRANSACTION_TYPE
+    datatype: VARCHAR
+    description: Shipbob transaction type.
+    not_null: true
+
+  - name: TRANSACTION_SUB_TYPE
+    datatype: VARCHAR
+    description: Shipbob transaction sub-type. Null for most transaction types.
+
+  - name: TRANSACTION_FEE
+    datatype: VARCHAR
+    description: Shipbob fee category for this transaction.
+    not_null: true
+
+  - name: REFERENCE_ID
+    datatype: VARCHAR
+    description: >-
+      Reference ID for the underlying order/shipment. Sentinel values (0, "0", "None",
+      null) are normalized to empty string, not NULL, so the upsert key dedups correctly.
+    not_null: true
+
+  - name: REFERENCE_TYPE
+    datatype: VARCHAR
+    description: >-
+      Type of the entity REFERENCE_ID points to. Null whenever REFERENCE_ID is empty
+      (most rows).
+
+  - name: FULFILLMENT_CENTER
+    datatype: VARCHAR
+    description: Fulfillment center associated with this transaction. Occasionally null.
+
+  - name: INVOICED_STATUS
+    datatype: BOOLEAN
+    description: Whether this transaction has been invoiced.
+    not_null: true
+
+  - name: INVOICE_DATE
+    datatype: DATE
+    description: Date of the containing invoice.
+    not_null: true
+
+  - name: INVOICE_TYPE
+    datatype: VARCHAR
+    description: Type of the containing invoice.
+    not_null: true
+
+  - name: MASTER_ORDER_ID
+    datatype: VARCHAR
+    description: >-
+      Order ID associated with this transaction. Null except for order-related
+      transaction types.
+
+  - name: STORE_ORDER_ID
+    datatype: VARCHAR
+    description: >-
+      Store/sales-channel order ID associated with this transaction. Null except for
+      order-related transaction types.
+
+  - name: ORDER_TYPE
+    datatype: VARCHAR
+    description: Order type (e.g. D2C). Null except for order-related transaction types.
+
+  - name: SALES_CHANNEL
+    datatype: VARCHAR
+    description: >-
+      Sales channel the order came through. Null except for order-related transaction
+      types.
+
+  - name: PO_ID
+    datatype: VARCHAR
+    description: >-
+      Purchase order ID associated with this transaction. Rarely populated.
+
+  - name: ADDITIONAL_DETAILS_JSON
+    datatype: VARCHAR
+    description: >-
+      Opaque JSON blob of Shipbob's additional_details field. Not parsed into structured
+      columns — investigated for labor-hours extraction; not reliably parseable (see
+      docs/reference/shipbob-schema.md). Null when the API sends this field as absent or
+      JSON null (the upsert SQL normalizes both to SQL NULL); observed 0% null in the
+      live audit, but nothing guarantees the field is always populated.
+
+  - name: TAXES_JSON
+    datatype: VARCHAR
+    description: >-
+      Opaque JSON blob of Shipbob's taxes field. Not parsed. Null when the API sends
+      this field as absent or JSON null; observed 0% null in the live audit, but
+      nothing guarantees the field is always populated.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp for this row; freshness SLA candidate.
+    not_null: true

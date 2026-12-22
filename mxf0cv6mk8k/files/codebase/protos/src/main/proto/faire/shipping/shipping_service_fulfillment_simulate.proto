@@ -1,0 +1,180 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/api_elements/api_elements.proto";
+import "faire/backend_shipping/inbound_shipment_basics.proto";
+import "faire/common/token.proto";
+import "faire/money/money.proto";
+import "faire/proto-extensions/protobuf.proto";
+import "faire/proto-extensions/validation.proto";
+import "faire/shipping/fulfillment_create_requests.proto";
+import "faire/shipping/fulfillment_shipments.proto";
+import "faire/shipping/shipping_service_fulfillment_entities.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "ShippingServiceFulfillmentSimulateProtos";
+option java_package = "com.faire.shipping.proto";
+
+message SimulateFulfillmentInventorySyncRequest {
+  optional string brandToken = 1 [
+    (.faire.common.tokenType) = BRAND,
+    (.faire.validation.validationRule) = notNull
+  ];
+  repeated SimulatedVendorInventoryItem items = 2 [
+    (.faire.validation.minSize) = 1,
+    (.faire.validation.maxSize) = 100
+  ];
+}
+
+message SimulatedVendorInventoryItem {
+  optional string productOptionToken = 1 [
+    (.faire.common.tokenType) = PRODUCT_OPTION,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional int64 vendorOnHandQuantity = 2 [
+    (.faire.validation.validationRule) = notNull,
+    (.faire.validation.minValue) = 0,
+    (.faire.validation.maxValue) = 2147483647
+  ];
+  optional int64 fulfillableQuantity = 3 [
+    (.faire.validation.minValue) = -2147483648,
+    (.faire.validation.maxValue) = 2147483647
+  ];
+  optional int64 exceptionQuantity = 4 [
+    (.faire.validation.minValue) = 0,
+    (.faire.validation.maxValue) = 2147483647
+  ];
+}
+
+message SimulateFulfillmentInventorySyncResponse {
+  repeated SimulatedVendorInventoryItemResult results = 1;
+  optional bool scheduledInventorySyncEnabled = 2;
+  optional bool inFlightFormulaApplied = 3;
+}
+
+message SimulatedVendorInventoryItemResult {
+  enum Outcome {
+    OUTCOME_UNKNOWN = 0;
+    FULFILLED_BY_FAIRE = 1;
+    HANDED_BACK_TO_BRAND = 2;
+    SKIPPED = 3;
+  }
+
+  optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional string vendorInventoryId = 2;
+  optional Outcome outcome = 3;
+  optional int64 faireOnHandQuantity = 4;
+}
+
+message GetSimulatedFulfillmentInventoryResponse {
+  repeated SimulatedFulfillmentInventoryOption options = 1;
+  optional bool scheduledInventorySyncEnabled = 2;
+}
+
+message SimulatedFulfillmentInventoryOption {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string productOptionToken = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional string productName = 3;
+  optional string optionName = 4;
+  optional string sku = 5;
+  optional int64 unitMultiplier = 6;
+  optional string vendorInventoryId = 7;
+}
+
+message SimulateFulfillmentRequestPushedRequest {
+  optional string fulfillmentRequestToken = 1 [
+    (.faire.common.tokenType) = FULFILLMENT_REQUEST,
+    (.faire.validation.validationRule) = notNull
+  ];
+}
+
+message SimulateFulfillmentShipmentShippedRequest {
+  optional string fulfillmentRequestToken = 1 [
+    (.faire.common.tokenType) = FULFILLMENT_REQUEST,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional string externalShipmentId = 2 [(.faire.validation.maxLength) = 64];
+  optional string trackingNumber = 3 [(.faire.validation.maxLength) = 255];
+  optional string carrier = 4 [(.faire.validation.maxLength) = 64];
+  optional indigofair.data.FaireMoney fulfillmentCost = 5;
+  repeated FulfillmentItem fulfillmentRequestItems = 6 [
+    (.faire.validation.minSize) = 1,
+    (.faire.validation.maxSize) = 100
+  ];
+}
+
+message SimulateFulfillmentShipmentDeliveredRequest {
+  optional string fulfillmentRequestToken = 1 [
+    (.faire.common.tokenType) = FULFILLMENT_REQUEST,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional string externalShipmentId = 2 [
+    (.faire.validation.validationRule) = notNull,
+    (.faire.validation.maxLength) = 64
+  ];
+  optional int64 deliveredAt = 3 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+}
+
+message SimulatedFulfillmentShipmentsResponse {
+  optional string fulfillmentOrderToken = 1 [(.faire.common.tokenType) = FULFILLMENT_ORDER];
+  repeated FulfillmentRequest fulfillmentRequests = 2;
+  repeated FulfillmentShipment fulfillmentShipments = 3;
+  repeated FulfillmentProductVendorMatch fulfillmentProductVendorMatches = 4;
+}
+
+message SimulateInboundShipmentRequest {
+  optional string brandToken = 1 [
+    (.faire.common.tokenType) = BRAND,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional string inboundShipmentToken = 2 [
+    (.faire.common.tokenType) = FULFILLMENT_INBOUND_SHIPMENT,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional string vendorStatus = 3 [
+    (.faire.validation.validationRule) = notNull,
+    (.faire.validation.maxLength) = 100
+  ];
+  repeated SimulatedInboundItemQuantity itemQuantities = 4 [(.faire.validation.maxSize) = 10000];
+}
+
+message SimulatedInboundItemQuantity {
+  optional string inboundShipmentItemToken = 1 [
+    (.faire.common.tokenType) = FULFILLMENT_INBOUND_SHIPMENT_ITEM,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional int32 quantity = 2 [
+    (.faire.validation.validationRule) = notNull,
+    (.faire.validation.minValue) = 0,
+    (.faire.validation.maxValue) = 2147483647
+  ];
+}
+
+message SimulatedInboundShipmentItem {
+  optional string inboundShipmentItemToken = 1 [(.faire.common.tokenType) = FULFILLMENT_INBOUND_SHIPMENT_ITEM];
+  optional int32 expectedQuantity = 2;
+  optional int32 receivedQuantity = 3;
+  optional int32 stowedQuantity = 4;
+  optional string vendorSku = 5;
+}
+
+message SimulatedInboundShipmentStatus {
+  optional string inboundShipmentToken = 1 [(.faire.common.tokenType) = FULFILLMENT_INBOUND_SHIPMENT];
+  optional string externalId = 2;
+  optional string vendorStatus = 3;
+  optional InboundShipmentStatus.Status status = 4;
+  optional bool canSimulate = 5;
+  optional string expectedArrivalDate = 6;
+}
+
+message SimulatedInboundShipmentItemsResponse {
+  repeated SimulatedInboundShipmentItem items = 1;
+  optional string nextItemToken = 2 [(.faire.common.tokenType) = FULFILLMENT_INBOUND_SHIPMENT_ITEM];
+}
+
+message SimulatedInboundShipmentsResponse {
+  repeated SimulatedInboundShipmentStatus inboundShipments = 1;
+  repeated string availableVendorStatuses = 2;
+  optional indigofair.data.PaginationData paginationData = 3;
+}

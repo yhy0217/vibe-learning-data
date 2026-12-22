@@ -1,0 +1,86 @@
+table_uri: raw_shipbob.shipbob_raw_inventory_history_events
+description: >-
+  ShipBob warehouse inventory events exactly as the inventory history API returned them,
+  with one row per event and its full JSON payload. Events stay after they age out of
+  ShipBob's 90-day window; query SHIPBOB_INVENTORY_HISTORY_EVENTS for typed columns.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob merchant user ID of the brand whose API token returned the event. A ShipBob
+      account ID, not a Faire brand token.
+    not_null: true
+
+  - name: INVENTORY_AUDIT_EVENT_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's ID for the event, assigned by ShipBob's inventory audit log. Joins to
+      SHIPBOB_INVENTORY_HISTORY_EVENTS.
+    not_null: true
+
+  - name: RAW_PAYLOAD
+    datatype: VARCHAR
+    description: >-
+      Full event as returned by the API, stored as JSON text with top-level keys in
+      snake_case; read with PARSE_JSON.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      UTC wall-clock time the Airflow run that last wrote this row started. Re-reads of an
+      event refresh it.
+    not_null: true
+
+statistics:
+  - description: "The upsert landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "No duplicate raw events (unique by user_id + inventory_audit_event_id)"
+    statistic: count(*) - count(distinct user_id, inventory_audit_event_id)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "Event ids are globally unique, not scoped per brand"
+    statistic: count(*) - count(distinct inventory_audit_event_id)
+    statistic_conditions:
+      - '= 0'
+
+  # A brand's PAT should only ever see its own events; a mismatch means a credential
+  # is mapped to the wrong user_id in the shipbob_default connections.
+  - description: "Every event belongs to the brand whose token fetched it"
+    statistic: count_if(parse_json(raw_payload)['merchant_user_id']::varchar <> user_id)
+    statistic_conditions:
+      - '= 0'
+
+  # The typed table casts expiration_date with try_to_date(..., 'YYYY-MM-DD"T"HH24:MI:SS'),
+  # so any other format, a time of day, or an impossible date would land NULL or truncated
+  # silently instead of failing. [0-9], not \d: the contract operator re-escapes
+  # backslashes when it renders the check, which turns \d into a literal backslash.
+  - description: "Every expiration_date is a valid midnight 'YYYY-MM-DDT00:00:00' timestamp"
+    statistic: >-
+      count_if(
+          (nullif(parse_json(raw_payload)['increment']['expiration_date']::varchar, '') is not null
+              and (not regexp_like(parse_json(raw_payload)['increment']['expiration_date']::varchar, '[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00')
+                  or try_to_date(parse_json(raw_payload)['increment']['expiration_date']::varchar, 'YYYY-MM-DD"T"HH24:MI:SS') is null))
+          or (nullif(parse_json(raw_payload)['decrement']['expiration_date']::varchar, '') is not null
+              and (not regexp_like(parse_json(raw_payload)['decrement']['expiration_date']::varchar, '[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00')
+                  or try_to_date(parse_json(raw_payload)['decrement']['expiration_date']::varchar, 'YYYY-MM-DD"T"HH24:MI:SS') is null))
+      )
+    statistic_conditions:
+      - '= 0'

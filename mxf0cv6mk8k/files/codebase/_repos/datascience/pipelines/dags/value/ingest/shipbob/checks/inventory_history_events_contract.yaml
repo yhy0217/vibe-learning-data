@@ -1,0 +1,227 @@
+table_uri: raw_shipbob.shipbob_inventory_history_events
+description: >-
+  ShipBob warehouse inventory movements (receipts, shelving, picks, restocks,
+  adjustments, transfers between buildings), with one row per event. Each event moves
+  units from a "from" side to a "to" side, and either side can be empty. History starts
+  at the first backfill; ShipBob serves only the last 90 days.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: INVENTORY_AUDIT_EVENT_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's ID for the event, assigned by its inventory audit log. Joins to
+      SHIPBOB_RAW_INVENTORY_HISTORY_EVENTS for the full payload.
+    not_null: true
+    unique: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob merchant user ID of the brand that owns the inventory. A ShipBob account ID,
+      not a Faire brand token.
+    not_null: true
+
+  - name: EVENT_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      UTC time ShipBob's warehouse system recorded the movement, e.g. when the unit was
+      scanned at pick or stow.
+    not_null: true
+
+  - name: EVENT_CATEGORY
+    datatype: VARCHAR
+    description: >-
+      ShipBob's event type, such as OrderPicked, ReceivingStow or InventoryFacilityUpdated
+      (a transfer between buildings).
+    not_null: true
+
+  - name: INVENTORY_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob inventory item that moved. Joins to SHIPBOB_INVENTORY.INVENTORY_ID for item
+      attributes.
+    not_null: true
+
+  - name: SKU
+    datatype: VARCHAR
+    description: >-
+      Merchant SKU of the item, taken from whichever side of the event carries it.
+
+  # Lands from ShipBob's `shipbob_order_id` field, but the values match shipment ids.
+  - name: SHIPBOB_SHIPMENT_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob shipment the units were picked for or restocked from, across all sales
+      channels. Joins to SHIPBOB_SHIPMENTS.SHIPMENT_ID. NULL for non-shipment events.
+
+  - name: PRIMARY_REFERENCE_TYPE
+    datatype: VARCHAR
+    description: >-
+      What PRIMARY_REFERENCE_VALUE identifies, such as shipmentRef, WroAndBox, LocationId,
+      SpotCheck or KittingOrderId. OrderId values are shipment IDs. NULL when ShipBob sends
+      no reference or an empty type, even if PRIMARY_REFERENCE_VALUE is set.
+
+  - name: PRIMARY_REFERENCE_VALUE
+    datatype: VARCHAR
+    description: >-
+      Document behind the event. WroAndBox is "<WRO id> <box number>"; WroBoxNumber adds
+      " | <receiving issue>".
+
+  - name: FROM_FULFILLMENT_CENTER_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob fulfillment center units left. Joins to
+      CORE_VALUE.FULFILLMENT_CENTERS.SHIPBOB_FC_ID. NULL when the event only adds units.
+
+  - name: FROM_LOCATION_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob bin or shelf ID units left. NULL when the event has no from side or ShipBob
+      gives no bin.
+
+  - name: FROM_OPERATIONAL_STAGE
+    datatype: VARCHAR
+    description: >-
+      Handling stage units left: PendingStow (awaiting shelving), Ready (pickable),
+      Exception (blocked), OnHold, Picked or InTransit.
+
+  - name: FROM_INVENTORY_STATUS
+    datatype: VARCHAR
+    description: >-
+      ShipBob inventory status on the from side, such as Available.
+
+  - name: FROM_QUANTITY_CHANGE
+    datatype: NUMBER
+    description: >-
+      Units removed from the from side, as a negative number. NULL when the event only adds
+      units.
+
+  - name: FROM_COMMITTED_QUANTITY_CHANGE
+    datatype: NUMBER
+    description: >-
+      Change in units committed to open orders on the from side.
+
+  - name: FROM_LOT_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Lot number of the units on the from side, for lot-tracked items only.
+
+  - name: FROM_EXPIRATION_DATE
+    datatype: DATE
+    description: >-
+      Expiration date of the lot on the from side, as set at receiving. Lot-tracked items
+      only; some far-future years are warehouse entry typos.
+
+  - name: TO_FULFILLMENT_CENTER_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob fulfillment center units arrived at. Joins to
+      CORE_VALUE.FULFILLMENT_CENTERS.SHIPBOB_FC_ID. NULL when the event only removes units.
+
+  - name: TO_LOCATION_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob bin or shelf ID units arrived at. NULL when the event has no to side or
+      ShipBob gives no bin.
+
+  - name: TO_OPERATIONAL_STAGE
+    datatype: VARCHAR
+    description: >-
+      Handling stage units arrived in: PendingStow (awaiting shelving), Ready (pickable),
+      Exception (blocked), OnHold, Picked or InTransit. Can be NULL even when units
+      arrived.
+
+  - name: TO_INVENTORY_STATUS
+    datatype: VARCHAR
+    description: >-
+      ShipBob inventory status on the to side, such as Available.
+
+  - name: TO_QUANTITY_CHANGE
+    datatype: NUMBER
+    description: >-
+      Units added to the to side, as a positive number. NULL when the event only removes
+      units.
+
+  - name: TO_COMMITTED_QUANTITY_CHANGE
+    datatype: NUMBER
+    description: >-
+      Change in units committed to open orders on the to side.
+
+  - name: TO_LOT_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Lot number of the units on the to side, for lot-tracked items only.
+
+  - name: TO_EXPIRATION_DATE
+    datatype: DATE
+    description: >-
+      Expiration date of the lot on the to side, as set at receiving. Lot-tracked items
+      only; some far-future years are warehouse entry typos.
+
+  - name: BIN_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Human-readable bin label the warehouse scanned, such as a receiving or restock bin.
+      NULL when not recorded.
+
+  - name: PICK_TRIP_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob pick trip grouping the picks one picker made in one pass. Recorded only at
+      some buildings, so NULL does not mean the event was not a pick.
+
+  - name: WAS_ROBOT_ASSISTED
+    datatype: BOOLEAN
+    description: >-
+      True when a robot brought the shelf to the picker. Recorded on picks at some
+      buildings only; NULL means not recorded, not false.
+
+  - name: SPOT_CHECK_REASON
+    datatype: VARCHAR
+    description: >-
+      Reason ShipBob gave for an InventoryAdjusted event, such as a spot check or a manual
+      reason code. NULL for other event categories.
+
+  - name: ADDITIONAL_REFERENCE_JSON
+    datatype: VARCHAR
+    description: >-
+      All of ShipBob's extra key/value references for the event as JSON text, including
+      ones not broken out into columns.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      UTC wall-clock time the Airflow run that last wrote the event's raw row started.
+    not_null: true
+
+statistics:
+  - description: "The rebuild produced rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "Every event touches at least one fulfillment center"
+    statistic: count_if(from_fulfillment_center_id is null and to_fulfillment_center_id is null)
+    statistic_conditions:
+      - '= 0'
+
+  # Location 0 is nulled in the location columns, so it is nulled here too.
+  - description: "LocationId references point at the event's own from or to location"
+    statistic: >-
+      count_if(primary_reference_type = 'LocationId'
+          and not equal_null(nullif(primary_reference_value, '0'), from_location_id)
+          and not equal_null(nullif(primary_reference_value, '0'), to_location_id))
+    statistic_conditions:
+      - '= 0'

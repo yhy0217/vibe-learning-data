@@ -1,0 +1,39 @@
+load("//bazel/test:crdb_h2_migrations.bzl", "crdb_h2_migrations")
+load("//bazel/translations:strings_validation_test.bzl", "faire_strings_lint")
+
+filegroup(
+    name = "carts_resources",
+    srcs = glob(["**/*"]),
+    visibility = ["//carts:__subpackages__"],
+)
+
+filegroup(
+    name = "migrations",
+    srcs = glob(["db/migration/**/*.sqm"]),
+    visibility = [
+        # The cockroachdb itest service pre-bakes carts_test's schema at build
+        # time (see //bazel/itest/cockroachdb:cockroachdb_with_carts_migrations).
+        "//bazel/itest/cockroachdb:__pkg__",
+        "//carts:__pkg__",
+    ],
+)
+
+crdb_h2_migrations(
+    name = "h2_migrations_lib",
+    migrations = ":migrations",
+    service = "carts",
+    visibility = ["//carts:__subpackages__"],
+)
+
+faire_strings_lint(
+    baselines = [
+        "apostrophe",
+        "comment",
+    ],
+    package = "carts",
+)
+
+exports_files(
+    ["logback.xml"],
+    visibility = ["//core/core-logging/core-logging-logback/src/test/kotlin/com/faire/core/logging/logback:__pkg__"],
+)

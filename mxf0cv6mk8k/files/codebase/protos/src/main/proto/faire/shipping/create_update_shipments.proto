@@ -1,0 +1,136 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "easypost/easypost_shipment.proto";
+import "easypost/easypost_tracking.proto";
+import "faire/common/token.proto";
+import "faire/core_products/measurements.proto";
+import "faire/money/money.proto";
+import "faire/proto-extensions/protobuf.proto";
+import "faire/shipments/core_shipments/shipments.proto";
+import "faire/shipping/shipment_event_data.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+// Batched entry point for creating shipments. All shipments in one request share the same
+// brand-order context (owner, addresses, currencies) and are persisted in a single transaction.
+message CreateShipmentsRpcRequest {
+  // Shared brand-order context — applies to every shipment in `shipments`.
+  optional string brandOwnerToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string retailerCurrency = 2;
+  optional string brandCurrency = 3;
+  optional string originAddressToken = 4 [(.faire.common.tokenType) = ADDRESS];
+  optional string destinationAddressToken = 5 [(.faire.common.tokenType) = ADDRESS];
+
+  repeated ShipmentToCreate shipments = 6;
+}
+
+message CreateShipmentsRpcResponse {
+  // One ShipmentEventData per shipment in the request, returned in input order.
+  repeated ShipmentEventData shipmentEvents = 1;
+}
+
+// Per-shipment payload inside a CreateShipmentsRpcRequest.
+message ShipmentToCreate {
+  // Discriminator for the primary demux; isShipWithFaire participates in the secondary demux
+  // when fulfillmentMethod is SHIP_WITH_FAIRE / SHIP_ON_YOUR_OWN / FULFILLED_BY_FAIRE / unknown.
+  optional indigofair.data.Shipment.FulfillmentMethod fulfillmentMethod = 1;
+  optional bool isShipWithFaire = 2;
+
+  optional string trackingCode = 3;
+  optional string provider = 4;
+  optional string brandProvidedShippingProviderName = 5;
+  optional string service = 6;
+  optional int64 deliveryEtaAt = 7 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 inTransitAt = 8 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 deliveredAt = 9 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 returnedAt = 10 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional indigofair.data.Shipment.ShippingLabelPrintingPreference shippingLabelPrintingPreference = 11;
+  optional bool handDelivered = 12;
+  optional bool pickupRequested = 13;
+  optional string vendorReference = 14;
+  optional faire.measurements.Measurements measurements = 15;
+  optional indigofair.data.FaireMoney coveredCostShownToBrand = 16;
+  optional indigofair.data.FaireMoney brandPrice = 17;
+  optional indigofair.data.FaireMoney packagingAndHandlingCost = 18;
+  optional indigofair.data.FaireMoney faireCostInBrandCurrency = 19;
+  // Pre-computed by the caller from the brand-order conversion-rate snapshot. The shipping
+  // service does not have access to brand-order rates and does not perform currency conversion.
+  optional indigofair.data.FaireMoney faireCostInUsd = 20;
+
+  // Vendor (EasyPost) data — kept on the boundary only to support the SWF buy-rate flow, which
+  // currently calls EasyPost from the monolith and routes the bought-shipment data through
+  // ShipmentCRUDService → CreateShipments. These fields will be removed once SWF moves to an
+  // RPC write path; until then, callers other than SWF should leave them unset.
+  optional easypost.EasyPostTracker easyPostTracker = 21 [deprecated = true];
+  optional string shippingLabelUrl = 22 [deprecated = true];
+  optional easypost.EasyPostShipment.Options.DeliveryConfirmation deliveryConfirmation = 23 [deprecated = true];
+  optional easypost.EasyPostShipment.Options.Incoterms incoterm = 24 [deprecated = true];
+  optional indigofair.data.FaireMoney easyPostOriginalRetailRate = 25 [deprecated = true];
+  optional indigofair.data.FaireMoney easyPostOriginalListRate = 26 [deprecated = true];
+  optional indigofair.data.FaireMoney easyPostOriginalRate = 27 [deprecated = true];
+  optional indigofair.data.FaireMoney easyPostInflatedRate = 28 [deprecated = true];
+  // When set with a non-null id, the writer materializes a DbEasyPostShipment.
+  optional easypost.EasyPostShipment easyPostSourceShipment = 29 [deprecated = true];
+
+  optional int32 palletCount = 30;
+  optional indigofair.data.Shipment.ShipmentType shipmentType = 31;
+}
+
+message UpdateShipmentsRpcRequest {
+  repeated ShipmentToUpdate shipments = 1;
+}
+
+message UpdateShipmentsRpcResponse {
+  // One ShipmentEventData per shipment in the request, returned in input order.
+  repeated ShipmentEventData shipmentEvents = 1;
+
+  // Tokens of shipments for which this call wrote a new physical-measurements row.
+  repeated string shipmentsWithNewMeasurements = 2 [(.faire.common.tokenType) = SHIPMENT];
+}
+
+message ShipmentToUpdate {
+  // Identifies the existing shipment to update.
+  optional string shipmentToken = 1 [(.faire.common.tokenType) = SHIPMENT];
+
+  optional string trackingCode = 2;
+  optional string provider = 3;
+  optional string brandProvidedShippingProviderName = 4;
+  optional string shippingLabelUrl = 5;
+  optional int64 deliveryEtaAt = 6 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 returnedAt = 7 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 inTransitAt = 8 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 deliveredAt = 9 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional indigofair.data.Shipment.ShippingLabelPrintingPreference shippingLabelPrintingPreference = 10;
+  optional faire.measurements.Measurements measurements = 11;
+
+  // When set with a non-null id, the writer materializes a DbEasyPostShipment.
+  optional easypost.EasyPostShipment easyPostSourceShipment = 12;
+
+  // Orders-side-computed cost update. Present only when the shipment's cost actually changed.
+  optional CostUpdate costUpdate = 13;
+
+  // Carrier-supplied service code (e.g. "Ground"). Persisted only when not already set.
+  optional string service = 14;
+
+  // Source attribution for measurement writes. Defaults to FAIRE when unset.
+  optional indigofair.data.ShipmentDataSourceEnum.ShipmentDataSource measurementsSource = 15;
+
+  // Carrier multi-package flag; persisted only when it changes.
+  optional bool trackingCodeHasAssociatedShipments = 16;
+
+  // ISO 4217 currency code. Persisted only when set.
+  optional string retailerCurrency = 17;
+
+  optional int32 palletCount = 18;
+  optional indigofair.data.Shipment.ShipmentType shipmentType = 19;
+
+  message CostUpdate {
+    optional indigofair.data.FaireMoney coveredCostShownToBrand = 1;
+    optional indigofair.data.FaireMoney reportedBrandCost = 2;
+    optional indigofair.data.FaireMoney packagingAndHandlingBrandCost = 3;
+  }
+}

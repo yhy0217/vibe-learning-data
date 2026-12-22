@@ -1,0 +1,10 @@
+package com.faire.catalogs.persistence.product_listing_quality.queries
+
+import com.faire.catalogs.persistence.product_listing_quality.entities.DbCatalogsListingQualityProductReference
+import com.faire.common.TokenType.PRODUCT
+import com.faire.persistence.references.EntityReferenceByTokenQueriesImpl
+import com.faire.persistence.references.EntityReferenceWithTokenQueries
+
+object ListingQualityProductReferenceQueries :
+    EntityReferenceWithTokenQueries<DbCatalogsListingQualityProductReference, PRODUCT> by
+    EntityReferenceByTokenQueriesImpl(DbCatalogsListingQualityProductReference::class)

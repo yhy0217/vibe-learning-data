@@ -1,0 +1,49 @@
+load("//bazel/test:kt_jvm_test_faire.bzl", "kt_jvm_test_faire")
+load("//shipping:detekt.bzl", "shipping_detekt_test")
+
+kt_jvm_test_faire(
+    name = "brand_ddp_whitelist_admin_action_test",
+    # @DisableInjectorCache rebuilds the Misk service per @Test method (startService + MySQL),
+    # so this multi-method action test needs more than the default moderate budget.
+    timeout = "long",
+    associates = ["//shipping/shipping-migrating/src/main/kotlin/com/faire/shipping/shipping_profile/endpoint:shipping_shipping_profile_endpoint_migrating"],
+    auto_expand = True,
+    jvm_flags = [
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+    ],
+    sidecars = ["mysql"],
+    runtime_deps = [
+        "//backend/backend-database/src/main/resources:migrations_lib",
+        "//core/core-test-infrastructure/src/main/resources:core_test_infrastructure_resources_lib",
+        "//shipping/src/main/resources:shipping_resources_lib",
+    ],
+    deps = [
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/shipping:faire_shipping_shipment_admin_misc_jar",
+        "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+        "//shipping/src/testFixtures/kotlin:shipping",
+        "@maven//:com_squareup_misk_misk_testing",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_assertj_assertj_core",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ],
+)
+
+# No CRDB counterpart: BrandDdpWhitelistAdminActionTest (brand_shipping_preferences stays on MySQL, VALP-457).
+
+shipping_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = [
+        ":brand_ddp_whitelist_admin_action_test",
+    ],
+    friend_path_targets = [
+        "//shipping/shipping-migrating/src/main/kotlin/com/faire/shipping/shipping_profile/endpoint:shipping_shipping_profile_endpoint_migrating",
+        ":brand_ddp_whitelist_admin_action_test",
+    ],
+)

@@ -1,0 +1,57 @@
+findProductsExceedingOrderMinimum:
+SELECT
+  ranked.product_token AS product_token,
+  ranked.name AS name,
+  ranked.min_order_quantity AS min_order_quantity,
+  ranked.cheapest_wholesale_cents AS cheapest_wholesale_cents,
+  ranked.product_dollar_minimum_cents AS product_dollar_minimum_cents,
+  ranked.gap_cents AS gap_cents
+FROM (
+  SELECT
+    p.token AS product_token,
+    p.name AS name,
+    p.min_order_quantity AS min_order_quantity,
+    MIN(pop.wholesale_price_cents) AS cheapest_wholesale_cents,
+    MIN(pop.wholesale_price_cents) * p.min_order_quantity AS product_dollar_minimum_cents,
+    (MIN(pop.wholesale_price_cents) * p.min_order_quantity) - :fomCents AS gap_cents
+  FROM products p
+  INNER JOIN product_options po ON po.product_token = p.token
+  INNER JOIN product_option_prices pop ON pop.product_option_token = po.token
+  WHERE p.brand_token = :brandToken
+    AND p.lifecycle_state = :publishedLifecycle
+    AND p.state = :forSaleState
+    AND p.min_order_quantity >= :minOrderQuantity
+    AND p.per_style_min_order_quantity <= :maxPerStyleMinOrderQuantity
+    AND po.lifecycle_state = :publishedLifecycle
+    AND po.state = :forSaleState
+    AND pop.deleted = FALSE
+    AND pop.currency = :currency
+    AND pop.wholesale_price_cents > 0
+    AND (:priceRegion IS NULL OR pop.price_region = :priceRegion)
+  GROUP BY p.token, p.name, p.min_order_quantity
+  HAVING MIN(pop.wholesale_price_cents) * p.min_order_quantity > :fomCents
+) ranked
+ORDER BY ranked.gap_cents DESC, ranked.product_token ASC
+LIMIT :maxResults;
+
+countProductsExceedingOrderMinimum:
+SELECT COUNT(*)
+FROM (
+  SELECT p.token
+  FROM products p
+  INNER JOIN product_options po ON po.product_token = p.token
+  INNER JOIN product_option_prices pop ON pop.product_option_token = po.token
+  WHERE p.brand_token = :brandToken
+    AND p.lifecycle_state = :publishedLifecycle
+    AND p.state = :forSaleState
+    AND p.min_order_quantity >= :minOrderQuantity
+    AND p.per_style_min_order_quantity <= :maxPerStyleMinOrderQuantity
+    AND po.lifecycle_state = :publishedLifecycle
+    AND po.state = :forSaleState
+    AND pop.deleted = FALSE
+    AND pop.currency = :currency
+    AND pop.wholesale_price_cents > 0
+    AND (:priceRegion IS NULL OR pop.price_region = :priceRegion)
+  GROUP BY p.token, p.min_order_quantity
+  HAVING MIN(pop.wholesale_price_cents) * p.min_order_quantity > :fomCents
+) exceeding;

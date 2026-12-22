@@ -1,0 +1,203 @@
+table_uri: core_value.fulfillment_shipments
+description: >-
+  Outbound shipments of Fulfilled by Faire orders from a fulfillment center to the
+  retailer, with one row per shipment, carrying carrier, cost, destination, package
+  measurements and delivery timestamps. One fulfillment request can ship in several
+  shipments.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+
+where: fulfillment_shipment_key != '-1'
+
+columns:
+  - name: FULFILLMENT_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of FULFILLMENT_SHIPMENT_TOKEN. Opaque: join on it, never
+      compare it to an id or token.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_SHIPMENT_TOKEN
+    datatype: VARCHAR
+    description: Faire backend token for the fulfillment shipment, from shipping.fulfillment_shipments.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_SHIPMENT_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the shipment, as recorded by the Faire backend. Joins to
+      raw_shipbob.shipbob_shipments.shipment_id, and is set even before ShipBob reports
+      the shipment there.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: >-
+      Fulfillment center that shipped it; joins to core_value.fulfillment_centers. '-1'
+      while ShipBob has not reported the shipment.
+    not_null: true
+
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob brand that fulfilled it; joins to core_value.fulfillment_brands. Taken
+      from ShipBob, not the brand order, since a Faire brand can hold several ShipBob
+      brands. '-1' while ShipBob has not reported the shipment.
+    not_null: true
+
+  # Not asserted not_null: null by design on a batched shipment.
+  - name: BRAND_ORDER_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire brand order the shipment fulfills; joins to brand_orders.token. Null on a
+      batched shipment carrying several brand orders; use BATCHED_BRAND_ORDER_TOKENS
+      to reach those.
+
+  # Not asserted not_null: null by design on an unbatched shipment, and on a batched
+  # one whose brand orders have all left the fulfillment order since it was batched.
+  - name: BATCHED_BRAND_ORDER_TOKENS
+    datatype: ARRAY
+    description: >-
+      On a batched shipment, every Faire brand order still on its fulfillment order,
+      sorted; flatten it to join to brand_orders.token. Null on an unbatched shipment,
+      which carries its one brand order in BRAND_ORDER_TOKEN.
+
+  - name: IS_BATCHED
+    datatype: BOOLEAN
+    description: >-
+      Whether the shipment answers a batched fulfillment request, which ships several
+      brand orders of one fulfillment order together.
+    not_null: true
+
+  - name: FULFILLMENT_ORDER_TOKEN
+    datatype: VARCHAR
+    description: Faire fulfillment order behind the shipment's request; joins to fulfillment_orders.token.
+    not_null: true
+
+  - name: FULFILLMENT_REQUEST_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire fulfillment request the shipment answers; joins to
+      fulfillment_requests.token. Not unique: one request can ship in several shipments.
+    not_null: true
+
+  # Not asserted not_null: the backend saves every valid ShipBob box when the shipped
+  # webhook arrives, whether or not ShipBob has billed it. A follow-up job creates the
+  # Faire shipment once billing is available and retries until then, which can take
+  # minutes or hours. A box the backend excludes from that job never gets one.
+  - name: SHIPMENT_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire shipments.token for the physical parcel, which carries carrier tracking
+      events such as IN_TRANSIT_AT and DELIVERED_AT. Null until ShipBob
+      billing for the box is available, which can take minutes or hours: the backend
+      creates the Faire shipment only then. Null for good on a box the backend
+      excludes from that step.
+    unique: true
+
+  - name: STATUS
+    datatype: VARCHAR
+    description: >-
+      Faire backend fulfillment shipment status, such as AWAITING_CARRIER_PICKUP or
+      DELIVERED.
+    not_null: true
+
+  - name: CARRIER
+    datatype: VARCHAR
+    description: >-
+      Carrier as ShipBob reports it, such as FedEx or UPS. Free text with inconsistent
+      spellings; normalize before grouping on it.
+    not_null: true
+
+  - name: CARRIER_SERVICE
+    datatype: VARCHAR
+    description: >-
+      Carrier service level as ShipBob reports it, such as Ground, Smartpost or 2Day. Null
+      while ShipBob has not reported the shipment.
+
+  - name: COST
+    datatype: NUMBER
+    description: >-
+      Fulfillment cost of the shipment as the Faire backend records it, in minor
+      currency units (cents of USD). Not the ShipBob invoice amount. Null whenever
+      SHIPMENT_TOKEN is: the backend sets both when it creates the Faire shipment.
+
+  - name: DESTINATION_COUNTRY
+    datatype: VARCHAR
+    description: >-
+      Country of the retailer address the fulfillment request shipped to, as an ISO-3
+      code.
+    not_null: true
+
+  - name: DESTINATION_ZONE
+    datatype: NUMBER
+    description: >-
+      Carrier zone ShipBob rated the shipment on, the distance band that drives parcel
+      cost. ShipBob's own ids, not the USPS 1-8 scale. Null when ShipBob has not zoned it.
+
+  - name: DESTINATION_ZIP
+    datatype: VARCHAR
+    description: >-
+      Postal code of the retailer address the fulfillment request shipped to. Not
+      US-only, so the format varies.
+    not_null: true
+
+  - name: ACTUAL_WEIGHT_OZ
+    datatype: FLOAT
+    description: >-
+      Shipped package weight in ounces, as ShipBob measured it. Null while ShipBob has
+      not reported the shipment, as for every ACTUAL_* column.
+
+  - name: ACTUAL_LENGTH_IN
+    datatype: FLOAT
+    description: Shipped package length in inches, as ShipBob measured it.
+
+  - name: ACTUAL_WIDTH_IN
+    datatype: FLOAT
+    description: Shipped package width in inches, as ShipBob measured it.
+
+  - name: ACTUAL_HEIGHT_IN
+    datatype: FLOAT
+    description: Shipped package height in inches, from the dimension ShipBob calls depth.
+
+  - name: IN_TRANSIT_AT
+    datatype: TIMESTAMP_LTZ
+    description: When the carrier first scanned the parcel, from Faire shipment tracking. Null until then.
+
+  - name: DELIVERED_AT
+    datatype: TIMESTAMP_LTZ
+    description: When the carrier reported the parcel delivered, from Faire shipment tracking. Null until then.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+statistics:
+  # The select filters nothing and every join is a left join, so a shortfall here means
+  # the source collapsed rather than the transform dropping rows.
+  - description: "the source did not collapse"
+    statistic: count(1)
+    statistic_conditions:
+      - '>= 50000'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_shipment_key = '-1') = 1
+      from core_value.fulfillment_shipments

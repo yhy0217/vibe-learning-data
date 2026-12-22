@@ -1,0 +1,44 @@
+package com.faire.layout_compiler
+
+import com.faire.proto.data.LayoutElement
+
+fun LayoutElement.Type.toComponentType(): ComponentType = when (this) {
+    LayoutElement.Type.TYPE_UNKNOWN -> ComponentType.TYPE_UNKNOWN
+    LayoutElement.Type.SMALL_MAKER_TILE_CAROUSEL -> ComponentType.SMALL_MAKER_TILE_CAROUSEL
+    LayoutElement.Type.IN_PAGE_IMAGE -> ComponentType.IN_PAGE_IMAGE
+    LayoutElement.Type.SMALL_FLASH_SALE_CAROUSEL -> ComponentType.SMALL_FLASH_SALE_CAROUSEL
+    LayoutElement.Type.PRODUCT_TILE_CAROUSEL -> ComponentType.PRODUCT_TILE_CAROUSEL
+    LayoutElement.Type.PRODUCT_TILE_GRID -> ComponentType.PRODUCT_TILE_GRID
+    LayoutElement.Type.MID_PRICE_POINT_PLUS_PAGE_TITLE -> ComponentType.MID_PRICE_POINT_PLUS_PAGE_TITLE
+    LayoutElement.Type.LARGE_PRODUCT_GRID -> ComponentType.LARGE_PRODUCT_GRID
+    LayoutElement.Type.HIGHLIGHTED_PRODUCTS_CAROUSEL -> ComponentType.HIGHLIGHTED_PRODUCTS_CAROUSEL
+    LayoutElement.Type.SIMPLE_TEXT_BANNER -> ComponentType.SIMPLE_TEXT_BANNER
+    LayoutElement.Type.LEAN_PRODUCT_WITH_BRAND_TILE_CAROUSEL ->
+        ComponentType.LEAN_PRODUCT_WITH_BRAND_TILE_CAROUSEL
+    LayoutElement.Type.SEARCH_FILTER_PILLS -> ComponentType.SEARCH_FILTER_PILLS
+    LayoutElement.Type.TESTIMONIAL_CAROUSEL -> ComponentType.TESTIMONIAL_CAROUSEL
+    LayoutElement.Type.SAMPLE_REQUEST_CAROUSEL -> ComponentType.SAMPLE_REQUEST_CAROUSEL
+    LayoutElement.Type.BUY_FROM_SAMPLES_CAROUSEL -> ComponentType.BUY_FROM_SAMPLES_CAROUSEL
+    LayoutElement.Type.VERTICALLY_EXPANDABLE_PRODUCT_GRID -> ComponentType.VERTICALLY_EXPANDABLE_PRODUCT_GRID
+    LayoutElement.Type.NO_OP_LAYOUT_ELEMENT -> ComponentType.NO_OP_LAYOUT_ELEMENT
+    LayoutElement.Type.MOST_POPULAR_BRANDS -> ComponentType.MOST_POPULAR_BRANDS
+    LayoutElement.Type.COMMUNITY_CATEGORY_BANNER -> ComponentType.COMMUNITY_CATEGORY_BANNER
+    LayoutElement.Type.WAREHOUSE_SALE_CAROUSEL -> ComponentType.WAREHOUSE_SALE_CAROUSEL
+    LayoutElement.Type.FAIRE_MARKETS_HERO_BANNER -> ComponentType.FAIRE_MARKETS_HERO_BANNER
+    LayoutElement.Type.MARKETING_BANNER -> ComponentType.MARKETING_BANNER
+    LayoutElement.Type.FULL_WIDTH_IMAGE_BANNER -> ComponentType.FULL_WIDTH_IMAGE_BANNER
+    LayoutElement.Type.AVATAR_CAROUSEL -> ComponentType.AVATAR_CAROUSEL
+    LayoutElement.Type.AVATAR_CAROUSEL_WITH_GRID -> ComponentType.AVATAR_CAROUSEL_WITH_GRID
+    LayoutElement.Type.MULTI_IMAGE_TITLE_BANNER -> ComponentType.MULTI_IMAGE_TITLE_BANNER
+    LayoutElement.Type.BREADCRUMB -> ComponentType.BREADCRUMB
+    LayoutElement.Type.CATEGORY_NAV_TILE_CAROUSEL -> ComponentType.CATEGORY_NAV_TILE_CAROUSEL
+    LayoutElement.Type.MOBILE_VISUAL_NAV_CAROUSEL -> ComponentType.MOBILE_VISUAL_NAV_CAROUSEL
+    LayoutElement.Type.BRAND_REVIEW_BANNER -> ComponentType.BRAND_REVIEW_BANNER
+    LayoutElement.Type.PRODUCT_PAGE_MINI_SHOP_HEADER -> ComponentType.PRODUCT_PAGE_MINI_SHOP_HEADER
+    LayoutElement.Type.PRODUCT_PAGE_HEADER_CAROUSEL -> ComponentType.PRODUCT_PAGE_HEADER_CAROUSEL
+    LayoutElement.Type.TWO_ROW_IMAGE_FAN_TILE_CAROUSEL -> ComponentType.TWO_ROW_IMAGE_FAN_TILE_CAROUSEL
+    LayoutElement.Type.GROW_WITH_FAIRE_HOMEPAGE_BANNER -> ComponentType.GROW_WITH_FAIRE_HOMEPAGE_BANNER
+    LayoutElement.Type.BRAND_TILE_GRID -> ComponentType.BRAND_TILE_GRID
+    LayoutElement.Type.FAIRE_SOURCE_MINI_SHOP_HEADER -> ComponentType.FAIRE_SOURCE_MINI_SHOP_HEADER
+    LayoutElement.Type.INSIDER_SHOPPING_PAGE_UPSELL_BANNER -> ComponentType.INSIDER_SHOPPING_PAGE_UPSELL_BANNER
+}

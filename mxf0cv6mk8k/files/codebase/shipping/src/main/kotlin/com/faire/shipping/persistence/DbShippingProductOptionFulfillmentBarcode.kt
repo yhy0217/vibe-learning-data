@@ -10,7 +10,6 @@ import com.faire.persistence.CompositeId
 import com.faire.persistence.DbCompositeKeyEntity
 import com.faire.persistence.DbTimestampedEntity
 import com.faire.persistence.Id
-import com.faire.persistence.WriteSession
 import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentBarcode.ShippingProductOptionFulfillmentBarcodeId
 import com.faire.yawn.YawnEntity
 import javax.persistence.Column
@@ -24,8 +23,8 @@ import javax.persistence.Version
 @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
 @Entity(name = "shipping_product_option_fulfillment_barcodes")
 @Table(name = "product_option_fulfillment_barcodes")
-internal class DbShippingProductOptionFulfillmentBarcode :
-    DbTimestampedEntity,
+internal class DbShippingProductOptionFulfillmentBarcode internal constructor() :
+    DbTimestampedEntity(),
     DbCompositeKeyEntity<ShippingProductOptionFulfillmentBarcodeId, DbShippingProductOptionFulfillmentBarcode> {
 
     @Embeddable
@@ -66,63 +65,4 @@ internal class DbShippingProductOptionFulfillmentBarcode :
 
     val fulfillmentBarcode: String
         get() = cid.fulfillmentBarcode
-
-    internal constructor(
-        productOptionToken: Token<PRODUCT_OPTION>,
-        brandToken: Token<BRAND>,
-        productToken: Token<PRODUCT>,
-        normalizedBarcode: NormalizedBarcode,
-    ) : super() {
-        cid = ShippingProductOptionFulfillmentBarcodeId(
-            productOptionToken = productOptionToken,
-            fulfillmentBarcode = normalizedBarcode.fulfillmentBarcode,
-        )
-        this.brandToken = brandToken
-        this.productToken = productToken
-        sync(normalizedBarcode)
-    }
-
-    internal fun sync(normalizedBarcode: NormalizedBarcode) {
-        ordering = normalizedBarcode.ordering
-    }
-
-    internal fun hasRelevantChanges(normalizedBarcode: NormalizedBarcode): Boolean {
-        return ordering != normalizedBarcode.ordering
-    }
-
-    internal data class NormalizedBarcode(
-        val fulfillmentBarcode: String,
-        val ordering: Int,
-    )
-
-    internal object Factory {
-        fun normalize(barcodes: List<String>): List<NormalizedBarcode> {
-            return barcodes.asSequence()
-                .distinct()
-                .mapIndexed { index, barcode ->
-                    NormalizedBarcode(
-                        fulfillmentBarcode = barcode,
-                        ordering = index,
-                    )
-                }
-                .toList()
-        }
-
-        fun create(
-            session: WriteSession,
-            productOptionToken: Token<PRODUCT_OPTION>,
-            brandToken: Token<BRAND>,
-            productToken: Token<PRODUCT>,
-            normalizedBarcode: NormalizedBarcode,
-        ): DbShippingProductOptionFulfillmentBarcode {
-            return session.save(
-                DbShippingProductOptionFulfillmentBarcode(
-                    productOptionToken = productOptionToken,
-                    brandToken = brandToken,
-                    productToken = productToken,
-                    normalizedBarcode = normalizedBarcode,
-                ),
-            )
-        }
-    }
 }

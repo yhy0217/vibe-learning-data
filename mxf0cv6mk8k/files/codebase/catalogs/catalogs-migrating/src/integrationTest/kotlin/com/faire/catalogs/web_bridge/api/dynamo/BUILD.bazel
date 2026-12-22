@@ -1,0 +1,62 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//catalogs:detekt.bzl", "catalogs_detekt_test")
+load("//catalogs:integration_test.bzl", "catalogs_integration_test")
+
+kt_jvm_library(
+    name = "catalogs_web_bridge_migrating_dynamo_integration_test_helpers",
+    testonly = True,
+    srcs = glob(
+        ["*.kt"],
+        exclude = ["*Test.kt"],
+    ),
+    visibility = ["//catalogs/catalogs-migrating/src/integrationTest:__subpackages__"],
+    deps = [
+        "//catalogs/src/testFixtures/kotlin:catalogs",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+catalogs_integration_test(
+    name = "catalogs_web_bridge_migrating_dynamo_integration_test",
+    timeout = "moderate",
+    associates = [
+        "//catalogs/catalogs-migrating/src/main/kotlin:catalogs_web_bridge_migrating",
+    ],
+    auto_expand = True,
+    database = "crdb_or_h2",
+    jvm_flags = [
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+    ],
+    resources = [
+        "//catalogs/src/main/resources:catalogs_resources",
+    ],
+    sidecars = ["dynamodb"],
+    runtime_deps = [
+        "//core/core-test-infrastructure/src/main/resources:core_test_infrastructure_resources_lib",
+    ],
+    deps = [
+        ":catalogs_web_bridge_migrating_dynamo_integration_test_helpers",
+        "//catalogs/catalogs-migrating/src/main/kotlin:catalogs_web_bridge_migrating_api",
+        "//catalogs/src/testFixtures/kotlin:catalogs",
+        "//core/core-clock/src/main/kotlin:core_clock",
+        "//core/core-events/src/testFixtures/kotlin:core_events",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+        "//core/vendor/amazon/dynamodb/dynamodb-api/src/main/kotlin:dynamodb_api",
+        "//core/vendor/amazon/dynamodb/dynamodb-fake/src/main/kotlin:dynamodb_fake",
+        "//protos/src/main/proto/faire/datetime:faire_rfc3339_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:com_squareup_misk_misk_testing",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_assertj_assertj_core",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ],
+)
+
+catalogs_detekt_test(
+    srcs = glob(["**/*.kt"]),
+)

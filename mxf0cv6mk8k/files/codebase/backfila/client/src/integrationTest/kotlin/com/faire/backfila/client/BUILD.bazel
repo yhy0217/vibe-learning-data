@@ -1,0 +1,149 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//backfila:detekt.bzl", "backfila_detekt_test")
+load("//bazel/test:kt_jvm_test_faire.bzl", "kt_jvm_test_faire")
+
+_BACKFILA_CLIENT_INTEGRATION_TEST_HELPER_SRCS = [
+    "internal/SimpleBackfill.kt",
+]
+
+_BACKFILA_CLIENT_INTEGRATION_TEST_HELPER_DEPS = [
+    "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+    "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+]
+
+kt_jvm_library(
+    name = "backfila_client_integration_test_helpers",
+    testonly = True,
+    srcs = _BACKFILA_CLIENT_INTEGRATION_TEST_HELPER_SRCS,
+    associates = [
+        "//backfila/client/src/main/kotlin:client",
+    ],
+    visibility = ["//visibility:private"],
+    deps = _BACKFILA_CLIENT_INTEGRATION_TEST_HELPER_DEPS + [
+        "//core/core-annotations/src/main/kotlin:core_annotations",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:app_cash_backfila_client",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+    ],
+)
+
+# Tests using FakeTransactor — no real database, no sidecar needed.
+# Keeping these separate from the CockroachDB target prevents FaireTestRule from
+# activating CockroachTestDatabaseResetter (which would fail since no schema exists).
+kt_jvm_test_faire(
+    name = "backfila_client_integration_test",
+    srcs = glob(
+        ["**/*Test.kt"],
+        exclude = ["internal/SimpleBackfillOperatorTest.kt"],
+    ),
+    args = ["--select-package=com.faire.backfila.client"],
+    associates = [
+        "//backfila/client/src/main/kotlin:client",
+        ":backfila_client_integration_test_helpers",
+    ],
+    jvm_flags = [
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+    ],
+    deps = [
+        "//backfila/backfila-settings/src/main/kotlin:backfila_settings",
+        "//backfila/client/backfila-client-fake/src/main/kotlin:backfila_client_fake",
+        "//core/core-annotations/src/main/kotlin:core_annotations",
+        "//core/core-env/src/main/kotlin:core_env",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-persistence/src/main/kotlin:core_persistence",
+        "//core/core-settings/src/testFixtures/kotlin:core_settings",
+        "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+        "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+        "//core/vendor/amazon/dynamodb/dynamodb-fake/src/main/kotlin:dynamodb_fake",
+        "//core/vendor/amazon/s3/src/main/kotlin:s3",
+        "//core/vendor/amazon/s3/src/testFixtures/kotlin:s3",
+        "//core/vendor/datadog/src/main/kotlin:datadog",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:app_cash_backfila_backfila_embedded",
+        "@maven//:app_cash_backfila_client",
+        "@maven//:app_cash_backfila_client_base",
+        "@maven//:app_cash_backfila_client_s3",
+        "@maven//:com_google_inject_guice",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:com_squareup_okio_okio_jvm",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:junit_junit",
+        "@maven//:org_assertj_assertj_core",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ],
+)
+
+# SimpleBackfillOperatorTest uses FaireCockroachDbPersistenceTestRule, which creates
+# the schema and connects to a real CockroachDB instance.
+kt_jvm_test_faire(
+    name = "backfila_client_integration_test_cockroach",
+    srcs = ["internal/SimpleBackfillOperatorTest.kt"],
+    args = ["--select-package=com.faire.backfila.client.internal"],
+    associates = [
+        "//backfila/client/src/main/kotlin:client",
+        ":backfila_client_integration_test_helpers",
+    ],
+    database = "crdb",
+    jvm_flags = [
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+    ],
+    resource_strip_prefix = "backfila/client/src/integrationTest/resources",
+    resources = ["//backfila/client/src/integrationTest/resources:backfila_client_integration_test_resources"],
+    deps = [
+        "//backfila/backfila-settings/src/main/kotlin:backfila_settings",
+        "//backfila/client/backfila-client-fake/src/main/kotlin:backfila_client_fake",
+        "//core/core-clock/src/main/kotlin:core_clock",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-observability/src/main/kotlin:counter_metrics",
+        "//core/core-observability/src/main/kotlin:metric_base",
+        "//core/core-observability/src/testFixtures/kotlin:core_observability",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-persistence/core-persistence-cockroachdb/src/testFixtures/kotlin:core_persistence_cockroachdb",
+        "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//core/core-test-infrastructure/core-test-infrastructure-api/src/main/kotlin:core_test_infrastructure_api",
+        "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+        "//core/vendor/datadog/src/main/kotlin:datadog",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:app_cash_backfila_backfila_embedded",
+        "@maven//:app_cash_backfila_client",
+        "@maven//:app_cash_backfila_client_base",
+        "@maven//:com_faire_yawn_yawn_api",
+        "@maven//:com_google_inject_guice",
+        "@maven//:com_squareup_okio_okio_jvm",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:junit_junit",
+        "@maven//:org_assertj_assertj_core",
+        "@maven//:org_jetbrains_kotlin_kotlin_reflect",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+backfila_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = [
+        "//backfila/client/src/main/kotlin:client",
+        "//backfila/client/src/integrationTest/kotlin/com/faire/backfila/client:backfila_client_integration_test_helpers",
+        "//core/core-observability/src/testFixtures/kotlin:core_observability",
+        "//core/core-persistence/core-persistence-cockroachdb/src/testFixtures/kotlin:core_persistence_cockroachdb",
+        "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+        "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+        "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+        "//core/vendor/amazon/s3/src/testFixtures/kotlin:s3",
+        "//core/vendor/amazon/dynamodb/dynamodb-fake/src/main/kotlin:dynamodb_fake",
+        "//core/vendor/datadog/src/main/kotlin:datadog",
+        "@maven//:app_cash_backfila_backfila_embedded",
+        "@maven//:junit_junit",
+        "@maven//:org_assertj_assertj_core",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ],
+)

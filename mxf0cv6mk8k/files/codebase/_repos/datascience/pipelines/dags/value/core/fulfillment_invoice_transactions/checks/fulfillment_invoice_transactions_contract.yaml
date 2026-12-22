@@ -1,0 +1,214 @@
+table_uri: core_value.fulfillment_invoice_transactions
+
+description: >-
+  What ShipBob bills Faire for Fulfilled by Faire, with one row per ShipBob billing
+  transaction, mapped to a Faire cost category. Payment and Credit rows are settlement,
+  not cost (COST_CATEGORY 'Excluded - …'); drop them before summing AMOUNT. Elwood 2
+  cost-plus reimbursements are not yet excluded, so they still count as cost.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: INVOICE_TRANSACTION_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the billing transaction, a ULID. Unique across all invoices, not
+      just within one.
+    not_null: true
+    unique: true
+
+  - name: INVOICE_ID
+    datatype: VARCHAR
+    description: ShipBob invoice the transaction appears on; one invoice holds many transactions.
+    not_null: true
+
+  - name: INVOICE_TYPE
+    datatype: VARCHAR
+    description: >-
+      Kind of ShipBob invoice the transaction is on, such as Shipping, WarehouseStorage
+      or WarehouseInboundFee. The enum spelling, not the transaction's display label.
+    not_null: true
+
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob brand billed; joins to core_value.fulfillment_brands. Resolved through the
+      shipment, receiving order or inventory item the charge references. '-1' when
+      none resolves.
+    not_null: true
+
+  - name: SHIPBOB_BRAND_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the brand billed, and what FULFILLMENT_BRAND_KEY is resolved on.
+      Kept even when core_value.fulfillment_brands lacks it; null when nothing the
+      charge references names a brand.
+
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: >-
+      Fulfillment center the charge was billed at; joins to
+      core_value.fulfillment_centers on FULFILLMENT_CENTER_KEY. '-1' when ShipBob's
+      center label matches no NAME there; use SHIPBOB_FULFILLMENT_CENTER for those.
+    not_null: true
+
+  - name: SHIPBOB_FULFILLMENT_CENTER
+    datatype: VARCHAR
+    description: >-
+      Temporary: ShipBob's label for the center billed, kept so charges at centers
+      missing from core_value.fulfillment_centers stay attributable. Null on settlement
+      rows.
+
+  - name: INVOICE_DATE
+    datatype: DATE
+    description: Date ShipBob issued the invoice, taken from the transaction so it survives a missing invoice row.
+    not_null: true
+
+  - name: CHARGE_DATE
+    datatype: DATE
+    description: Date ShipBob booked the charge. Can precede INVOICE_DATE.
+    not_null: true
+
+  - name: CHARGE_START_DATE
+    datatype: DATE
+    description: >-
+      Start of the period billed, for range-billed fees like storage and indirect
+      labor. Null on point-in-time charges.
+
+  - name: CHARGE_END_DATE
+    datatype: DATE
+    description: End of the period billed, for range-billed fees. Null on point-in-time charges.
+
+  - name: AMOUNT
+    datatype: NUMBER
+    description: >-
+      Amount billed, in CURRENCY, at ShipBob's four-decimal precision so lines sum to
+      the invoice total. Negative for Credit, Refund and Payment rows.
+    not_null: true
+
+  - name: CURRENCY
+    datatype: VARCHAR
+    description: Currency AMOUNT is denominated in.
+    not_null: true
+
+  - name: TRANSACTION_TYPE
+    datatype: VARCHAR
+    description: >-
+      Charge, Credit, Refund or Payment. A Payment is Faire settling the invoice and can
+      outweigh every charge on it; Refunds net against a cost category.
+    not_null: true
+
+  - name: TRANSACTION_FEE
+    datatype: VARCHAR
+    description: >-
+      ShipBob's own fee label, such as 'WRO Label Fee'. Break 'UNMAPPED' COST_CATEGORY
+      rows down by this to see which fees caused them.
+    not_null: true
+
+  # 'UNMAPPED' is not a contract failure: invoice_transactions__no_unmapped_fees warns
+  # on it instead. A mapping change only reaches rows an amend revisits, so restating
+  # history needs a wider lookback_days.
+  - name: COST_CATEGORY
+    datatype: VARCHAR
+    description: >-
+      Faire cost bucket mapped from TRANSACTION_FEE, such as Storage Cost or Pick and
+      Pack Cost. Credit lines with credit_reason 'No Carrier Tracking' are Outbound
+      Shipping Cost; every other Credit is Excluded - Credits. 'UNMAPPED' for fees
+      the mapping does not name yet.
+    not_null: true
+
+  - name: CREDIT_REASON
+    datatype: VARCHAR
+    description: >-
+      ShipBob's reason for a Credit, such as 'No Carrier Tracking' or 'Claim for Lost
+      Order', which says whether it gives back shipping or something else. Null on
+      every other line, and on a Credit-fee refund, which carries none.
+      invoice_transactions__no_new_credit_reasons warns on a reason the mapping has
+      not classified.
+
+  - name: FULFILLMENT_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Outbound shipment billed; joins to core_value.fulfillment_shipments. '-1' when the
+      charge names no shipment, or one older than that table's backend history.
+    not_null: true
+
+  - name: SHIPBOB_SHIPMENT_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the outbound shipment billed. Null unless the charge references
+      a shipment; kept even when FULFILLMENT_SHIPMENT_KEY is '-1'.
+
+  - name: FULFILLMENT_INBOUND_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Inbound shipment billed, directly or through a box on a per-box-label charge;
+      joins to core_value.fulfillment_inbound_shipments. '-1' when the charge names
+      none, or one missing from that table.
+    not_null: true
+
+  - name: SHIPBOB_WRO_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob receiving order id billed, including per-box-label charges once the box
+      resolves to its order. Never holds a box id.
+
+  # ShipBob types box references 'WRO', like receiving orders, so a box is inferred
+  # from the fee being 'WRO Label Fee'. Asserted by
+  # invoice_transactions__wro_reference_split_holds; see
+  # docs/explanation/shipbob-wro-box-references.md.
+  - name: SHIPBOB_WRO_BOX_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob box id, set only on per-box-label charges, where the box is what ShipBob
+      bills. One level finer than SHIPBOB_WRO_ID, and set even when that is not.
+
+  - name: FULFILLMENT_UNIDENTIFIED_INBOUND_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Unidentified inbound shipment billed; joins to
+      core_value.fulfillment_unidentified_inbound_shipments. '-1' when the charge names
+      none, or one missing from that table.
+    not_null: true
+
+  - name: SHIPBOB_URO_ID
+    datatype: VARCHAR
+    description: ShipBob unidentified receiving order id billed. Null unless the charge references one.
+
+  - name: SHIPBOB_RETURN_ID
+    datatype: VARCHAR
+    description: ShipBob return id billed. Null unless the charge references a return; no core table covers returns yet.
+
+  - name: SHIPBOB_SUPPORT_TICKET_ID
+    datatype: VARCHAR
+    description: ShipBob support ticket number the charge was raised against. Null otherwise.
+
+  - name: SHIPBOB_TRANSFER_PLAN_ID
+    datatype: VARCHAR
+    description: ShipBob inventory transfer plan id billed. Null unless the charge references a transfer.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline last wrote this row. Pipeline metadata and the freshness SLA column.
+    not_null: true
+
+statistics:
+  # Brand resolves on nearly every row; the shortfall is settlement and overhead lines
+  # that reference nothing at all. A real drop means one of the four lookup feeds
+  # stopped landing, which nothing else here would catch.
+  - description: "At least 95% of transactions resolve a real fulfillment brand"
+    statistic: >-
+      100.0 * count_if(fulfillment_brand_key != '-1') / nullif(count(1), 0)
+    statistic_conditions:
+      - '>= 95'

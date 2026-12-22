@@ -1,0 +1,28 @@
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+load("//shipping:detekt.bzl", "shipping_detekt_test")
+
+# The EasyPost fakes that used to live here moved to src/main so the shipping prod
+# app can install them in dev/sandbox container types without depending on testonly
+# code. This target now only covers the small placeholder fixtures that remain.
+kt_jvm_library_with_faire_plugins(
+    name = "shipping_migrating_fake",
+    testonly = True,
+    srcs = glob(["**/*.kt"]),
+    product_area_default = "SHIPPING",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_base_api",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-test-infrastructure/core-test-infrastructure-api/src/main/kotlin:core_test_infrastructure_api",
+        "//protos/src/main/proto/faire/shipments/core_shipments:faire_shipments_shipments_jar",
+        "//shipping/shipping-migrating/shipping-migrating-api/src/main/kotlin:shipping_migrating_api",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+    ],
+)
+
+shipping_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = [
+        ":shipping_migrating_fake",
+    ],
+)

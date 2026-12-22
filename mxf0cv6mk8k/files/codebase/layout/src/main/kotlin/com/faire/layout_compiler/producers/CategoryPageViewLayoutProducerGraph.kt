@@ -1,0 +1,27 @@
+package com.faire.layout_compiler.producers
+
+import com.faire.core.logging.TagProductArea
+import com.faire.core.logging.proto.ProductArea
+import com.faire.layout.browse.layout_recommenders.global_layout_recommenders.BrowseMobileSimpleTextBannerSduiProducerRecommender
+import com.faire.layout.browse.layout_recommenders.retailer_layout_recommenders.BrowseRecommendedBrandsSduiProducerRecommender
+import com.faire.layout.category_page.CategoryPageTitleComponentProducerRecommender
+import com.faire.layout.category_page.TrendingLocalHubAssignmentSduiProducerRecommender
+import com.faire.layout.category_page.global_layout_recommenders.CategoryPageFeaturedNAMCollectionsBannerSduiProducerRecommender
+import com.faire.layout.category_page.global_layout_recommenders.CategoryPageMarketAnnouncementBannerSduiProducerRecommender
+import com.faire.producers.api.Dependency
+import com.faire.producers.api.ProducerGraph
+
+/**
+ * Per-compiler [ViewLayoutProducerGraph] for [com.faire.layout.category_page.CategoryPageLayoutCompiler].
+ */
+@ProducerGraph
+@TagProductArea(ProductArea.CATEGORY_PAGE_RECOMMENDATIONS)
+@LayoutCompilerExecutor
+@Dependency(BaseLayoutCompilerSubgraph::class)
+@Dependency(CategoryPageTitleComponentProducerRecommender::class)
+@Dependency(TrendingLocalHubAssignmentSduiProducerRecommender::class)
+@Dependency(CategoryPageFeaturedNAMCollectionsBannerSduiProducerRecommender::class)
+@Dependency(CategoryPageMarketAnnouncementBannerSduiProducerRecommender::class)
+@Dependency(BrowseRecommendedBrandsSduiProducerRecommender::class)
+@Dependency(BrowseMobileSimpleTextBannerSduiProducerRecommender::class)
+internal interface CategoryPageViewLayoutProducerGraph : ViewLayoutProducerGraph

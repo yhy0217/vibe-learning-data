@@ -1,0 +1,62 @@
+syntax = "proto2";
+
+package indigofair.brand.inventory;
+
+import "google/protobuf/descriptor.proto";
+
+option java_generic_services = true;
+option java_package = "com.faire.catalogs.proto";
+
+message GetProductInventoryCsvMappingResponse {
+  enum FieldName {
+    FIELD_NAME_UNKNOWN = 0;
+    BRAND_CODE = 1;
+    // Use ON_HAND_UNITS instead
+    AVAILABLE_UNITS = 2 [deprecated = true];
+    ON_HAND_UNITS = 3;
+  }
+
+  message FieldMapping {
+    optional string suppliedFieldName = 1;
+    optional FieldName mappedFieldName = 2;
+    optional int32 columnIndex = 3;
+    repeated string examples = 4;
+  }
+
+  repeated FieldMapping fieldMappings = 1;
+  repeated FieldName missingColumns = 2;
+}
+
+message UploadProductInventoryCsvParseRequest {
+  repeated GetProductInventoryCsvMappingResponse.FieldMapping fieldMappings = 1;
+}
+
+message UploadProductInventoryCsvParseResponse {
+  message MatchedRow {
+    optional string brandCode = 1;
+    // Use onHandUnits instead
+    optional int32 availableUnits = 2 [deprecated = true];
+    optional string productOptionToken = 3;
+    optional int32 onHandUnits = 4;
+  }
+
+  message RowError {
+    enum ErrorType {
+      ERROR_TYPE_UNKNOWN = 0;
+      // A matching product option was not found for the given sku
+      NO_MATCH = 1;
+      // The csv file contains two or more rows with the same sku
+      DUPLICATE_SKU_IN_ROW = 2;
+      // Two or more product options exist with the same sku
+      DUPLICATE_EXISTING_SKU = 3;
+      // The given units is not a valid number
+      INVALID_UNITS = 4;
+    }
+
+    optional string brandCode = 1;
+    optional ErrorType error = 2;
+  }
+
+  repeated MatchedRow matchedRows = 1;
+  repeated RowError rowErrors = 2;
+}

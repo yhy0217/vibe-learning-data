@@ -1,0 +1,113 @@
+table_uri: raw_shipbob.shipbob_shipment_line_items
+description: >-
+  Shipbob shipped line items, one row per product per shipment. Structured layer of
+  shipbob_ingest_orders, rebuilt each run from RAW_SHIPBOB.SHIPBOB_RAW_ORDERS.
+  Shipment attributes
+  (status, location, carrier, tracking, dates) are not repeated here — join to
+  RAW_SHIPBOB.SHIPBOB_SHIPMENTS on SHIPMENT_ID.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: SHIPMENT_ID
+    datatype: VARCHAR
+    description: >-
+      Parent shipment (Shipbob); joins to RAW_SHIPBOB.SHIPBOB_SHIPMENTS. Rebuild
+      primary key with PRODUCT_ID.
+    not_null: true
+
+  - name: PRODUCT_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob product id within the shipment. Rebuild primary key with SHIPMENT_ID.
+      Keyed on this rather than SKU because SKU is nullable on the payload.
+    not_null: true
+
+  - name: ORDER_ID
+    datatype: VARCHAR
+    description: Parent order (Shipbob); joins to RAW_SHIPBOB.SHIPBOB_ORDERS.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token.
+    not_null: true
+
+  - name: SKU
+    datatype: VARCHAR
+    description: >-
+      Merchant SKU (Shipbob); usually the Faire product_option token. Not a key — it
+      collides across and within brands and can be absent. See docs/explanation/shipbob-
+      inventory-keys.md.
+
+  - name: PRODUCT_NAME
+    datatype: VARCHAR
+    description: Name of the product as Shipbob holds it.
+
+  - name: REFERENCE_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob: client-defined external id of the product. Faire populates it with the
+      product option token (`po_` prefix), matching SKU.
+
+  - name: QUANTITY
+    datatype: NUMBER
+    description: >-
+      Units shipped, summed across the product's inventory items. Null when the product
+      carries no inventory items, or when any item's quantity cannot be parsed as a
+      number.
+
+  - name: QUANTITY_COMMITTED
+    datatype: NUMBER
+    description: >-
+      Units committed, summed across the product's inventory items. Null under the same
+      conditions as QUANTITY.
+
+  - name: N_INVENTORY_ITEMS
+    datatype: NUMBER
+    description: >-
+      Count of Shipbob inventory items backing this line. Zero means Shipbob returned
+      the product with an empty inventory_items array, in which case QUANTITY is null.
+    not_null: true
+
+  - name: INVENTORY_ITEMS_JSON
+    datatype: VARCHAR
+    description: >-
+      Shipbob inventory items for this product as JSON text, preserving per-item
+      inventory id, lot, expiration and serial numbers that the summed columns flatten
+      away.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp carried from the raw row; freshness SLA candidate.
+    not_null: true
+
+
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "No duplicate line items (unique by shipment_id + product_id)"
+    statistic: count(*) - count(distinct shipment_id, product_id)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "QUANTITY is null only where the product has no inventory items"
+    statistic: count_if(quantity is null and n_inventory_items > 0)
+    statistic_conditions:
+      - '= 0'

@@ -1,0 +1,119 @@
+table_uri: proj_fulfilled_by_faire.fbf_fbb_shipping_payout_orders
+description: >-
+  Shipping-cost split on Fulfilled-by-Brand (FbB) orders of live Fulfilled by Faire (FbF) brands, today vs the
+  Patch, one row per FbB brand order created from 2026-07-08 (US retailers, shipped, not cancelled). "Today"
+  replays the backend payout waterfall: carrier bill, standalone warehouse estimate, brand burden, retailer-paid
+  shipping. "Patch" re-prices the warehouse estimate on split orders (FbB order with a same-brand FbF sibling on
+  the same retailer order) as the residual cost of adding the FbB items to the box Faire already shipped. Roll up
+  by brand, week or program and divide by fbb_gmv_usd for the share-of-GMV view in the shipping-estimate docs.
+
+tags:
+  - fulfilled_by_faire
+  - fbf_shipping
+
+owners:
+  - 'somsakul.somboon@faire.com'
+
+subject_matter_experts:
+  - 'somsakul.somboon@faire.com'
+
+columns:
+  - name: ID
+    datatype: NUMBER
+    description: Primary key. production.brand_orders.id of the FbB brand order. One row per id.
+  - name: BRAND_ORDER_TOKEN
+    datatype: VARCHAR
+    description: FbB brand order token (bo_*).
+  - name: ORDER_ID
+    datatype: NUMBER
+    description: Retailer order id the brand order belongs to.
+  - name: BRAND_ID
+    datatype: NUMBER
+    description: Brand id.
+  - name: BRAND_NAME
+    datatype: VARCHAR
+    description: Brand name from fulfillment_brands_live.
+  - name: CREATED_AT
+    datatype: TIMESTAMP_LTZ
+    description: Brand order created_at.
+  - name: SHIPPED_AT
+    datatype: TIMESTAMP_LTZ
+    description: Brand order shipped_at.
+  - name: WEEK_START_DATE
+    datatype: DATE
+    description: Monday of the order-created week.
+  - name: PAYOUT_BRANCH
+    datatype: VARCHAR
+    description: Branch the payout waterfall took. 1_PARTNER_WTP, 2_BRAND_FUNDED_FREE_SHIPPING, 3_FBF_REIMBURSEMENT (warehouse estimate decided the payout), 4_FIXED_SHIPPING, 5_DEFAULT_REIMBURSEMENT.
+  - name: IS_SPLIT
+    datatype: BOOLEAN
+    description: True when payout_branch is 3_FBF_REIMBURSEMENT and a same-brand FbF sibling (not cancelled) exists on the same retailer order.
+  - name: FBF_SIBLING_TOKEN
+    datatype: VARCHAR
+    description: Token of the FbF sibling brand order, null when not split. If several invoiced siblings exist, the costliest one, and all pricing fields on the row describe that parcel.
+  - name: FBB_GMV_USD
+    datatype: FLOAT
+    description: FbB order GMV, USD (etl.brand_order_lifecycle.total_gmv_dollars). Denominator for share-of-GMV rollups.
+  - name: CARRIER_BILL_USD
+    datatype: FLOAT
+    description: X. The brand's actual carrier bill on its parcel(s), USD.
+  - name: ESTIMATE_STANDALONE_USD
+    datatype: FLOAT
+    description: Today's warehouse estimate $E computed on the FbB order alone, latest version, 20% cap applied, USD. Null when no estimate exists.
+  - name: RETAILER_PAID_USD
+    datatype: FLOAT
+    description: Shipping the retailer paid Faire at checkout, USD. Netted out of Faire's share.
+  - name: BRAND_PAID_TODAY_USD
+    datatype: FLOAT
+    description: Shipping cost the brand bore under the branch taken, USD.
+  - name: FAIRE_NET_TODAY_USD
+    datatype: FLOAT
+    description: carrier_bill_usd - brand_paid_today_usd - retailer_paid_usd.
+  - name: FAIRE_REIMBURSED_TODAY_USD
+    datatype: FLOAT
+    description: min(carrier bill, standalone estimate) on branch-3 orders, null otherwise. What Faire reimbursed the brand today.
+  - name: PATCH_METHOD
+    datatype: VARCHAR
+    description: Split orders only. modelled = the sibling has a usable billable weight (ShipBob billing lines, else the ShipBob shipment export in _temp.fbf_shipbob_ops_export_latest) and a settled cost above zero (billing lines net of refunds over every line of the sibling order, settled when a refund line exists or the first charge is 21+ days old with no pending line), and the residual was computed. "no sibling data" = one of the two is missing (recent orders wait on the weight sources, which run one to two weeks behind); the patch columns are null and the order is left out of patch rollups. Null for non-split orders.
+  - name: LOOKUP_TIER
+    datatype: VARCHAR
+    description: Modelled only. Which brand box-count history matched the combined weight, brand within 5 oz, brand within 50 oz, or no brand history.
+  - name: CURVE_USED
+    datatype: VARCHAR
+    description: Modelled only. single-parcel when more than half of the matched history shipped as one package, else median.
+  - name: BRAND_BOX_METHOD
+    datatype: VARCHAR
+    description: Modelled only. How the brand box weight was estimated. "sku weights" = every shipped item has a fitted scale weight, summed x quantity plus the brand's packaging allowance, times the brand's billable-to-scale ratio; "mixed" = fitted items as above plus unfitted items' value x the brand's median billable oz per GMV dollar; "gmv rate" = no fitted item, FbB GMV x that rate.
+  - name: CURVE_VERSION
+    datatype: VARCHAR
+    description: Modelled only. Which cost curve fit priced the combined box. settled_v2 = median ShipBob net charge by 100 oz bucket on settled parcels (reversed to the contract rate, or 21+ days old with no pending line) with a zone multiplier.
+  - name: FAIRE_BOX_LB
+    datatype: FLOAT
+    description: Modelled only. Billable weight of the FbF sibling as ShipBob billed it (ShipBob billing lines, once per tracking id where one exists, else the order's largest line weight, else the shipment export), lb.
+  - name: BRAND_BOX_LB_IMPUTED
+    datatype: FLOAT
+    description: Modelled only. Estimated billable weight of the brand's box, lb. Fitted SKU weights plus packaging times the brand's billable ratio, or FbB GMV x brand rate when a SKU has no weight (see brand_box_method).
+  - name: COMBINED_WEIGHT_LB
+    datatype: FLOAT
+    description: Modelled only. faire_box_lb + brand_box_lb_imputed.
+  - name: COMBINED_BOX_COST_USD
+    datatype: FLOAT
+    description: Modelled only. Y, cost curve value at the combined weight's 100-oz bucket, USD, on the curve version in curve_version, times the sibling lane's zone multiplier on the from_2026_08_24 curve.
+  - name: FAIRE_SIBLING_COST_USD
+    datatype: FLOAT
+    description: Modelled only. K, what ShipBob invoiced Faire for the sibling parcel(s), USD, from ShipBob's billing lines (etl.fulfillment_ops_shipment plus the latest billing export) net of refunds over every line of the sibling order, settled orders only (ShipBob's first charge is provisional and reversed to the contract rate days later; since late Aug 2026 the reversal lines carry no tracking id, so settlement is judged per order; unsettled siblings leave the order as "no sibling data" until they settle).
+  - name: ESTIMATE_RESIDUAL_USD
+    datatype: FLOAT
+    description: Modelled only. Residual $E = max(0, Y - K) x this order's GMV share among FbB orders on the same sibling, USD.
+  - name: PATCH_SHIFT_USD
+    datatype: FLOAT
+    description: Modelled split orders only. Shipping cost that moves from Faire to the brand under the Patch, USD, = max(0, X - residual $E) - brand_paid_today_usd. Null for split orders without sibling data and for non-split orders.
+  - name: BRAND_PAID_PATCH_USD
+    datatype: FLOAT
+    description: brand_paid_today_usd + patch_shift_usd. Equals today for non-split orders. Null for split orders without sibling data, so compare today vs patch on rows where this is not null.
+  - name: FAIRE_NET_PATCH_USD
+    datatype: FLOAT
+    description: faire_net_today_usd - patch_shift_usd. Equals today for non-split orders. Null for split orders without sibling data, so compare today vs patch on rows where this is not null.
+  - name: COMPUTED_AT
+    datatype: TIMESTAMP_LTZ
+    description: When the rebuild ran.

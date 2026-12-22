@@ -1,0 +1,1 @@
+../../../common_files/eks_kubernetes_provider.tf

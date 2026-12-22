@@ -1,0 +1,8 @@
+package com.faire.catalogs.bulk_products.client
+
+import com.faire.catalogs.bulk_products.definitions.ExistsImportRunForBrandAndLinesheetTypeMigratingAction
+import com.faire.catalogs.bulk_products.definitions.GetImportRunsByTokensMigratingAction
+
+interface CatalogsBulkProductImportRunReadClient :
+    ExistsImportRunForBrandAndLinesheetTypeMigratingAction,
+    GetImportRunsByTokensMigratingAction

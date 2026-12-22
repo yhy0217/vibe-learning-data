@@ -1,0 +1,85 @@
+load("//bazel/detekt:detekt_macros.bzl", "detekt_test")
+load("//bazel/test:kt_jvm_test_faire.bzl", "kt_jvm_unit_test_faire")
+
+TEST_DEPS = [
+    "//backend/backend-client/backend-client-orders/src/main/kotlin:backend_client_orders",
+    "//core/core-carts/core-carts-api/src/main/kotlin:core_carts_api",
+    "//core/core-carts/core-carts-api/src/testFixtures/kotlin:core_carts_api",
+    "//core/core-carts/src/main/kotlin:core_carts_taxes",
+    "//core/core-endpoints/src/main/kotlin:core_endpoints",
+    "//core/core-fakes/src/main/kotlin/com/faire/retrofit:com_faire_retrofit",
+    "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+    "//core/core-ids/src/main/kotlin:core_ids",
+    "//core/core-insider/core-insider-api/src/main/kotlin:core_insider_api",
+    "//core/core-localization/core-localization-api/src/main/kotlin:core_localization_api",
+    "//core/core-logging/src/main/kotlin:core_logging",
+    "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+    "//core/core-money/src/main/kotlin:core_money",
+    "//core/core-money/src/testFixtures/kotlin:core_money",
+    "//core/core-orders-calculator/core-orders-calculator-api/src/main/kotlin:core_orders_calculator_api",
+    "//core/core-orders-calculator/core-orders-calculator-api/src/testFixtures/kotlin:core_orders_calculator_api",
+    "//core/core-orders/core-orders-api/src/main/kotlin:core_orders_api",
+    "//core/core-retailers/core-retailers-settings/src/main/kotlin:core_retailers_settings",
+    "//core/core-retailers/core-retailers-settings/src/testFixtures/kotlin:core_retailers_settings_test_fixtures",
+    "//core/core-session/core-session-api/src/main/kotlin:core_session_api",
+    "//core/core-session/core-session-api/src/testFixtures/kotlin:core_session_api_test_fixtures",
+    "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+    "//core/core-settings/src/testFixtures/kotlin:core_settings",
+    "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+    "//core/core-shipments/core-shipments-settings/src/main/kotlin:core_shipments_settings",
+    "//core/core-shipments/src/testFixtures/kotlin:core_shipments_test_helpers",
+    "//core/core-taxes/core-taxes-api/src/main/kotlin:core_taxes_api",
+    "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+    "//protos/src/main/proto/faire/brands/core_brands:faire_brands_brand_jar",
+    "//protos/src/main/proto/faire/carts:faire_carts_cart_entities_jar",
+    "//protos/src/main/proto/faire/carts:faire_carts_cart_item_jar",
+    "//protos/src/main/proto/faire/carts:faire_carts_checkout_summary_jar",
+    "//protos/src/main/proto/faire/geography:faire_geography_iso3166_jar",
+    "//protos/src/main/proto/faire/insider:faire_insider_free_shipping_jar",
+    "//protos/src/main/proto/faire/insider:faire_insider_membership_jar",
+    "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+    "//protos/src/main/proto/faire/money:faire_money_money_jar",
+    "//protos/src/main/proto/faire/orders:faire_orders_cart_disclaimers_jar",
+    "//protos/src/main/proto/faire/orders:faire_orders_proto_order_body_jar",
+    "//protos/src/main/proto/faire/orders:faire_orders_proto_order_result_jar",
+    "//protos/src/main/proto/faire/orders/brand_orders:faire_orders_brand_orders_core_brand_orders_jar",
+    "//protos/src/main/proto/faire/payments/core_payments:faire_payments_payment_terms_jar",
+    "//protos/src/main/proto/faire/products:faire_products_products_customizations_jar",
+    "//protos/src/main/proto/faire/promos:faire_promos_promos_jar",
+    "//protos/src/main/proto/faire/retailers/core_retailers:faire_retailers_retailer_jar",
+    "//protos/src/main/proto/faire/shared:faire_shared_shared_core_elements_jar",
+    "//protos/src/main/proto/faire/shipments/core_shipments:faire_shipments_shipments_jar",
+    "//protos/src/main/proto/indigofair:indigofair_data_jar",
+    "//protos/src/main/proto/indigofair:indigofair_retailers_core_jar",
+    "//protos/src/main/proto/indigofair:indigofair_sdui_components_slate_messaging_banner_jar",
+    "//protos/src/main/proto/indigofair:indigofair_sdui_core_server_driven_layout_core_elements_jar",
+    "@maven//:com_squareup_retrofit2_retrofit",
+    "@maven//:io_mockk_mockk_jvm",
+    "@maven//:org_assertj_assertj_core",
+    "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    "@maven//:org_joda_joda_money",
+    "@maven//:org_junit_jupiter_junit_jupiter_api",
+    "@maven//:org_junit_jupiter_junit_jupiter_params",
+]
+
+kt_jvm_unit_test_faire(
+    name = "carts_migrating_unit_test",
+    associates = ["//carts/carts-migrating/src/main/kotlin:carts_migrating"],
+    package = "com.faire.carts.v2.checkout_summary.producers",
+    deps = TEST_DEPS + [
+        "@maven//:io_mockk_mockk_dsl_jvm",
+    ],
+)
+
+# `carts_detekt_test` force-injects the carts *service* main + testFixtures friend paths.
+# carts-migrating must stay independent of the service module, so the shared macro is used
+# directly with only this module's own friend path.
+detekt_test(
+    external_classpath_targets = [
+        "//carts/carts-migrating/src/main/kotlin:carts_migrating",
+    ] + TEST_DEPS,
+    friend_path_targets = [
+        "//carts/carts-migrating/src/main/kotlin:carts_migrating",
+    ],
+    module_srcs = glob(["**/*.kt"]),
+)

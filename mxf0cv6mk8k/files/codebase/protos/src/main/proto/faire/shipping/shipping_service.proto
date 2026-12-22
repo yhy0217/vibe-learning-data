@@ -1,0 +1,124 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/shipping/buy_swf_rate.proto";
+import "faire/shipping/create_update_shipments.proto";
+import "faire/shipping/pallet_shipping_brand_eligibility.proto";
+import "faire/shipping/return_buyback_shipments.proto";
+import "faire/shipping/shipment_admin_misc.proto";
+import "faire/shipping/shipment_insurance.proto";
+import "faire/shipping/shipment_lifecycle.proto";
+import "faire/shipping/shipment_pickups.proto";
+import "faire/shipping/shipment_trackers.proto";
+import "faire/shipping/shipment_tracking_updates.proto";
+import "faire/shipping/shipping_estimates.proto";
+import "faire/shipping/swf_rates.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_outer_classname = "ShippingServiceProtos";
+option java_package = "com.faire.shipping.proto";
+
+service ShippingRPCServiceApis {
+  rpc GetShipmentInsuranceRate(GetShipmentInsuranceRateRpcRequest) returns (GetShipmentInsuranceRateRpcResponse);
+  rpc BuyShipmentInsurance(BuyShipmentInsuranceRpcRequest) returns (BuyShipmentInsuranceRpcResponse);
+
+  rpc GetTrackerByTrackingId(GetShipmentTrackerRpcRequest) returns (GetShipmentTrackerRpcResponse);
+  rpc GetOrCreateTracker(GetOrCreateShipmentTrackerRpcRequest) returns (GetOrCreateShipmentTrackerRpcResponse);
+  rpc TestingTrackingCodes(TestingTrackingCodesRpcRequest) returns (TestingTrackingCodesRpcResponse);
+  rpc CreateOrUpdateDbShipmentTracker(CreateOrUpdateDbShipmentTrackerRequest) returns (CreateOrUpdateDbShipmentTrackerResponse);
+
+  rpc GetShippingEstimates(GetShippingEstimatesRequest) returns (GetShippingEstimatesRequestResponse);
+  rpc GetGuaranteedShippingEstimates(GetGuaranteedShippingEstimatesRequest) returns (GetGuaranteedShippingEstimatesResponse);
+
+  // For retailer return pickups using EasyPost.
+  rpc GetOrCreateScheduledPickup(GetOrCreateScheduledPickupRpcRequest) returns (GetOrCreateScheduledPickupRpcResponse);
+
+  // For retrieve the pickup rate (cost) via the carrier integrations
+  rpc GetPickupRate(GetPickupRateRpcRequest) returns (GetPickupRateRpcResponse);
+
+  // For retrieve the available pickup dates and times via the carrier integrations
+  rpc GetPickupScheduleOptions(GetPickupScheduleOptionsRpcRequest) returns (GetPickupScheduleOptionsRpcResponse);
+
+  // For retrieve upcoming pickup for specific brand and address
+  rpc GetUpcomingPickup(GetUpcomingPickupRpcRequest) returns (GetUpcomingPickupRpcResponse);
+
+  // For create new pickup or pickup shipment via the carrier integrations
+  rpc CreatePickup(CreatePickupRpcRequest) returns (CreatePickupRpcResponse);
+
+  // For cancel pickup via the carrier integrations
+  rpc CancelPickup(CancelPickupRpcRequest) returns (CancelPickupRpcResponse);
+
+  // For retrieve available pickup dates for retailer return pickups
+  rpc GetPickupAvailability(GetPickupAvailabilityRpcRequest) returns (GetPickupAvailabilityRpcResponse);
+
+  // For dismissing shipment issues
+  rpc DismissShipmentIssues(DismissShipmentIssuesRpcRequest) returns (DismissShipmentIssuesRpcResponse);
+
+  // Creates one or more shipments in a single transaction, demuxing each server-side by
+  // fulfillment_method across THIRD_PARTY_BILLING / AUTO_REIMBURSEMENT /
+  // (SHIP_WITH_FAIRE | SHIP_ON_YOUR_OWN | FULFILLED_BY_FAIRE).
+  rpc CreateShipments(CreateShipmentsRpcRequest) returns (CreateShipmentsRpcResponse);
+
+  // Updates one or more existing shipments in a single transaction. Each ShipmentToUpdate
+  // identifies the target shipment by token and carries only the fields to apply.
+  rpc UpdateShipments(UpdateShipmentsRpcRequest) returns (UpdateShipmentsRpcResponse);
+
+  // Buys return shipping labels via the carrier vendor and creates the resulting shipments
+  // in a single shipping-service transaction.
+  rpc BuyAndCreateReturnShipments(BuyAndCreateReturnShipmentsRpcRequest) returns (BuyAndCreateReturnShipmentsRpcResponse);
+
+  // Buys a return shipping label from the warehouse to the brand for a maker-buyback return
+  // and creates the resulting shipment
+  rpc BuyAndCreateBuybackShipments(BuyAndCreateBuybackShipmentsRpcRequest) returns (BuyAndCreateBuybackShipmentsRpcResponse);
+
+  rpc UpdateShipmentTrackingBackendRequest(UpdateShipmentTrackingRpcRequest) returns (UpdateShipmentTrackingRpcResponse);
+
+  rpc CreateOrUpdateShipmentTrackingValidity(CreateOrUpdateShipmentTrackingValidityRpcRequest) returns (CreateOrUpdateShipmentTrackingValidityRpcResponse);
+
+  // Cancels shipment rows (cancelledAt) and cancels shipment document batches for a brand order.
+  rpc CancelShipments(CancelShipmentsRpcRequest) returns (CancelShipmentsRpcResponse);
+
+  rpc CancelReturnShipments(CancelReturnShipmentsRpcRequest) returns (CancelReturnShipmentsRpcResponse);
+
+  // Stamps the shipments belonging to a return order with returnProcessedAt.
+  rpc ProcessReturnShipment(ProcessReturnShipmentRpcRequest) returns (ProcessReturnShipmentRpcResponse);
+
+  // Get Ship With Faire shipping rates for brand order label purchase (filtered)
+  rpc GetSwfRates(GetSwfRatesRpcRequest) returns (GetSwfRatesRpcResponse);
+
+  // Get Ship With Faire shipping rates without carrier-level filtering
+  rpc GetSwfRatesUnfiltered(GetSwfRatesRpcRequest) returns (GetSwfRatesRpcResponse);
+
+  // Get Ship With Faire shipping rate estimates for checkout (non-purchasing carrier-rate quote)
+  rpc GetSwfRatesForReporting(GetSwfRatesForReportingRpcRequest) returns (GetSwfRatesForReportingRpcResponse);
+
+  // Purchase a Ship With Faire shipping label
+  rpc BuySwfRate(BuySwfRateRpcRequest) returns (BuySwfRateRpcResponse);
+
+  // Advances one or more shipments through their lifecycle state machine in a single
+  // shipping-service transaction. Wraps the three ShipmentAdvancer operations
+  // (advanceToCostsFinalized, advanceToInTransit, advanceToDelivered); each entry in
+  // the request selects which transition to apply per shipment.
+  rpc AdvanceShipments(AdvanceShipmentsRpcRequest) returns (AdvanceShipmentsRpcResponse);
+
+  // Applies shipment cost updates to shipments and advances to a cost-finalized state.
+  rpc FinalizeShipmentCostsBackendRequest(FinalizeShipmentCostsRpcRequest) returns (FinalizeShipmentCostsRpcResponse);
+
+  // Reads the physical measurements (weight/dimensions) and measurement-source metadata for one or
+  // more shipments. Read-only; used by the monolith while measurements are owned by shipping.
+  rpc GetShipmentMeasurements(GetShipmentMeasurementsRpcRequest) returns (GetShipmentMeasurementsRpcResponse);
+
+  // Updates the EasyPost end-shipper address for a brand (used for PCID compliance when a brand
+  // changes an order's ship-from address). No-op when the brand has no existing end-shipper.
+  rpc UpdateEndShipperAddress(UpdateEndShipperAddressRpcRequest) returns (UpdateEndShipperAddressRpcResponse);
+
+  // Reads the retailer's pallet-freight answer for one shipping address. Returns UNCONFIRMED when the
+  // retailer has not answered. Read-only; used by the monolith's brand order details.
+  rpc GetRetailerPalletPreference(GetRetailerPalletPreferenceRpcRequest) returns (GetRetailerPalletPreferenceRpcResponse);
+
+  // Reads whether each brand may create pallet shipments, from the source PALLET_BRAND_ELIGIBILITY_SOURCE
+  // selects. A brand missing from the response is not eligible. Read-only.
+  rpc GetPalletShippingBrandEligibility(GetPalletShippingBrandEligibilityRpcRequest) returns (GetPalletShippingBrandEligibilityRpcResponse);
+}

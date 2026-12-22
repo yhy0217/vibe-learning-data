@@ -1,0 +1,243 @@
+table_uri: raw_shipbob.shipbob_product_variants
+description: >-
+  Shipbob product variants, structured layer of shipbob_ingest_inventory. Rebuilt
+  each run from RAW_SHIPBOB.SHIPBOB_RAW_PRODUCTS. Sole source of the is-fragile
+  signal (PACKAGING_REQUIREMENT_NAME) and dimension provenance (DIMENSION_SOURCE).
+  Pulled in parallel with SHIPBOB_INVENTORY, but each pull takes several minutes,
+  so an item changed mid-run can disagree across the two tables for that run.
+  Temporary: slated to be sourced from the Faire backend rather than the Shipbob
+  API; supports the Fulfillment Finance models until then.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: VARIANT_ID
+    datatype: VARCHAR
+    description: Shipbob variant ID. Rebuild primary key.
+    not_null: true
+    unique: true
+
+  - name: PRODUCT_ID
+    datatype: VARCHAR
+    description: Parent Shipbob product ID.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: Shipbob merchant user ID.
+
+  - name: INVENTORY_ID
+    datatype: VARCHAR
+    description: Joins to RAW_SHIPBOB.SHIPBOB_INVENTORY. A few variants reference an inventory_id absent from that table.
+    not_null: true
+
+  - name: PRODUCT_NAME
+    datatype: VARCHAR
+    description: Parent product name.
+
+  - name: PRODUCT_TYPE
+    datatype: VARCHAR
+    description: Parent product type.
+
+  - name: PRODUCT_CREATED_ON
+    datatype: TIMESTAMP_NTZ
+    description: Parent product creation timestamp (UTC).
+
+  - name: PRODUCT_UPDATED_ON
+    datatype: TIMESTAMP_NTZ
+    description: Parent product last-update timestamp (UTC).
+
+  - name: VARIANT_NAME
+    datatype: VARCHAR
+    description: Variant name.
+
+  - name: SKU
+    datatype: VARCHAR
+    description: Variant SKU.
+
+  - name: UPC
+    datatype: VARCHAR
+    description: Universal Product Code.
+
+  - name: GTIN
+    datatype: VARCHAR
+    description: Global Trade Item Number.
+
+  - name: STATUS
+    datatype: VARCHAR
+    description: Variant status ('Active' / 'Inactive').
+
+  - name: PACKAGING_REQUIREMENT_ID
+    datatype: VARCHAR
+    description: Packaging requirement ID.
+
+  - name: PACKAGING_REQUIREMENT_NAME
+    datatype: VARCHAR
+    description: >-
+      Packaging requirement name; 'IsFragile' is the is-fragile signal. Other observed
+      values: 'NoRequirements', 'ShipsInOwnContainer', 'IsPackagingMaterial',
+      'IsFoldable', and null. Left verbatim — derive the boolean downstream.
+
+  - name: PACKAGING_MATERIAL_TYPE_ID
+    datatype: VARCHAR
+    description: Packaging material type ID.
+
+  - name: PACKAGING_MATERIAL_TYPE_NAME
+    datatype: VARCHAR
+    description: Packaging material type name (e.g. 'Box').
+
+  - name: DIMENSION_LENGTH
+    datatype: FLOAT
+    description: Length, in DIMENSION_UNIT.
+
+  - name: DIMENSION_WIDTH
+    datatype: FLOAT
+    description: Width, in DIMENSION_UNIT.
+
+  - name: DIMENSION_HEIGHT
+    datatype: FLOAT
+    description: Height, in DIMENSION_UNIT.
+
+  - name: DIMENSION_UNIT
+    datatype: VARCHAR
+    description: >-
+      Unit for the dimension columns. Reported as 'inch' here but 'in' on
+      SHIPBOB_INVENTORY — the two endpoints use different vocabularies.
+
+  - name: DIMENSION_IS_LOCKED
+    datatype: BOOLEAN
+    description: True if dimensions are locked against automatic recalculation.
+
+  - name: DIMENSION_SOURCE
+    datatype: VARCHAR
+    description: >-
+      How the dimensions were obtained: 'ShipbobScan' (Cubiscan), 'SFNOps', or
+      'UserEntry'. 1:1 with SHIPBOB_INVENTORY.DIMENSIONS_VALIDATED, up to items
+      changed mid-run.
+
+  - name: WEIGHT_VALUE
+    datatype: FLOAT
+    description: Weight, in WEIGHT_UNIT.
+
+  - name: WEIGHT_UNIT
+    datatype: VARCHAR
+    description: Unit for WEIGHT_VALUE.
+
+  - name: FULFILLMENT_IS_CASE_PICK
+    datatype: BOOLEAN
+    description: >-
+      True if the item is picked by the case. NOT the same as
+      SHIPBOB_INVENTORY.IS_CASE.
+
+  - name: FULFILLMENT_DANGEROUS_GOODS
+    datatype: BOOLEAN
+    description: True if classified as dangerous goods.
+
+  - name: FULFILLMENT_REQUIRES_PROP65
+    datatype: BOOLEAN
+    description: True if a California Prop 65 warning is required.
+
+  - name: FULFILLMENT_IS_BPM_PARCEL
+    datatype: BOOLEAN
+    description: True if eligible for BPM parcel shipping.
+
+  - name: FULFILLMENT_MSDS_URL
+    datatype: VARCHAR
+    description: Material Safety Data Sheet URL.
+
+  - name: FULFILLMENT_FNSKU_LABEL_URL
+    datatype: VARCHAR
+    description: FNSKU label URL.
+
+  - name: IS_DIGITAL
+    datatype: BOOLEAN
+    description: True if the variant is digital.
+
+  - name: IS_IMAGE_UPLOADED
+    datatype: BOOLEAN
+    description: True if a product image has been uploaded.
+
+  - name: LOT_IS_LOT
+    datatype: BOOLEAN
+    description: True if the variant is lot-tracked.
+
+  - name: LOT_MINIMUM_SHELF_LIFE_DAYS
+    datatype: NUMBER
+    description: Minimum shelf life required at receiving, in days.
+
+  - name: INVENTORY_ON_HAND_QTY
+    datatype: NUMBER
+    description: On-hand quantity reported alongside the variant.
+
+  - name: CREATED_ON
+    datatype: TIMESTAMP_NTZ
+    description: Variant creation timestamp (UTC).
+
+  - name: UPDATED_ON
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      Variant last-update timestamp (UTC). Fires on any field change, so it is NOT a
+      measurement timestamp.
+
+  - name: ADDITIONAL_HAZMAT_ATTRIBUTES_JSON
+    datatype: VARCHAR
+    description: Nested additional hazmat attributes object, as JSON text.
+
+  - name: ALLERGEN_INFORMATION_JSON
+    datatype: VARCHAR
+    description: Nested allergen information object, as JSON text.
+
+  - name: ASSOCIATED_BUNDLES_JSON
+    datatype: VARCHAR
+    description: Nested associated bundles object, as JSON text.
+
+  - name: BARCODES_JSON
+    datatype: VARCHAR
+    description: Nested barcodes object, as JSON text.
+
+  - name: BUNDLE_DEFINITION_JSON
+    datatype: VARCHAR
+    description: Nested bundle definition object, as JSON text.
+
+  - name: CHANNEL_METADATA_JSON
+    datatype: VARCHAR
+    description: Nested channel metadata object, as JSON text.
+
+  - name: CUSTOMS_JSON
+    datatype: VARCHAR
+    description: Nested customs object, as JSON text.
+
+  - name: MERGE_CHILDREN_JSON
+    datatype: VARCHAR
+    description: Nested merge children object, as JSON text.
+
+  - name: PRODUCT_TAXONOMY_JSON
+    datatype: VARCHAR
+    description: Parent product taxonomy, as JSON text.
+
+  - name: RETURN_PREFERENCES_JSON
+    datatype: VARCHAR
+    description: Nested return preferences object, as JSON text.
+
+  - name: REVIEWS_PENDING_JSON
+    datatype: VARCHAR
+    description: Nested reviews pending object, as JSON text.
+
+  - name: SERIAL_SCAN_JSON
+    datatype: VARCHAR
+    description: Nested serial scan object, as JSON text.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp for this row; freshness SLA candidate.
+    not_null: true

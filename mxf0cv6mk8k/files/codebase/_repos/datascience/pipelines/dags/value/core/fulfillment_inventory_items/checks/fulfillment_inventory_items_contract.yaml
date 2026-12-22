@@ -1,0 +1,238 @@
+table_uri: core_value.fulfillment_inventory_items
+description: >-
+  Products stored in Fulfilled by Faire (ShipBob) warehouses, with one row per ShipBob
+  inventory item, carrying ShipBob's measured dimensions (FAI_*), Faire catalog
+  measurements (BRAND_*) and packaging attributes. One Faire product option can span
+  several items (pack sizes, testers, damaged stock), so PRODUCT_OPTION_TOKEN is not a
+  substitute key.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+where: fulfillment_inventory_item_key != '-1'
+
+columns:
+  - name: FULFILLMENT_INVENTORY_ITEM_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of SHIPBOB_INVENTORY_ID. Opaque: join on it, never compare it
+      to an id or token.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_INVENTORY_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the inventory item, the natural id behind
+      FULFILLMENT_INVENTORY_ITEM_KEY.
+    not_null: true
+    unique: true
+
+  - name: SKU
+    datatype: VARCHAR
+    description: >-
+      SKU the brand registered with ShipBob. Usually the bare Faire product option token,
+      sometimes with a suffix, or a brand's own code.
+    not_null: true
+
+  - name: PRODUCT_OPTION_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire product option token (po_*), resolved from shipping.fulfillment_product_vendor_matches
+      first and falling back to the po_* token extracted from SKU when no active ShipBob
+      vendor match exists. Not unique: testers, pack sizes and damaged or quarantine
+      records share a token. Null when neither source yields a token.
+
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob brand that owns the item; joins to core_value.fulfillment_brands, whose
+      BRAND_TOKEN gives the Faire brand. '-1' for test brands using placeholder SKUs.
+    not_null: true
+
+  - name: FAI_LENGTH_IN
+    datatype: FLOAT
+    description: >-
+      Item length in inches as ShipBob measured it. Usually zero until the item is
+      dimension-validated, so trust it only where IS_DIMENSION_VALIDATED.
+
+  - name: FAI_WIDTH_IN
+    datatype: FLOAT
+    description: Item width in inches as ShipBob measured it. Same caveat as FAI_LENGTH_IN.
+
+  - name: FAI_HEIGHT_IN
+    datatype: FLOAT
+    description: Item height in inches as ShipBob measured it. Same caveat as FAI_LENGTH_IN.
+
+  - name: FAI_WEIGHT_OZ
+    datatype: FLOAT
+    description: Item weight in ounces as ShipBob measured it. Same caveat as FAI_LENGTH_IN.
+
+  - name: IS_DIMENSION_VALIDATED
+    datatype: BOOLEAN
+    description: >-
+      True once a ShipBob Cubiscan has measured the item. The FAI_* measurements are
+      only trustworthy where this is true.
+    not_null: true
+
+  - name: DIMENSION_SOURCE
+    datatype: VARCHAR
+    description: >-
+      Who measured the FAI_* values: ShipbobScan (Cubiscan), SFNOps (ShipBob ops entry)
+      or UserEntry (brand entry in ShipBob, values zero). Null when ShipBob has no
+      variant row.
+
+  - name: BRAND_CASE_LENGTH_IN
+    datatype: FLOAT
+    description: >-
+      Case length in inches from the Faire catalog. Matches FAI_* only for validated,
+      vendor-matched live options in ShipBob-synced brands; otherwise brand-entered.
+      Lags ShipBob scans by a day. Null when unknown or <= 0.
+
+  - name: BRAND_CASE_WIDTH_IN
+    datatype: FLOAT
+    description: Case width in inches, as BRAND_CASE_LENGTH_IN.
+
+  - name: BRAND_CASE_HEIGHT_IN
+    datatype: FLOAT
+    description: Case height in inches, as BRAND_CASE_LENGTH_IN.
+
+  - name: BRAND_CASE_WEIGHT_OZ
+    datatype: FLOAT
+    description: Case weight in ounces, as BRAND_CASE_LENGTH_IN.
+
+  - name: BRAND_CASE_UPDATED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When the Faire backend last updated the case measurement.
+
+  - name: BRAND_UNIT_LENGTH_IN
+    datatype: FLOAT
+    description: >-
+      Single-unit length in inches as the brand entered it in the Faire catalog; ShipBob
+      never writes it. Null when unknown or <= 0.
+
+  - name: BRAND_UNIT_WIDTH_IN
+    datatype: FLOAT
+    description: Single-unit width in inches, as BRAND_UNIT_LENGTH_IN.
+
+  - name: BRAND_UNIT_HEIGHT_IN
+    datatype: FLOAT
+    description: Single-unit height in inches, as BRAND_UNIT_LENGTH_IN.
+
+  - name: BRAND_UNIT_WEIGHT_OZ
+    datatype: FLOAT
+    description: Single-unit weight in ounces, as BRAND_UNIT_LENGTH_IN.
+
+  - name: BRAND_UNIT_UPDATED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When the Faire backend last updated the unit measurement.
+
+  - name: PACKAGING_MATERIAL_TYPE
+    datatype: VARCHAR
+    description: >-
+      Packaging ShipBob ships the item in, such as Box, Bubble Mailer, Poly Mailer,
+      Custom Box or Ship In Own Container. Null when ShipBob gives no recognized type.
+
+  - name: IS_FRAGILE
+    datatype: BOOLEAN
+    description: >-
+      True when ShipBob flags the item as fragile. False, not null, when ShipBob has no
+      packaging requirement for the item.
+    not_null: true
+
+  - name: IS_FOLDABLE
+    datatype: BOOLEAN
+    description: True when ShipBob flags the item as foldable. Same false-not-null default as IS_FRAGILE.
+    not_null: true
+
+  - name: IS_PACKAGING_MATERIAL
+    datatype: BOOLEAN
+    description: True when the item is itself packaging material, such as mailers, boxes, labels or inserts. Same false-not-null default as IS_FRAGILE.
+    not_null: true
+
+  - name: IS_SHIPPED_IN_OWN_CONTAINER
+    datatype: BOOLEAN
+    description: True when the item ships in its own container rather than ShipBob packaging. Same false-not-null default as IS_FRAGILE.
+    not_null: true
+
+  - name: IS_CASE
+    datatype: BOOLEAN
+    description: True when ShipBob stores and counts the item in cases rather than single units.
+    not_null: true
+
+  - name: IS_LOT
+    datatype: BOOLEAN
+    description: True when ShipBob tracks the item by lot number.
+    not_null: true
+
+  - name: IS_VARIANT_ACTIVE
+    datatype: BOOLEAN
+    description: True when the item is active in ShipBob and can be fulfilled.
+    not_null: true
+
+  - name: IS_VARIANT_BUNDLE
+    datatype: BOOLEAN
+    description: True when the item is a ShipBob bundle of other items.
+    not_null: true
+
+  - name: IS_VARIANT_DIGITAL
+    datatype: BOOLEAN
+    description: True when the item is digital and needs no physical fulfillment.
+    not_null: true
+
+  - name: IS_HAZMAT
+    datatype: BOOLEAN
+    description: True when ShipBob classifies the item as hazardous material.
+    not_null: true
+
+  - name: IS_HAZMAT_VALIDATED
+    datatype: BOOLEAN
+    description: True when ShipBob has confirmed the item's hazmat classification.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+statistics:
+  # Floor leaves room only for the handful of known test accounts whose placeholder
+  # SKUs resolve to no brand, while still catching a real regression (e.g. the join
+  # key silently breaking). fulfillment_brand_key is never null (see its column
+  # description), so this checks against the '-1' sentinel instead.
+  - description: "At least 99% of rows resolve a real fulfillment_brand_key"
+    statistic: count_if(fulfillment_brand_key != '-1') / count(1)
+    statistic_conditions:
+      - '>= 0.99'
+
+  # ~32% on 2026-10-05; a drop means the vendor-match or catalog join broke.
+  - description: "At least 25% of rows carry a backend case weight"
+    statistic: count_if(brand_case_weight_oz is not null) / count(1)
+    statistic_conditions:
+      - '>= 0.25'
+
+  # ~95% on 2026-10-05; a drop means the product-variant join broke.
+  - description: "At least 90% of rows carry a ShipBob dimension_source"
+    statistic: count_if(dimension_source is not null) / count(1)
+    statistic_conditions:
+      - '>= 0.90'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_inventory_item_key = '-1') = 1
+      from core_value.fulfillment_inventory_items

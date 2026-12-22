@@ -1,0 +1,238 @@
+table_uri: core_value.fulfillment_inventory_daily_snapshot
+description: >-
+  What each ShipBob slot location held on each as-of day, with one row per snapshot date
+  per slot location; item detail is in core_value.fulfillment_inventory_daily_snapshot_items.
+  Rack slots have a row every day from their first observation, empty or not; receiving,
+  transfer and restock containers appear only on days they hold stock.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+
+where: fulfillment_inventory_daily_snapshot_key != '-1'
+
+columns:
+  - name: FULFILLMENT_INVENTORY_DAILY_SNAPSHOT_KEY
+    datatype: VARCHAR
+    description: >-
+      Identifies one slot location on one snapshot date, as md5 of SNAPSHOT_DATE and
+      SHIPBOB_SHELF_ID. Join on it rather than comparing it to an id.
+    not_null: true
+    unique: true
+
+  - name: SNAPSHOT_DATE
+    datatype: DATE
+    description: >-
+      ShipBob's as-of day for the occupancy, from SOURCE_SNAPSHOT_AT in the raw snapshot.
+      Not the day the ingest ran, which can be a day later.
+    not_null: true
+
+  - name: FULFILLMENT_SLOT_LOCATION_KEY
+    datatype: VARCHAR
+    description: >-
+      The slot location version valid on SNAPSHOT_DATE in
+      core_value.fulfillment_slot_locations. '-1' when the shelf id is not in the dimension.
+    not_null: true
+
+  - name: FULFILLMENT_INVENTORY_DAILY_SNAPSHOT_ITEMS_KEY
+    datatype: VARCHAR
+    description: >-
+      The slot-day's rows in core_value.fulfillment_inventory_daily_snapshot_items; equals
+      this row's own key when occupied. '-1' when the slot is empty.
+    not_null: true
+
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: >-
+      Fulfillment center of the slot location, in core_value.fulfillment_centers. '-1' when
+      unresolved.
+    not_null: true
+
+  - name: QUANTITY
+    datatype: NUMBER
+    description: >-
+      Pieces in the slot across all items that day, in ShipBob inventory units where a case
+      counts as one. 0 when empty.
+    not_null: true
+
+  - name: N_ITEMS
+    datatype: NUMBER
+    description: >-
+      Distinct inventory items in the slot that day. 0 when empty.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      UTC time the Airflow amend wrote this row.
+    not_null: true
+
+statistics:
+  - description: "no negative quantities or item counts"
+    statistic: count_if(quantity < 0 or n_items < 0)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "empty rows and occupied rows agree on items key, quantity and n_items"
+    statistic: >-
+      count_if(
+          (fulfillment_inventory_daily_snapshot_items_key = '-1') <> (quantity = 0)
+          or (fulfillment_inventory_daily_snapshot_items_key = '-1') <> (n_items = 0)
+      )
+    statistic_conditions:
+      - '= 0'
+
+  - description: "At least 99% of rows resolve a real fulfillment_slot_location_key"
+    statistic: count_if(fulfillment_slot_location_key != '-1') / count(1)
+    statistic_conditions:
+      - '>= 0.99'
+
+  - description: "At least 99% of rows resolve a real fulfillment_center_key"
+    statistic: count_if(fulfillment_center_key != '-1') / count(1)
+    statistic_conditions:
+      - '>= 0.99'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_inventory_daily_snapshot_key = '-1') = 1
+      from core_value.fulfillment_inventory_daily_snapshot
+
+  - description: "Occupied rows carry their own key as the items key"
+    sql: |
+      select count_if(
+          fulfillment_inventory_daily_snapshot_items_key <> fulfillment_inventory_daily_snapshot_key
+      ) = 0 as check_passes
+      from core_value.fulfillment_inventory_daily_snapshot
+      where fulfillment_inventory_daily_snapshot_key != '-1'
+          and fulfillment_inventory_daily_snapshot_items_key != '-1'
+
+  - description: "Each slot-day's quantity and n_items equal its items rows, both directions"
+    sql: |
+      with items as (
+          select
+                fulfillment_inventory_daily_snapshot_items_key
+              , sum(quantity) as quantity
+              , count(1)      as n_items
+          from core_value.fulfillment_inventory_daily_snapshot_items
+          where fulfillment_inventory_daily_snapshot_items_key != '-1'
+          group by 1
+      )
+      select count_if(
+          f.quantity is distinct from coalesce(i.quantity, 0)
+          or f.n_items is distinct from coalesce(i.n_items, 0)
+      ) = 0 as check_passes
+      from core_value.fulfillment_inventory_daily_snapshot f
+          full outer join items i
+              on i.fulfillment_inventory_daily_snapshot_items_key = f.fulfillment_inventory_daily_snapshot_key
+      where coalesce(f.fulfillment_inventory_daily_snapshot_key, '') != '-1'
+
+  - description: "Occupied slot-days and total quantity match the deduped raw occupancy"
+    sql: |
+      -- Same as-of rule and filters as the fact SQL: latest close per day, test account
+      -- out, zero-quantity rows out. Raw days before the table's first day were never
+      -- in scope for an amend.
+      with as_of_days as (
+          select max(source_snapshot_at) as source_snapshot_at
+          from raw_shipbob.shipbob_inventory_daily_snapshot
+          where source_snapshot_at::date >= (
+              select min(snapshot_date)
+              from core_value.fulfillment_inventory_daily_snapshot
+              where fulfillment_inventory_daily_snapshot_key != '-1'
+          )
+          group by source_snapshot_at::date
+      ),
+      raw as (
+          select
+                source_snapshot_at::date as snapshot_date
+              , count(distinct shelf_id) as n_slots
+              , sum(quantity)            as quantity
+          from (
+              select
+                    s.source_snapshot_at
+                  , s.shelf_id
+                  , s.inventory_id
+                  , max(s.quantity::number(38, 0)) as quantity
+              from raw_shipbob.shipbob_inventory_daily_snapshot s
+                  join as_of_days d
+                      on d.source_snapshot_at = s.source_snapshot_at
+              where s.user_id <> '391537'
+                  and s.quantity::number(38, 0) > 0
+              group by 1, 2, 3
+          )
+          group by 1
+      ),
+      fact as (
+          select
+                snapshot_date
+              , count_if(fulfillment_inventory_daily_snapshot_items_key != '-1') as n_slots
+              , sum(quantity)                                       as quantity
+          from core_value.fulfillment_inventory_daily_snapshot
+          where fulfillment_inventory_daily_snapshot_key != '-1'
+          group by 1
+      )
+      select count_if(
+          coalesce(f.n_slots, 0) <> coalesce(r.n_slots, 0)
+          or coalesce(f.quantity, 0) <> coalesce(r.quantity, 0)
+      ) = 0 as check_passes
+      from fact f
+          full outer join raw r
+              on r.snapshot_date = f.snapshot_date
+
+  - description: "Every rack slot valid and already observed on a day in the table has exactly one row that day"
+    sql: |
+      -- Validity is resolved at the as-of the fact used: one per day, the latest close.
+      -- A version boundary is itself an as-of, never midnight. The spine starts at the
+      -- rack's first observation, not at the dimension's 1900 backdate.
+      with days as (
+          select
+                source_snapshot_at::date as snapshot_date
+              , max(source_snapshot_at)  as source_snapshot_at
+          from raw_shipbob.shipbob_inventory_daily_snapshot
+          where source_snapshot_at::date in (
+              select snapshot_date
+              from core_value.fulfillment_inventory_daily_snapshot
+              where fulfillment_inventory_daily_snapshot_key != '-1'
+          )
+          group by 1
+      ),
+      first_observed as (
+          select
+                shipbob_shelf_id
+              , min(first_observed_at) as first_observed_at
+          from core_value.fulfillment_slot_locations
+          group by 1
+      ),
+      expected as (
+          select
+                d.snapshot_date
+              , sl.fulfillment_slot_location_key
+          from days d
+              join core_value.fulfillment_slot_locations sl
+                  on sl.location_category = 'rack'
+                  and d.source_snapshot_at >= sl.valid_from
+                  and d.source_snapshot_at < sl.valid_to
+              join first_observed fo
+                  on fo.shipbob_shelf_id = sl.shipbob_shelf_id
+                  and d.source_snapshot_at >= fo.first_observed_at
+      )
+      select count_if(n_rows <> 1) = 0 as check_passes
+      from (
+          select
+                e.snapshot_date
+              , e.fulfillment_slot_location_key
+              , count(f.fulfillment_inventory_daily_snapshot_key) as n_rows
+          from expected e
+              left join core_value.fulfillment_inventory_daily_snapshot f
+                  on f.snapshot_date = e.snapshot_date
+                  and f.fulfillment_slot_location_key = e.fulfillment_slot_location_key
+          group by 1, 2
+      )

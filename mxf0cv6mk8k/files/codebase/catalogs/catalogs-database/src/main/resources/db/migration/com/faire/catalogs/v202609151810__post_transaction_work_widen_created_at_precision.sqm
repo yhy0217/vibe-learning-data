@@ -1,0 +1,7 @@
+-- Widen the durable post-transaction work created_at from second to millisecond precision.
+-- created_at drives coalescing "newest wins" and orders same-subject work; at second precision two
+-- sub-second updates to the same subject tie on created_at and fall back to a random work_id, which
+-- cannot order inline payload snapshots. Millisecond is the finest precision the JDBC layer keeps
+-- (the schema validator rejects TIMESTAMPTZ(6)). SET DATA TYPE preserves the existing DEFAULT and
+-- NOT NULL. updated_at is widened in a separate migration because each file holds one statement.
+ALTER TABLE post_transaction_work ALTER COLUMN created_at SET DATA TYPE TIMESTAMPTZ(3);

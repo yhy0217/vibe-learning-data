@@ -1,0 +1,1180 @@
+syntax = "proto2";
+
+package faire.catalogs;
+
+import "external/batch_operations.proto";
+import "faire/api_elements/api_elements.proto";
+import "faire/backend_admin_brand/admin_brand.proto";
+import "faire/catalogs/products/fulfillment/fulfillment_preferences.proto";
+import "faire/catalogs/products/fulfillment/product_fulfillment.proto";
+import "faire/catalogs/products/mispricing_issues.proto";
+import "faire/catalogs/products/products_api.proto";
+import "faire/common/token.proto";
+import "faire/core/currency/currency.proto";
+import "faire/core/inventory/inventory_core.proto";
+import "faire/geography/geo.proto";
+import "faire/geography/languages.proto";
+import "faire/geography/locale.proto";
+import "faire/listing_quality/applied_recommendations.proto";
+import "faire/listing_quality/recommendation_generation_status.proto";
+import "faire/money/money.proto";
+import "faire/products/brand_product_tag.proto";
+import "faire/products/prepacks.proto";
+import "faire/products/product_creation_source.proto";
+import "faire/products/products_core.proto";
+import "faire/products/products_taxonomy.proto";
+import "faire/products/products_variations.proto";
+import "faire/proto-extensions/proto_differ.proto";
+import "faire/proto-extensions/protobuf.proto";
+import "faire/proto-extensions/validation.proto";
+import "faire/retailers/internal_service/internal_apis.proto";
+import "faire/retailers/internal_service/internal_entity_replication.proto";
+import "faire/shipments/core_shipments/shipments.proto";
+import "faire/taxonomy/product_taxonomy_type_source.proto";
+import "faire/taxonomy/taxonomy_type.proto";
+import "indigofair/brand-product.proto";
+import "indigofair/brands.proto";
+import "indigofair/product-delisting.proto";
+import "indigofair/product_catalogs.proto";
+import "indigofair/products_data.proto";
+import "indigofair/products_data_core.proto";
+import "indigofair/search_data_core.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_outer_classname = "CatalogsServiceProtos";
+option java_package = "com.faire.catalogs.proto";
+
+service CatalogsRPCService {
+  // service to service RPCs. Provides catalogs functionality to other services.
+
+  /**
+   * Returns products requested in the products list, or all products for the brand.
+   *
+   * Pagination is cursor-based. The cursor is just a serialized copy of the query params for the next page. So, it is
+   * expected the first request contains filters and a limit and the next requests just use the cursor.
+   */
+  rpc ListProducts(ListProductsRequest) returns (ListProductsResponse);
+  /**
+   * Returns published, for-sale products whose cheapest wholesale unit price times MOQ
+   * strictly exceeds the given first-order minimum. Sorted by gap descending, then product
+   * token. Images are resolved only for the returned page. Not a demand-ranking API.
+   */
+  rpc ListProductsExceedingOrderMinimum(ListProductsExceedingOrderMinimumRequest) returns (ListProductsExceedingOrderMinimumResponse);
+  rpc CreateProduct(CreateProductRequest) returns (CreateProductResponse);
+  rpc UpdateProduct(UpdateProductRequest) returns (UpdateProductResponse);
+  /**
+   * Replaces the brand-defined organization tags on a product. An empty tagNames list clears all tags.
+   * The product must be owned by brandToken.
+   */
+  rpc SetProductTags(SetProductTagsRequest) returns (SetProductTagsResponse);
+  /**
+   * Replaces the geo restrictions on a product. An empty geoRestrictions list clears all restrictions.
+   * The product must be owned by brandToken.
+   *
+   * Restrictions are a blocklist: a country entry blocks the whole country, and a country plus
+   * stateOrProvince entry blocks only that state.
+   */
+  rpc SetProductGeoRestrictions(SetProductGeoRestrictionsRequest) returns (SetProductGeoRestrictionsResponse);
+  rpc PatchProductVariantOptionSets(PatchProductVariantOptionSetsRequest) returns (PatchProductVariantOptionSetsResponse);
+
+  rpc ResetCategoryTreeNodeProductLinks(ResetCategoryTreeNodeProductLinksRequest) returns (ResetCategoryTreeNodeProductLinksResponse);
+
+  // Service-to-service RPC. This request does _not_ verify any session/brand ownership of the requested deletion.
+  rpc DeleteProduct(faire.products.DeleteProductRequest) returns (faire.products.DeleteProductResponse);
+
+  // Service-to-service RPC. This request does _not_ verify any session/brand ownership of the requested deletion.
+  // Remove the specified image from the product. Only if it's directly on the product (rather than on an option).
+  rpc RemoveProductImage(faire.products.RemoveProductImageRequest) returns (faire.products.RemoveProductImageResponse);
+
+  // RPCs to be used to fetch data for replication when events are insufficient.
+
+  /**
+   * Get the localized data for a product variation map.
+   * Localized data is not included in the replication events because it would make the event too large to fit into
+   * kinesis. Therefore replicating services fetch the data via RPC when they receive an event.
+   */
+  rpc GetProductVariationMapLocalizedData(indigofair.retailers.internal_service.InternalGetProductVariationLocalizedDataRequest) returns (indigofair.retailers.internal_service.InternalGetProductVariationLocalizedDataResponse);
+
+  // Update Lifecycle state of multiple products to a new state.
+  rpc BulkUpdateProductsLifecycleState(BulkUpdateProductLifecycleStateRequest) returns (BulkUpdateProductLifecycleStateResponse);
+
+  //region Internal APIs
+  /**
+   * Get the owning brands for a list of product tokens.
+   * This can be used to check permission on APIs that fetch or modify something related to a product.
+   * Use this endpoint only when the local cache using replicated data can't satisfy the request, such as immediately
+   * after creating a product while waiting for replication.
+   *
+   * At most 1000 products are accepted in the request.
+   */
+  rpc InternalGetOwningBrands(InternalGetOwningBrandsRequest) returns (InternalGetOwningBrandsResponse);
+
+  /**
+   * Returns products for a given brand.
+   *
+   * Pagination is cursor-based. The cursor is just a serialized copy of the query params for the next page. So, it is
+   * expected the first request contains filters and a limit and the next requests just use the cursor.
+   */
+  rpc InternalGetProductsForBrand(InternalGetProductsForBrandRequest) returns (InternalGetProductsForBrandResponse);
+
+  /**
+   * Creates a product for a brand.
+   */
+  rpc InternalCreateProduct(InternalCreateProductRequest) returns (InternalCreateProductResponse);
+
+  /**
+   * Unpublish a specific product for a brand.
+   */
+  rpc InternalUnpublishProduct(InternalUnpublishProductRequest) returns (InternalUnpublishProductResponse);
+
+  /**
+   * Update prices for a specific product.
+   */
+  rpc InternalUpdateProductOptionPrices(InternalUpdateProductOptionPricesRequest) returns (InternalUpdateProductOptionPricesResponse);
+
+  /**
+   * Get localized data for product options.
+   */
+  rpc GetProductOptionsLocalizedData(indigofair.retailers.internal_service.InternalGetProductOptionsLocalizedDataRequest) returns (indigofair.retailers.internal_service.InternalGetProductOptionsLocalizedDataResponse);
+
+  /**
+   * Create multiple prepacks for a brand.
+   */
+  rpc InternalBulkCreatePrepacks(InternalBulkCreatePrepacksRequest) returns (InternalBulkCreatePrepacksResponse);
+
+  /**
+   * Update multiple prepacks for a brand.
+   */
+  rpc InternalBulkUpdatePrepacks(InternalBulkUpdatePrepacksRequest) returns (InternalBulkUpdatePrepacksResponse);
+
+  /**
+   * Delete multiple prepacks for a brand.
+   */
+  rpc InternalBulkDeletePrepacks(InternalBulkDeletePrepacksRequest) returns (InternalBulkDeletePrepacksResponse);
+
+  /**
+   * For search eligible add to brand order.
+   */
+  rpc SearchEligibleProducts(InternalSearchEligibleProductsRequest) returns (InternalSearchEligibleProductsResponse);
+
+  /**
+   * Search eligible products for brand portal - external version that matches the original API.
+   */
+  rpc SearchEligibleProductsExternal(indigofair.data.SearchEligibleProductsRequest) returns (indigofair.data.SearchEligibleProductsResponse);
+
+  /**
+   * Find eligible product by token or GTIN for brand order/invoice/collection creation.
+   * This is the long-term RPC version of the migrating API.
+   */
+  rpc FindEligibleProduct(indigofair.data.FindEligibleProductRequest) returns (indigofair.data.FindEligibleProductResponse);
+
+  /**
+   * Get potentially deleted product option. This is used in a very specific case for the external API when it needs
+   * to fetch an option that it recently deleted.
+   * We cannot use InternalGetProductsForBrand which also supports returning deleted data because it returns a
+   * different type.
+   * We cannot use ListProducts because it does not support fetching deleted entities.
+   */
+  rpc InternalGetPotentiallyDeletedProductOption(InternalGetPotentiallyDeletedProductOptionRequest) returns (InternalGetPotentiallyDeletedProductOptionResponse);
+
+  rpc InternalFetchEntityEventPayload(indigofair.retailers.internal_service.FetchEntitiesRequest) returns (indigofair.retailers.internal_service.FetchEntitiesResponse);
+
+  //endregion Internal APIs
+
+  //region External API operations
+  rpc GetPrepacks(GetPrepacksRequest) returns (GetPrepacksResponse);
+  /**
+   * Updates taxonomy attribute values for a product.
+   */
+  rpc UpdateProductTaxonomyAttributeValues(UpdateProductTaxonomyAttributeValuesRequest) returns (UpdateProductTaxonomyAttributeValuesResponse);
+
+  /**
+   * Managing fulfillment strategies for options. This is used to determine whether the option is currently being fulfilled by Faire or
+   * fulfilled by the brand.
+   */
+  rpc GetProductOptionFulfillmentStrategies(GetProductOptionFulfillmentStrategiesRequest) returns (GetProductOptionFulfillmentStrategiesResponse);
+  rpc GetProductOptionFulfillmentPreferences(faire.products.fulfillment.GetProductFulfillmentPreferencesRequest) returns (faire.products.fulfillment.GetProductFulfillmentPreferencesResponse);
+  rpc UpdateProductOptionFulfillmentPreferences(faire.products.fulfillment.UpdateProductFulfillmentPreferencesRequest) returns (faire.products.fulfillment.UpdateProductFulfillmentPreferencesResponse);
+  rpc UpdateProductOptionFulfillmentStrategies(UpdateProductOptionFulfillmentStrategiesRequest) returns (UpdateProductOptionFulfillmentStrategiesResponse);
+
+  /**
+   * TEMPORARY, for the Fulfilled by Faire multi-location rollout only. Called by the monolith's
+   * MoveFulfilledByFaireBrandsToMultiLocationBackfill. Delete this RPC, its messages and
+   * InternalMoveProductOptionsToMultiLocationInventoryAction together once every Fulfilled by Faire brand has moved.
+   *
+   * Moves a product's options onto FULFILLED_BY_FAIRE_MULTI_LOCATION in one transaction: sets on-hand at the
+   * brand's FAIRE-managed location, sets on-hand at its BRAND-managed location and switches the strategy.
+   * Options already on FULFILLED_BY_FAIRE_MULTI_LOCATION are skipped, so a retry of a request that already
+   * landed does nothing.
+   */
+  rpc InternalMoveProductOptionsToMultiLocationInventory(InternalMoveProductOptionsToMultiLocationInventoryRequest) returns (InternalMoveProductOptionsToMultiLocationInventoryResponse);
+
+  /**
+   * Search web bridge products in Elasticsearch.
+   * Used by the monolith to delegate product search to the catalogs ES index.
+   */
+  rpc SearchWebBridgeProducts(SearchWebBridgeProductsRpcRequest) returns (SearchWebBridgeProductsRpcResponse);
+
+  /**
+   * Returns the current description generation status for a product.
+   * Used by the monolith to proxy status queries to catalogs during service extraction.
+   */
+  rpc GetDescriptionGenerationStatus(faire.product_listing_quality.GetRecommendationGenerationStatusRequest) returns (faire.product_listing_quality.GetRecommendationGenerationStatusResponse);
+
+  /**
+   * Returns all listing-quality recommendations that have been applied to the given product,
+   * optionally filtered by source and/or type. Mirrors the legacy backend endpoint at
+   * /api/brands/{brand_token}/product-listing-quality-recommendations/products/{product_token}/appliedRecommendations
+   * so the monolith can delegate to catalogs as the source of truth.
+   */
+  rpc GetAppliedRecommendationsForProduct(faire.product_listing_quality.GetAppliedRecommendationsForProductRequest) returns (faire.product_listing_quality.GetAppliedRecommendationsForProductResponse);
+
+  /**
+   * Returns counts of `PENDING` and `REVIEW_REQUIRED` rows in
+   * `product_universe_product_option_prices` for a brand within the configured lookback window.
+   *
+   * Used by the monolith to drive the brand homepage mispricing-resolution banner: the banner is
+   * suppressed while backfill/human review is still producing `REVIEW_REQUIRED` rows on the V2 flow,
+   * and the pending count surfaces how many issues remain for the brand to resolve.
+   */
+  rpc GetMispricingIssuesStats(GetMispricingIssuesStatsRequest) returns (GetMispricingIssuesStatsResponse);
+
+  /**
+   * Returns the Faire category path (C1 > C2 > C3) for each requested product, resolved from the
+   * product's taxonomy type and the replicated category tree. Products without a taxonomy type or
+   * resolvable category path omit faireCategoryPath.
+   */
+  rpc GetProductFaireCategoryPaths(GetProductFaireCategoryPathsRequest) returns (GetProductFaireCategoryPathsResponse);
+}
+
+message GetPrepacksRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  // If this is omitted, all prepacks for the given product will be returned.
+  optional string prepackToken = 3 [(.faire.common.tokenType) = PRODUCT_COLLECTION];
+}
+
+message GetPrepacksResponse {
+  repeated indigofair.data.ProductCollection prepacks = 1;
+}
+
+message CreateProductRequest {
+  optional indigofair.brand.products.BrandProductUpdate product = 1;
+  optional ProductCreationSource source = 2;
+}
+
+message CreateProductResponse {
+  optional indigofair.data.Product product = 1;
+}
+
+message UpdateProductRequest {
+  reserved 5;
+
+  optional indigofair.brand.products.BrandProductUpdate product = 1;
+  optional ProductCreationSource source = 2;
+  optional PriceUpdateStrategy pricesUpdateStrategy = 3 [default = MERGE];
+  optional indigofair.data.ProductTaxonomyTypeSource.Status taxonomyTypeSourceStatus = 4;
+
+  enum PriceUpdateStrategy {
+    PRICE_UPDATE_STRATEGY_UNKNOWN = 0;
+    MERGE = 1;
+    REPLACE = 2;
+  }
+}
+
+message UpdateProductResponse {
+  optional indigofair.data.Product product = 1;
+}
+
+message SetProductTagsRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  repeated string tagNames = 3;
+}
+
+message SetProductTagsResponse {}
+
+message SetProductGeoRestrictionsRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  /**
+   * An exclusion list, not an inclusion list: each entry is a place the product is NOT sold, and an empty
+   * list means it is sold everywhere.
+   *
+   * Each entry must set country, and may additionally set stateOrProvince to narrow the restriction to
+   * one state within that country. countryGroup is not supported and is rejected rather than ignored.
+   */
+  repeated faire.geo.GeoConstraint geoRestrictions = 3;
+}
+
+/** The restrictions stored after the replace, so callers do not have to re-read to learn the result. */
+message SetProductGeoRestrictionsResponse {
+  repeated faire.geo.GeoConstraint geoRestrictions = 1;
+}
+
+message ResetCategoryTreeNodeProductLinksRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string taxonomyTypeToken = 2 [(.faire.common.tokenType) = TAXONOMY_TYPE];
+  repeated string categoryTreeNodeTokens = 3 [(.faire.common.tokenType) = CATEGORY_TREE_NODE];
+}
+
+message ResetCategoryTreeNodeProductLinksResponse {}
+
+/**
+ * If pageToken is provided, the rest of the payload is ignored.
+ */
+message ListProductsRequest {
+  // The number of entries to include in each page of the response.
+  // If unspecified, at most 50 products will be returned per page.
+  // The maximum value is 250. Higher values will be coerced down to 250.
+  optional int32 pageSize = 1;
+  // If pageToken is provided, the rest of the payload is ignored.
+  optional string pageToken = 2;
+  // The parent to which the products belong to.
+  optional string brandToken = 3 [(.faire.common.tokenType) = BRAND];
+  // If empty, all products belonging to the brand are returned.
+  // If non-empty, only the products intersecting this list are returned.
+  repeated string productTokens = 4 [(.faire.common.tokenType) = PRODUCT];
+}
+
+message ListProductsResponse {
+  repeated indigofair.data.Product products = 1 [
+    (faire.common.diffAs) = ORDERED,
+    (faire.common.uniqueKey) = "token"
+  ];
+  optional string nextPageToken = 2;
+}
+
+message ListProductsExceedingOrderMinimumRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.FaireMoney firstOrderMinimum = 2;
+  optional int32 maxResults = 3;
+}
+
+message ListProductsExceedingOrderMinimumResponse {
+  repeated ProductExceedingOrderMinimum products = 1;
+  optional int32 totalMatchingCount = 2;
+}
+
+message ProductExceedingOrderMinimum {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string name = 2;
+  optional string imageUrl = 3;
+  optional int64 minOrderQuantity = 4;
+  optional indigofair.data.FaireMoney cheapestWholesaleUnitPrice = 5;
+  optional indigofair.data.FaireMoney productDollarMinimum = 6;
+  optional indigofair.data.FaireMoney gapAmount = 7;
+  optional int64 suggestedMaxMoq = 8;
+}
+
+//region Internal Requests
+
+/**
+ * Request to get the owning brands for a list of product tokens.
+ * At most 1000 tokens are accepted in the request.
+ */
+message InternalGetOwningBrandsRequest {
+  repeated string productTokens = 1 [(.faire.common.tokenType) = PRODUCT];
+  repeated string optionTokens = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}
+
+message InternalGetOwningBrandsResponse {
+  message BrandProductPair {
+    optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+    optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  }
+  message BrandOptionPair {
+    optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+    optional string optionToken = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  }
+  repeated BrandProductPair owningBrandProducts = 1;
+  repeated BrandOptionPair owningBrandOptions = 2;
+}
+
+message InternalCreateProductRequest {
+  optional indigofair.retailers.internal_service.CreateInternalProduct product = 1;
+
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+}
+
+message InternalCreateProductResponse {
+  optional indigofair.retailers.internal_service.InternalProduct product = 1;
+}
+
+message InternalGetProductsForBrandRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional int32 limit = 2;
+  optional string cursor = 3;
+  optional SortBy sortBy = 4;
+  optional uint64 updatedAtMin = 5 [(faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional string sku = 6;
+  repeated string productTokens = 7 [(.faire.common.tokenType) = PRODUCT];
+  optional bool includeDeleted = 8;
+
+  enum SortBy {
+    SORT_BY_UNKNOWN = 0;
+    UPDATED_AT = 1;
+    // Deprecated because the real server path rejects CREATED_AT and only supports UPDATED_AT.
+    // See:
+    // - catalogs/src/main/catalogs-products/kotlin/com/faire/catalogs/products/internal/ShopIntegrationGetProductsForBrandHelper.kt
+    // - catalogs/src/main/catalogs-products/kotlin/com/faire/catalogs/products/internal/ShopIntegrationProductsService.kt
+    CREATED_AT = 2 [deprecated = true];
+  }
+}
+
+message InternalGetProductsForBrandResponse {
+  repeated indigofair.retailers.internal_service.InternalProduct products = 1 [
+    (faire.common.diffAs) = ORDERED,
+    (faire.common.uniqueKey) = "token"
+  ];
+
+  optional string nextPageCursor = 2;
+}
+
+message InternalUnpublishProductRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+}
+
+message InternalUnpublishProductResponse {}
+
+/**
+ * Update the prices (and no other fields) of a product
+ */
+message InternalUpdateProductOptionPricesRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+
+  map<string, InternalProductOptionPricesUpdate> optionPrices = 2;
+
+  message InternalProductOptionPricesUpdate {
+    repeated indigofair.retailers.internal_service.InternalProductOption.Price prices = 1;
+  }
+}
+
+message InternalUpdateProductOptionPricesResponse {
+  optional indigofair.retailers.internal_service.InternalProduct product = 1;
+}
+
+//endregion Internal Requests
+
+// RPCs for migrating endpoints. These RPCs are used to implement shadow reads/writes.
+service CatalogsRPCServiceMigratingApis {
+  rpc AdminDeleteAllProductsForBrandAsync(DeleteAllProductsForBrandRequest) returns (DeleteAllProductsForBrandResponse);
+
+  rpc GetBatchProducts(faire.products.GetProductsBatchRequest) returns (faire.products.GetProductsBatchResponse);
+  rpc GetDelistedProductsCount(GetDelistedProductsCountRequest) returns (indigofair.data.DelistedProductsCountResponse);
+  rpc GetBrandProducts(indigofair.brand.products.GetBrandProductsRequest) returns (indigofair.brand.products.GetBrandProductsResponse);
+  rpc GetBrandProduct(GetBrandProductRequest) returns (faire.products.GetBrandProductResponse);
+  rpc CreateOrUpdatePrepackBatch(indigofair.data.BatchUpdateProductCollectionsRequest) returns (indigofair.data.BatchUpdateProductCollectionsResponse);
+  rpc GetBrandRecentlyAddedDraftProducts(indigofair.brand.products.GetBrandRecentlyAddedDraftProductsRequest) returns (indigofair.brand.products.GetBrandRecentlyAddedDraftProductsResponse);
+  rpc GetBrandRecentlyAddedDraftProductsCount(indigofair.brand.products.GetBrandRecentlyAddedDraftProductsCountRequest) returns (indigofair.brand.products.GetBrandRecentlyAddedDraftProductsCountResponse);
+  rpc GetPrePackConfigs(GetPrePackConfigsRequest) returns (indigofair.data.PrePackConfigsResponse);
+  rpc UpdateBrandProduct(indigofair.data.UpdateBrandProductRequest) returns (indigofair.data.UpdateBrandProductResponse);
+  rpc DeleteProductMigrating(faire.products.DeleteProductRequest) returns (faire.products.DeleteProductResponse);
+  rpc CreateBrandProduct(indigofair.data.CreateBrandProductRequest) returns (indigofair.data.CreateBrandProductResponse);
+  rpc GetProductsVariationAttributes(indigofair.data.GetProductsVariationAttributesRequest) returns (indigofair.data.GetProductsVariationAttributesResponse);
+  rpc UpdateProductVariationAttributes(MigratingUpdateProductVariationAttributesRequest) returns (indigofair.data.UpdateProductVariationAttributesResponse);
+  rpc UpdateTariffInformation(indigofair.data.UpdateProductTariffInformationRequest) returns (indigofair.data.UpdateProductTariffInformationResponse);
+  rpc BatchUpdateProduct(MigratingSubmitProductBatchUpdateRequest) returns (indigofair.brand.products.SubmitProductBatchUpdateResponse);
+  rpc BatchUpdateProductResults(MigratingBatchUpdateProductResultRequest) returns (faire.external.api.GetBatchOperationResultsResponse);
+  rpc FindEligibleProduct(indigofair.data.FindEligibleProductRequest) returns (indigofair.data.FindEligibleProductResponse);
+  rpc SubmitBulkPredictTaxonomy(MigratingSubmitBulkPredictTaxonomyRequest) returns (indigofair.admin.PredictTaxonomyResponse);
+  rpc SearchEligibleProducts(indigofair.data.SearchEligibleProductsRequest) returns (indigofair.data.SearchEligibleProductsResponse);
+  rpc BulkDeleteProducts(MigratingBulkDeleteProductsRequest) returns (indigofair.data.BulkDeleteProductsResponse);
+  rpc UpdateNonReturnability(MigratingIgnoreProductNonReturnabilityRequest) returns (indigofair.data.IgnoreProductNonReturnabilityResponse);
+
+  // product tags
+  rpc GetBrandProductTagsForProducts(GetBrandProductTagsForProductsRequest) returns (indigofair.data.GetBrandProductTagsForProductsResponse);
+  rpc CreateProductTags(CreateBrandProductTagsRequest) returns (indigofair.data.CreateBrandProductTagResponse);
+  rpc GetAllProductTags(GetAllBrandProductTagsRequest) returns (indigofair.data.GetAllBrandProductTagsResponse);
+  rpc DeleteProductTagAssociation(DeleteBrandProductTagAssociationRequest) returns (indigofair.data.DeleteBrandProductTagAssociationResponse);
+  rpc GetAssociatedProductTags(GetAssociatedBrandProductTagsRequest) returns (indigofair.data.GetAssociatedBrandProductTagsResponse);
+
+  rpc ApplyPredictedTaxonomyType(ApplyPredictedTaxonomyTypeRequest) returns (ApplyPredictedTaxonomyTypeResponse);
+  rpc UpdateProductTaxProfile(UpdateProductTaxProfileRequest) returns (UpdateProductTaxProfileResponse);
+  rpc ClearProductTaxProfile(ClearProductTaxProfileRequest) returns (ClearProductTaxProfileResponse);
+
+  rpc GetProductAttributeCoverageSummary(GetProductAttributeCoverageSummaryRequest) returns (indigofair.brand.products.ProductAttributeCoverageSummaryResponse);
+  rpc GetProductAttributeCoveragePhase(GetProductAttributeCoveragePhaseRequest) returns (GetProductAttributeCoveragePhaseResponse);
+  rpc GetSelectedProductTokens(GetSelectedProductTokensRequest) returns (GetSelectedProductTokensResponse);
+}
+
+message GetProductAttributeCoverageSummaryRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message GetProductAttributeCoveragePhaseRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message GetProductAttributeCoveragePhaseResponse {
+  optional indigofair.brand.products.ProductAttributeCoveragePhase phase = 1;
+}
+
+message UpdateProductTaxProfileRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional indigofair.data.TaxConfiguration taxConfiguration = 2;
+}
+
+message UpdateProductTaxProfileResponse {}
+
+message ClearProductTaxProfileRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+}
+
+message ClearProductTaxProfileResponse {}
+
+message GetSelectedProductTokensRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.brand.products.ProductSelection selection = 2;
+}
+
+message GetSelectedProductTokensResponse {
+  /** The selection's products, at most 10,000. */
+  repeated string productTokens = 1 [(.faire.common.tokenType) = PRODUCT];
+}
+
+message ApplyPredictedTaxonomyTypeRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string name = 2;
+  optional string description = 3;
+  optional indigofair.data.TaxonomyType taxonomyType = 4;
+  optional bool hasUserDefinedTaxonomyType = 5;
+  optional string brandToken = 6 [(.faire.common.tokenType) = BRAND];
+  optional string imageUrl = 7;
+  optional ProductCreationSource productCreationSource = 8;
+  optional bool shouldRetry = 9;
+}
+
+message ApplyPredictedTaxonomyTypeResponse {
+  optional bool retry = 1;
+}
+
+message DeleteAllProductsForBrandRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message DeleteAllProductsForBrandResponse {}
+
+message GetPrePackConfigsRequest {}
+
+message GetDelistedProductsCountRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message GetBrandProductRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional bool includeInactivePrepacks = 2;
+  optional indigofair.languages.Language overrideLanguage = 3;
+  optional bool includeTranslationOverrides = 4;
+}
+
+message MigratingUpdateProductVariationAttributesRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional indigofair.data.UpdateProductVariationAttributesRequest request = 2;
+}
+
+message BulkUpdateProductLifecycleStateRequest {
+  repeated ProductLifecycleStateUpdate updates = 1;
+  optional faire.catalogs.ProductCreationSource changeSource = 2;
+
+  message ProductLifecycleStateUpdate {
+    optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+
+    // New lifecycle state for the product.
+    optional indigofair.data.Product.LifecycleState lifecycleState = 2;
+  }
+}
+
+message BulkUpdateProductLifecycleStateResponse {
+  map<string, string> errorsByProductToken = 1;
+}
+
+message MigratingSubmitProductBatchUpdateRequest {
+  optional indigofair.brand.products.SubmitProductBatchUpdateRequest submitProductBatchUpdateRequest = 1;
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+}
+
+message MigratingBatchUpdateProductResultRequest {
+  optional string token = 1 [(.faire.common.tokenType) = BATCH_OPERATION];
+  optional int32 requestedPage = 2;
+  optional int32 requestedPageSize = 3;
+  optional bool completedOnly = 4;
+}
+
+message MigratingSubmitBulkPredictTaxonomyRequest {
+  optional indigofair.admin.PredictTaxonomyRequest request = 1;
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+}
+
+message CreateBrandProductTagsRequest {
+  optional string brandToken = 1 [(faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(faire.common.tokenType) = PRODUCT];
+  repeated string tagNames = 3;
+}
+
+message GetAllBrandProductTagsRequest {
+  optional string brandToken = 1 [(faire.common.tokenType) = BRAND];
+  optional string query = 2;
+  optional indigofair.data.PaginationData paginationData = 3;
+  optional string excludedProductToken = 4 [(faire.common.tokenType) = PRODUCT];
+}
+
+message DeleteBrandProductTagAssociationRequest {
+  optional string brandToken = 1 [(faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(faire.common.tokenType) = PRODUCT];
+  optional string brandProductTagToken = 3 [(faire.common.tokenType) = BRAND_PRODUCT_TAG];
+}
+
+message GetAssociatedBrandProductTagsRequest {
+  optional string brandToken = 1 [(faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(faire.common.tokenType) = PRODUCT];
+}
+
+message GetBrandProductTagsForProductsRequest {
+  optional string brandToken = 1 [(faire.common.tokenType) = BRAND];
+  repeated string productTokens = 2 [(faire.common.tokenType) = PRODUCT];
+}
+
+message PatchProductVariantOptionSetsRequest {
+  optional string productToken = 1 [(faire.common.tokenType) = PRODUCT];
+  optional string brandToken = 2 [(faire.common.tokenType) = BRAND];
+  optional indigofair.data.ProductVariationMap productVariationMap = 3;
+  optional indigofair.locale.LocaleKey localeKey = 4;
+  optional faire.currency.CurrencyUnit brandCatalogCurrency = 5;
+}
+
+message PatchProductVariantOptionSetsResponse {}
+
+message InternalBulkCreatePrepacksRequest {
+  repeated indigofair.data.ProductCollection prepacks = 1;
+}
+
+message InternalBulkCreatePrepacksResponse {
+  repeated indigofair.data.ProductCollection prepacks = 1;
+}
+
+message InternalBulkUpdatePrepacksRequest {
+  repeated indigofair.data.ProductCollection prepacks = 1;
+}
+
+message InternalBulkUpdatePrepacksResponse {
+  repeated indigofair.data.ProductCollection prepacks = 1;
+}
+
+message InternalBulkDeletePrepacksRequest {
+  repeated string prepackTokens = 1 [(.faire.common.tokenType) = PRODUCT_COLLECTION];
+}
+
+message InternalBulkDeletePrepacksResponse {}
+
+message GetBackInStockSubscribedUsersCountResponse {
+  optional int64 count = 1;
+}
+
+message GetShopifyImportedDraftProductsCountResponse {
+  optional int64 count = 1;
+}
+
+message GetRecentlyOosProductOptionsResponse {
+  // The most recently out-of-stock product (if any)
+  optional MostRecentOosProductOption mostRecentOosProductOption = 1;
+
+  // Total count of product options that went OOS in the last 14 days
+  optional int64 recentlyOosProductOptionsCount = 2;
+
+  message MostRecentOosProductOption {
+    optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+    optional string productName = 2;
+    optional string productOptionToken = 3 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional string productOptionName = 4;
+    optional uint64 lastBecameUnpurchasableAt = 5 [(faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  }
+}
+
+message MigratingBulkDeleteProductsRequest {
+  optional indigofair.data.BulkDeleteProductsRequest bulkDeleteProductsRequest = 1;
+  optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+}
+
+message InternalSearchEligibleProductsRequest {
+  optional string brandToken = 1 [(faire.common.tokenType) = BRAND];
+  optional int64 pageNumber = 2;
+  optional int64 pageSize = 3;
+
+  // A search query that will be matched against product names and SKUs.
+  optional string query = 4;
+  // If true, the query will be matched against the beginning of the SKU only. (But always against the full name.)
+  optional bool prefixMatchSkuOnly = 5;
+
+  optional SelectabilityFilter selectabilityFilter = 6;
+  /**
+   * If true, invalid options (that don't match the selectabilityFilter) will be returned but have `isSelectable`
+   * set to false. They will be sorted to the end of the results.
+   * If false, they will be omitted and all returned products will have `isSelectable = true`.
+   */
+  optional bool returnUnselectableProducts = 7;
+
+  // Filters that are affected by returnUnselectableProducts.
+  message SelectabilityFilter {
+    optional indigofair.data.SearchEligibleProductsRequest.PreorderFilter preorderFilter = 1;
+    optional indigofair.data.ShipWindow shippingWindow = 2;
+    optional bool excludeNotForSaleProducts = 3;
+  }
+}
+
+message InternalSearchEligibleProductsResponse {
+  repeated indigofair.data.SearchEligibleProductsResponse.ProductDetail products = 1;
+  optional int64 totalCount = 2;
+}
+
+message InternalGetPotentiallyDeletedProductOptionRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  optional string productOptionToken = 3 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}
+
+message InternalGetPotentiallyDeletedProductOptionResponse {
+  optional indigofair.data.ProductOption productOption = 1;
+}
+
+message MigratingIgnoreProductNonReturnabilityRequest {
+  optional indigofair.data.IgnoreProductNonReturnabilityRequest ignoreProductNonReturnabilityRequest = 1;
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+}
+
+/**
+ * Request to update taxonomy attribute values for a product.
+ */
+message UpdateProductTaxonomyAttributeValuesRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  repeated string attributeValueTokens = 2 [(.faire.common.tokenType) = TAXONOMY_ATTRIBUTE_VALUE];
+  optional indigofair.data.ProductAttributeValueSource source = 3;
+}
+
+/**
+ * Response from updating taxonomy attribute values.
+ * Empty for now; may include validation results in future iterations.
+ */
+message UpdateProductTaxonomyAttributeValuesResponse {}
+
+message UpdateProductOptionFulfillmentStrategiesRequest {
+  repeated ProductOptionFulfillmentStrategyUpdate updates = 1;
+
+  message ProductOptionFulfillmentStrategyUpdate {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional faire.products.fulfillment.ProductOptionFulfillmentStrategy fulfillmentStrategy = 2;
+  }
+}
+
+message UpdateProductOptionFulfillmentStrategiesResponse {}
+
+// TEMPORARY: see InternalMoveProductOptionsToMultiLocationInventory.
+message InternalMoveProductOptionsToMultiLocationInventoryRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  repeated OptionMove optionMoves = 2;
+
+  message OptionMove {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    // On-hand to set at the brand's FAIRE-managed location. Must be a quantity of zero or more.
+    optional indigofair.data.InventoryQuantity faireLocationOnHand = 2;
+    // On-hand to set at the brand's BRAND-managed location. Left unset, that location is unchanged.
+    optional indigofair.data.InventoryQuantity brandLocationOnHand = 3;
+  }
+}
+
+// TEMPORARY: see InternalMoveProductOptionsToMultiLocationInventory.
+message InternalMoveProductOptionsToMultiLocationInventoryResponse {}
+
+message GetProductOptionFulfillmentStrategiesRequest {
+  repeated string productOptionTokens = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}
+
+message GetProductOptionFulfillmentStrategiesResponse {
+  repeated ProductOptionFulfillmentStrategyEntry fulfillmentStrategies = 1;
+
+  message ProductOptionFulfillmentStrategyEntry {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional faire.products.fulfillment.ProductOptionFulfillmentStrategy fulfillmentStrategy = 2;
+  }
+}
+
+message AdminGetProductOptionFulfillmentStrategiesRequest {
+  repeated string productOptionTokens = 1 [
+    (.faire.common.tokenType) = PRODUCT_OPTION,
+    (faire.validation.minSize) = 1,
+    (faire.validation.maxSize) = 100
+  ];
+}
+
+message AdminGetProductOptionFulfillmentStrategiesResponse {
+  repeated ProductOptionFulfillmentStrategyLookupEntry entries = 1;
+
+  message ProductOptionFulfillmentStrategyLookupEntry {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional string brandToken = 2 [(.faire.common.tokenType) = BRAND];
+    optional bool hasFulfillmentStrategyRecord = 3;
+    optional faire.products.fulfillment.ProductOptionFulfillmentStrategy fulfillmentStrategy = 4;
+  }
+}
+
+// Parser-assigned relevance priority tier produced by the parser pipeline.
+enum WebBridgeRelevancePriority {
+  WEB_BRIDGE_RELEVANCE_PRIORITY_UNKNOWN = 0;
+  TOP = 1;
+  MEDIUM = 2;
+  LOW = 3;
+}
+
+message SearchWebBridgeProductsRpcRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional string query = 2;
+  optional WebBridgeProductSortBy sortBy = 3;
+  optional int32 pageSize = 4 [default = 20];
+  optional int32 from = 5 [default = 0];
+  optional bool includeSkipped = 6 [default = false];
+  optional bool includeNonVisible = 7 [default = false];
+  // Restrict to products that already exist on Faire (true) or that don't (false). Unset = no filter.
+  optional bool onFaire = 8;
+  // Restrict to products whose parser-assigned relevance priority is in this set.
+  repeated WebBridgeRelevancePriority relevancePriorities = 9;
+  // Restrict to products whose parser-assigned relevance cluster is in this set.
+  repeated string relevanceClusters = 10;
+  // Restrict to products produced by a specific parser run.
+  optional string runToken = 11;
+
+  enum WebBridgeProductSortBy {
+    WEB_BRIDGE_PRODUCT_SORT_BY_UNKNOWN = 0;
+    TITLE_ASC = 1;
+    BEST_SELLER_FIRST = 2;
+    NEWEST_FIRST = 3;
+    CONFIDENCE_DESC = 4;
+    TITLE_DESC = 5;
+    RTL_RANKING_ASC = 6;
+    // "Most relevant" ranking. Sorted by the parser-assigned RTL ranking
+    // ascending so the highest-ranking products appear first.
+    MOST_RELEVANT = 7;
+    // Sort by parser `first_scraped_at` descending (newest first).
+    SCRAPED_AT_DESC = 8;
+    // Sort by parser `first_scraped_at` ascending (oldest first).
+    SCRAPED_AT_ASC = 9;
+  }
+}
+
+message SearchWebBridgeProductsRpcResponse {
+  repeated WebBridgeProduct products = 1;
+  // Total number of matching product options (not products) from ES.
+  // This is an upper-bound approximation since multiple options may belong to the same product.
+  optional int64 totalHits = 2;
+
+  message WebBridgeProduct {
+    optional string pageToken = 1;
+    optional string title = 2;
+    optional string description = 3;
+    repeated string categories = 4;
+    optional string url = 5;
+    optional string heroImageUrl = 6;
+    repeated WebBridgeProductOption options = 7;
+    // Parser-assigned relevance priority tier.
+    optional WebBridgeRelevancePriority relevancePriority = 8;
+    // Parser-assigned relevance cluster identifier.
+    optional string relevanceCluster = 9;
+  }
+
+  message WebBridgeProductOption {
+    optional string pageOptionToken = 1;
+    optional string sku = 2;
+    repeated string imageUrls = 3;
+    optional bool inStock = 4;
+    optional double confidenceScore = 5;
+    optional bool isMatch = 6;
+    optional string faireProductToken = 7 [(.faire.common.tokenType) = PRODUCT];
+    optional string faireProductOptionToken = 8 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional bool bestSellerOrNewProduct = 9;
+    optional indigofair.data.FaireMoney price = 10;
+    optional int32 productOptionOrder = 11;
+    optional bool isSkipped = 12;
+  }
+}
+
+// --- Admin Avalara Tax Code Endpoints ---
+
+message AdminGetTaxonomyTypeAvalaraTaxCodesRequest {}
+
+message AdminGetTaxonomyTypeAvalaraTaxCodesResponse {
+  repeated TaxonomyTypeAvalaraTaxCodeMapping mappings = 1;
+}
+
+message TaxonomyTypeAvalaraTaxCodeMapping {
+  optional string taxonomyTypeToken = 1 [(.faire.common.tokenType) = TAXONOMY_TYPE];
+  optional string taxonomyTypeName = 2;
+  optional string avalaraTaxCode = 3;
+  optional bool isRisky = 4;
+}
+
+message AdminUpsertTaxonomyTypeAvalaraTaxCodeRequest {
+  optional string taxonomyTypeToken = 1 [(.faire.common.tokenType) = TAXONOMY_TYPE];
+  optional string avalaraTaxCode = 2;
+  optional bool isRisky = 3;
+}
+
+message AdminUpsertTaxonomyTypeAvalaraTaxCodeResponse {
+  optional TaxonomyTypeAvalaraTaxCodeMapping mapping = 1;
+}
+
+message AdminGetProductOptionAvalaraTaxCodesRequest {
+  oneof token {
+    // Get tax codes for all options of a product
+    string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+    // Get tax code for one specific product option
+    string productOptionToken = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  }
+}
+
+message AdminGetProductOptionAvalaraTaxCodesResponse {
+  repeated ProductOptionAvalaraTaxCodeMapping mappings = 1;
+}
+
+message ProductOptionAvalaraTaxCodeMapping {
+  optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional string avalaraTaxCode = 2;
+  optional string source = 3;
+}
+
+message AdminUpsertProductOptionAvalaraTaxCodeRequest {
+  oneof token {
+    // Set the same tax code for all options of a product
+    string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+    // Set the tax code for one specific product option
+    string productOptionToken = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  }
+  optional string avalaraTaxCode = 3;
+}
+
+message AdminUpsertProductOptionAvalaraTaxCodeResponse {
+  repeated ProductOptionAvalaraTaxCodeMapping mappings = 1;
+}
+
+// --- Bulk Editor Saved Column Views ---
+
+message BulkEditorView {
+  optional string token = 1 [(.faire.common.tokenType) = BULK_EDITOR_VIEW];
+  optional string name = 2;
+  repeated string columnKeys = 3;
+  optional int64 createdAt = 4 [(faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional int64 updatedAt = 5 [(faire.protobuf.validation) = TIMESTAMP_MILLIS];
+}
+
+message GetBulkEditorViewsRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message GetBulkEditorViewsResponse {
+  repeated BulkEditorView views = 1;
+}
+
+message CreateBulkEditorViewRequest {
+  optional string name = 1;
+  repeated string columnKeys = 2;
+}
+
+message CreateBulkEditorViewResponse {
+  optional BulkEditorView view = 1;
+}
+
+message UpdateBulkEditorViewRequest {
+  optional string token = 1 [(.faire.common.tokenType) = BULK_EDITOR_VIEW];
+  optional string updatedName = 2;
+  repeated string updatedColumnKeys = 3;
+}
+
+message UpdateBulkEditorViewResponse {
+  optional BulkEditorView view = 1;
+}
+
+message DeleteBulkEditorViewResponse {}
+
+message GetMispricingIssuesStatsRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  // When set, stats are restricted to issues of this type; when absent, all issue types are counted.
+  optional indigofair.data.ListMispricingIssuesFilters.IssueType issueType = 2;
+  /**
+   * Market to scope the stats to. When set, every count except downrankedProductCount and downrankedOptionCount
+   * only includes issues whose reference MSRP is in the market's currency, saved prices in this market drive the
+   * low-margin count, and the response also carries the per-product counts and the low-margin fields. When
+   * absent, counts cover every currency and those fields are unset.
+   */
+  optional faire.geo.GeoConstraint geoConstraint = 3;
+  optional bool isFoodAndBeverage = 4;
+}
+
+message GetMispricingIssuesStatsResponse {
+  optional int64 pendingIssuesCount = 1;
+  optional int64 reviewRequiredIssuesCount = 2;
+  optional int64 egregiousIssuesCount = 3;
+  optional int64 nonEgregiousIssuesCount = 4;
+  optional int64 egregiousResolutionDueAt = 5;
+  optional int64 appealUnderReviewIssuesCount = 6;
+  optional int64 egregiousProductCount = 7;
+  optional bool allEgregiousIssuesPastDeadline = 8;
+  /**
+   * True when the post-deadline homepage mispricing nudge should still be shown: the brand's most recent
+   * past-deadline egregious cohort crossed its deadline within EGREGIOUS_POST_DEADLINE_NUDGE_DAYS. Governs nudge
+   * visibility only and is decoupled from the longer stats/issue retention window; unset when egregious
+   * enforcement is disabled for the brand.
+   */
+  optional bool egregiousPostDeadlineNudgeActive = 9;
+  /**
+   * Distinct products in the MSRP editor's list (PENDING, REJECTED, RESOLVED and APPEALED issues) by status. An
+   * option counts under the status of its latest issue row, as in the list. Set only when the request has a
+   * geoConstraint.
+   */
+  optional int64 requiredProductCount = 10;
+  optional int64 atRiskProductCount = 11;
+  optional int64 inReviewProductCount = 12;
+  optional int64 declinedProductCount = 13;
+  optional int64 resolvedProductCount = 14;
+  /**
+   * Products in the editor's list with an active option whose saved-price margin, (retail - wholesale) / retail
+   * rounded half-even to 2 decimals, is below lowMarginThresholdPercent in the requested geoConstraint.
+   */
+  optional int64 lowMarginProductCount = 15;
+  /** 35 for food and beverage brands, otherwise 50. */
+  optional int32 lowMarginThresholdPercent = 16;
+  /**
+   * Distinct products with a pending egregious issue whose enforcement deadline has not passed, including issues
+   * not yet stamped with a deadline. Drives the "update N MSRPs by {date}" card. A product with issues on both
+   * sides of its deadline counts here and in egregiousPostDeadlineProductCount. Unset when egregious enforcement
+   * is disabled for the brand.
+   */
+  optional int64 egregiousPreDeadlineProductCount = 17;
+  /**
+   * Distinct products with a pending egregious issue past its enforcement deadline. Includes issues shielded from
+   * downranking by an open appeal, so without a geoConstraint it can exceed downrankedProductCount; with one it
+   * only counts the market's issues while downrankedProductCount stays brand-wide. Unset when egregious
+   * enforcement is disabled for the brand.
+   */
+  optional int64 egregiousPostDeadlineProductCount = 18;
+  /**
+   * Distinct products intentionally downranked for MSRP enforcement as of now, per MsrpDownrankEligibilityResolver
+   * (the rule the daily pricing_downrank_products job mirrors). Counts all issue types and every market regardless
+   * of the request's issueType and geoConstraint, because the job downranks the whole product in every market.
+   * Live ranking can lag this value by up to a day. Unset when egregious enforcement is disabled for the brand.
+   */
+  optional int64 downrankedProductCount = 19;
+  /**
+   * Distinct options counted the same way as egregiousPreDeadlineProductCount: options with a pending egregious
+   * issue whose enforcement deadline has not passed, including unstamped issues. An option with issues on both
+   * sides of its deadline counts here and in egregiousPostDeadlineOptionCount. Unset when egregious enforcement is
+   * disabled for the brand.
+   */
+  optional int64 egregiousPreDeadlineOptionCount = 20;
+  /**
+   * Distinct options with a pending egregious issue past its enforcement deadline, appeal-shielded ones included.
+   * Unset when egregious enforcement is disabled for the brand.
+   */
+  optional int64 egregiousPostDeadlineOptionCount = 21;
+  /**
+   * Distinct options whose issues make their product count in downrankedProductCount (past deadline and not
+   * shielded by an open appeal). Counts all issue types and every market regardless of the request's issueType
+   * and geoConstraint. Unset when egregious enforcement is disabled for the brand.
+   */
+  optional int64 downrankedOptionCount = 22;
+  /**
+   * Latest transition to RESOLVED in epoch milliseconds among the selected issue rows used for
+   * resolvedProductCount. Unset when editor counts are not computed or no selected resolved row has a timestamp.
+   */
+  optional int64 latestResolvedAt = 23;
+  optional int64 appealDeniedProductCount = 24;
+}
+
+message GetProductFaireCategoryPathsRequest {
+  repeated string productTokens = 1 [(.faire.common.tokenType) = PRODUCT];
+}
+
+message GetProductFaireCategoryPathsResponse {
+  message ProductFaireCategoryPath {
+    optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+    optional string faireCategoryPath = 2;
+  }
+
+  repeated ProductFaireCategoryPath paths = 1;
+}
+
+// --- False OOS Banner ---
+
+/**
+ * Response for `GET /api/catalogs/brand/false-oos/banner`. When the
+ * FALSE_OOS_NUDGE_XP_260325 experiment is in the control group, only
+ * `shouldShowBanner = false` is set and all other fields are omitted.
+ */
+message GetFalseOosBannerResponse {
+  enum FalseOosInventorySource {
+    FALSE_OOS_INVENTORY_SOURCE_UNKNOWN = 0;
+    SHOPIFY = 1;
+    CATALOG_CONNECT = 2;
+  }
+
+  message FalseOosTopProduct {
+    optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+    optional string productOptionToken = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional string productName = 3;
+    optional string productOptionName = 4;
+    /** Best display image for the option (option image, falling back to the parent product). Null when none exists. */
+    optional string imageUrl = 5;
+  }
+
+  /** True when the brand has at least one false-OOS product to surface. */
+  optional bool shouldShowBanner = 1;
+  /** Number of false-OOS products detected for the brand. */
+  optional int32 falseOosCount = 2;
+  /** Top-ranked false-OOS product (by 180-day GMV) to feature in the banner. */
+  optional FalseOosTopProduct topProduct = 3;
+  /** Which external inventory data source the detection used. */
+  optional FalseOosInventorySource inventorySource = 4;
+}
+
+// --- False OOS Exclusions ---
+
+message FalseOosExclusionEntry {
+  optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  // Reason that the brand chose when dismissing the false-OOS nudge. Optional: when omitted or
+  // set to FALSE_OOS_EXCLUSION_REASON_UNKNOWN (e.g., the brand chose "ignore" without giving a
+  // reason), the row is persisted with FALSE_OOS_EXCLUSION_REASON_OUT_OF_STOCK as the default and
+  // [reasonText] is left empty to convey the absence of a brand-supplied reason.
+  optional FalseOosExclusionReason reason = 2;
+  // Free-form text supplied when [reason] = OTHER. Always optional.
+  optional string reasonText = 3;
+}
+
+enum FalseOosExclusionReason {
+  FALSE_OOS_EXCLUSION_REASON_UNKNOWN = 0;
+  FALSE_OOS_EXCLUSION_REASON_OUT_OF_STOCK = 1;
+  FALSE_OOS_EXCLUSION_REASON_DISCONTINUED = 2;
+  FALSE_OOS_EXCLUSION_REASON_OTHER = 3;
+  // The brand reserves this product for its own direct-to-consumer channels.
+  FALSE_OOS_EXCLUSION_REASON_RESERVED_FOR_DTC = 4;
+  // The brand reserves this product for other wholesale channels.
+  FALSE_OOS_EXCLUSION_REASON_RESERVED_FOR_OTHER_WHOLESALE = 5;
+  // The brand is keeping this product out of stock because it has low inventory.
+  FALSE_OOS_EXCLUSION_REASON_LOW_INVENTORY = 6;
+}
+
+message UpsertFalseOosExclusionsRequest {
+  repeated FalseOosExclusionEntry entries = 1 [
+    (faire.validation.minSize) = 1,
+    (faire.validation.maxSize) = 500
+  ];
+}
+
+message UpsertFalseOosExclusionsResponse {}
+
+message DeleteFalseOosExclusionsRequest {
+  repeated string productOptionTokens = 1 [
+    (.faire.common.tokenType) = PRODUCT_OPTION,
+    (faire.validation.minSize) = 1,
+    (faire.validation.maxSize) = 500
+  ];
+}
+
+message DeleteFalseOosExclusionsResponse {}

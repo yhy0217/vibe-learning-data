@@ -1,0 +1,313 @@
+# Streamlined DTF carrier invoice ingestion — EARS requirements
+# IDs are DTFI-<n>. IDs are never reused or renumbered. Cite unbracketed in tests as @Requirement("DTFI-1").
+# "THE system" is the shipping service's carrier invoice ingestion unless a requirement names a service.
+# A "feed" is one delivery path for carrier invoices (DHL duty invoices, DHL SFTP, FedEx US/CA, UPS EDI), each under
+# its own S3 prefix. Feeds that deliver the same invoices share an "invoice format", which owns their carrier, row
+# parser, matchable carriers and multiple-match policy; "a feed's" parser, carriers or match policy below are its
+# format's.
+# An "object" is one CSV file under a feed's prefix; it is "unprocessed" unless it sits under processed/ or failed/.
+# A "charge" is the rows of one object sharing a carrier invoice id and tracking code, collapsed into one amount;
+# a "cost" is the stored row attributing a charge to a shipment. An "eligible shipment" for a feed is one whose
+# tracking code matches the charge, carried by one of the feed's carriers, and fulfilled through Ship With Faire.
+# A "DTF billing account" is a DtfBillingAccount: an account of Faire's that a carrier can bill DTF to. The labels
+# for a destination bill to some of them, per DTF_BILLING_ACCOUNTS_BY_DESTINATION.
+# DTFI-56 to DTFI-58 are a temporary workaround: BlueSierra, which sends the DHL_DUTY_INVOICES files, writes DHL's
+# whole numbers as decimals. Remove them once DHL invoices come only from DHL_SFTP (SHIP-490).
+
+[DTFI-1]
+WHILE a feed's mode in DTF_CARRIER_INVOICE_FEED_MODES is PARSE_ONLY
+THE system SHALL still read every unprocessed object, parse it and report its rows and charges, SHALL look up
+no shipment and store no cost, and SHALL leave every parsed object under its feed's prefix however old it is,
+retained as REJECTED_ROWS, DISCARDED_CHARGES or INCOMPLETE_BREAKDOWNS when it has a rejected row, a discarded
+charge or a charge whose breakdown is not COMPLETE, and as PERSISTENCE_DISABLED otherwise, so that parsing stays observable while nothing reaches reconciliation.
+
+[DTFI-2]
+WHILE another run of the same feed holds that feed's lock
+THE system SHALL skip the run without reading any object and SHALL record it as SKIPPED_LOCKED.
+
+[DTFI-3]
+WHEN a feed is ingested
+THE system SHALL read every unprocessed object under the feed's prefix, excluding only directory keys and
+zero-byte objects, with no lookback filter and no per-run cap.
+
+[DTFI-4]
+IF listing a feed's prefix fails
+THEN THE system SHALL record that feed's run as LIST_FAILED and SHALL ingest the other feeds unaffected.
+
+[DTFI-5]
+IF a feed run throws partway
+THEN THE system SHALL record the run as FAILED with the counts of the objects it had already reported, and
+SHALL NOT retry the run through the job queue, so that those objects are not reported twice.
+
+[DTFI-6]
+IF fetching an object, parsing it, or resolving and storing its charges fails
+THEN THE system SHALL record the failure against that object with the stage it failed in, SHALL leave the
+object in place, and SHALL continue with the feed's other objects.
+
+[DTFI-7]
+WHERE a feed's parser declares header names
+WHEN an object's first row does not carry every declared name at its declared index, compared trimmed and
+case-insensitively
+THE system SHALL record the object as an unrecognized layout, SHALL parse none of its rows, and SHALL leave it
+in place.
+
+[DTFI-8]
+WHEN a row's billing account is absent, or is present but is not one of the invoicing carrier's DTF billing
+accounts
+THE system SHALL skip the row as ACCOUNT_MISSING or ACCOUNT_NOT_ALLOWED respectively, keeping the observed
+account number for logging in the second case.
+
+[DTFI-9]
+THE system SHALL compare account numbers in the carrier's normalized form, trimmed and upper-cased and for UPS
+without leading zeros, and SHALL store the account number as the carrier sent it.
+
+[DTFI-10]
+IF a carrier has no DTF billing account
+THEN THE system SHALL ingest no rows for that carrier.
+
+[DTFI-11]
+IF a row's invoice number, tracking code, invoice date, currency or net charge amount is blank, or cannot be
+parsed by the carrier's date, currency or amount grammar
+THEN THE system SHALL reject the row, recording every column that failed, SHALL NOT substitute a default
+currency, and SHALL continue parsing the object's other rows.
+
+[DTFI-12]
+IF a row's net charge amount cannot be represented exactly in its currency's minor units
+THEN THE system SHALL reject the row as INVALID_AMOUNT and SHALL NOT round it.
+
+[DTFI-61]
+WHEN a FedEx row is billed to an allowed account
+THE system SHALL read the row's amounts in that account's currency from DTF_FEDEX_BILLING_CURRENCIES, and SHALL
+NOT read the billing currency from the row's customs or declared value currency.
+
+[DTFI-62]
+IF a FedEx row is billed to an allowed account that has no currency in DTF_FEDEX_BILLING_CURRENCIES, or whose
+currency there is not a valid currency
+THEN THE system SHALL fail the row's object as a parse failure, SHALL store none of its charges and SHALL leave the
+object under the feed prefix.
+
+[DTFI-13]
+THE system SHALL reduce tracking codes to their alphanumeric characters before grouping rows and before looking
+shipments up.
+
+[DTFI-14]
+WHEN an object's rows have been parsed
+THE system SHALL collapse the rows sharing a carrier invoice id and tracking code into one charge whose amount
+is the exact sum of their minor-unit amounts, regardless of row order.
+
+[DTFI-15]
+IF any rejected row carries a charge's key, or the charge's rows disagree on currency, invoice date or
+normalized account number, or their sum overflows
+THEN THE system SHALL discard the whole charge, recording every check it failed, and SHALL emit no partial
+amount for it.
+
+[DTFI-16]
+IF a rejected row has no readable carrier invoice id or tracking code
+THEN THE system SHALL count it as unattributable and SHALL NOT discard any charge on its account.
+
+[DTFI-17]
+THE system SHALL attribute a charge only to an eligible shipment for its feed.
+
+[DTFI-18]
+WHEN a charge's tracking code matches no shipment, only shipments of other carriers, or only shipments not
+fulfilled through Ship With Faire
+THE system SHALL count the charge unresolved as NO_MATCHING_SHIPMENT, MATCHED_UNEXPECTED_CARRIER or
+MATCHED_NON_SWF respectively, the first filter that leaves nothing deciding the reason, and SHALL store nothing
+for it.
+
+[DTFI-19]
+WHERE a feed requires a unique match
+WHEN a charge's tracking code matches more than one eligible shipment
+THE system SHALL count the charge unresolved as MATCHED_MULTIPLE_SHIPMENTS and SHALL store nothing for it.
+
+[DTFI-20]
+WHERE a feed takes the most recent match
+WHEN a charge's tracking code matches more than one eligible shipment
+THE system SHALL attribute the charge to the most recently created of them, independent of the order the
+matches were returned in.
+
+[DTFI-21]
+THE system SHALL match tracking codes only against shipments created, or whose tracking code changed, within
+the last six months.
+
+[DTFI-22]
+THE system SHALL store at most one cost per shipment, keeping the first charge resolved to a shipment that has
+no cost, and SHALL leave a stored cost unchanged by every later charge for that shipment and by every re-read
+of an object, publishing no new replication event for either.
+
+[DTFI-23]
+WHEN a resolved charge is not stored because its shipment already has a cost
+THE system SHALL count it as SKIPPED_DUPLICATE_CHARGE IFF the stored cost has the same carrier invoice id,
+tracking code, amount and currency, and as SKIPPED_ALREADY_COSTED otherwise.
+
+[DTFI-24]
+WHEN an object's costs have been written and it has no rejected row, no discarded charge, no charge whose
+breakdown is UNCLASSIFIED, LINE_ITEMS_MISMATCH or MALFORMED_COMPONENT, and no unresolved charge
+THE system SHALL move it under the feed's processed/ prefix so that later runs do not read it.
+
+[DTFI-25]
+WHILE an object has a rejected row, a discarded charge or a charge whose breakdown is UNCLASSIFIED,
+LINE_ITEMS_MISMATCH or MALFORMED_COMPONENT
+THE system SHALL leave it under the feed's prefix, however old it is.
+
+[DTFI-26]
+WHILE an object has an unresolved charge and was last modified within DTF_CARRIER_INVOICE_RETRY_WINDOW_HOURS
+THE system SHALL leave it under the feed's prefix so that a later run can retry the lookup.
+
+[DTFI-27]
+WHEN an object with an unresolved charge is found to be older than DTF_CARRIER_INVOICE_RETRY_WINDOW_HOURS
+THE system SHALL move it under the feed's failed/ prefix and SHALL warn with its unresolved charge counts.
+
+[DTFI-28]
+IF moving an object fails
+THEN THE system SHALL NOT fail the run and SHALL leave the object to be read again on the next run.
+
+[DTFI-29]
+WHEN a cost is stored
+THE shipping service SHALL publish one DtfInvoiceTrackingCodeCostEvent carrying every stored field, with the
+feed as its name and the invoice date as an ISO-8601 yyyy-MM-dd string.
+
+[DTFI-30]
+WHEN the orders service applies a batch of cost events
+THE orders service SHALL write one mirror row per cost and SHALL publish one DtfReconciliationJob per mirror
+row in the batch, and SHALL have no other side effect.
+
+[DTFI-31]
+THE orders service SHALL keep the shipment token unique in the mirror and SHALL fill the mirror only from cost
+events.
+
+[DTFI-32]
+WHEN an object's layout is unrecognized
+THE system SHALL log the index and expected name of each mismatched column and SHALL NOT log the cell value
+found there.
+
+[DTFI-33]
+WHILE a feed's mode in DTF_CARRIER_INVOICE_FEED_MODES is SKIPPED
+THE system SHALL read no object under that feed's prefix and SHALL record each of its runs as SKIPPED_DISABLED.
+
+[DTFI-34]
+IF a feed is missing from DTF_CARRIER_INVOICE_FEED_MODES or its mode is not recognized
+THEN THE system SHALL treat the feed as SKIPPED, so that a new feed reads nothing until its mode is configured,
+SHALL log a warning naming the feed, and SHALL record its runs under the unknown mode rather than SKIPPED, so
+that an accidental skip is told apart from a deliberate one.
+
+[DTFI-35]
+IF a feed's mode cannot be read from DTF_CARRIER_INVOICE_FEED_MODES
+THEN THE system SHALL read no object for that run, SHALL record the run as FAILED, and SHALL NOT retry the run
+through the job queue.
+
+[DTFI-36]
+IF DTF_CARRIER_INVOICE_FEED_MODES has a key that names no DtfInvoiceFeed
+THEN THE system SHALL log a warning listing every such key.
+
+[DTFI-37]
+WHEN a feed's mode in DTF_CARRIER_INVOICE_FEED_MODES changes
+THE system SHALL apply the new mode from that feed's next run and SHALL finish a run already in progress in
+the mode it started with.
+
+[DTFI-38]
+IF more than one feed of the same invoice format is ENABLED in DTF_CARRIER_INVOICE_FEED_MODES
+THEN THE system SHALL treat each of those feeds as SKIPPED, SHALL log a warning naming the feed, its invoice
+format and the other ENABLED feeds, and SHALL record its runs under the unknown mode, so that two delivery paths
+of the same invoices never store costs at the same time.
+
+[DTFI-40]
+WHILE a feed's mode in DTF_CARRIER_INVOICE_FEED_MODES is PARSE_ONLY or ENABLED
+THE system SHALL check the feed's charge column headers with the rest of its header, SHALL read each row's
+charge components as optional information that never rejects the row, and SHALL record each accepted charge's
+breakdown as COMPLETE, UNCLASSIFIED, LINE_ITEMS_MISMATCH or MALFORMED_COMPONENT.
+
+[DTFI-41]
+WHEN a charge is broken down
+THE system SHALL treat its breakdown as COMPLETE IFF none of its charge components is malformed, its
+components add up to its net charge amount and none of its components with a non-zero amount is unknown.
+
+[DTFI-42]
+IF a charge's breakdown is UNCLASSIFIED, LINE_ITEMS_MISMATCH or MALFORMED_COMPONENT
+THEN THE system SHALL store no cost for the charge, SHALL count it as SKIPPED_INCOMPLETE_BREAKDOWN, and SHALL log
+a warning naming its invoice, tracking code, gap, rows, each row's components and each malformed charge component,
+so that a later run stores it once the gap is fixed, and SHALL store no cost for a later charge in the same
+object for the same shipment, counting it the same way, so that the earliest charge still wins once it is stored.
+
+[DTFI-60]
+IF an object's charges have unknown charge components with a non-zero amount
+THEN THE system SHALL log one warning each time the object is read for each such code, naming the code, a key made
+of the invoice format and the carrier's mapping key that is the same in every object, how many charges carry it and
+its total in each currency, and SHALL NOT log a code whose components in the object are all zero.
+
+[DTFI-44]
+WHEN a row's charge components are read
+THE system SHALL classify each component as a duty, tax or fee only by its carrier's mapping, and SHALL classify
+a component the mapping does not list as unknown, so that a code a carrier adds is never guessed.
+
+[DTFI-45]
+WHEN a UPS row's charge components are read
+THE system SHALL read exactly one component from the row, carrying its charge description, its charge
+classification and description codes, and its net charge amount.
+
+[DTFI-46]
+WHEN a FedEx row's charge components are read
+THE system SHALL read one component from each charge description and amount pair whose amount is a valid
+amount, carrying its description and amount, SHALL read such a pair with no description as an unknown
+component, and SHALL skip a pair whose description and amount are both blank.
+
+[DTFI-47]
+IF a FedEx charge pair has a description or an amount and its amount is blank, not a valid amount or not exactly
+representable in its currency's minor units, while the feed's charge components are read
+THEN THE system SHALL accept the row as it would without the breakdown, SHALL read no component from that pair,
+and SHALL record the row's charge's breakdown as MALFORMED_COMPONENT, with no gap, whatever its other components.
+
+[DTFI-48]
+WHEN a DHL row's charge components are read
+THE system SHALL read one component from each of the row's extra charge slots whose code is neither blank nor
+0 and whose total is a valid amount, carrying its code, its name and its total, and SHALL skip a slot whose
+code is blank or 0.
+
+[DTFI-49]
+IF a DHL extra charge slot's code is neither blank nor 0 and its total is blank, not a valid amount or not exactly
+representable in its currency's minor units, while the feed's charge components are read
+THEN THE system SHALL accept the row as it would without the breakdown, SHALL read no component from that slot,
+and SHALL record the row's charge's breakdown as MALFORMED_COMPONENT, with no gap, whatever its other components.
+
+[DTFI-50]
+WHILE a feed's mode in DTF_CARRIER_INVOICE_FEED_MODES is ENABLED
+THE system SHALL store a resolved charge's duty, tax and fee totals on its cost IFF the charge's breakdown is
+COMPLETE, and SHALL store a cost without totals for a charge whose breakdown was not computed.
+
+[DTFI-52]
+THE system SHALL keep rows billed to any DTF billing account of the invoicing carrier, whether or not labels for
+any destination currently bill to that account.
+
+[DTFI-53]
+WHEN the system stores a resolved charge's duty, tax and fee totals on its cost
+THE system SHALL store the charge's details with the cost, listing its duties, its taxes and its fees
+separately, each distinct code and name of a category once in the order the invoice first lists it, with its
+summed amount, keeping lines of 0, so that each category's lines sum to that category's total.
+
+[DTFI-54]
+THE system SHALL NOT store charge details for a cost whose totals it does not store, and SHALL leave a cost's
+charge details, or their absence, unchanged by every later charge for its shipment and by every re-read of an
+object.
+
+[DTFI-55]
+WHEN the system stores a resolved charge's duty, tax and fee totals on its cost
+THE system SHALL also store the total of the charge's disbursement fees, the fees its carrier's mapping classifies
+as disbursement fees, and SHALL count those fees in the fee total and the fee lines like any other fee.
+
+[DTFI-56]
+WHEN a DHL row's shipment number is digits followed by a decimal point and only zeros
+THE system SHALL read it as those digits alone, keeping their leading zeros, before reducing it to its
+alphanumeric characters.
+
+[DTFI-57]
+WHEN a DHL row's charge components are read
+THE system SHALL read an extra charge slot code of 0 followed by a decimal point and only zeros as 0.
+
+[DTFI-58]
+IF a DHL row's shipment number is digits followed by a decimal point and a fraction that is not only zeros
+THEN THE system SHALL reject the row as INVALID_TRACKING_CODE and SHALL NOT round or cut it.
+
+[DTFI-59]
+IF a cost's charge details were stored with fee lines only, before duty and tax lines were stored
+THEN THE system SHALL read them as having no duty and no tax lines, SHALL NOT fail to read them, and SHALL NOT
+add duty or tax lines to them.

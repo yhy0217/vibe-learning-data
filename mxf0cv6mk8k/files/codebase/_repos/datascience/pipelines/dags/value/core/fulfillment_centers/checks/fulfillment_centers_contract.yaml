@@ -1,0 +1,95 @@
+table_uri: core_value.fulfillment_centers
+description: >-
+  ShipBob fulfillment center locations used by Fulfilled by Faire, with one row per
+  ShipBob location id rather than per building. One building can have several ids
+  (receiving, outbound, cross-dock); group by FULFILLMENT_CENTER_TOKEN to roll up to
+  buildings.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+where: fulfillment_center_key != '-1'
+
+columns:
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of the location id (SHIPBOB_FC_ID for ShipBob locations).
+      Opaque: join on it, never compare it to an id or token.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_CENTER_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire fulfillment center token (ffc_*) of the location's building; the building
+      rollup key, so not unique. Null where the backend has no record of the building.
+    not_null: false
+
+  - name: SHIPBOB_FC_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the location, the natural id behind FULFILLMENT_CENTER_KEY. Set
+      only where the fulfillment vendor is ShipBob.
+
+  - name: NAME
+    datatype: VARCHAR
+    description: >-
+      ShipBob's billing label for the location, such as 'Elwood 2 (IL)'. The only center
+      identifier invoice transactions carry, so it must match billing's spelling exactly.
+    not_null: true
+
+  - name: RECEIVES_WROS
+    datatype: BOOLEAN
+    description: >-
+      True when the location has ever received an inbound shipment (WRO). Receiving and
+      outbound locations rarely overlap, so false usually means an outbound-only id.
+    not_null: true
+
+  - name: CITY
+    datatype: VARCHAR
+    description: >-
+      City of the building, from the backend address. Null for locations the backend
+      does not model; the same holds for every geography column.
+
+  - name: STATE
+    datatype: VARCHAR
+    description: Two-letter state or province code of the building, such as IL.
+
+  - name: STATE_OR_PROVINCE
+    datatype: VARCHAR
+    description: Country-prefixed state or province code of the building, such as USA_IL.
+
+  - name: POSTAL_CODE
+    datatype: VARCHAR
+    description: Postal code of the building.
+
+  - name: COUNTRY
+    datatype: VARCHAR
+    description: Country of the building, as an ISO-3 code such as USA.
+
+  - name: TIME_ZONE
+    datatype: VARCHAR
+    description: IANA time zone of the building, such as America/Chicago.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_center_key = '-1') = 1
+      from core_value.fulfillment_centers

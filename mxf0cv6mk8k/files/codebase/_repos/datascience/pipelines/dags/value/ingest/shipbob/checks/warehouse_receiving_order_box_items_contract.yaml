@@ -1,0 +1,109 @@
+table_uri: raw_shipbob.shipbob_warehouse_receiving_order_box_items
+description: >-
+  Inventory items in the boxes of Shipbob warehouse receiving orders: each box's
+  `box_items` from GET /receiving/{id}/boxes, one row per element, typed as returned
+  with the quantities the brand declared for that box and the warehouse received and
+  stowed from it. ShipBob can list an item more than once in a box (split across
+  lots, or repeated outright with separate received counts), so the grain is the
+  element's position and quantities must be summed per (WRO_ID, BOX_ID, INVENTORY_ID)
+  for a per-item view. Structured layer of the boxes chain of
+  shipbob_ingest_warehouse_receiving_orders, rebuilt each run from
+  RAW_SHIPBOB.SHIPBOB_RAW_WAREHOUSE_RECEIVING_ORDER_BOXES. Box-level detail is in
+  RAW_SHIPBOB.SHIPBOB_WAREHOUSE_RECEIVING_ORDER_BOXES; order-level item totals in
+  SHIPBOB_WAREHOUSE_RECEIVING_ORDER_ITEMS.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: BOX_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob box the item is in; joins to SHIPBOB_WAREHOUSE_RECEIVING_ORDER_BOXES.
+      Rebuild primary key with USER_ID, WRO_ID and BOX_ITEM_INDEX.
+    not_null: true
+
+  - name: BOX_ITEM_INDEX
+    datatype: NUMBER
+    description: >-
+      Zero-based position of this element in the box's `box_items` array as ShipBob
+      returned it. Rebuild primary key with USER_ID, WRO_ID and BOX_ID; the only
+      per-row identity the payload guarantees, since an item can appear more than once
+      in a box. Positions can shift when ShipBob reworks a box, so do not persist it as
+      a stable id.
+    not_null: true
+
+  - name: INVENTORY_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob inventory item id; joins to SHIPBOB_INVENTORY and
+      core_value.fulfillment_inventory_items. Not unique within a box: sum the
+      quantities per (WRO_ID, BOX_ID, INVENTORY_ID) for a per-item view.
+    not_null: true
+
+  - name: WRO_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob warehouse receiving order the box belongs to; joins to
+      SHIPBOB_WAREHOUSE_RECEIVING_ORDERS and, with INVENTORY_ID, to
+      SHIPBOB_WAREHOUSE_RECEIVING_ORDER_ITEMS. Part of the rebuild primary key.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Part of the rebuild primary key.
+    not_null: true
+
+  - name: LOT_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Lot the units in this box were received under (Shipbob), as returned. Null when
+      the item is not lot-tracked or the box has not been counted; some lot-tracked
+      items carry only a LOT_DATE. An attribute, not part of the key.
+
+  - name: LOT_DATE
+    datatype: TIMESTAMP_NTZ
+    description: Expiry or lot date of LOT_NUMBER (Shipbob). Null when not lot-tracked.
+
+  - name: QUANTITY
+    datatype: NUMBER
+    description: Units of the item the brand declared for this box (Shipbob).
+    not_null: true
+
+  - name: RECEIVED_QUANTITY
+    datatype: NUMBER
+    description: Units of the item the warehouse counted out of this box (Shipbob).
+    not_null: true
+
+  - name: STOWED_QUANTITY
+    datatype: NUMBER
+    description: Units of the item from this box the warehouse has put away (Shipbob).
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this run rebuilt the row.
+    not_null: true
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  # No dedupe in the rebuild: every element of every box's array is exactly one row.
+  - description: "One row per box item element"
+    statistic: count(*) - count(distinct user_id, wro_id, box_id, box_item_index)
+    statistic_conditions:
+      - '= 0'

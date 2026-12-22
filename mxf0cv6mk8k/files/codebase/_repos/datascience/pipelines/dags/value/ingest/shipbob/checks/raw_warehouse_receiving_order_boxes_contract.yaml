@@ -1,0 +1,78 @@
+table_uri: raw_shipbob.shipbob_raw_warehouse_receiving_order_boxes
+description: >-
+  Raw landing layer for the boxes chain of shipbob_ingest_warehouse_receiving_orders:
+  one row per GET /receiving/{id}/boxes record (a box on a warehouse receiving order),
+  carrying that box's latest payload including its items. Keyed on
+  (USER_ID, WRO_ID, BOX_ID). Each run refreshes the boxes of open orders and of orders
+  that changed in the lookback by replacing every row of each fetched order with what
+  ShipBob returned (ShipBob re-issues box ids when it reworks an order, so an upsert
+  would keep the retired ids). An order untouched for longer keeps the payload from
+  the last time it was fetched. RAW_SHIPBOB.SHIPBOB_WAREHOUSE_RECEIVING_ORDER_BOXES
+  and SHIPBOB_WAREHOUSE_RECEIVING_ORDER_BOX_ITEMS are the structured tables consumers
+  should query; both rebuild from this one.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Part of the raw key.
+    not_null: true
+
+  - name: WRO_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob warehouse receiving order the box was fetched under; joins to
+      SHIPBOB_WAREHOUSE_RECEIVING_ORDERS. Part of the raw key.
+    not_null: true
+
+  - name: BOX_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob box id, extracted from RAW_PAYLOAD. Part of the raw key. The fetch task
+      fails rather than landing a box without one.
+    not_null: true
+
+  - name: RAW_PAYLOAD
+    datatype: VARCHAR
+    description: Full record as returned by the API, stored as JSON text (PARSE_JSON on read).
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp for this row.
+    not_null: true
+
+statistics:
+  - description: "The load landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "No duplicate raw boxes (unique by user_id + wro_id + box_id)"
+    statistic: count(*) - count(distinct user_id, wro_id, box_id)
+    statistic_conditions:
+      - '= 0'
+
+custom:
+  - description: "a box id belongs to one receiving order"
+    sql: |
+      select count(*) = 0
+      from (
+          select box_id
+          from raw_shipbob.shipbob_raw_warehouse_receiving_order_boxes
+          group by 1
+          having count(distinct wro_id) > 1
+      )

@@ -1,0 +1,1 @@
+../../../common_files/eks_kubectl_provider.tf

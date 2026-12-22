@@ -1,0 +1,100 @@
+table_uri: proj_fulfilled_by_faire.fbf_sku_brand_inferred_intent
+description: >-
+  Brand inferred fulfillment intent, one row per live SKU (product option FOR_SALE or SALES_PAUSED, product
+  PUBLISHED) of a live, non-churned Fulfilled by Faire brand. Current state, rebuilt daily. Records how the
+  brand is choosing to fulfill each SKU (FAIRE or BRAND), inferred from warehouse presence, open WROs, brand
+  shipments and brand-side stock, not from anything the brand declared. NEW_BRAND and NEW_SKU mark SKUs too new
+  to judge. Daily history is in fbf_sku_brand_inferred_intent_snapshots. Rules and backtest are in the
+  methodology doc https://app.notion.com/p/4062efb5c25a81edb11dd436754f23fb.
+
+tags:
+  - fulfilled_by_faire
+  - fbf_fulfillment_intent
+
+owners:
+  - 'somsakul.somboon@faire.com'
+
+subject_matter_experts:
+  - 'somsakul.somboon@faire.com'
+
+columns:
+  - name: AS_OF_DS
+    datatype: DATE
+    description: Data date the rules were measured from, the latest ds in fbf_product_option_oos_daily at build time.
+  - name: PRODUCT_OPTION_TOKEN
+    datatype: VARCHAR
+    description: Product option (SKU) token. One row per token.
+  - name: PRODUCT_TOKEN
+    datatype: VARCHAR
+    description: Parent product token.
+  - name: BRAND_TOKEN
+    datatype: VARCHAR
+    description: Brand token (b_*).
+  - name: BRAND_NAME
+    datatype: VARCHAR
+    description: Brand name.
+  - name: BRAND_INFERRED_INTENT
+    datatype: VARCHAR
+    description: >-
+      FAIRE, BRAND, NEW_BRAND (brand live under 30 days) or NEW_SKU (SKU first for sale under 30 days). Never null.
+  - name: INTENT_RULE
+    datatype: VARCHAR
+    description: >-
+      Rule that set the intent, checked in order. NEW_BRAND, NEW_SKU, ON_HAND_OR_INBOUND (FAIRE), IN_WAREHOUSE_GRACE
+      (FAIRE, in the warehouse within grace_days), NEVER_SENT (BRAND), BRAND_SHIPPED_L7D (BRAND), BRAND_HAS_STOCK
+      (BRAND), DEFAULT (FAIRE). Snapshots before the brand-specific grace window read IN_WAREHOUSE_L45D (flat 45 days).
+  - name: BRAND_GO_LIVE_DATE
+    datatype: DATE
+    description: Start of the brand's first is_on_fbf period in brand_fulfillment_status_log. Drives NEW_BRAND.
+  - name: FIRST_FOR_SALE_DS
+    datatype: DATE
+    description: First date the SKU was for sale, falling back to option creation date. Drives NEW_SKU.
+  - name: STATE
+    datatype: VARCHAR
+    description: Product option state on as_of_ds, FOR_SALE or SALES_PAUSED.
+  - name: CONSOLIDATED_STATUS
+    datatype: VARCHAR
+    description: OOS taxonomy from fbf_product_option_oos_daily on as_of_ds (in_stock, OOS - ATS, OOS - preorder, OOS - not purchasable, untracked, inactive).
+  - name: IS_PREORDER
+    datatype: BOOLEAN
+    description: SKU is preorderable on as_of_ds. A never-sent preorder SKU still reads BRAND, filter on this to set it aside.
+  - name: FULFILLMENT_STRATEGY
+    datatype: VARCHAR
+    description: Current catalogs.product_option_fulfillment_strategy. FULFILLED_BY_FAIRE means ShipBob on hand above zero; null means never in ShipBob.
+  - name: HAS_OPEN_WRO
+    datatype: BOOLEAN
+    description: A WRO opened in the 60 days to as_of_ds, expected quantity above zero, not Completed or Cancelled.
+  - name: LAST_IN_WAREHOUSE_DATE
+    datatype: DATE
+    description: >-
+      Latest of a FULFILLED_BY_FAIRE strategy snapshot day, the creation date of a shipped, never-flipped FbF order,
+      and the completion date of a WRO that stowed units. Null means never in the warehouse.
+  - name: DAYS_SINCE_IN_WAREHOUSE
+    datatype: NUMBER
+    description: as_of_ds minus last_in_warehouse_date. Null when never in the warehouse.
+  - name: LAST_BRAND_SHIPPED_DATE
+    datatype: DATE
+    description: Latest ship date of a shipped, not cancelled FbB order containing the SKU.
+  - name: IS_BRAND_FULFILLABLE
+    datatype: BOOLEAN
+    description: fbf_product_option_oos_daily.is_fulfillable on as_of_ds (num_available at or above MOQ). False when untracked.
+  - name: L180D_GMV_USD
+    datatype: FLOAT
+    description: Trailing 180-day GMV of the SKU on as_of_ds, USD, from fbf_product_option_oos_daily.
+  - name: GRACE_DAYS
+    datatype: NUMBER
+    description: >-
+      Days out of the warehouse a SKU stays FAIRE as a restock gap. The brand's P95 restock time over restocks
+      completed in the 180 days to as_of_ds, floored at 30, when the brand has 10+ restocks; otherwise the same P95
+      across all live brands (60 when there are no restocks), floored at 30. Rounded up to whole days.
+  - name: GRACE_BASIS
+    datatype: VARCHAR
+    description: BRAND_P95 (brand has 10+ restocks in L180D) or PROGRAM_P95 (fewer, uses the all-brand P95).
+  - name: BRAND_RESTOCKS_L180D
+    datatype: NUMBER
+    description: >-
+      Completed FbF restocks at the brand in the 180 days to as_of_ds. A restock is a run of days off hand in the
+      strategy snapshot that ended back on hand.
+  - name: BUILT_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this rebuild ran.

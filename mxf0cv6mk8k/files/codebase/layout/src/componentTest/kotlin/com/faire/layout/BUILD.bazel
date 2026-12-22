@@ -1,0 +1,96 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//layout:detekt.bzl", "layout_detekt_test")
+load("//layout/bazel:component_test.bzl", "layout_component_test_faire")
+load("//layout/bazel:component_test_deps.bzl", "LAYOUT_COMPONENT_TEST_DEPS")
+
+kt_jvm_library(
+    name = "layout_component_test_support",
+    testonly = True,
+    srcs = ["LayoutComponentTestModule.kt"],
+    associates = [
+        "//layout/src/main/kotlin:layout",
+        "//layout/src/main/kotlin/com/faire/layout/persistence",
+    ],
+    visibility = ["//layout/src/componentTest/kotlin:__subpackages__"],
+    deps = LAYOUT_COMPONENT_TEST_DEPS + [
+        "//core/core-http/src/main/kotlin:core_http",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-localization/core-localization-api/src/main/kotlin:core_localization_api",
+        "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-persistence/src/main/kotlin:core_persistence",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//core/core-products/src/main/kotlin:core_products",
+        "//core/core-session/core-session-location-api/src/main/kotlin:core_session_location_api",
+        "//core/core-session/core-session-location-api/src/testFixtures/kotlin:core_session_location_api_test_fixtures",
+        "//core/core-settings/src/testFixtures/kotlin:core_settings",
+        "//core/core-test-infrastructure/core-test-infrastructure-api/src/testFixtures/kotlin:core_test_infrastructure_api",
+        "//misk-core/src/testFixtures/kotlin:misk_test_callbacks",
+        "//protos/src/main/proto/faire/money:faire_money_money_jar",
+        "@maven//:com_google_inject_guice",
+        "@maven//:com_squareup_misk_misk_action_scopes",
+        "@maven//:com_squareup_misk_misk_api",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:io_mockk_mockk_dsl_jvm",
+        "@maven//:org_joda_joda_money",
+    ],
+)
+
+_COMMON_DEPS_EXTRA = [
+    "@maven//:app_cash_wisp_wisp_deployment",
+    "@maven//:com_squareup_misk_misk_config",
+    "@maven//:com_squareup_misk_misk_testing",
+    "@maven//:jakarta_inject_jakarta_inject_api",
+    "//core/core-env/src/main/kotlin:core_env",
+    "//core/core-inject/src/main/kotlin:core_inject",
+    "//core/core-localization/core-localization-api/src/main/kotlin:core_localization_api",
+    "//core/core-localization/src/main/kotlin:core_localization",
+    "//core/core-logging/src/main/kotlin:core_logging",
+    "//misk-core/src/main/kotlin:misk_core",
+    "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+]
+
+layout_component_test_faire(
+    name = "layout_component_test",
+    srcs = glob(
+        ["*Test.kt"],
+        allow_empty = True,
+        exclude = [
+            "ServiceBindingTest.kt",
+            "StringsPropertiesTest.kt",
+        ],
+    ),
+    database = "crdb",
+    deps_extra = _COMMON_DEPS_EXTRA,
+    test_package = "com.faire.layout",
+)
+
+layout_component_test_faire(
+    name = "layout_strings_properties_test",
+    srcs = ["StringsPropertiesTest.kt"],
+    database = "crdb",
+    deps_extra = _COMMON_DEPS_EXTRA,
+    test_package = "com.faire.layout",
+    runtime_deps = ["//layout/layout-migrating/src/main/resources:layout_migrating_translations"],
+)
+
+# ServiceBindingTest boots the full LayoutAppModule Guice graph against a real CockroachDB
+# sidecar (via svcinit), unlike the fake-backed tests the "medium"/"moderate" component-test
+# defaults assume. It has started timing out in CI (recurring "TIMEOUT" on main/backend/layout,
+# even after automatic retry) as the app's module graph has grown, so it gets its own target
+# sized like a heavier boot test rather than sharing budget with the rest of the package.
+layout_component_test_faire(
+    name = "layout_service_binding_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["ServiceBindingTest.kt"],
+    critical_test_srcs = ["ServiceBindingTest.kt"],
+    database = "crdb",
+    deps_extra = _COMMON_DEPS_EXTRA,
+    test_package = "com.faire.layout",
+)
+
+layout_detekt_test(
+    srcs = glob(["**/*.kt"]),
+)

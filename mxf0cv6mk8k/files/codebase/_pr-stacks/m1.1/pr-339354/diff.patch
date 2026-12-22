@@ -1,0 +1,822 @@
+diff --git a/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel b/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel
+index 5d1b18173cfd3..51279c1e274b7 100644
+--- a/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel
++++ b/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel
+@@ -91,6 +91,7 @@ kt_jvm_component_test_faire(
+         "//core/core-observability/src/main/kotlin:distribution_metrics",
+         "//core/core-observability/src/main/kotlin:metric_base",
+         "//core/core-observability/src/testFixtures/kotlin:core_observability",
++        "//core/core-owned-tokens/src/testFixtures/kotlin:core_owned_tokens",
+         "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+         "//core/core-persistence/core-persistence-database-selector/src/main/kotlin:core_persistence_database_selector",
+         "//core/core-persistence/src/main/kotlin:core_persistence",
+@@ -105,9 +106,11 @@ kt_jvm_component_test_faire(
+         "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+         "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+         "//core/core-tracer/src/testFixtures/kotlin:core_tracer",
++        "//core/core-validation/src/main/kotlin:core_validation",
+         "//core/core-webserver/core-webserver-api/src/main/kotlin:core_webserver_api",
+         "//core/vendor/amazon/dynamodb/dynamodb-events/src/main/kotlin:dynamodb_events",
+         "//core/vendor/amazon/s3/src/main/kotlin:s3",
++        "//protos/src/main/proto/faire/event:faire_event_event_backfill_service_jar",
+         "//protos/src/main/proto/faire/event:faire_event_testing_test_event_payload_jar",
+         "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+         "@maven//:app_cash_backfila_backfila_embedded",
+diff --git a/core/core-events/src/componentTest/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfillTest.kt b/core/core-events/src/componentTest/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfillTest.kt
+new file mode 100644
+index 0000000000000..10819361548ec
+--- /dev/null
++++ b/core/core-events/src/componentTest/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfillTest.kt
+@@ -0,0 +1,496 @@
++package com.faire.core.event
++
++import app.cash.backfila.embedded.Backfila
++import app.cash.backfila.embedded.createDryRun
++import app.cash.backfila.embedded.createWetRun
++import com.faire.address.Country
++import com.faire.api.isBadRequest
++import com.faire.backfila.client.FakeFaireBackfilaModule
++import com.faire.common.Token
++import com.faire.common.TokenType.TEST_TYPE
++import com.faire.core.cache.UncachedWireAdapter
++import com.faire.core.cache.WireAdapter
++import com.faire.core.env.ConfigVars
++import com.faire.core.env.CoreConfigKey
++import com.faire.core.env.ServiceName
++import com.faire.core.event.PublishableEntityBackfillConstants.ALL_SERVICES_UNSAFE
++import com.faire.core.gson.BaseGsonTypeAdapterModule
++import com.faire.core.jobqueue.TestJobPublisherModule
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.localization.DateFormatter
++import com.faire.localization.NoopDateFormatter
++import com.faire.localization.NoopStringTranslatorModule
++import com.faire.owned_tokens.SimpleFakeOwnedTokenHandlerServiceModule
++import com.faire.persistence.DbTestEntity
++import com.faire.persistence.DbTestEntityTable
++import com.faire.persistence.FairePersistenceTestRule
++import com.faire.persistence.ReadSession
++import com.faire.persistence.Transactor
++import com.faire.persistence.bindDbEntity
++import com.faire.persistence.createYawnCriteria
++import com.faire.settings.DefaultSettingsModule
++import com.faire.test.DisableInjectorCache
++import com.faire.test.FaireTestRule
++import com.faire.test.RunJobs
++import com.faire.validation.interceptor.RealValidationExecutor
++import com.faire.validation.interceptor.ValidationExecutor
++import com.faire.yawn.criteria.builder.EntityYawnQueryBuilder
++import com.google.gson.Gson
++import jakarta.inject.Inject
++import org.assertj.core.api.Assertions.assertThat
++import org.assertj.core.api.Assertions.assertThatThrownBy
++import org.junit.Rule
++import org.junit.Test
++import kotlin.reflect.KClass
++
++private const val EXPOSED_ACTIVE_BY_COUNTRY_FILTER = "EXPOSED_ACTIVE_BY_COUNTRY"
++private const val EXPOSED_SKIP_ORPHANS_FILTER = "EXPOSED_SKIP_ORPHANS"
++private const val REMAPPED_EXPOSED_FILTER = "REMAPPED_EXPOSED"
++private const val CUSTOM_ID_TOKEN_FILTER = "CUSTOM_ID_TOKEN"
++private const val NON_PUBLISHABLE_FILTER = "NON_PUBLISHABLE"
++private const val ORPHAN_NAME_PREFIX = "orphan-"
++
++@TagProductArea(ProductArea.EVENTS)
++@DisableInjectorCache
++internal class TokenNamedPublishableEntityBackfillTest {
++    @get:Rule
++    var rule: FaireTestRule = FairePersistenceTestRule.Builder()
++        .extraModules(
++            TestEventsModule(),
++            RealEventPublisherModule(),
++            DefaultSettingsModule(),
++            TestJobPublisherModule(),
++            FakeFaireBackfilaModule,
++            BaseGsonTypeAdapterModule(),
++            NoopStringTranslatorModule,
++            SimpleFakeOwnedTokenHandlerServiceModule(),
++            TestPublishableEntityBackfillModule,
++            object : KAbstractModule() {
++                override fun configure() {
++                    binder().bindDbEntity<DbTestPublishableEntity>()
++                    binder().bindDbEntity<DbTestPublishableEntityWithRemappedToken>()
++                    binder().bindDbEntity<DbTestCustomIdTokenPublishableEntity>()
++                    install(PublishableEntityModule<DbTestPublishableEntity>())
++                    install(PublishableEntityModule<DbTestPublishableEntityWithRemappedToken>())
++                    install(PublishableEntityModule<DbTestCustomIdTokenPublishableEntity>())
++
++                    bind<DateFormatter>().to<NoopDateFormatter>()
++                    bind<WireAdapter>().to<UncachedWireAdapter>()
++                    bind<ValidationExecutor>().to<RealValidationExecutor>()
++                    bindSet<EventFilter> { }
++
++                    NamedEventBackfillFilterModule.bindFilter<ExposedActiveByCountryFilter>(
++                        binder(),
++                        EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                    )
++                    NamedEventBackfillFilterModule.bindFilter<ExposedSkipOrphansFilter>(
++                        binder(),
++                        EXPOSED_SKIP_ORPHANS_FILTER,
++                    )
++                    NamedEventBackfillFilterModule.bindFilter<RemappedExposedFilter>(
++                        binder(),
++                        REMAPPED_EXPOSED_FILTER,
++                    )
++                    NamedEventBackfillFilterModule.bindFilter<CustomIdTokenFilter>(
++                        binder(),
++                        CUSTOM_ID_TOKEN_FILTER,
++                    )
++                    NamedEventBackfillFilterModule.bindFilter<NonPublishableEntityFilter>(
++                        binder(),
++                        NON_PUBLISHABLE_FILTER,
++                    )
++                }
++            },
++        )
++        .build()
++
++    @Inject
++    private lateinit var eventBus: TestEventBus
++
++    @Inject
++    private lateinit var configVars: ConfigVars
++
++    @Inject
++    private lateinit var backfila: Backfila
++
++    @Inject
++    private lateinit var eventBackfillClient: FakeEventBackfillClient
++
++    @Inject
++    private lateinit var transactor: Transactor
++
++    @Inject
++    private lateinit var gson: Gson
++
++    @Test
++    @RunJobs
++    fun `filters DbExposedEntity rows using decoded proto params and publishes matching events`() {
++        createExposedEntity(name = "can-active", active = true, country = Country.CAN)
++        createExposedEntity(name = "can-inactive", active = false, country = Country.CAN)
++        createExposedEntity(name = "usa-active", active = true, country = Country.USA)
++
++        runBackfill(
++            filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++            filterParamsJson = """{"eventStreamName":"CAN"}""",
++            targetServiceName = ALL_SERVICES_UNSAFE,
++        )
++
++        val events = eventBus.takeEvents<TestPublishableEntityEvent>()
++        assertThat(events).extracting<String> { it.name }.containsExactly("can-active")
++        assertThat(events.single().emittingService).isEqualTo(ServiceName("test"))
++    }
++
++    @Test
++    @RunJobs
++    fun `backfills DbExposedEntity with remapped token SQL column`() {
++        createRemappedExposedEntity(name = "remapped-can", country = Country.CAN)
++        createRemappedExposedEntity(name = "remapped-usa", country = Country.USA)
++
++        runBackfill(
++            filterName = REMAPPED_EXPOSED_FILTER,
++            filterParamsJson = """{"eventStreamName":"CAN"}""",
++            targetServiceName = ALL_SERVICES_UNSAFE,
++        )
++
++        assertThat(eventBus.takeEvents<TestPublishableEntityEvent>())
++            .extracting<String> { it.name }
++            .containsExactly("remapped-can")
++    }
++
++    @Test
++    @RunJobs
++    fun `backfills non-exposed entity keyed by custom @Id token property`() {
++        val canToken = Token.generate<TEST_TYPE>()
++        val usaToken = Token.generate<TEST_TYPE>()
++        createCustomIdTokenEntity(name = "pref-can", country = Country.CAN, token = canToken)
++        createCustomIdTokenEntity(name = "pref-usa", country = Country.USA, token = usaToken)
++
++        runBackfill(
++            filterName = CUSTOM_ID_TOKEN_FILTER,
++            filterParamsJson = """{"eventStreamName":"CAN"}""",
++            targetServiceName = ALL_SERVICES_UNSAFE,
++        )
++
++        val event = eventBus.takeEvents<TestPublishableEntityEvent>().single()
++        assertThat(event.name).isEqualTo("pref-can")
++        assertThat(event.token).isEqualTo(canToken)
++    }
++
++    @Test
++    @RunJobs
++    fun `applies custom loadBatch override and skips empty filtered batches`() {
++        createExposedEntity(name = "keep-1", country = Country.CAN)
++        createExposedEntity(name = "${ORPHAN_NAME_PREFIX}skip-1", country = Country.CAN)
++        createExposedEntity(name = "${ORPHAN_NAME_PREFIX}skip-2", country = Country.USA)
++
++        runBackfill(
++            filterName = EXPOSED_SKIP_ORPHANS_FILTER,
++            filterParamsJson = """{"eventStreamName":"CAN"}""",
++            targetServiceName = ALL_SERVICES_UNSAFE,
++        )
++
++        assertThat(eventBus.takeEvents<TestPublishableEntityEvent>())
++            .extracting<String> { it.name }
++            .containsExactly("keep-1")
++
++        runBackfill(
++            filterName = EXPOSED_SKIP_ORPHANS_FILTER,
++            filterParamsJson = """{"eventStreamName":"USA"}""",
++            targetServiceName = "shipping-worker",
++        )
++
++        assertThat(eventBackfillClient.requests).isEmpty()
++    }
++
++    @Test
++    @RunJobs
++    fun `forwards excludedConsumerNames over RPC to target service`() {
++        configVars.overrideConfigValue(CoreConfigKey.AWS_REGION, "test-region")
++
++        val token = Token.generate<TEST_TYPE>()
++        createExposedEntity(name = "foo", country = Country.CAN, token = token)
++
++        runBackfill(
++            filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++            filterParamsJson = """{"eventStreamName":"CAN"}""",
++            targetServiceName = "shipping-worker",
++            excludedConsumerNames = " ConsumerA , ConsumerB , ",
++        )
++
++        assertThat(eventBus.takeEvents<TestPublishableEntityEvent>()).isEmpty()
++
++        val request = eventBackfillClient.requests.single()
++        assertThat(request.eventStreamName).isEqualTo("test-publishable-entities")
++        assertThat(request.excludedConsumerNames).containsExactlyInAnyOrder("ConsumerA", "ConsumerB")
++
++        val eventWrapper = gson.fromJson<EventWrapper<TestPublishableEntityEvent>>(
++            request.events.single(),
++            TestPublishableEntityEvent::class.eventWrapperType(),
++        )
++        assertThat(eventWrapper.event.name).isEqualTo("foo")
++        assertThat(eventWrapper.event.token).isEqualTo(token)
++    }
++
++    @Test
++    fun `rejects dry run`() {
++        assertThatThrownBy {
++            backfila.createDryRun<TokenNamedPublishableEntityBackfill>(
++                parameters = TokenNamedPublishableEntityBackfillParameters(
++                    filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                    filterParamsJson = """{"eventStreamName":"CAN"}""",
++                    targetServiceName = ALL_SERVICES_UNSAFE,
++                ),
++            ).execute()
++        }.isBadRequest(
++            "Dry-run is not supported for TokenNamedPublishableEntityBackfill. Run in wet-run mode with a small " +
++                "batch size to verify behavior before running at scale.",
++        )
++    }
++
++    @Test
++    fun `rejects unknown or blank filterName`() {
++        assertThatThrownBy {
++            runBackfill(
++                filterName = "DOES_NOT_EXIST",
++                filterParamsJson = """{"eventStreamName":"CAN"}""",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++            )
++        }.isBadRequest("Unknown named event backfill filter: DOES_NOT_EXIST")
++
++        assertThatThrownBy {
++            runBackfill(
++                filterName = "   ",
++                filterParamsJson = """{"eventStreamName":"CAN"}""",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++            )
++        }.isBadRequest("filterName is required.")
++    }
++
++    @Test
++    fun `rejects blank targetServiceName`() {
++        assertThatThrownBy {
++            runBackfill(
++                filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                filterParamsJson = """{"eventStreamName":"CAN"}""",
++                targetServiceName = "  ",
++            )
++        }.isBadRequest(
++            "targetServiceName is required. Specify a service name or use ALL_SERVICES_UNSAFE to publish to all services.",
++        )
++    }
++
++    @Test
++    fun `rejects excludedConsumerNames when targeting ALL_SERVICES_UNSAFE`() {
++        assertThatThrownBy {
++            runBackfill(
++                filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                filterParamsJson = """{"eventStreamName":"CAN"}""",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++                excludedConsumerNames = "ConsumerA",
++            )
++        }.isBadRequest("excludedConsumerNames is only supported when targeting a specific service")
++    }
++
++    @Test
++    fun `rejects invalid filterParamsJson and proto validation violations`() {
++        assertThatThrownBy {
++            runBackfill(
++                filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                filterParamsJson = "   ",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++            )
++        }
++            .isBadRequest()
++            .hasMessageContaining("filterParamsJson must not be blank")
++
++        assertThatThrownBy {
++            runBackfill(
++                filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                filterParamsJson = "{not-json",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++            )
++        }
++            .isBadRequest()
++            .hasMessageContaining("Invalid filterParamsJson for PostEventsRequest")
++
++        val tooManyConsumers = (1..51).joinToString(",") { "\"Consumer$it\"" }
++        assertThatThrownBy {
++            runBackfill(
++                filterName = EXPOSED_ACTIVE_BY_COUNTRY_FILTER,
++                filterParamsJson = """{"eventStreamName":"CAN","excludedConsumerNames":[$tooManyConsumers]}""",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++            )
++        }
++            .isBadRequest()
++            .hasMessageContaining("excludedConsumerNames: must be at most 50")
++    }
++
++    @Test
++    fun `rejects filter whose entityClass is not a PublishableEntity`() {
++        assertThatThrownBy {
++            runBackfill(
++                filterName = NON_PUBLISHABLE_FILTER,
++                filterParamsJson = """{"eventStreamName":"CAN"}""",
++                targetServiceName = ALL_SERVICES_UNSAFE,
++            )
++        }.isBadRequest("DbTestEntity is not a PublishableEntity")
++    }
++
++    private fun createExposedEntity(
++        name: String,
++        active: Boolean = true,
++        country: Country = Country.CAN,
++        token: Token<TEST_TYPE> = Token.generate(),
++    ) {
++        transactor.callPrimary { session ->
++            val entity = DbTestPublishableEntity()
++            entity.namedEntity.name = name
++            entity.active = active
++            entity.country = country
++            entity.token = token
++            session.save(entity)
++        }
++        eventBus.clearEvents<TestPublishableEntityEvent>()
++    }
++
++    private fun createRemappedExposedEntity(
++        name: String,
++        country: Country = Country.CAN,
++        token: Token<TEST_TYPE> = Token.generate(),
++    ) {
++        transactor.callPrimary { session ->
++            val entity = DbTestPublishableEntityWithRemappedToken()
++            entity.namedEntity.name = name
++            entity.active = true
++            entity.country = country
++            entity.token = token
++            session.save(entity)
++        }
++        eventBus.clearEvents<TestPublishableEntityEvent>()
++    }
++
++    private fun createCustomIdTokenEntity(
++        name: String,
++        country: Country = Country.CAN,
++        token: Token<TEST_TYPE> = Token.generate(),
++    ) {
++        transactor.callPrimary { session ->
++            val entity = DbTestCustomIdTokenPublishableEntity()
++            entity.productOptionToken = token
++            entity.name = name
++            entity.active = true
++            entity.country = country
++            session.save(entity)
++        }
++        eventBus.clearEvents<TestPublishableEntityEvent>()
++    }
++
++    private fun runBackfill(
++        filterName: String,
++        filterParamsJson: String,
++        targetServiceName: String,
++        excludedConsumerNames: String? = null,
++    ) {
++        val run = backfila.createWetRun<TokenNamedPublishableEntityBackfill>(
++            parameters = TokenNamedPublishableEntityBackfillParameters(
++                filterName = filterName,
++                filterParamsJson = filterParamsJson,
++                targetServiceName = targetServiceName,
++                excludedConsumerNames = excludedConsumerNames,
++            ),
++        )
++        run.batchSize = 100
++        run.execute()
++    }
++}
++
++private class ExposedActiveByCountryFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbTestPublishableEntity, Token<TEST_TYPE>, PostEventsRequest> {
++    override val name: String = EXPOSED_ACTIVE_BY_COUNTRY_FILTER
++    override val entityClass: KClass<DbTestPublishableEntity> = DbTestPublishableEntity::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbTestPublishableEntity, *> {
++        return session.createYawnCriteria(DbTestPublishableEntityTable) { entity ->
++            addEq(entity.active, true)
++            addEq(entity.country, Country.valueOf(params.eventStreamName!!))
++        }
++    }
++}
++
++private class ExposedSkipOrphansFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbTestPublishableEntity, Token<TEST_TYPE>, PostEventsRequest> {
++    override val name: String = EXPOSED_SKIP_ORPHANS_FILTER
++    override val entityClass: KClass<DbTestPublishableEntity> = DbTestPublishableEntity::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbTestPublishableEntity, *> {
++        return session.createYawnCriteria(DbTestPublishableEntityTable) { entity ->
++            addEq(entity.country, Country.valueOf(params.eventStreamName!!))
++        }
++    }
++
++    override fun loadBatch(
++        session: ReadSession,
++        keys: List<Token<TEST_TYPE>>,
++    ): List<DbTestPublishableEntity> {
++        return super.loadBatch(session, keys)
++            .filterNot { it.namedEntity.name.startsWith(ORPHAN_NAME_PREFIX) }
++    }
++}
++
++private class RemappedExposedFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbTestPublishableEntityWithRemappedToken, Token<TEST_TYPE>, PostEventsRequest> {
++    override val name: String = REMAPPED_EXPOSED_FILTER
++    override val entityClass: KClass<DbTestPublishableEntityWithRemappedToken> =
++        DbTestPublishableEntityWithRemappedToken::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbTestPublishableEntityWithRemappedToken, *> {
++        return session.createYawnCriteria(DbTestPublishableEntityWithRemappedTokenTable) { entity ->
++            addEq(entity.country, Country.valueOf(params.eventStreamName!!))
++        }
++    }
++}
++
++private class CustomIdTokenFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbTestCustomIdTokenPublishableEntity, Token<TEST_TYPE>, PostEventsRequest> {
++    override val name: String = CUSTOM_ID_TOKEN_FILTER
++    override val entityClass: KClass<DbTestCustomIdTokenPublishableEntity> =
++        DbTestCustomIdTokenPublishableEntity::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbTestCustomIdTokenPublishableEntity, *> {
++        return session.createYawnCriteria(DbTestCustomIdTokenPublishableEntityTable) { entity ->
++            addEq(entity.country, Country.valueOf(params.eventStreamName!!))
++        }
++    }
++}
++
++private class NonPublishableEntityFilter @Inject constructor() :
++    NamedEventBackfillFilter<DbTestEntity, Token<TEST_TYPE>, PostEventsRequest> {
++    override val name: String = NON_PUBLISHABLE_FILTER
++    override val entityClass: KClass<DbTestEntity> = DbTestEntity::class
++    override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++    override fun buildCriteria(
++        session: ReadSession,
++        params: PostEventsRequest,
++    ): EntityYawnQueryBuilder<DbTestEntity, *> {
++        return session.createYawnCriteria(DbTestEntityTable) { }
++    }
++}
+diff --git a/core/core-events/src/componentTest/resources/db/migration/v0001__test.sqm b/core/core-events/src/componentTest/resources/db/migration/v0001__test.sqm
+index ebf1c6a3b66b2..ca3b8f24f52be 100644
+--- a/core/core-events/src/componentTest/resources/db/migration/v0001__test.sqm
++++ b/core/core-events/src/componentTest/resources/db/migration/v0001__test.sqm
+@@ -76,6 +76,18 @@ CREATE TABLE test_publishable_entity_remapped_pk (
+   UNIQUE KEY unq_brand_token (brand_token)
+ );
+ 
++CREATE TABLE test_custom_id_token_publishable_entity (
++  product_option_token varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
++  version bigint,
++  active bit,
++  name varchar(255) NOT NULL,
++  country varchar(3),
++  created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  PRIMARY KEY (product_option_token),
++  KEY idx_updated_at (updated_at)
++);
++
+ CREATE TABLE test_publishable_and_replicated_entity (
+   id bigint PRIMARY KEY AUTO_INCREMENT,
+   token varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt b/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt
+index 20dced2cc850e..d149ce7c97c1e 100644
+--- a/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt
+@@ -8,6 +8,7 @@ object PublishableEntityBackfillModule : KAbstractModule() {
+     override fun configure() {
+         install(BackfillModule.create<PublishableEntityBackfill>())
+         install(BackfillModule.create<ExposedPublishableEntityBackfill>())
++        install(BackfillModule.create<TokenNamedPublishableEntityBackfill>())
+         install(BackfillModule.create<MakeMigratingPublishableEntityVersionGtSourceVersionBackfill>())
+         install(BackfillModule.create<MakeMigratingTokenKeyedEntityVersionGtSourceVersionBackfill>())
+         install(S3DatasourceBackfillModule.create<S3SourcedPublishableEntityBackfill>())
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfill.kt b/core/core-events/src/main/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfill.kt
+new file mode 100644
+index 0000000000000..15797c5bdaa3e
+--- /dev/null
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfill.kt
+@@ -0,0 +1,172 @@
++package com.faire.core.event
++
++import app.cash.backfila.client.Description
++import com.faire.api.requireRequest
++import com.faire.api.requireRequestNotNull
++import com.faire.backfila.client.BackfillConfig
++import com.faire.backfila.client.BaseBackfillConfig
++import com.faire.backfila.client.CreateBackfillConfig
++import com.faire.common.Token
++import com.faire.core.cache.WireAdapter
++import com.faire.core.common.NeverNotify
++import com.faire.core.event.PublishableEntityBackfillConstants.ALL_SERVICES_UNSAFE
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.DbEntity
++import com.faire.persistence.ReadSession
++import com.faire.persistence.Transactor
++import com.faire.persistence.entity_backfill.YawnKeyedBackfill
++import com.faire.yawn.criteria.builder.EntityYawnQueryBuilder
++import com.squareup.wire.Message
++import jakarta.inject.Inject
++import kotlin.reflect.full.isSubclassOf
++
++/**
++ * Backfila parameters for [TokenNamedPublishableEntityBackfill].
++ */
++data class TokenNamedPublishableEntityBackfillParameters(
++    @Description("Registered NamedEventBackfillFilter name (e.g. `BRAND_NON_DELETED_PRODUCTS`)")
++    val filterName: String,
++    @Description("JSON-encoded Wire proto parameters for the named filter")
++    val filterParamsJson: String,
++    @Description(
++        "Recipient service name (e.g., `shipping-worker`). " +
++            "Use `ALL_SERVICES_UNSAFE` to publish to all services (WARNING: can overwhelm downstream consumers).",
++    )
++    val targetServiceName: String,
++    @Description("Optional comma-separated consumer names on the target service to skip during event backfill")
++    val excludedConsumerNames: String? = null,
++) {
++    fun parsedExcludedConsumerNames(): Set<String> {
++        return excludedConsumerNames
++            ?.split(',')
++            ?.map { it.trim() }
++            ?.filter { it.isNotEmpty() }
++            ?.toSet()
++            ?: setOf()
++    }
++}
++
++/**
++ * Token-keyed [PublishableEntity] backfill driven by a source-service-registered [NamedEventBackfillFilter].
++ *
++ * Uses replica reads via `UnshardedPartitionProvider(transactor, useReplica = true)`, derives primary key metadata
++ * dynamically from the filter's entity class, validates and decodes JSON-encoded Wire proto parameters via
++ * [NamedEventBackfillFilterParamsDecoder], and forwards optional `excludedConsumerNames` through
++ * [PublishableEntityEventSubmitter].
++ *
++ * Dry-run is not supported because it would not provide useful validation.
++ */
++@TagProductArea(ProductArea.EVENTS)
++@NeverNotify
++class TokenNamedPublishableEntityBackfill @Inject internal constructor(
++    private val transactor: Transactor,
++    private val wireAdapter: WireAdapter,
++    private val publishableEntityEventSubmitter: PublishableEntityEventSubmitter,
++    private val filtersByName: Map<String, @JvmSuppressWildcards NamedEventBackfillFilter<*, *, *>>,
++    private val filterParamsDecoder: NamedEventBackfillFilterParamsDecoder,
++) : YawnKeyedBackfill<DbEntity, Token<*>, TokenNamedPublishableEntityBackfillParameters>(useReplica = true) {
++
++    override fun entityClass(
++        config: BaseBackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ): Class<DbEntity> {
++        return resolveFilter(config).entityClass.java as Class<DbEntity>
++    }
++
++    override fun primaryKeyName(): String = "token"
++
++    override fun primaryKeyName(
++        config: BaseBackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ): String = resolveFilter(config).primaryKey.columnName
++
++    override fun primaryKeyHibernateName(): String = "token"
++
++    override fun primaryKeyHibernateName(
++        config: BaseBackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ): String = resolveFilter(config).primaryKey.hibernateName
++
++    override fun validate(
++        config: BaseBackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ): CreateBackfillConfig {
++        val filter = resolveFilter(config)
++        requireRequest(filter.entityClass.isSubclassOf(PublishableEntity::class)) {
++            "${filter.entityClass.simpleName} is not a PublishableEntity"
++        }
++        requireRequest(config.parameters.targetServiceName.isNotBlank()) {
++            "targetServiceName is required. Specify a service name or use ALL_SERVICES_UNSAFE to publish to all services."
++        }
++        requireRequest(!config.dryRun) {
++            "Dry-run is not supported for TokenNamedPublishableEntityBackfill. Run in wet-run mode with a small " +
++                "batch size to verify behavior before running at scale."
++        }
++        val targetService = config.parameters.targetServiceName.takeUnless { it == ALL_SERVICES_UNSAFE }
++        requireRequest(targetService != null || config.parameters.parsedExcludedConsumerNames().isEmpty()) {
++            "excludedConsumerNames is only supported when targeting a specific service"
++        }
++        decodeFilterParams(filter, config.parameters.filterParamsJson)
++
++        return super.validate(config)
++    }
++
++    override fun criteria(
++        session: ReadSession,
++        config: BackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ): EntityYawnQueryBuilder<DbEntity, *> {
++        val filter = resolveFilter(config)
++        return buildFilterCriteria(filter, session, config.parameters.filterParamsJson)
++    }
++
++    override fun runBatch(
++        keys: List<Token<*>>,
++        config: BackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ) {
++        if (keys.isEmpty()) return
++
++        val filter = resolveFilter(config)
++        val events = transactor.callReplicaReadOnly { session ->
++            loadEntities(filter, session, keys)
++                .asSequence()
++                .map { (it as PublishableEntity<Event>).getEvent(wireAdapter) }
++                .toList()
++        }
++
++        val targetService = config.parameters.targetServiceName.takeUnless { it == ALL_SERVICES_UNSAFE }
++        publishableEntityEventSubmitter.publishEventsToService(
++            serviceName = targetService,
++            events = events,
++            excludedConsumerNames = config.parameters.parsedExcludedConsumerNames(),
++        )
++    }
++
++    private fun resolveFilter(
++        config: BaseBackfillConfig<TokenNamedPublishableEntityBackfillParameters>,
++    ): NamedEventBackfillFilter<*, *, *> {
++        val filterName = config.parameters.filterName
++        requireRequest(filterName.isNotBlank()) { "filterName is required." }
++        return requireRequestNotNull(filtersByName[filterName]) {
++            "Unknown named event backfill filter: $filterName"
++        }
++    }
++
++    private fun <M : Message<M, *>> decodeFilterParams(
++        filter: NamedEventBackfillFilter<*, *, M>,
++        filterParamsJson: String,
++    ): M = filterParamsDecoder.decodeAndValidate(filter, filterParamsJson)
++
++    private fun <E : DbEntity, M : Message<M, *>> buildFilterCriteria(
++        filter: NamedEventBackfillFilter<E, *, M>,
++        session: ReadSession,
++        filterParamsJson: String,
++    ): EntityYawnQueryBuilder<DbEntity, *> {
++        val decodedParams = filterParamsDecoder.decodeAndValidate(filter, filterParamsJson)
++        return filter.buildCriteria(session, decodedParams) as EntityYawnQueryBuilder<DbEntity, *>
++    }
++
++    private fun <E : DbEntity, Pkey : Any> loadEntities(
++        filter: NamedEventBackfillFilter<E, Pkey, *>,
++        session: ReadSession,
++        keys: List<Token<*>>,
++    ): List<E> {
++        return filter.loadBatch(session, keys as List<Pkey>)
++    }
++}
+diff --git a/core/core-events/src/testFixtures/kotlin/com/faire/core/event/DbTestCustomIdTokenPublishableEntity.kt b/core/core-events/src/testFixtures/kotlin/com/faire/core/event/DbTestCustomIdTokenPublishableEntity.kt
+new file mode 100644
+index 0000000000000..cf9a5f4f105ff
+--- /dev/null
++++ b/core/core-events/src/testFixtures/kotlin/com/faire/core/event/DbTestCustomIdTokenPublishableEntity.kt
+@@ -0,0 +1,57 @@
++package com.faire.core.event
++
++import com.faire.address.Country
++import com.faire.common.Token
++import com.faire.common.TokenType.TEST_TYPE
++import com.faire.core.cache.WireAdapter
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.DbTimestampedEntity
++import com.faire.persistence.Id
++import com.faire.yawn.YawnEntity
++import javax.persistence.Column
++import javax.persistence.Entity
++import javax.persistence.EnumType
++import javax.persistence.Enumerated
++import javax.persistence.Table
++import javax.persistence.Transient
++import javax.persistence.Version
++import javax.persistence.Id as JpaId
++
++@YawnEntity
++@TagProductArea(ProductArea.EVENTS)
++@Entity(name = "test_custom_id_token_publishable_entity")
++@Table(name = "test_custom_id_token_publishable_entity")
++internal class DbTestCustomIdTokenPublishableEntity internal constructor() :
++    DbTimestampedEntity(),
++    PublishableEntity<TestPublishableEntityEvent> {
++    @Transient
++    override val id: Id<DbTestCustomIdTokenPublishableEntity> = Id.of(0)
++
++    @JpaId
++    @Column(name = "product_option_token", updatable = false, nullable = false)
++    lateinit var productOptionToken: Token<TEST_TYPE>
++
++    @Column
++    @Version
++    override var version: Long = 0
++
++    @Column(nullable = false)
++    lateinit var name: String
++
++    @Column
++    var active: Boolean = true
++
++    @Column(length = 3)
++    @Enumerated(EnumType.STRING)
++    lateinit var country: Country
++
++    override fun getEvent(wireAdapter: WireAdapter): TestPublishableEntityEvent {
++        return TestPublishableEntityEvent(
++            name = name,
++            active = active,
++            country = country,
++            token = productOptionToken,
++        )
++    }
++}
+diff --git a/core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/YawnKeyedBackfill.kt b/core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/YawnKeyedBackfill.kt
+index bf321734d988c..4f3cc211a0eeb 100644
+--- a/core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/YawnKeyedBackfill.kt
++++ b/core/core-persistence/src/main/kotlin/com/faire/persistence/entity_backfill/YawnKeyedBackfill.kt
+@@ -17,11 +17,13 @@ import jakarta.inject.Inject
+  * such as a brand token that is the entity's primary key. Implementations name the key column with
+  * [primaryKeyName] and [primaryKeyHibernateName], and process each batch of keys in [runBatch].
+  */
+-abstract class YawnKeyedBackfill<E : DbEntity, K : Any, P : Any> : Backfill<E, K, P>() {
++abstract class YawnKeyedBackfill<E : DbEntity, K : Any, P : Any>(
++    private val useReplica: Boolean = false,
++) : Backfill<E, K, P>() {
+     @Inject
+     private lateinit var transactor: Transactor
+ 
+-    final override fun partitionProvider(): PartitionProvider = UnshardedPartitionProvider(transactor)
++    final override fun partitionProvider(): PartitionProvider = UnshardedPartitionProvider(transactor, useReplica)
+ 
+     override fun backfillCriteria(
+         session: ReadSession,

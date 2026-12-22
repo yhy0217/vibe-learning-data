@@ -1,0 +1,126 @@
+table_uri: raw_shipbob.shipbob_inventory
+description: >-
+  Shipbob inventory catalog (FAI: dimensions, weight, Cubiscan flag), structured
+  layer of shipbob_ingest_inventory. Rebuilt each run from
+  RAW_SHIPBOB.SHIPBOB_RAW_INVENTORY. IS_FRAGILE is not on this endpoint — see
+  SHIPBOB_PRODUCT_VARIANTS.PACKAGING_REQUIREMENT_NAME.
+  Temporary: slated to be sourced from the Faire backend rather than the Shipbob
+  API; supports the Fulfillment Finance models until then.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: INVENTORY_ID
+    datatype: VARCHAR
+    description: Shipbob inventory ID. Rebuild primary key.
+    not_null: true
+    unique: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database.
+      Not a Faire brand token.
+    not_null: true
+
+  - name: NAME
+    datatype: VARCHAR
+    description: Inventory item name.
+
+  - name: SKU
+    datatype: VARCHAR
+    description: >-
+      Merchant SKU; usually the Faire product_option token. Not a key — it collides
+      across and within brands, and one token can cover several items. See
+      docs/explanation/shipbob-inventory-keys.md.
+
+  - name: BARCODE
+    datatype: VARCHAR
+    description: Barcode, if set (empty string is common).
+
+  - name: IS_CASE
+    datatype: BOOLEAN
+    description: >-
+      True if the item is stored in cases. NOT the same as
+      SHIPBOB_PRODUCT_VARIANTS.FULFILLMENT_IS_CASE_PICK, which is about pick method —
+      the two disagree on thousands of items. Use this column for "is it a case".
+    not_null: true
+
+  - name: IS_LOT
+    datatype: BOOLEAN
+    description: True if the item is lot-tracked.
+    not_null: true
+
+  - name: DIMENSION_LENGTH
+    datatype: FLOAT
+    description: Length, in DIMENSION_UNIT.
+
+  - name: DIMENSION_WIDTH
+    datatype: FLOAT
+    description: Width, in DIMENSION_UNIT.
+
+  - name: DIMENSION_HEIGHT
+    datatype: FLOAT
+    description: Height, in DIMENSION_UNIT.
+
+  - name: DIMENSION_UNIT
+    datatype: VARCHAR
+    description: Unit for the dimension columns ('in' in all observed data).
+    not_null: true
+
+  - name: DIMENSIONS_VALIDATED
+    datatype: BOOLEAN
+    description: >-
+      True once dimensions have been validated by warehouse staff — i.e. a Cubiscan
+      event happened. 1:1 with SHIPBOB_PRODUCT_VARIANTS.DIMENSION_SOURCE in
+      ('ShipbobScan', 'SFNOps'), up to items scanned between the two API reads.
+    not_null: true
+
+  - name: DIMENSIONS_IS_LOCKED
+    datatype: BOOLEAN
+    description: True if dimensions are locked against automatic recalculation.
+    not_null: true
+
+  - name: WEIGHT_VALUE
+    datatype: FLOAT
+    description: Weight, in WEIGHT_UNIT.
+
+  - name: WEIGHT_UNIT
+    datatype: VARCHAR
+    description: Unit for WEIGHT_VALUE ('oz' in all observed data).
+    not_null: true
+
+  - name: VARIANT_IS_ACTIVE
+    datatype: BOOLEAN
+    description: True if the variant is active and fulfillable.
+
+  - name: VARIANT_IS_BUNDLE
+    datatype: BOOLEAN
+    description: True if the item is a bundle.
+
+  - name: VARIANT_IS_DIGITAL
+    datatype: BOOLEAN
+    description: True if the item is digital (no physical fulfillment).
+
+  - name: HAZMAT_IS_HAZMAT
+    datatype: BOOLEAN
+    description: True if classified as hazardous material.
+
+  - name: HAZMAT_VALIDATED
+    datatype: BOOLEAN
+    description: True if the hazmat classification has been confirmed.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Load timestamp for this row; freshness SLA candidate.
+    not_null: true

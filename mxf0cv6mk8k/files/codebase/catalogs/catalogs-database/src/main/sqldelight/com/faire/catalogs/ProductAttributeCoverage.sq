@@ -1,0 +1,25 @@
+getProductOptionsMissingAttributeCountDataForBrand:
+SELECT
+    COUNT(*) AS totalNumOfProductOptions,
+    COUNT(
+        CASE
+            WHEN po.global_trade_item_number IS NULL THEN 1
+        END
+    ) AS numOfProductOptionsMissingGtin,
+    COUNT(
+        CASE
+            WHEN
+                p.made_in_country IS NULL
+                OR pm.weight IS NULL
+                OR pm.length IS NULL
+                OR pm.width IS NULL
+                OR pm.height IS NULL
+                THEN 1
+        END
+    ) AS numOfProductOptionsMissingWeightDimensionOrCountry
+FROM products p
+JOIN product_options po ON po.product_token = p.token
+JOIN physical_measurements pm ON pm.id = po.physical_measurements_id
+WHERE p.brand_token = :brandToken
+  AND p.lifecycle_state = 'PUBLISHED'
+  AND po.lifecycle_state = 'PUBLISHED';

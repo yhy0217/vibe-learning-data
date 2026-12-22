@@ -1,0 +1,79 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/backend_shipping/shipment_issues_api.proto";
+import "faire/common/token.proto";
+import "faire/money/money.proto";
+import "faire/proto-extensions/protobuf.proto";
+import "faire/shipments/core_shipments/shipments.proto";
+import "faire/shipping/create_update_shipments.proto";
+import "faire/shipping/shipment_event_data.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+message DismissShipmentIssuesRpcRequest {
+  repeated string shipmentTokens = 1 [(.faire.common.tokenType) = SHIPMENT];
+  optional faire.shipping.ShipmentIssueType issueType = 2;
+}
+
+message DismissShipmentIssuesRpcResponse {
+  // JSON-serialized array of ShipmentIssueEvent for the dismissed issues.
+  // Null when no issues were dismissed.
+  optional string shipmentIssueEventsJson = 1;
+}
+
+message CancelShipmentsRpcRequest {
+  optional string brandOrderToken = 1 [(.faire.common.tokenType) = BRAND_ORDER];
+  repeated string shipmentTokens = 2 [(.faire.common.tokenType) = SHIPMENT];
+  optional bool allowShipmentsThatNeverShipped = 3;
+}
+
+message CancelShipmentsRpcResponse {}
+
+// Batched entry point for advancing shipments through the ShipmentStateMachine. All
+// shipments are advanced in a single shipping-service transaction.
+message AdvanceShipmentsRpcRequest {
+  repeated ShipmentToAdvance shipments = 1;
+}
+
+message AdvanceShipmentsRpcResponse {
+  // One ShipmentEventData per shipment in the request, returned in input order.
+  repeated ShipmentEventData shipmentEvents = 1;
+}
+
+// Per-shipment payload inside an AdvanceShipmentsRpcRequest.
+message ShipmentToAdvance {
+  optional string shipmentToken = 1 [(.faire.common.tokenType) = SHIPMENT];
+
+  optional indigofair.data.ShipmentState.State targetState = 2;
+
+  optional int64 timestampMillis = 3 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+}
+
+message FinalizeShipmentCostsRpcRequest {
+  // Brand order context for logging.
+  optional string brandOrderToken = 1 [(.faire.common.tokenType) = BRAND_ORDER];
+
+  // Shipment tokens that should be state-advanced (SHIPMENT_COSTS_FINALIZED / DELIVERED).
+  repeated string shipmentTokens = 2 [(.faire.common.tokenType) = SHIPMENT];
+
+  // Per-shipment cost / tracking writes applied via the standard updateShipment flow.
+  repeated ShipmentToUpdate shipmentUpdates = 3;
+
+  // Faire-cost writes, applied before state advancement - populate for 3PB only.
+  repeated FaireCostsByShipmentToken faireCostsByShipmentToken = 4;
+}
+
+message FinalizeShipmentCostsRpcResponse {
+  // One ShipmentEventData per ShipmentToUpdate in the request, returned in input order.
+  repeated ShipmentEventData shipmentEvents = 1;
+}
+
+message FaireCostsByShipmentToken {
+  optional string shipmentToken = 1 [(.faire.common.tokenType) = SHIPMENT];
+  optional indigofair.data.FaireMoney faireCostInBrandCurrency = 2;
+  optional indigofair.data.FaireMoney faireCostInUsd = 3;
+}

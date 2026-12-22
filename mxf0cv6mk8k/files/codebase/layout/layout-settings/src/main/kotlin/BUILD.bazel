@@ -1,0 +1,82 @@
+load("//bazel/detekt:faire_detekt_service.bzl", "faire_detekt_service_default_main_sources_jar")
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+load("//layout:detekt.bzl", "layout_detekt_main")
+
+_SETTING_DEPS = [
+    "//core/core-session/core-session-api/src/main/kotlin:core_session_api",
+    "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+    "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+]
+
+_BRAND_PAGE_SRCS = ["com/faire/layout/LayoutBrandPageSettings.kt"]
+
+_CRITICAL_RESTOCKS_SRCS = [
+    "com/faire/layout/CriticalRestocksThresholds.kt",
+    "com/faire/layout/LayoutCriticalRestocksSettings.kt",
+]
+
+_HOME_FEED_SRCS = ["com/faire/layout/LayoutHomeFeedSettings.kt"]
+
+_SETTING_TARGETS = [
+    ":layout_brand_page_settings",
+    ":layout_critical_restocks_settings",
+    ":layout_home_feed_settings",
+    ":layout_settings",
+]
+
+kt_jvm_library_with_faire_plugins(
+    name = "layout_all_settings",
+    srcs = [],
+    visibility = ["//layout/layout-settings:__pkg__"],
+    exports = _SETTING_TARGETS,
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "layout_settings",
+    srcs = glob(
+        ["**/*.kt"],
+        exclude = _BRAND_PAGE_SRCS + _CRITICAL_RESTOCKS_SRCS + _HOME_FEED_SRCS,
+    ),
+    visibility = ["//visibility:public"],
+    deps = _SETTING_DEPS + [
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-mobile-settings/src/main/kotlin:discovery_app_holdout_setting",
+        "//protos/src/main/proto/faire/layout:faire_layout_stores_like_yours_arm_jar",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "layout_brand_page_settings",
+    srcs = _BRAND_PAGE_SRCS,
+    visibility = ["//layout:__subpackages__"],
+    deps = _SETTING_DEPS + [
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//protos/src/main/proto/indigofair:indigofair_sdui_core_layout_data_jar",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "layout_critical_restocks_settings",
+    srcs = _CRITICAL_RESTOCKS_SRCS,
+    visibility = ["//layout:__subpackages__"],
+    deps = _SETTING_DEPS + [
+        "//protos/src/main/proto/faire/homepage:faire_homepage_critical_restocks_config_jar",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "layout_home_feed_settings",
+    srcs = _HOME_FEED_SRCS,
+    visibility = ["//layout:__subpackages__"],
+    deps = _SETTING_DEPS,
+)
+
+layout_detekt_main(
+    classpath_targets = _SETTING_TARGETS,
+    extra_srcjars = [
+        faire_detekt_service_default_main_sources_jar(":layout_brand_page_settings"),
+        faire_detekt_service_default_main_sources_jar(":layout_critical_restocks_settings"),
+        faire_detekt_service_default_main_sources_jar(":layout_home_feed_settings"),
+    ],
+    main_kt_jvm_library = ":layout_settings",
+)

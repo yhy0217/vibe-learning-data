@@ -1,0 +1,17 @@
+-- ProductManager image matching is parent-scoped: product images are keyed by product token and option images are
+-- keyed by option token. Keeping the reads split lets callers avoid loading every option parent when the update mask
+-- only touches product images or a small selected option set.
+fetchProductImageTokens:
+
+SELECT product_image_joins.product_token AS token, product_image_joins.image_token AS imageToken
+FROM product_image_joins
+WHERE product_image_joins.product_token = :productToken;
+
+fetchSelectedOptionImageTokens:
+
+SELECT product_options.token AS token, product_option_image_joins.image_token AS imageToken
+FROM product_options
+JOIN product_option_image_joins
+  ON product_options.token = product_option_image_joins.product_option_token
+WHERE product_options.product_token = :productToken
+AND product_options.token IN :productOptionTokens;

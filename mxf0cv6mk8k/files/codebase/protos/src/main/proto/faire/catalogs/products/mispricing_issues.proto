@@ -1,0 +1,290 @@
+syntax = "proto2";
+
+package indigofair.data;
+
+import "faire/api_elements/api_elements.proto";
+import "faire/common/token.proto";
+import "faire/core-data-storage/data_storage.proto";
+import "faire/money/money.proto";
+import "faire/products/products_core.proto";
+import "faire/proto-extensions/validation.proto";
+
+option java_generic_services = true;
+option java_package = "com.faire.proto.data.product.pricing";
+
+message ListMispricingIssuesFilters {
+  enum EgregiousFilter {
+    EGREGIOUS_FILTER_UNKNOWN = 0; // Treated as BOTH.
+    BOTH = 1;
+    EGREGIOUS_ONLY = 2;
+    NON_EGREGIOUS_ONLY = 3;
+  }
+
+  enum IssueType {
+    ISSUE_TYPE_UNKNOWN = 0; // Treated as OVERPRICED for the existing overpricing surface.
+    OVERPRICED = 1;
+    UNDERPRICED = 2;
+  }
+}
+
+message ListMispricingIssuesResponse {
+  repeated ProductWithMispricingIssues productsWithMispricingIssues = 1;
+  optional indigofair.data.PaginationData paginationData = 2;
+  optional int32 totalProductCount = 3;
+}
+
+message ProductWithMispricingIssues {
+  optional string token = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string name = 2;
+  optional indigofair.data.Product.LifecycleState lifecycleState = 3;
+  repeated ProductOptionWithMispricingIssue productOptionsWithMispricingIssue = 4;
+  optional Image productImage = 5;
+}
+
+message ProductOptionWithMispricingIssue {
+  optional ProductOption productOption = 1;
+  optional MispricingIssue mispricingIssue = 2;
+}
+
+enum MispricingIssueSource {
+  MISPRICING_ISSUE_SOURCE_UNKNOWN = 0;
+  BRAND_WEBSITE = 1;
+  SHOPIFY_INTEGRATION = 2;
+  AMAZON = 3;
+}
+
+message MispricingIssue {
+  enum MispricingIssueStatus {
+    reserved 7, 8;
+    reserved "APPEAL_ACCEPTED", "APPEAL_REJECTED";
+
+    MISPRICING_ISSUE_STATUS_UNKNOWN = 0;
+    PENDING = 1;
+    RESOLVED = 2;
+    REVIEW_REQUIRED = 3;
+    REJECTED = 4;
+    INVALID = 5;
+    APPEALED = 6;
+    STALE = 9;
+  }
+
+  optional indigofair.data.FaireMoney referenceMsrp = 1;
+  optional MispricingIssueStatus status = 2;
+  optional string productUniverseProductOptionPriceToken = 3 [(.faire.common.tokenType) = PRODUCT_UNIVERSE_PRODUCT_OPTION_PRICE];
+  optional SubmitMispricingFeedbackRequest.MispricingFeedbackReason rejectReason = 4;
+  optional string rejectReasonProductUrl = 5;
+  optional string rejectReasonText = 6;
+  optional bool isEgregious = 7;
+  optional int64 readyForActionsDueAt = 8;
+  optional MispricingIssueSource source = 9;
+  // Whether this row meets the criteria for MSRP visibility downranking, per
+  // MsrpDownrankEligibilityResolver.isDownrankEligible. This mirrors the criteria used by the
+  // data science downranking pipeline; it is not a read of applied downrank state, so a row can
+  // be eligible without the pipeline having acted on it yet. Drives the brand-facing
+  // "will / will not lose visibility" copy variant; consumers must not re-derive this from
+  // readyForActionsDueAt.
+  optional bool isDownrankEligible = 10;
+  // Submission time of the latest appeal covering this row
+  // (msrp_violation_appeals.created_at), set only for appeal-state rows.
+  // Display only — isDownrankEligible is the decision signal.
+  optional int64 appealSubmittedAt = 11;
+}
+
+message SubmitMispricingFeedbackRequest {
+  enum MispricingFeedbackReason {
+    MISPRICING_FEEDBACK_REASON_UNKNOWN = 0;
+    DONT_WANT_MSRP_TO_MATCH_WEBSITE = 1;
+    REFERENCE_PRICES_NOT_ACCURATE = 2;
+    NO_TIME_TO_REVIEW = 3;
+    MISPRICING_FEEDBACK_REASON_OTHER = 4;
+    MISPRICING_PRICE_ALERTS_USEFUL = 5;
+    MISPRICING_WILL_DO_LATER = 6;
+    WILL_CHANGE_ON_WEBSITE = 7;
+    PRODUCTS_DONT_MATCH_WEBSITE = 8;
+    DIFFERENT_PRICING_STRATEGY_ON_FAIRE = 9;
+    DETECTED_PRICE_IS_WHOLESALE = 10;
+    DETECTED_PRICE_IS_PROMOTIONAL = 11;
+  }
+
+  repeated MispricingFeedbackReason reasons = 1;
+  optional string textReason = 2;
+  // DEPRECATED — V2 uses productUniverseProductOptionPriceTokens. The V1 service implementation drops this field.
+  repeated string productOptionTokens = 3 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional string productUrl = 4;
+  repeated string productUniverseProductOptionPriceTokens = 5 [(.faire.common.tokenType) = PRODUCT_UNIVERSE_PRODUCT_OPTION_PRICE];
+}
+
+message SubmitMispricingFeedbackResponse {}
+
+message RejectMispricingIssueRequest {
+  message MispricingIssueFeedbackEntry {
+    optional string productUniverseProductOptionPriceToken = 1 [(.faire.common.tokenType) = PRODUCT_UNIVERSE_PRODUCT_OPTION_PRICE];
+    optional string productUrl = 2 [(faire.validation.maxLength) = 2048];
+  }
+
+  repeated string productUniverseProductOptionPriceTokens = 1 [(.faire.common.tokenType) = PRODUCT_UNIVERSE_PRODUCT_OPTION_PRICE];
+  repeated SubmitMispricingFeedbackRequest.MispricingFeedbackReason reasons = 2;
+  optional string textReason = 3;
+  repeated MispricingIssueFeedbackEntry issueFeedbackEntries = 4;
+}
+
+message RejectMispricingIssueResponse {}
+
+message AppealAllMispricingIssuesRequest {
+  message MispricingIssueFeedbackEntry {
+    optional string productUniverseProductOptionPriceToken = 1 [(.faire.common.tokenType) = PRODUCT_UNIVERSE_PRODUCT_OPTION_PRICE];
+    optional string productUrl = 2 [(faire.validation.maxLength) = 2048];
+  }
+
+  repeated SubmitMispricingFeedbackRequest.MispricingFeedbackReason reasons = 1;
+  optional string textReason = 2;
+  repeated MispricingIssueFeedbackEntry issueFeedbackEntries = 3 [(faire.validation.maxSize) = 20];
+}
+
+message AppealAllMispricingIssuesResponse {
+  optional int32 processedIssueCount = 1;
+}
+
+enum RequiredMispricingFeedbackField {
+  REQUIRED_MISPRICING_FEEDBACK_FIELD_UNKNOWN = 0;
+  TEXT_REASON = 1;
+  PRODUCT_URL = 2;
+}
+
+message MispricingRejectReasonRequiredFields {
+  optional SubmitMispricingFeedbackRequest.MispricingFeedbackReason reason = 1;
+  repeated RequiredMispricingFeedbackField requiredFields = 2;
+}
+
+message MispricingRejectRequiredFieldsConfig {
+  repeated MispricingRejectReasonRequiredFields reasonRequiredFields = 1;
+}
+
+message SeedMispricingDataRequest {
+  option deprecated = true;
+
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  // Status to apply to every seeded row.
+  // Defaults to PENDING (current behavior).
+  optional MispricingIssue.MispricingIssueStatus seedStatus = 2;
+  // Number of seeded rows to mark as egregious.
+  // Defaults to 0 (current behavior).
+  optional int32 egregiousCount = 3 [(faire.validation.minValue) = 0];
+  // Defaults to 120 (current behavior).
+  optional int32 count = 4 [(faire.validation.minValue) = 1];
+  // Epoch millis to apply to ready_for_actions_at.
+  // Defaults to the current time.
+  optional int64 readyForActionsAt = 5 [(faire.validation.minValue) = 0];
+  // Whether to seed overpriced rows (reference_msrp below retail) or underpriced rows
+  // (reference_msrp above retail). Defaults to OVERPRICED (current behavior).
+  optional ListMispricingIssuesFilters.IssueType issueType = 6;
+  // When true, published USD options that already have matching mispricing issue rows are skipped
+  // instead of receiving another seed row. Defaults to true. Set to false to allow duplicate rows
+  // on options that already have issues.
+  optional bool skipOptionsWithExistingIssues = 7;
+  // Only used when skip_options_with_existing_issues is true. Defines which existing rows cause an
+  // option to be excluded. The lookback window is PENDING_PRICE_LOOKBACK_DAYS (catalogs setting,
+  // default 30 days): only rows with captured_at on or after (now - lookback days) are considered.
+  // When empty, any issue row for the option within that window counts as existing.
+  // When non-empty, only rows whose status is in this list and within that window count as existing.
+  repeated MispricingIssue.MispricingIssueStatus existingIssueStatusCriteria = 8;
+  // Source to apply to every seeded row. Defaults to BRAND_WEBSITE (current behavior).
+  optional MispricingIssueSource source = 9;
+}
+
+message SeedMispricingDataResponse {
+  option deprecated = true;
+
+  optional int32 recordsCreated = 1;
+  repeated string productOptionTokens = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}
+
+// Staging-only. Seeds MSRP mispricing issues through the same creation gates as real ingestion,
+// so issues for brands with a cooldown or exemption are skipped and reported.
+message SeedMsrpViolationsRequest {
+  enum Path {
+    PATH_UNKNOWN = 0;
+    // One create per issue, following MSRP_ISSUE_COOLDOWN_GATE_MODE like the violation stream.
+    STREAM = 1;
+    // One brand batch, which always enforces cooldowns and exemptions.
+    BRAND_BATCH = 2;
+  }
+
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  // Required.
+  optional Path path = 2;
+  // Defaults to 120.
+  optional int32 count = 3 [(faire.validation.minValue) = 1];
+  // Defaults to 0.
+  optional int32 egregiousCount = 4 [(faire.validation.minValue) = 0];
+  // Defaults to OVERPRICED.
+  optional ListMispricingIssuesFilters.IssueType issueType = 5;
+  // Defaults to BRAND_WEBSITE.
+  optional MispricingIssueSource source = 6;
+  // PENDING or REVIEW_REQUIRED. Defaults to PENDING.
+  optional MispricingIssue.MispricingIssueStatus seedStatus = 7;
+  // Defaults to seed_<epochMillis>, so a rerun does not collide with an earlier run.
+  optional string canonicalCrawlToken = 8 [(faire.validation.maxLength) = 255];
+  // BRAND_BATCH only: open the brand's issue cycle for the created issues, which puts the brand in a
+  // cooldown. Defaults to false.
+  optional bool openCycle = 9;
+  // Requires openCycle. Stamps the opened cycle's action_deadline_at at now plus this many minutes (negative
+  // for a deadline in the past), and ready_for_actions_at on the created issues at the matching outreach time.
+  // Only newly created issues are stamped, so a rerun that reuses a canonicalCrawlToken does not restamp existing
+  // ones. Bounded to about 10 years either way. Omit to leave the cycle unstamped.
+  optional int64 actionDeadlineOffsetMinutes = 10 [
+    (faire.validation.minValue) = -5256000,
+    (faire.validation.maxValue) = 5256000
+  ];
+  // Backdates capturedAt of the created issues by this many days. Defaults to 0.
+  optional int32 capturedDaysAgo = 11 [(faire.validation.minValue) = 0];
+}
+
+message SeedMsrpViolationsResponse {
+  optional int32 createdCount = 1;
+  // Skip reason name, e.g. BrandProgramBlocked or DuplicateIssue, to the number of issues skipped for it.
+  map<string, int32> skippedCountByReason = 2;
+  // Programs named by BrandProgramBlocked skips.
+  repeated string blockedPrograms = 3;
+  repeated string createdProductOptionTokens = 4 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  // BRAND_BATCH only, when a cycle was opened.
+  optional string cycleToken = 5 [(.faire.common.tokenType) = BRAND_PRICING_ISSUE_CYCLE];
+}
+
+// Temporary staging/prerelease-only endpoint used to fire every MSRP enforcement Braze event with
+// mock data for a single brand so designers can preview the rendered emails.
+message SendMsrpEnforcementTestEmailsRequest {
+  enum EmailType {
+    EMAIL_TYPE_UNKNOWN = 0;
+    OUTREACH = 1;
+    REMINDER_FIRST = 2;
+    PRODUCTS_DOWNRANKED = 3;
+    APPEAL_REJECTED_BEFORE_DOWNRANKING = 4;
+    APPEAL_REJECTED_AFTER_DOWNRANKING = 5;
+    APPEAL_ACCEPTED_NOT_FLAGGED_BY_MISTAKE = 6;
+    APPEAL_ACCEPTED_FLAGGED_BY_MISTAKE = 7;
+    APPEAL_ACCEPTED_NOT_FLAGGED_BY_MISTAKE_RESTORATION_EXPECTED = 9;
+    APPEAL_ACCEPTED_FLAGGED_BY_MISTAKE_RESTORATION_EXPECTED = 10;
+    RECURRING_REMINDER = 8;
+  }
+
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional MispricingIssueSource source = 2;
+  repeated EmailType emailTypes = 3;
+  optional bool previewOnly = 4;
+  optional int64 egregiousPendingIssuesCount = 5 [(faire.validation.minValue) = 0];
+  optional int64 nonEgregiousPendingIssuesCount = 6 [(faire.validation.minValue) = 0];
+  optional int32 upcomingDueOffsetDays = 7 [(faire.validation.minValue) = 0];
+  optional int32 pastDueOffsetDays = 8 [(faire.validation.minValue) = 0];
+}
+
+message SendMsrpEnforcementTestEmailsResponse {
+  message PreviewedEvent {
+    optional string eventDescription = 1;
+    optional string payloadJson = 2;
+  }
+
+  // Human-readable description of each Braze event that was fired (one per email/variant sent).
+  repeated string sentEvents = 1;
+  repeated PreviewedEvent previewedEvents = 2;
+}

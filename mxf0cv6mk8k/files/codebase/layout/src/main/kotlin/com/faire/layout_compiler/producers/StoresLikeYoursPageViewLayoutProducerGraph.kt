@@ -1,0 +1,34 @@
+package com.faire.layout_compiler.producers
+
+import com.faire.core.logging.TagProductArea
+import com.faire.core.logging.proto.ProductArea
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubBrandsProducerRecommender
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubMatchesCandidatesProducer
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubMatchesYourStyleProducerRecommender
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubPopularNearYouCandidatesProducer
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubPopularNearYouProducerRecommender
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubProductsProducer
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubTopReorderedCandidatesProducer
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubTopReorderedProductsProducerRecommender
+import com.faire.layout.stores_like_yours.StoresLikeYoursHubTopStockedCategoriesProducerRecommender
+import com.faire.producers.api.Dependency
+import com.faire.producers.api.ProducerGraph
+
+/**
+ * Per-compiler [ViewLayoutProducerGraph] for
+ * [com.faire.layout.stores_like_yours.StoresLikeYoursPageLayoutCompiler].
+ */
+@ProducerGraph
+@TagProductArea(ProductArea.LOGGED_IN_HOMEPAGE)
+@LayoutCompilerExecutor
+@Dependency(BaseLayoutCompilerSubgraph::class)
+@Dependency(StoresLikeYoursHubTopReorderedCandidatesProducer::class)
+@Dependency(StoresLikeYoursHubPopularNearYouCandidatesProducer::class)
+@Dependency(StoresLikeYoursHubMatchesCandidatesProducer::class)
+@Dependency(StoresLikeYoursHubProductsProducer::class)
+@Dependency(StoresLikeYoursHubTopStockedCategoriesProducerRecommender::class)
+@Dependency(StoresLikeYoursHubTopReorderedProductsProducerRecommender::class)
+@Dependency(StoresLikeYoursHubPopularNearYouProducerRecommender::class)
+@Dependency(StoresLikeYoursHubMatchesYourStyleProducerRecommender::class)
+@Dependency(StoresLikeYoursHubBrandsProducerRecommender::class)
+internal interface StoresLikeYoursPageViewLayoutProducerGraph : ViewLayoutProducerGraph

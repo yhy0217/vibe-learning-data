@@ -1,0 +1,229 @@
+table_uri: core_value.fulfillment_slot_locations
+description: >-
+  ShipBob warehouse storage locations (bins, shelves, pallets) as a Type 2 dimension,
+  with one row per location version over a [VALID_FROM, VALID_TO) window. Only locations
+  that have held stock at least once appear, so never use it to count capacity or find
+  empty locations.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+
+where: fulfillment_slot_location_key != '-1'
+
+columns:
+  - name: FULFILLMENT_SLOT_LOCATION_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key for one location version, md5 of SHIPBOB_SHELF_ID and VALID_FROM.
+      Opaque: join on it, never compare it to an id.
+    not_null: true
+    unique: true
+
+  - name: SHIPBOB_SHELF_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob's id for the location, one per physical slot or container. The natural
+      id shared by all of a location's versions.
+    not_null: true
+
+  - name: BIN_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Human-readable warehouse address of the location, such as P-01-A-112-B-1603 or
+      RCV_1ZQLNA. A change opens a new version.
+    not_null: true
+
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: >-
+      Fulfillment center the location is in; joins to core_value.fulfillment_centers.
+      '-1' when SHIPBOB_FC_ID is not in that table. A change opens a new version.
+    not_null: true
+
+  - name: SHIPBOB_FC_ID
+    datatype: VARCHAR
+    description: ShipBob's id for the fulfillment center as reported, so '-1' center keys stay traceable.
+    not_null: true
+
+  - name: SLOT_TYPE
+    datatype: VARCHAR
+    description: >-
+      Kind of storage ShipBob reports for the location, such as Bin, Shelf or
+      HalfPallet. 'N/A' for non-storage locations such as packing stations. A change
+      opens a new version.
+    not_null: true
+    permitted_values:
+      - Bin
+      - Shelf
+      - ShoeShelf
+      - HalfPallet
+      - Pallette
+      - N/A
+
+  - name: STORAGE_COST_ITEM
+    datatype: VARCHAR
+    description: >-
+      Rate card storage line item the slot type bills under: bin, shelf or pallet.
+      Matches COST_ITEM under the storage category in
+      core_value.fulfillment_brand_rate_card_history. Null only when SLOT_TYPE is
+      'N/A', which bills no storage.
+
+  - name: LOCATION_CATEGORY
+    datatype: VARCHAR
+    description: >-
+      Role of the location, decoded from BIN_NUMBER: rack, packing, receiving, transfer,
+      restock or other. Only rack locations decode to aisle, level, side, bay and slot.
+    not_null: true
+
+  - name: AISLE
+    datatype: NUMBER
+    description: Rack aisle, numbered west to east. Null unless LOCATION_CATEGORY is rack, as for every rack column.
+
+  - name: LEVEL
+    datatype: VARCHAR
+    description: Rack level letter, where A is the floor.
+
+  - name: SIDE
+    datatype: VARCHAR
+    description: Side of the aisle, Odd (west) or Even (east), from the bin number's last integer.
+
+  - name: BAY
+    datatype: NUMBER
+    description: >-
+      Rack bay, numbered north to south. Each bay owns 30 bin labels starting at 1001.
+      The bay count per aisle changes with the layout; aisle 110 reached bay 76 in
+      mid-2026.
+
+  - name: SLOT
+    datatype: NUMBER
+    description: 0-based slot position along the rack cell's row.
+
+  - name: CONSTRUCTION_CELL
+    datatype: VARCHAR
+    description: One built rack cell, as AISLE|SIDE|BAY.
+
+  - name: VALID_FROM
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When this version took effect, inclusive. 1900-01-01 for a location's first
+      version, so facts from before the first snapshot still join; otherwise
+      FIRST_OBSERVED_AT.
+    not_null: true
+
+  - name: VALID_TO
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When this version ended, exclusive: the next version's VALID_FROM, or 2099-12-31
+      while current.
+    not_null: true
+
+  - name: IS_CURRENT
+    datatype: BOOLEAN
+    description: True for the location's open version. Stays true while the location is empty.
+    not_null: true
+
+  - name: FIRST_OBSERVED_AT
+    datatype: TIMESTAMP_NTZ
+    description: Earliest ShipBob daily snapshot time, in UTC, at which this version held stock.
+    not_null: true
+
+  - name: LAST_OBSERVED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      Latest ShipBob daily snapshot time, in UTC, at which this version held stock.
+      Earlier than the newest snapshot means the location has been empty since.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+statistics:
+  - description: "valid_from is always before valid_to"
+    statistic: count_if(valid_from >= valid_to)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "every version is valid from its first observation"
+    statistic: count_if(valid_from > first_observed_at)
+    statistic_conditions:
+      - '= 0'
+
+  - description: "every rack bin decodes to a bay >= 1 and a slot in 0-14"
+    statistic: >-
+      count_if(location_category = 'rack'
+        and not coalesce(bay >= 1 and slot between 0 and 14, false))
+    statistic_conditions:
+      - '= 0'
+
+  - description: "storage_cost_item is null exactly when slot_type is N/A"
+    statistic: count_if((storage_cost_item is null) <> (slot_type = 'N/A'))
+    statistic_conditions:
+      - '= 0'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_slot_location_key = '-1') = 1
+      from core_value.fulfillment_slot_locations
+
+  - description: "Exactly one current version per shipbob_shelf_id"
+    sql: |
+      select count(1) = 0 as check_passes
+      from (
+          select shipbob_shelf_id
+          from core_value.fulfillment_slot_locations
+          where fulfillment_slot_location_key != '-1'
+          group by 1
+          having count_if(is_current) <> 1
+      )
+
+  - description: "Each version's valid_to is the next version's valid_from (no gaps or overlaps)"
+    sql: |
+      with ordered_versions as (
+          select
+                valid_to
+              , lead(valid_from) over (
+                    partition by shipbob_shelf_id
+                    order by valid_from
+                ) as next_valid_from
+          from core_value.fulfillment_slot_locations
+          where fulfillment_slot_location_key != '-1'
+      )
+      select count_if(next_valid_from is not null and valid_to <> next_valid_from) = 0
+        as check_passes
+      from ordered_versions
+
+  - description: "Every occupancy observation falls in exactly one version"
+    sql: |
+      with observations as (
+          select distinct
+                shelf_id
+              , source_snapshot_at
+          from raw_shipbob.shipbob_inventory_daily_snapshot
+      )
+      , matches as (
+          select
+                o.shelf_id
+              , o.source_snapshot_at
+              , count(d.fulfillment_slot_location_key) as n_versions
+          from observations o
+              left join core_value.fulfillment_slot_locations d
+                  on d.shipbob_shelf_id = o.shelf_id
+                  and o.source_snapshot_at >= d.valid_from
+                  and o.source_snapshot_at < d.valid_to
+          group by 1, 2
+      )
+      select count_if(n_versions <> 1) = 0 as check_passes
+      from matches

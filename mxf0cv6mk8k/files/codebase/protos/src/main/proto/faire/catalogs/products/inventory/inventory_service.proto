@@ -1,0 +1,203 @@
+syntax = "proto2";
+
+package faire.catalogs.inventory;
+
+import "faire/common/token.proto";
+import "faire/core/inventory/inventory_adjustment.proto";
+import "faire/core/inventory/inventory_core.proto";
+import "faire/core/inventory/inventory_location.proto";
+import "faire/products/product_creation_source.proto";
+import "indigofair/products_data.proto";
+import "indigofair/products_data_core.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_outer_classname = "CatalogsInventoryServiceProtos";
+option java_package = "com.faire.catalogs.proto.inventory";
+
+// service to service RPCs. Provides inventory functionality to other services.
+service CatalogsInventoryRPCService {
+  rpc AdjustInventoryUnits(AdjustInventoryUnitsRequest) returns (AdjustInventoryResponse);
+  rpc ResetInventoryUnits(ResetInventoryUnitsRequest) returns (ResetInventoryResponse);
+
+  rpc InternalResetAvailableInventoryLevels(InternalResetAvailableInventoryLevelsRequest) returns (InternalResetAvailableInventoryLevelsResponse);
+
+  // Brand-scoped, multi-product counterpart to ResetInventoryUnits. That RPC takes a single productToken,
+  // so a caller updating options across several products has to issue one RPC per product, which is the
+  // source of the 529 timeouts on PATCH /external-api/v2/.../inventory-levels-by-skus (FD-292662).
+  //
+  // Shaped after InternalResetAvailableInventoryLevels: product option tokens are globally unique, so no
+  // product grouping is needed, and the underlying writes are already keyed by option token rather than by
+  // product. A handful of transactions update the same rows the N per-product calls would have.
+  rpc InternalResetOnHandInventoryLevels(InternalResetOnHandInventoryLevelsRequest) returns (InternalResetOnHandInventoryLevelsResponse);
+
+  // Reads the committed units catalogs holds, for callers that compute an inventory adjustment against them.
+  //
+  // Services that replicate committed inventory see it only after replication lag, so a delta computed
+  // against a replica can be stale by however long that lag was. Reading the value catalogs itself holds
+  // narrows the window to the caller's own time-to-write.
+  rpc InternalGetCommittedInventoryLevels(InternalGetCommittedInventoryLevelsRequest) returns (InternalGetCommittedInventoryLevelsResponse);
+
+  rpc InternalGetInventoryLocations(InternalGetInventoryLocationsRequest) returns (InternalGetInventoryLocationsResponse);
+
+  rpc InternalFindOrCreateFaireInventoryLocation(InternalFindOrCreateFaireInventoryLocationRequest) returns (InternalFindOrCreateFaireInventoryLocationResponse);
+}
+
+message AdjustInventoryUnitsRequest {
+  optional string idempotenceToken = 1;
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  map<string, Adjustment> adjustments = 3 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional faire.catalogs.ProductCreationSource changeSource = 4;
+  // The inventory location to write to. When left blank, this updates the brand's BRAND-managed location.
+  // Deprecated: set Adjustment.locationAdjustments instead.
+  optional string inventoryLocationToken = 5 [
+    (.faire.common.tokenType) = INVENTORY_LOCATION,
+    deprecated = true
+  ];
+
+  message Adjustment {
+    optional indigofair.data.InventoryAdjustment.Adjustment onHand = 1;
+    optional indigofair.data.InventoryAdjustment.Adjustment committed = 2;
+    repeated LocationAdjustment locationAdjustments = 3;
+  }
+
+  message LocationAdjustment {
+    optional string inventoryLocationToken = 1 [(.faire.common.tokenType) = INVENTORY_LOCATION];
+    optional indigofair.data.InventoryAdjustment.Adjustment onHand = 2;
+    optional indigofair.data.InventoryAdjustment.Adjustment committed = 3;
+  }
+}
+
+message AdjustInventoryResponse {}
+
+/**
+ * Can be used to reset either the onhand or committed, or both.
+ * To reset only onhand, leave committed as null, and vice versa.
+ * Null values are ignored.
+ */
+message ResetInventoryUnitsRequest {
+  optional string idempotenceToken = 1;
+  optional string productToken = 2 [(.faire.common.tokenType) = PRODUCT];
+  map<string, Quantity> quantities = 3 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional faire.catalogs.ProductCreationSource changeSource = 4;
+  // The inventory location to write to. When left blank, this updates the brand's BRAND-managed location.
+  optional string inventoryLocationToken = 5 [(.faire.common.tokenType) = INVENTORY_LOCATION];
+
+  message Quantity {
+    optional indigofair.data.InventoryQuantity onHand = 1;
+    optional indigofair.data.InventoryQuantity committed = 2;
+  }
+}
+
+message ResetInventoryResponse {}
+
+message InternalResetAvailableInventoryLevelsRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+
+  repeated OptionInventory inventoryUpdates = 2;
+
+  optional faire.catalogs.ProductCreationSource changeSource = 3;
+
+  message OptionInventory {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional indigofair.data.InventoryQuantity availableQuantity = 2;
+  }
+}
+
+message InternalResetAvailableInventoryLevelsResponse {}
+
+message InternalResetOnHandInventoryLevelsRequest {
+  reserved 1;
+  reserved "brandToken";
+
+  // The owning brand is derived from these options rather than passed alongside them: a brandToken is
+  // redundant with the options and can contradict them, which creates a failure mode that need not exist.
+  //
+  // Must be non-empty, and every option must belong to the same brand — one that does not rejects the whole
+  // request before anything is written.
+  //
+  // Not applied atomically: the batch is committed in chunks, so a request that fails partway may have
+  // applied its earlier options. Every update is an absolute set rather than a delta, so re-sending the whole
+  // request converges on the intended state regardless of how much of it already landed.
+  repeated OptionInventory inventoryUpdates = 2;
+
+  optional faire.catalogs.ProductCreationSource changeSource = 3;
+
+  // Callers that batch across products cannot reuse a per-product idempotence token, so this covers the
+  // whole batch. The token is consumed only once the request has been fully applied, so a request that
+  // failed may be retried under the same token. Once it has been consumed, any later request presenting the
+  // same token is suppressed and does nothing, whether or not its contents match — so a split, reordered, or
+  // edited batch needs a fresh token, not the original one.
+  optional string idempotenceToken = 4;
+
+  message OptionInventory {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    // Both are optional and applied independently, matching ResetInventoryUnitsRequest.Quantity: an update
+    // may set on-hand, committed, or both.
+    optional indigofair.data.InventoryQuantity onHand = 2;
+    optional indigofair.data.InventoryQuantity committed = 3;
+  }
+}
+
+message InternalResetOnHandInventoryLevelsResponse {}
+
+message InternalGetCommittedInventoryLevelsRequest {
+  // Must be non-empty, and no larger than the per-request cap the request validator enforces. Duplicates
+  // are collapsed rather than rejected, since a repeated token asks for the same value twice.
+  repeated string productOptionTokens = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}
+
+message InternalGetCommittedInventoryLevelsResponse {
+  // Options catalogs holds no inventory row for are absent rather than reported as zero. The distinction
+  // matters to a caller reconciling committed units: absent means there is nothing to reconcile against,
+  // whereas zero is a value it may need to correct towards.
+  map<string, indigofair.data.InventoryQuantity> committedUnitsByProductOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  repeated LocationCommittedUnits locationCommittedUnits = 2;
+
+  message LocationCommittedUnits {
+    optional string productOptionToken = 1 [(.faire.common.tokenType) = PRODUCT_OPTION];
+    optional string inventoryLocationToken = 2 [(.faire.common.tokenType) = INVENTORY_LOCATION];
+    optional indigofair.data.InventoryQuantity committedUnits = 3;
+  }
+}
+
+message InternalGetInventoryLocationsRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  optional indigofair.data.InventoryLocation.ManagedBy managedBy = 2;
+}
+
+message InternalGetInventoryLocationsResponse {
+  repeated indigofair.data.InventoryLocation inventoryLocations = 1;
+}
+
+message InternalFindOrCreateFaireInventoryLocationRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message InternalFindOrCreateFaireInventoryLocationResponse {
+  optional string inventoryLocationToken = 1 [(.faire.common.tokenType) = INVENTORY_LOCATION];
+}
+
+// Service implementing migrating actions for inventory.
+service CatalogsMigratingInventoryApiRPCService {
+  rpc UpdateProductInventory(UpdateInventoryRequestEnvelope) returns (indigofair.data.UpdateInventoryResponse);
+  rpc UpdateOptionInventories(indigofair.data.UpdateOptionInventoriesRequest) returns (indigofair.data.UpdateOptionInventoriesResponse);
+
+  // Used by Admins to clear a brands inventory. This should not be used by other features.
+  rpc AdminClearBrandInventory(AdminClearBrandInventoryRequest) returns (AdminClearBrandInventoryResponse);
+
+  rpc GetOptionInventories(indigofair.data.GetOptionInventoriesRequest) returns (indigofair.data.GetOptionInventoriesResponse);
+  rpc GetOptionInventoriesByTokens(indigofair.data.GetOptionInventoriesByTokenRequest) returns (indigofair.data.GetOptionInventoriesByTokenResponse);
+}
+
+message AdminClearBrandInventoryRequest {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message AdminClearBrandInventoryResponse {}
+
+message UpdateInventoryRequestEnvelope {
+  // Product Token passed as path parameter.
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional indigofair.data.UpdateInventoryRequest request = 2;
+}

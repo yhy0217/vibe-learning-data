@@ -1,0 +1,58 @@
+syntax = "proto2";
+
+package faire.products.false_oos;
+
+import "faire/common/token.proto";
+import "faire/core/inventory/inventory_core.proto";
+
+option java_generic_services = true;
+option java_package = "com.faire.proto.products.false_oos";
+
+/**
+ * One product option in a [GetFalseOosProductsResponse]. Represents a Faire product option that is
+ * out-of-stock on Faire but still in stock on the brand's external source of truth (Shopify or
+ * Catalog Connect).
+ */
+message FalseOosProduct {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string productOptionToken = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+  optional string productName = 3;
+  optional string productOptionName = 4;
+  /** The 180-day GMV used to rank false-OOS products in descending order. */
+  optional double last180DGmv = 5;
+  /**
+   * On-hand inventory units for the product option. Loaded from
+   * `DbCatalogProductOption.productOptionInventoryUnits` (EAGER join, no extra query).
+   */
+  optional indigofair.data.InventoryQuantity onHandInventory = 6;
+  /**
+   * Committed inventory units (allocated to brand orders not yet fulfilled). Loaded from
+   * `DbCatalogProductOption.productOptionInventoryUnits` (EAGER join, no extra query).
+   */
+  optional indigofair.data.InventoryQuantity committedInventory = 7;
+  /** Best display image for the option (option image, falling back to the parent product). Null when none exists. */
+  optional string imageUrl = 8;
+  /**
+   * Parent product's minimum order quantity. An option only counts as in stock when its available units
+   * reach `max(minOrderQuantity, unitMultiplier)`, so e.g. 1 on-hand unit under a min order quantity of 2
+   * stays out of stock. Surfaced so the UI can explain why a low-stock option is still flagged.
+   */
+  optional int64 minOrderQuantity = 9;
+  /** Parent product's unit multiplier. Factored into the in-stock threshold alongside `minOrderQuantity`. */
+  optional int64 unitMultiplier = 10;
+}
+
+/**
+ * Cursor-paginated list of false-OOS products for the review modal. See [FalseOosProductsController].
+ */
+message GetFalseOosProductsResponse {
+  optional string brandToken = 1 [(.faire.common.tokenType) = BRAND];
+  repeated FalseOosProduct products = 2;
+  /**
+   * Opaque cursor for fetching the next page. Absent on the last page. Pass back as the
+   * `cursor` query parameter to fetch the next page.
+   */
+  optional string nextCursor = 3;
+  /** Total number of false-OOS products across all pages. */
+  optional int32 totalResults = 4;
+}

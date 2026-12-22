@@ -1,0 +1,15 @@
+package com.faire.catalogs
+
+import com.faire.catalogs.bulk_products.client.CatalogsBulkProductImportRunReadClient
+import com.faire.catalogs.bulk_products.definitions.ExistsImportRunForBrandAndLinesheetTypeMigratingAction
+import com.faire.catalogs.bulk_products.definitions.GetImportRunsByTokensMigratingAction
+import jakarta.inject.Inject
+import jakarta.inject.Singleton
+
+@Singleton
+internal class LocalCatalogsBulkProductImportRunReadClient @Inject constructor(
+    existsImportRunForBrandAndLinesheetTypeAction: ExistsImportRunForBrandAndLinesheetTypeMigratingAction,
+    getImportRunsByTokensAction: GetImportRunsByTokensMigratingAction,
+) : CatalogsBulkProductImportRunReadClient,
+    ExistsImportRunForBrandAndLinesheetTypeMigratingAction by existsImportRunForBrandAndLinesheetTypeAction,
+    GetImportRunsByTokensMigratingAction by getImportRunsByTokensAction

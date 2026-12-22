@@ -1,0 +1,70 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//backend:detekt.bzl", "BACKEND_DETEKT_DEFAULT_TEST_CLASSPATH", "backend_detekt_test")
+
+_PRODUCTS = "//backend/backend-products/src/main/kotlin:backend_products"
+
+_DEPS = [
+    "//backend/backend-badges/src/main/kotlin:backend_badges",
+    "//backend/backend-brand-loyalty/src/main/kotlin:backend_brand_loyalty_current_top_shop_brands_filter",
+    "//backend/backend-brand-loyalty/src/main/kotlin:backend_brand_loyalty_top_shop_cached_active_enrollment_lookup",
+    "//backend/backend-brand-reviews/src/main/kotlin:backend_brand_reviews_brand_review_summary_fetcher",
+    "//backend/backend-functional-test-module/src/testFixtures/kotlin/com/faire/test/feature:backend_feature_test_rule",
+    "//backend/backend-layout/backend-layout-compiler/src/testFixtures/kotlin:backend_layout_compiler",
+    "//backend/backend-orders/src/main/kotlin:backend_orders",
+    "//backend/backend-orders/src/main/kotlin:backend_orders_retailer_previously_ordered_products_cache",
+    "//backend/backend-orders/src/main/kotlin:backend_orders_volume_based_discount_data_loader",
+    "//backend/backend-persistence/src/main/kotlin/com/faire:backend_persistence_video_brand_db_brand_video",
+    "//backend/backend-product-listing-quality/backend-product-listing-quality-persistence/src/main/kotlin:backend_product_listing_quality_persistence_suggestion_fetcher",
+    "//backend/backend-products/src/testFixtures/kotlin:backend_products_test_helpers",
+    "//backend/backend-products/src/testFixtures/kotlin/com/faire/product/feature:product_read_feature_test_module",
+    "//backend/backend-retailers/src/main/kotlin:backend_retailers_free_shipping_checker_data_loader",
+    "//backend/backend-retailers/src/testFixtures/kotlin:retailer_signup_feature_test_module",
+    "//backend/backend-search/src/main/kotlin:backend_search_action_scoped_currency_unit",
+    "//backend/backend-search/src/main/kotlin:backend_search_insider_free_shipping_retailer",
+    "//backend/backend-search/src/main/kotlin:backend_search_showroom_product_checker",
+    "//backend/backend-shipments/src/main/kotlin:backend_shipments_free_shipping_service_data_loader",
+    "//core/core-cache/core-cache-api/src/main/kotlin:core_cache_api",
+    "//core/core-events/src/testFixtures/kotlin:core_events",
+    "//core/core-ids/src/main/kotlin:core_ids",
+    "//core/core-impressions/src/main/kotlin:core_impressions",
+    "//core/core-impressions/src/testFixtures/kotlin:core_impressions",
+    "//core/core-inject/src/main/kotlin:core_inject",
+    "//core/core-insider/src/main/kotlin:core_insider",
+    "//core/core-layout/src/main/kotlin:core_layout",
+    "//core/core-orders/src/main/kotlin/com/faire/relationship_statistics:core_orders_relationship_statistics_core_volume_based_discount_module",
+    "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+    "//core/core-producers/core-producers-migrations/src/testFixtures/kotlin:core_producers_migrations",
+    "//core/core-shipments/src/main/kotlin:core_shipments_free_shipping",
+    "//core/core-test-infrastructure/core-test-infrastructure-api/src/main/kotlin:core_test_infrastructure_api",
+    "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+    "//core/vendor/amazon/kinesis-firehose/src/testFixtures/kotlin:kinesis_firehose",
+    "//crm/crm-migrating/src/main/kotlin:crm_migrating_brand_relationship_source_of_truth_checker",
+    "@maven//:com_google_inject_guice",
+    "@maven//:com_squareup_wire_wire_runtime_jvm",
+    "@maven//:jakarta_inject_jakarta_inject_api",
+]
+
+kt_jvm_library(
+    name = "test_rule",
+    testonly = True,
+    srcs = [
+        "ProductCatalogAdaptorTestModule.kt",
+        "ProductCatalogConversionTestModule.kt",
+        "ProductCatalogIntegrationTestModule.kt",
+        "ProductCatalogRecordingTestModule.kt",
+    ],
+    associates = [_PRODUCTS],
+    tags = [
+        "faire_product_area",
+        "faire_product_area_default=PRODUCTS_API",
+    ],
+    visibility = ["//backend/backend-products/src/integrationTest/kotlin/com/faire/product_catalogs:__pkg__"],
+    deps = _DEPS + ["//backend/backend-video/src/main/kotlin:backend_video_brand"],
+)
+
+backend_detekt_test(
+    srcs = glob(["*.kt"]),
+    classpath_targets = [":test_rule"] + _DEPS + BACKEND_DETEKT_DEFAULT_TEST_CLASSPATH,
+    extra_friend_path_targets = [_PRODUCTS],
+    main_kt_jvm_library = _PRODUCTS,
+)

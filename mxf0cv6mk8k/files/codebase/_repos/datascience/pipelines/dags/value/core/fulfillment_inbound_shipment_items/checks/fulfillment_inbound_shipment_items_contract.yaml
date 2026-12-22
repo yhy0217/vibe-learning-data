@@ -1,0 +1,121 @@
+table_uri: core_value.fulfillment_inbound_shipment_items
+description: >-
+  Inventory items on inbound shipments into Fulfilled by Faire fulfillment centers,
+  with one row per shipment and inventory item, with expected, received and stowed
+  units. Keys and quantities only: join core_value.fulfillment_inventory_items and
+  core_value.fulfillment_inbound_shipments for attributes.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+where: fulfillment_inbound_shipment_item_key != '-1'
+
+columns:
+  - name: FULFILLMENT_INBOUND_SHIPMENT_ITEM_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of the ShipBob WRO id and inventory id, pipe-joined. Opaque:
+      join on it, never compare it to an id or token.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_INBOUND_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: Inbound shipment the item arrived on; joins to core_value.fulfillment_inbound_shipments. Always resolves.
+    not_null: true
+
+  - name: FULFILLMENT_INVENTORY_ITEM_KEY
+    datatype: VARCHAR
+    description: >-
+      Inventory item on the shipment; joins to core_value.fulfillment_inventory_items.
+      '-1' only for items ShipBob deleted after their shipment was cancelled.
+    not_null: true
+
+  - name: EXPECTED_QUANTITY
+    datatype: NUMBER
+    description: Units of this item the brand declared it was sending.
+    not_null: true
+
+  - name: RECEIVED_QUANTITY
+    datatype: NUMBER
+    description: >-
+      Units of this item ShipBob checked in. Can exceed EXPECTED_QUANTITY when the
+      brand sends more than it declared.
+    not_null: true
+
+  - name: STOWED_QUANTITY
+    datatype: NUMBER
+    description: Units of this item put away into pickable storage locations. Can exceed RECEIVED_QUANTITY.
+    not_null: true
+
+  - name: DISCREPANCY_QUANTITY
+    datatype: NUMBER
+    description: >-
+      RECEIVED_QUANTITY minus EXPECTED_QUANTITY: positive when the brand sent more than
+      declared, negative when less.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_inbound_shipment_item_key = '-1') = 1
+      from core_value.fulfillment_inbound_shipment_items
+
+  - description: "every inbound shipment has items, and they sum to its totals"
+    sql: |
+      select count(*) = 0
+      from core_value.fulfillment_inbound_shipments fis
+          left join (
+              select
+                  fulfillment_inbound_shipment_key
+                , count(*)               as item_count
+                , sum(expected_quantity) as expected_quantity
+                , sum(received_quantity) as received_quantity
+                , sum(stowed_quantity)   as stowed_quantity
+              from core_value.fulfillment_inbound_shipment_items
+              where fulfillment_inbound_shipment_item_key != '-1'
+              group by 1
+          ) i
+              on i.fulfillment_inbound_shipment_key = fis.fulfillment_inbound_shipment_key
+      where fis.fulfillment_inbound_shipment_key != '-1'
+          and (
+              i.fulfillment_inbound_shipment_key is null
+              or i.item_count != fis.distinct_sku_count
+              or i.expected_quantity != fis.expected_quantity
+              or i.received_quantity != fis.received_quantity
+              or i.stowed_quantity != fis.stowed_quantity
+          )
+
+  - description: "an unresolved inventory item sits on a cancelled shipment"
+    sql: |
+      select count(*) = 0
+      from core_value.fulfillment_inbound_shipment_items fisi
+          join core_value.fulfillment_inbound_shipments fis
+              on fis.fulfillment_inbound_shipment_key = fisi.fulfillment_inbound_shipment_key
+      where fisi.fulfillment_inbound_shipment_item_key != '-1'
+          and fisi.fulfillment_inventory_item_key = '-1'
+          and fis.vendor_status != 'Cancelled'
+
+statistics:
+  # Floor guards against upstream collapse, not growth.
+  - description: "At least 40000 inbound shipment items"
+    statistic: count(1)
+    statistic_conditions:
+      - '>= 40000'

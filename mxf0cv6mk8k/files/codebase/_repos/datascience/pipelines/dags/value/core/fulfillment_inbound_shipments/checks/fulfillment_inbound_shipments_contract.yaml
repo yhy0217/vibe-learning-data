@@ -1,0 +1,189 @@
+table_uri: core_value.fulfillment_inbound_shipments
+description: >-
+  Inbound shipments of brand inventory into Fulfilled by Faire fulfillment centers, with
+  one row per shipment (ShipBob calls these warehouse receiving orders, or WROs), with
+  receiving status, quantities and timeline. Item-level detail is in
+  core_value.fulfillment_inbound_shipment_items.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+where: fulfillment_inbound_shipment_key != '-1'
+
+columns:
+  - name: FULFILLMENT_INBOUND_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of SHIPBOB_WRO_ID. Opaque: join on it, never compare it to an
+      id or token.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_INBOUND_SHIPMENT_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire backend inbound shipment token. Reserved: null on every row until the
+      backend's inbound shipments are backfilled.
+
+  - name: SHIPBOB_WRO_ID
+    datatype: VARCHAR
+    description: >-
+      ShipBob warehouse receiving order id, the natural id behind
+      FULFILLMENT_INBOUND_SHIPMENT_KEY. The backend carries it as external_id.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob brand that sent the shipment; joins to core_value.fulfillment_brands.
+      '-1' when the brand is not in that table.
+    not_null: true
+
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: Fulfillment center receiving the shipment; joins to core_value.fulfillment_centers.
+    not_null: true
+
+  - name: PURCHASE_ORDER_NUMBER
+    datatype: VARCHAR
+    description: >-
+      Reference the brand entered on the shipment. Unvalidated free text, ranging from
+      PO numbers to notes; do not join on it.
+
+  - name: VENDOR_STATUS
+    datatype: VARCHAR
+    description: >-
+      ShipBob's receiving status, such as Awaiting, Arrived, Processing, Completed or
+      Cancelled. ShipBob's vocabulary, not a Faire-normalized status.
+    not_null: true
+
+  - name: ORDER_PACKAGE_TYPE
+    datatype: VARCHAR
+    description: >-
+      How the shipment arrives: Package, Pallet or FloorLoadedContainer. Describes the
+      whole shipment; a shipment often holds several containers, all of this type.
+    not_null: true
+
+  - name: PACKAGING_STRATEGY
+    datatype: VARCHAR
+    description: >-
+      How SKUs are spread across the shipment's containers: OneSkuPerBox,
+      MultipleSkuPerBox or EverythingInOneBox.
+    not_null: true
+
+  - name: DISTINCT_SKU_COUNT
+    datatype: NUMBER
+    description: >-
+      Distinct inventory items currently on the shipment. Items removed from it are
+      excluded, and an item renamed to a new SKU counts once.
+    not_null: true
+
+  - name: EXPECTED_QUANTITY
+    datatype: NUMBER
+    description: Units the brand declared it was sending, summed across the shipment's current items.
+    not_null: true
+
+  - name: RECEIVED_QUANTITY
+    datatype: NUMBER
+    description: >-
+      Units ShipBob checked in. Can exceed EXPECTED_QUANTITY when the brand sends more
+      than it declared.
+    not_null: true
+
+  - name: STOWED_QUANTITY
+    datatype: NUMBER
+    description: >-
+      Units put away into pickable storage locations. Normally at or below
+      RECEIVED_QUANTITY, though ShipBob occasionally reports more.
+    not_null: true
+
+  - name: EXPECTED_ARRIVAL_DATE
+    datatype: DATE
+    description: Date the brand expects the shipment to reach the fulfillment center.
+    not_null: true
+
+  - name: SUBMITTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the brand created and submitted the shipment to ShipBob.
+    not_null: true
+
+  - name: ARRIVED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When the shipment first arrived at a ShipBob facility. Null until arrival, and
+      never set on cancelled shipments.
+
+  - name: COMPLETED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When ShipBob finished receiving the shipment. Can stay set after ShipBob reopens
+      a completed shipment, so VENDOR_STATUS may no longer be Completed.
+
+  - name: CANCELLED_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When the shipment was cancelled, from ShipBob's status history. Null unless
+      VENDOR_STATUS is Cancelled.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_inbound_shipment_key = '-1') = 1
+      from core_value.fulfillment_inbound_shipments
+
+  # ShipBob's API returns these as Completed with no Completed event in their status
+  # history, so they have no completion time to carry. Both went Internal Transfer ->
+  # Completed without the event.
+  - description: "a Completed shipment carries a completion timestamp"
+    sql: |
+      select count_if(
+          vendor_status = 'Completed'
+          and completed_at is null
+          and shipbob_wro_id not in ('971932', '1005727')
+      ) = 0
+      from core_value.fulfillment_inbound_shipments
+
+  - description: "a Cancelled shipment carries a cancellation timestamp, and nothing else does"
+    sql: |
+      select count_if((vendor_status = 'Cancelled') != (cancelled_at is not null)) = 0
+      from core_value.fulfillment_inbound_shipments
+
+  - description: "a shipment is not both completed and cancelled"
+    sql: |
+      select count_if(completed_at is not null and cancelled_at is not null) = 0
+      from core_value.fulfillment_inbound_shipments
+
+  - description: "the receiving timeline runs submitted -> arrived -> completed"
+    sql: |
+      select count_if(submitted_at > arrived_at or arrived_at > completed_at) = 0
+      from core_value.fulfillment_inbound_shipments
+
+  - description: "ShipBob's test shipment is excluded"
+    sql: |
+      select count_if(shipbob_wro_id = '840130') = 0
+      from core_value.fulfillment_inbound_shipments
+
+statistics:
+  # Floor guards against upstream collapse, not growth.
+  - description: "At least 3000 inbound shipments"
+    statistic: count(1)
+    statistic_conditions:
+      - '>= 3000'

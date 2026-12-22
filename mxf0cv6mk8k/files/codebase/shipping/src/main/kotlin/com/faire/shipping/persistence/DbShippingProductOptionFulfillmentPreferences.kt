@@ -8,7 +8,6 @@ import com.faire.common.TokenType.PRODUCT_OPTION
 import com.faire.core.event.DbReplicatedEntity
 import com.faire.core.logging.TagProductArea
 import com.faire.core.logging.proto.ProductArea
-import com.faire.persistence.DbEntityCollectionPersistor
 import com.faire.persistence.DbTimestampedEntity
 import com.faire.persistence.Id
 import com.faire.persistence.WriteSession
@@ -74,51 +73,4 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo
     }
 
     override fun initialize(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) = Unit
-
-    override fun syncChildEntities(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) {
-        DbEntityCollectionPersistor.updateByUniqueIdentifiers(
-            currentDbEntities = barcodes.toList(),
-            createsAndUpdates = DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes),
-            getUniqueIdentifierFromInput = { it.fulfillmentBarcode },
-            getUniqueIdentifierFromDbEntity = { it.fulfillmentBarcode },
-            createDbEntity = { normalizedBarcode ->
-                barcodes.add(
-                    DbShippingProductOptionFulfillmentBarcode.Factory.create(
-                        session = session,
-                        productOptionToken = productOptionToken,
-                        brandToken = brandToken,
-                        productToken = productToken,
-                        normalizedBarcode = normalizedBarcode,
-                    ),
-                )
-            },
-            updateDbEntity = { dbBarcode, normalizedBarcode ->
-                if (dbBarcode.hasRelevantChanges(normalizedBarcode)) {
-                    dbBarcode.sync(normalizedBarcode)
-                    session.update(dbBarcode)
-                }
-            },
-            deleteDbEntity = { dbBarcode ->
-                session.delete(dbBarcode)
-                barcodes.remove(dbBarcode)
-            },
-        )
-        barcodes.sortBy { it.ordering }
-    }
-
-    internal fun hasRelevantChanges(event: ProductOptionFulfillmentPreferencesEvent): Boolean {
-        return hasBarcodeChanges(DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes))
-    }
-
-    private fun hasBarcodeChanges(
-        desired: List<DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode>,
-    ): Boolean {
-        if (barcodes.size != desired.size) return true
-
-        val existingByKey = barcodes.associateBy { it.fulfillmentBarcode }
-        return desired.any { normalizedBarcode ->
-            val dbCurrent = existingByKey[normalizedBarcode.fulfillmentBarcode] ?: return@any true
-            dbCurrent.hasRelevantChanges(normalizedBarcode)
-        }
-    }
 }

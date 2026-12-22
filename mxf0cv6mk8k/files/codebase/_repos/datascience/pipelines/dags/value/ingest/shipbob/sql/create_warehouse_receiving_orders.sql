@@ -1,0 +1,23 @@
+create table if not exists {{ params.table }} (
+    wro_id varchar,
+    user_id varchar,
+    status varchar,
+    package_type varchar,
+    box_packaging_type varchar,
+    purchase_order_number varchar,
+    expected_arrival_date timestamp_ntz,
+    insert_date timestamp_ntz,
+    last_updated_date timestamp_ntz,
+    external_sync_timestamp timestamp_ntz,
+    box_labels_uri varchar,
+    fc_id varchar,
+    fc_name varchar,
+    fc_address1 varchar,
+    fc_address2 varchar,
+    fc_city varchar,
+    fc_state varchar,
+    fc_zip_code varchar,
+    fc_country varchar,
+    fc_timezone varchar,
+    _inserted_at timestamp_ntz
+)

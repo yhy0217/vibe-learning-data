@@ -1,0 +1,57 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "easypost/easypost_enums.proto";
+import "faire/backend_shipping/shipment_insurance_api.proto";
+import "faire/backend_shipping/shipping_data.proto";
+import "faire/common/token.proto";
+import "faire/money/money.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+message GetShipmentInsuranceRateRpcRequest {
+  optional indigofair.data.FaireMoney grossBrandTotal = 1;
+
+  /**
+   * Map of package vendor reference string to the value of goods that package will declare. Insurance is priced per
+   * shipment, so the quote is the sum of the per-package rates. When empty, the rate is quoted from grossBrandTotal
+   * as a single package.
+   */
+  map<string, indigofair.data.FaireMoney> packageValueByVendorReference = 2;
+}
+
+message GetShipmentInsuranceRateRpcResponse {
+  optional ShipmentInsuranceRate shipmentInsuranceRate = 1;
+  optional bool showGlobalInsuranceOptInBanner = 2;
+}
+
+message BuyShipmentInsuranceRpcRequest {
+  repeated string shipmentTokens = 1 [(.faire.common.tokenType) = SHIPMENT];
+
+  /** The cost to insure the shipment **/
+  optional indigofair.data.FaireMoney shipmentInsuranceCost = 2;
+
+  /**
+   * Map of package vendor reference string to the value of goods in that package. This takes precedence
+   * over the shipmentInsuranceCost field.
+   * The vendor reference string should be "$brandOrderToken-$number", where $number is unique for each package in
+   * the brand order.
+   */
+  map<string, indigofair.data.FaireMoney> packageValueByVendorReference = 3;
+
+  optional easypost.EasyPostUserType userType = 4;
+}
+
+message BuyShipmentInsuranceRpcResponse {
+  /** Information related to the insurance of the shipment **/
+  optional ShipmentInsurance shipmentInsurance = 1;
+
+  /**
+   * Information related to the insurance of the shipments requested.
+   * This is a list so we can support insurance for orders with multiple packages.
+   */
+  repeated ShipmentInsurance shipmentInsuranceResults = 2;
+}

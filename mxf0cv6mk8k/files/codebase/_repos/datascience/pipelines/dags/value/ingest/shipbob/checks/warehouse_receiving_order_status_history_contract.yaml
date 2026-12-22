@@ -1,0 +1,84 @@
+table_uri: raw_shipbob.shipbob_warehouse_receiving_order_status_history
+description: >-
+  Status history of Shipbob warehouse receiving orders: each order's `status_history`
+  from GET /receiving, one row per status event, typed as returned. Exact duplicate
+  events in a payload are collapsed to one row. Structured layer
+  of shipbob_ingest_warehouse_receiving_orders, rebuilt each run from
+  RAW_SHIPBOB.SHIPBOB_RAW_WAREHOUSE_RECEIVING_ORDERS. Statuses use the history's
+  spaced labels ("Processing At Hub"), which differ from the order's STATUS enum
+  ("ProcessingAtHub").
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: WRO_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob warehouse receiving order the event belongs to; joins to
+      SHIPBOB_WAREHOUSE_RECEIVING_ORDERS. Rebuild primary key with USER_ID, STATUS and
+      STATUS_AT.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Rebuild primary key with WRO_ID, STATUS and STATUS_AT.
+    not_null: true
+
+  - name: STATUS
+    datatype: VARCHAR
+    description: >-
+      Status the order entered, as labelled in Shipbob's history: Awaiting Arrival,
+      Partially Arrived At Hub, Arrived At Hub, Processing At Hub, Internal Transfer,
+      Arrived, Processing, Completed or Cancelled. Rebuild primary key with USER_ID,
+      WRO_ID and STATUS_AT.
+    not_null: true
+
+  - name: STATUS_AT
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      When Shipbob recorded the status change. Rebuild primary key with USER_ID, WRO_ID
+      and STATUS.
+    not_null: true
+
+  - name: STATUS_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob's id for the status itself (the `id` on the history element): one value
+      per STATUS label, not an event id.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this run rebuilt the row.
+    not_null: true
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "One row per account, order, status and instant"
+    statistic: count(*) - count(distinct user_id, wro_id, status, status_at)
+    statistic_conditions:
+      - '= 0'
+
+custom:
+  - description: "Every status label is one Shipbob documents"
+    sql: |
+      select count_if(status not in (
+          'Awaiting Arrival', 'Partially Arrived At Hub', 'Arrived At Hub', 'Processing At Hub',
+          'Internal Transfer', 'Arrived', 'Processing', 'Completed', 'Cancelled'
+      )) = 0
+      from raw_shipbob.shipbob_warehouse_receiving_order_status_history

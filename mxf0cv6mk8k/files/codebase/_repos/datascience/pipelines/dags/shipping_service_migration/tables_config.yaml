@@ -1,0 +1,174 @@
+# Which columns the mismatch DAGs compare between production (MySQL) and shipping (CRDB).
+#
+# For each table, every column both replicas have is compared, minus exclude_columns.
+# New columns are picked up automatically; there is no per-table include list.
+# A column on only one replica that is not excluded fails the table's
+# check_schema_drift task.
+#
+# Excludes need a reason. Duplicate keys are rejected. Column names are matched
+# case-insensitively (stored names are UPPER CASE). Quote names that start with a YAML
+# special character, e.g. "#FILE_PATH".
+#
+# join_key (required): column both replicas join on, `id` or `token`. Lower snake_case.
+# time_column: window column, `updated_at` unless set.
+# version_labels: false - VERSION does not label stale_db (append-only tables, or tables
+#   whose stale_db only marks a missing key). Generic fill SQL only.
+# ignore_stale_target: true - rows where CRDB is merely behind MySQL are not flagged.
+#   Generic fill SQL only.
+# fill_sql: the table's own SQL instead of the generic sql/fill_mismatch.sql, for
+#   behaviour the flags do not cover.
+# full_scan: true marks a table with no usable time column; its fill SQL compares the
+#   whole table every run. Needs a fill_sql override and has no time_column.
+
+defaults:
+  # Excluded for every table. The value is the reason (required).
+  exclude_columns:
+    _FIVETRAN_DELETED: Fivetran bookkeeping
+    _FIVETRAN_SYNCED: Fivetran bookkeeping
+
+  # Cast by declared Snowflake type, so MySQL/CRDB type differences do not look like
+  # data mismatches. A key is a plain type name without precision (TIMESTAMP_TZ), not a
+  # pattern. Types with no entry are not cast; use a table's casts for one-off columns.
+  type_casts:
+    TIMESTAMP_NTZ: timestamp_ntz
+    TIMESTAMP_LTZ: timestamp_ntz
+    TIMESTAMP_TZ: timestamp_ntz
+    BOOLEAN: boolean
+
+tables:
+  shipment_trackers:
+    join_key: id  # token is still nullable; a nullable token false-alerts nearly every row
+    exclude_columns:
+      SHIPMENT_TRACKER: MySQL-only column; not on shipping.shipment_trackers
+    casts: {}
+  shipments:
+    join_key: id  # TOKEN is compared but is not the join key
+    fill_sql: sql/fill_shipments.sql
+    exclude_columns:
+      SOURCE_VERSION: MySQL-only column; not on shipping.shipments
+    casts: {}
+  easy_post_end_shipper:
+    join_key: id
+    exclude_columns: {}
+    casts: {}
+  brand_shipping_address_ups_dap_carrier_account:
+    join_key: id
+    exclude_columns: {}
+    casts: {}
+  ups_dap_carrier_account_blacklist_addresses:
+    join_key: id
+    exclude_columns: {}
+    casts: {}
+  fulfillment_sync_settings:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_credentials:
+    join_key: token
+    exclude_columns:
+      ACCESS_TOKEN: Encrypted with a random IV on every write, so equal plaintext is stored differently in MySQL and CRDB; not a drift signal
+      REFRESH_TOKEN: Encrypted with a random IV on every write, so equal plaintext is stored differently in MySQL and CRDB; not a drift signal
+    casts: {}
+  easy_post_shipments:
+    join_key: id
+    version_labels: false
+    exclude_columns:
+      BRAND_ORDER_ID: MySQL-only column; not on shipping.easy_post_shipments
+      SELECTED_EASY_POST_RATE_ID: MySQL-only column; not on shipping.easy_post_shipments
+    casts: {}
+  shipment_document_batches:
+    join_key: id
+    exclude_columns:
+      BRAND_ORDER_ID: MySQL-only column; not on shipping.shipment_document_batches
+    casts: {}
+  shipment_documents:
+    join_key: id
+    exclude_columns:
+      "#FILE_PATH": Hashed on CRDB, plaintext on MySQL
+    casts: {}
+  shipment_physical_measurements:
+    join_key: id
+    exclude_columns: {}
+    casts: {}
+  shipment_document_uploads:
+    join_key: id
+    exclude_columns: {}
+    casts: {}
+  ship_with_faire_margin_discounts:
+    join_key: id
+    exclude_columns: {}
+    casts: {}
+  physical_measurements:
+    join_key: id
+    ignore_stale_target: true
+    exclude_columns: {}
+    casts:
+      WEIGHT: number(10,4)
+      LENGTH: number(10,4)
+      WIDTH: number(10,4)
+      HEIGHT: number(10,4)
+  fulfillment_product_vendor_matches:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_requests:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_request_items:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_shipments:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_shipment_items:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_centers:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_inbound_shipments:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_inbound_shipment_containers:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_inbound_shipment_items:
+    join_key: token
+    exclude_columns: {}
+    casts: {}
+  fulfillment_inbound_shipment_status_changes:
+    join_key: token
+    time_column: created_at
+    version_labels: false
+    exclude_columns: {}
+    casts: {}
+  scheduled_pickups:
+    join_key: id  # CRDB token is NOT NULL but MySQL nullability is unconfirmed
+    exclude_columns:
+      ADDRESS_ID: MySQL-only column; not on shipping.scheduled_pickups
+      BRAND_ID: MySQL-only column; not on shipping.scheduled_pickups
+      CHARGED_BRAND_ORDER_TOKEN: MySQL-only column; not on shipping.scheduled_pickups
+      RETAILER_ID: MySQL-only column; not on shipping.scheduled_pickups
+      SHIPMENT_ID: MySQL-only column; not on shipping.scheduled_pickups
+      SOURCE_VERSION: MySQL-only column; not on shipping.scheduled_pickups
+    casts: {}
+  scheduled_pickup_shipments:
+    join_key: id
+    exclude_columns:
+      SHIPMENT_ID: MySQL-only column; not on shipping.scheduled_pickup_shipments
+    casts: {}
+  pickup_supported_postal_codes:
+    join_key: token
+    fill_sql: sql/fill_pickup_supported_postal_codes.sql
+    exclude_columns:
+      ID: MySQL-only column; the entity has no numeric id (token is the key)
+      SOURCE_VERSION: Shipping-only DMS/CRDB default, not a payload column
+    casts: {}
+    full_scan: true

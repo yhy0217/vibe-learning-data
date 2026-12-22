@@ -1,0 +1,172 @@
+table_uri: core_value.fulfillment_shipment_items
+description: >-
+  Items on outbound shipments of Fulfilled by Faire orders, with one row per item per
+  shipment, with the product, ShipBob inventory item and units shipped. QUANTITY is in
+  ShipBob inventory units, often cases or packs, so it does not compare directly to
+  ordered quantities.
+
+  Includes a '-1' null record.
+
+tags:
+  - value
+  - core
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+
+where: fulfillment_shipment_item_key != '-1'
+
+columns:
+  - name: FULFILLMENT_SHIPMENT_ITEM_KEY
+    datatype: VARCHAR
+    description: >-
+      Surrogate key, md5 of FULFILLMENT_SHIPMENT_ITEM_TOKEN. Opaque: join on it, never
+      compare it to an id or token.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_SHIPMENT_ITEM_TOKEN
+    datatype: VARCHAR
+    description: Faire backend token for the shipment item, from shipping.fulfillment_shipment_items.
+    not_null: true
+    unique: true
+
+  - name: FULFILLMENT_SHIPMENT_KEY
+    datatype: VARCHAR
+    description: >-
+      Shipment carrying the item; joins to core_value.fulfillment_shipments. '-1' until
+      that table picks the shipment up.
+    not_null: true
+
+  - name: FULFILLMENT_INVENTORY_ITEM_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob inventory item shipped; joins to core_value.fulfillment_inventory_items.
+      '-1' when the item is not in that table yet.
+    not_null: true
+
+  - name: FULFILLMENT_BRAND_KEY
+    datatype: VARCHAR
+    description: >-
+      ShipBob brand that fulfilled it, taken from the parent shipment; joins to
+      core_value.fulfillment_brands. '-1' when the parent shipment's brand is
+      unresolved or the parent is missing.
+    not_null: true
+
+  - name: FULFILLMENT_CENTER_KEY
+    datatype: VARCHAR
+    description: >-
+      Fulfillment center that shipped it, taken from the parent shipment; joins to
+      core_value.fulfillment_centers. '-1' under the same conditions as
+      FULFILLMENT_BRAND_KEY.
+    not_null: true
+
+  - name: SHIPBOB_SHIPMENT_ID
+    datatype: VARCHAR
+    description: ShipBob's id for the parent shipment, as recorded by the Faire backend.
+    not_null: true
+    # An item can replicate to Snowflake before its parent shipment, leaving this null
+    # until the next rebuild. Same one-day grace as shipment_key_exists. A column-level
+    # where replaces the contract's, so the null record is excluded again here.
+    where: >-
+      fulfillment_shipment_item_key != '-1'
+      and created_at < dateadd(day, -1, current_timestamp())
+
+  - name: SHIPBOB_INVENTORY_ID
+    datatype: VARCHAR
+    description: ShipBob's id for the inventory item shipped, from the Faire backend's vendor product match.
+    not_null: true
+
+  - name: BRAND_ORDER_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire brand order the item belongs to; joins to brand_orders.token. On a batched
+      shipment carrying several brand orders, the member brand order that holds the
+      item's product option, or else the member a canceled order item of that option
+      was moved off, so items on one shipment can differ here.
+    not_null: true
+    # Resolved through the parent shipment; see SHIPBOB_SHIPMENT_ID.
+    where: >-
+      fulfillment_shipment_item_key != '-1'
+      and created_at < dateadd(day, -1, current_timestamp())
+
+  - name: FULFILLMENT_REQUEST_ITEM_TOKEN
+    datatype: VARCHAR
+    description: >-
+      Faire fulfillment request item this ships; joins to
+      fulfillment_request_items.token. Not unique: one request item can ship in
+      several shipments.
+    not_null: true
+
+  - name: PRODUCT_OPTION_TOKEN
+    datatype: VARCHAR
+    description: Faire product option shipped, from the vendor product match; joins to product_options.token.
+    not_null: true
+
+  - name: PRODUCT_TOKEN
+    datatype: VARCHAR
+    description: Faire product shipped, from the vendor product match; joins to products.token.
+    not_null: true
+
+  - name: ITEM_TYPE
+    datatype: VARCHAR
+    description: Kind of item requested, such as REGULAR or TESTER (a product tester rather than stock for resale).
+    not_null: true
+
+  - name: QUANTITY
+    datatype: NUMBER
+    description: >-
+      Units shipped, in ShipBob inventory units, often a case or pack, so not
+      comparable to order_items.quantity. Can be 0 when the item was requested but not
+      in this parcel.
+    not_null: true
+
+  - name: CREATED_AT
+    datatype: TIMESTAMP_LTZ
+    description: When the Faire backend created the shipment item record.
+    not_null: true
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When the pipeline rebuild wrote this row. Pipeline metadata, not a business event.
+    not_null: true
+
+statistics:
+  # Every join is a left join, so a shortfall means the source collapsed.
+  - description: "the source did not collapse"
+    statistic: count(1)
+    statistic_conditions:
+      - '>= 200000'
+
+  - description: "no negative quantities"
+    statistic: count_if(quantity < 0)
+    statistic_conditions:
+      - '= 0'
+
+  # Over items with a parent; a missing parent is shipment_key_exists's job.
+  - description: "At least 99% of items with a parent shipment resolve a real fulfillment_brand_key"
+    statistic: count_if(fulfillment_brand_key != '-1') / count_if(fulfillment_shipment_key != '-1')
+    statistic_conditions:
+      - '>= 0.99'
+
+  - description: "At least 99% of items with a parent shipment resolve a real fulfillment_center_key"
+    statistic: count_if(fulfillment_center_key != '-1') / count_if(fulfillment_shipment_key != '-1')
+    statistic_conditions:
+      - '>= 0.99'
+
+  # A ratio, not '= 0': a new SKU can ship before the inventory ingest picks it up.
+  - description: "At least 99% of rows resolve a real fulfillment_inventory_item_key"
+    statistic: count_if(fulfillment_inventory_item_key != '-1') / count(1)
+    statistic_conditions:
+      - '>= 0.99'
+
+custom:
+  - description: "exactly one null record, keyed '-1'"
+    sql: |
+      select count_if(fulfillment_shipment_item_key = '-1') = 1
+      from core_value.fulfillment_shipment_items

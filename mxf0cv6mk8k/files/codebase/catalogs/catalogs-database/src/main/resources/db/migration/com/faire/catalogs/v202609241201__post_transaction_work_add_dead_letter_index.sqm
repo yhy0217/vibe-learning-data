@@ -1,0 +1,9 @@
+-- Partial index backing the healer's dead-letter sweep: re-enqueue selects a queue's (or all queues') dead-lettered
+-- rows ordered by (created_at, work_id) to re-drive the oldest first, and counts them for dry-run. The polling indexes
+-- are all (queue_name, claim_bucket, ...), so none serves a cross-bucket dead-letter scan. This partial index covers
+-- only the accumulating dead-letter backlog, so it stays small and off the hot claim path.
+--
+-- work_id is declared explicitly, unlike the polling indexes that let Cockroach append the trailing primary-key column
+-- implicitly: the sweep orders by (created_at, work_id), so work_id must precede the implicitly-appended claim_bucket to
+-- serve that ordering without a sort.
+CREATE INDEX idx_queue_name__created_at__work_id__dead_lettered ON post_transaction_work (queue_name ASC, created_at ASC, work_id ASC) WHERE state = 'dead_lettered';

@@ -1,0 +1,115 @@
+load("//backend:detekt.bzl", "BACKEND_DETEKT_DEFAULT_TEST_CLASSPATH", "backend_detekt_test")
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+
+_BACKEND_PRODUCTS_PERSISTENCE_TEST_MODULES_SRCS = [
+    "com/faire/catalogs/events/replication/NoopEnsureProductReplicationFromCatalogsService.kt",
+    "com/faire/product/ProductActionScopedSqlObservabilityModule.kt",
+    "com/faire/product/ProductCustomizationDbSeeder.kt",
+    "com/faire/product/ProductLeadTimeComponentTestFixture.kt",
+    "com/faire/product/SelectAnyTableRegexQueryInterceptorModule.kt",
+    "com/faire/product/TestBackendProductGeoRestrictionEventConsumerModule.kt",
+    "com/faire/product/TestBackendProductLocalizedDataEventConsumerModule.kt",
+    "com/faire/product/TestBackendProductOptionFulfillmentPreferencesEventConsumerModule.kt",
+    "com/faire/product/TestBackendProductOptionFulfillmentStrategyEventConsumerModule.kt",
+    "com/faire/product/TestBackendProductVariationMapEventConsumerModule.kt",
+]
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_products_persistence",
+    testonly = True,
+    srcs = glob(
+        ["**/*.kt"],
+        exclude = _BACKEND_PRODUCTS_PERSISTENCE_TEST_MODULES_SRCS,
+    ),
+    allopen_cfg = "persistence",
+    associates = [
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence_replicated_entities",
+    ],
+    entity_deps = True,
+    noarg_cfg = "persistence",
+    service_deps = True,
+    visibility = ["//visibility:public"],
+    yawn = "processor",
+    runtime_deps = [
+        "@maven//:org_hibernate_hibernate_core",
+    ],
+    deps = [
+        "//backend/backend-brands/backend-brands-persistence-references/src/main/kotlin:backend_brands_persistence_references",
+        "//backend/backend-images/backend-images-persistence/src/main/kotlin:backend_images_persistence",
+        "//backend/backend-taxonomy/backend-taxonomy-persistence/src/main/kotlin:backend_taxonomy_persistence",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_client_events",
+        "//core/core-clock/src/main/kotlin:core_clock",
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_api",
+        "//core/core-events/src/main/kotlin:core_events",
+        "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-localization/core-localization-common/src/main/kotlin:core_localization_common",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//protos/protos-core-data-storage:faire_core_data_storage_data_storage_jar",
+        "//protos/src/main/proto/faire/core_products:faire_measurements_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/products:faire_products_products_core_jar",
+        "@maven//:com_faire_yawn_yawn_api",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:javax_persistence_javax_persistence_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_products_persistence_test_modules",
+    testonly = True,
+    srcs = _BACKEND_PRODUCTS_PERSISTENCE_TEST_MODULES_SRCS,
+    allopen_cfg = "persistence",
+    associates = [
+        ":backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence_product_queries",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence_replicated_entities",
+    ],
+    entity_deps = True,
+    noarg_cfg = "persistence",
+    product_area_default = "BRANDS_SERVICE_MIGRATION",
+    service_deps = True,
+    visibility = ["//visibility:public"],
+    yawn = "processor",
+    runtime_deps = [
+        "@maven//:org_hibernate_hibernate_core",
+    ],
+    deps = [
+        "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_client_events",
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_api",
+        "//core/core-events/src/main/kotlin:core_events",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-persistence/src/main/kotlin:core_persistence",
+        "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/products:faire_products_products_customizations_jar",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:io_mockk_mockk_jvm",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+backend_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = [
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/testFixtures/kotlin:backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/testFixtures/kotlin:backend_products_persistence_test_modules",
+    ] + BACKEND_DETEKT_DEFAULT_TEST_CLASSPATH,
+    extra_friend_path_targets = [
+        "//backend/backend-products/backend-products-persistence/src/testFixtures/kotlin:backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/testFixtures/kotlin:backend_products_persistence_test_modules",
+    ],
+    main_kt_jvm_library = "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+)

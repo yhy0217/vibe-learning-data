@@ -1,0 +1,50 @@
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+load("//shipping:detekt.bzl", "shipping_detekt_main")
+
+_SHIPPING_MIGRATION_SETTING_SRCS = ["com/faire/settings/ShippingMigrationSetting.kt"]
+
+kt_jvm_library_with_faire_plugins(
+    name = "shipping_migration_setting",
+    srcs = _SHIPPING_MIGRATION_SETTING_SRCS,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "shipping_settings",
+    srcs = glob(
+        ["**/*.kt"],
+        exclude = _SHIPPING_MIGRATION_SETTING_SRCS,
+    ),
+    visibility = ["//visibility:public"],
+    runtime_deps = [":shipping_migration_setting"],
+    deps = [
+        "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+        "//protos/src/main/proto/dhl:dhl_shipment_pickup_jar",
+        "//protos/src/main/proto/easypost:easypost_easypost_jar",
+        "//protos/src/main/proto/faire/backend_shipping:faire_dtf_billing_account_id_jar",
+        "//protos/src/main/proto/faire/backend_shipping:faire_dtf_invoice_feed_mode_jar",
+        "//protos/src/main/proto/faire/backend_shipping:faire_shipment_tracker_api_jar",
+        "//protos/src/main/proto/faire/backend_shipping:faire_shipping_documents_jar",
+        "//protos/src/main/proto/faire/core/currency:faire_currency_currency_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/money:faire_money_money_jar",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+shipping_detekt_main(
+    classpath_targets = [
+        ":shipping_settings",
+    ],
+    extra_srcjars = [":shipping_migration_setting-sources.jar"],
+    main_kt_jvm_library = ":shipping_settings",
+)

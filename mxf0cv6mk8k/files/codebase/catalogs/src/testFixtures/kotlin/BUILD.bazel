@@ -1,0 +1,255 @@
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+load("//catalogs:detekt.bzl", "catalogs_detekt_test")
+
+_INVENTORY_SRCS = [
+    "com/faire/catalogs/brand/inventory/FakeBrandReferenceFetcher.kt",
+    "com/faire/catalogs/inventory/FakeInventoryLocationReader.kt",
+]
+
+filegroup(
+    name = "catalogs_inventory_sources",
+    testonly = True,
+    srcs = _INVENTORY_SRCS,
+    visibility = ["//catalogs/src/testFixtures/kotlin/com/faire/catalogs/test/inventory:__pkg__"],
+)
+
+_CATALOGS_BRANDS_SRCS = [
+    "com/faire/catalogs/images/AbstractUserTesterImageApiExtensions.kt",
+    "com/faire/catalogs/products/BrandUserTesterShopPreferencesExtensions.kt",
+]
+
+_CATALOGS_CLIENT_SRCS = [
+    "com/faire/catalogs/taxonomy/CatalogsDefaultTaxonomyTypeTestUtil.kt",
+    "com/faire/catalogs/taxonomy/CatalogsDefaultTaxonomyTypeTestUtilModule.kt",
+    "com/faire/catalogs/taxonomy/ServiceEventFixtureTaxonomyTypeEventExtensions.kt",
+    "com/faire/catalogs/test/LoopingConstructedProductLoader.kt",
+    "com/faire/catalogs/test/NoopCategoryTreeNodeProductEventEmitter.kt",
+    "com/faire/catalogs/test/NoopTestProductImageCreator.kt",
+    "com/faire/catalogs/test/ReplicationBasedProductBuilder.kt",
+    "com/faire/catalogs/test/ReplicationBasedProductBuilderModule.kt",
+    "com/faire/catalogs/test/ReplicationBasedProductBuilderNoopCategoryTreeNodesModule.kt",
+    "com/faire/catalogs/test/ReplicationBasedProductBuilderNoopEventHandlersModule.kt",
+    "com/faire/catalogs/test/ReplicationBasedProductOptionCreator.kt",
+    "com/faire/catalogs/test/ReplicationBasedTestProductImageCreator.kt",
+    "com/faire/catalogs/test/TestProductImageCreator.kt",
+]
+
+filegroup(
+    name = "catalogs_client_sources",
+    testonly = True,
+    srcs = _CATALOGS_CLIENT_SRCS,
+    visibility = ["//catalogs/src/testFixtures/kotlin/com/faire/catalogs/client:__pkg__"],
+)
+
+_CATALOGS_CLIENT_EVENT_SRCS = [
+    "com/faire/catalogs/brand/ServiceEventFixtureDeleteTranslationOverridesExtensions.kt",
+    "com/faire/catalogs/brand_product_tags/ServiceEventFixtureBrandProductTagExtensions.kt",
+    "com/faire/catalogs/categories/ServiceEventFixtureCategoryTreeNodeProductExtensions.kt",
+    "com/faire/catalogs/internal_product_reviews/ServiceEventFixtureInternalProductReviewExtensions.kt",
+    "//catalogs/src/testFixtures/kotlin/com/faire/catalogs/product_listing_quality:listing_quality_event_fixture_source",
+    "com/faire/catalogs/products/LocaleKeyExtensions.kt",
+    "com/faire/catalogs/products/ProductCertificationEventExtensions.kt",
+    "com/faire/catalogs/products/ProductLifecycleStateSanitizerEventExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureBackInStockSubscriptionsExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureBackorderExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureCleanupProductExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixturePrepackExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductCreationExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductCustomizationExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductGeoRestrictionExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductInitialFirstPurchasableAtSetExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductLeadTimeExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductOptionAvalaraTaxCodeExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductOptionCreationExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductOptionExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductOptionPurchasabilityTrackingExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductOrderabilityCountsExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductPrepackSettingsExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductTaxProfilesExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureProductVariationMapExtensions.kt",
+    "com/faire/catalogs/products/ServiceEventFixtureTaxonomyTypeAvalaraTaxCodeExtensions.kt",
+    "com/faire/catalogs/products/fulfillment/ServiceEventFixtureProductOptionFulfillmentPreferencesExtensions.kt",
+    "com/faire/catalogs/products/fulfillment/ServiceEventFixtureProductOptionFulfillmentStrategyExtensions.kt",
+    "com/faire/catalogs/products/taxonomy/ServiceEventFixtureProductInformationExtensions.kt",
+    "com/faire/catalogs/products/taxonomy/ServiceEventFixtureProductTaxonomyExtensions.kt",
+    "com/faire/catalogs/products/taxonomy/ServiceEventFixtureProductVariationMapTaxonomyExtensions.kt",
+]
+
+filegroup(
+    name = "catalogs_client_event_sources",
+    testonly = True,
+    srcs = _CATALOGS_CLIENT_EVENT_SRCS,
+    visibility = ["//catalogs/src/testFixtures/kotlin/com/faire/catalogs/client/events:__pkg__"],
+)
+
+# These plugins make @OpenForTesting classes open (allopen) and add a synthetic
+# no-arg constructor (noarg) so that Javassist can create proxies in tests.
+kt_jvm_library_with_faire_plugins(
+    name = "catalogs",
+    testonly = True,
+    srcs = glob(
+        ["**/*.kt"],
+        exclude = [
+            "com/faire/catalogs/post_transaction_work/**",
+            "com/faire/catalogs/TestDb.kt",
+        ] + _CATALOGS_CLIENT_EVENT_SRCS + _CATALOGS_CLIENT_SRCS + _CATALOGS_BRANDS_SRCS + _INVENTORY_SRCS,
+    ),
+    allopen_cfg = "open_for_testing",
+    associates = ["//catalogs/src/main/kotlin:catalogs"],
+    noarg_cfg = "open_for_testing",
+    visibility = ["//catalogs:__subpackages__"],
+    runtime_deps = ["//catalogs/catalogs-database/src/main/resources:h2_migrations_lib"],
+    deps = [
+        "//backend/backend-client/backend-client-brand-catalog/src/testFixtures/kotlin:backend_client_brand_catalog",
+        "//backend/backend-client/backend-client-catalog-verification/src/testFixtures/kotlin:backend_client_catalog_verification",
+        "//backend/backend-client/backend-client-users/src/testFixtures/kotlin:backend_client_users",
+        "//backend/backend-client/src/main/kotlin:backend_client",
+        "//backend/backend-client/src/testFixtures/kotlin:backend_client",
+        "//catalogs/catalogs-database/src/main/kotlin:catalogs_database",
+        "//catalogs/catalogs-product-change-history/src/main/kotlin:catalogs_product_change_history",
+        "//catalogs/catalogs-products/catalogs-products-persistence/src/main/kotlin:catalogs_products_persistence",
+        "//catalogs/catalogs-testing/src/main/kotlin:catalogs_testing",
+        "//catalogs/src/main/catalogs-products-purchasability/kotlin/com/faire/catalogs/inventory/service:catalogs_products_purchasability_inventory_service",
+        "//catalogs/src/main/catalogs-products/kotlin:catalogs_products",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/brand:catalogs_brands",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/inventory:catalogs_inventory",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/localization:catalogs_localization",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/post_transaction_work:post_transaction_work_api",
+        "//catalogs/src/testFixtures/catalogs-products-persistence/kotlin:catalogs_products_persistence",
+        "//catalogs/src/testFixtures/catalogs-products/kotlin:catalogs_products",
+        "//catalogs/src/testFixtures/kotlin/com/faire/catalogs/bulk_products:catalogs_brand_bulk_products",
+        "//catalogs/src/testFixtures/kotlin/com/faire/catalogs/client:catalogs_client",
+        "//catalogs/src/testFixtures/kotlin/com/faire/catalogs/localization:catalogs_localization",
+        "//catalogs/src/testFixtures/kotlin/com/faire/catalogs/post_transaction_work",
+        "//catalogs/src/testFixtures/kotlin/com/faire/catalogs/pricing_parity:catalogs_pricing_parity",
+        "//core/core-admin/src/testFixtures/kotlin:core_admin",
+        "//core/core-annotations/src/main/kotlin:core_annotations",
+        "//core/core-batch-operation/core-batch-operation-api/src/main/kotlin:core_batch_operation_api",
+        "//core/core-batch-operation/src/main/kotlin:core_batch_operation",
+        "//core/core-capabilities/core-capabilities-api/src/main/kotlin:core_capabilities_api",
+        "//core/core-capabilities/src/testFixtures/kotlin:core_capabilities",
+        "//core/core-category-tree/src/main/kotlin:core_category_tree",
+        "//core/core-category-tree/src/testFixtures/kotlin:core_category_tree",
+        "//core/core-clock/src/main/kotlin:core_clock",
+        "//core/core-dataprovider/src/main/kotlin:core_dataprovider",
+        "//core/core-email/src/main/kotlin:core_email",
+        "//core/core-email/src/testFixtures/kotlin:core_email",
+        "//core/core-env/src/main/kotlin:core_env",
+        "//core/core-event-recording/src/testFixtures/kotlin:core_event_recording",
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_base_api",
+        "//core/core-events/src/testFixtures/kotlin:core_events",
+        "//core/core-flare/src/testFixtures/kotlin:core_flare",
+        "//core/core-http/src/testFixtures/kotlin:core_http",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-images/src/main/kotlin:core_images",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-jobs/src/main/kotlin:core_jobs",
+        "//core/core-localization/core-localization-common/src/main/kotlin:core_localization_common",
+        "//core/core-localization/core-localization-data/src/testFixtures/kotlin:core_localization_data_test_fixtures",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-machine-learning/src/testFixtures/kotlin:core_machine_learning",
+        "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+        "//core/core-money/src/main/kotlin:core_money",
+        "//core/core-money/src/testFixtures/kotlin:core_money",
+        "//core/core-orders/core-orders-api/src/main/kotlin:core_orders_api",
+        "//core/core-orders/src/main/kotlin:core_orders",
+        "//core/core-owned-tokens/src/main/kotlin:core_owned_tokens",
+        "//core/core-persistence/core-persistence-cockroachdb/src/testFixtures/kotlin:core_persistence_cockroachdb",
+        "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+        "//core/core-products/src/testFixtures/kotlin:core_products",
+        "//core/core-session/core-session-api/src/main/kotlin:core_session_api",
+        "//core/core-session/src/main/kotlin:core_session",
+        "//core/core-session/src/testFixtures/kotlin:core_session",
+        "//core/core-tasks/src/main/kotlin:core_tasks",
+        "//core/core-test-infrastructure/core-test-infrastructure-api/src/main/kotlin:core_test_infrastructure_api",
+        "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+        "//core/core-translations/core-translations-api/src/main/kotlin:core_translations_api",
+        "//core/core-translations/src/main/kotlin:core_translations",
+        "//core/core-translations/src/testFixtures/kotlin:core_translations_test_fixtures",
+        "//core/core-urls/src/testFixtures/kotlin:core_urls_fake",
+        "//core/core-webserver/core-webserver-api/src/main/kotlin:core_webserver_api",
+        "//core/vendor/amazon/s3/src/testFixtures/kotlin:s3",
+        "//core/vendor/braze/braze-fake/src/main/kotlin:braze_fake",
+        "//core/vendor/portkey/src/testFixtures/kotlin:portkey_test_fixtures",
+        "//core/vendor/slack/slack-fake/src/main/kotlin:slack_fake",
+        "//events/events-brands/src/main/kotlin:events_brands",
+        "//events/src/main/kotlin:events",
+        "//misk-core/src/main/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_core",
+        "//protos/protos-capabilities/src/main/proto:faire_capabilities_capability_enum_jar",
+        "//protos/src/main/proto/external:com_faire_proto_external_api",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/products:faire_products_prepacks_jar",
+        "//protos/src/main/proto/faire/products:faire_products_products_core_jar",
+        "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+        "//sessions/sessions-client/src/testFixtures/kotlin:sessions_client",
+        "//shop-integration/shop-integration-client/src/testFixtures/kotlin:shop_integration_client",
+        "//translator/translator-client/src/testFixtures/kotlin:translator_client_test_fixtures",
+        "@maven//:app_cash_wisp_wisp_deployment",
+        "@maven//:com_google_inject_guice",
+        "@maven//:com_squareup_misk_misk",
+        "@maven//:com_squareup_misk_misk_action_scopes",
+        "@maven//:com_squareup_misk_misk_actions",
+        "@maven//:com_squareup_misk_misk_config",
+        "@maven//:com_squareup_misk_misk_core",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:com_squareup_okhttp3_okhttp_jvm",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+        "@maven//:org_joda_joda_money",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ],
+)
+
+# Lightweight CockroachDB access for catalogs component tests. Depend on this
+# instead of :catalogs when the test only needs a database connection, not the
+# full catalogs testFixtures graph.
+kt_jvm_library_with_faire_plugins(
+    name = "catalogs_test_db",
+    testonly = True,
+    srcs = ["com/faire/catalogs/TestDb.kt"],
+    product_area_default = "CATALOGS_SERVICE",
+    visibility = ["//catalogs:__subpackages__"],
+    deps = [
+        "//core/core-persistence/core-persistence-cockroachdb/src/testFixtures/kotlin:test_cockroach_db",
+    ],
+)
+
+filegroup(
+    name = "catalogs_client_event_product_sources",
+    testonly = True,
+    srcs = [
+        "com/faire/catalogs/products/LocaleKeyExtensions.kt",
+        "com/faire/catalogs/products/ServiceEventFixtureProductExtensions.kt",
+        "com/faire/catalogs/products/ServiceEventFixtureProductOptionExtensions.kt",
+    ],
+    visibility = ["//catalogs/src/testFixtures/kotlin/com/faire/catalogs/client/events:__pkg__"],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "catalogs_brands",
+    testonly = True,
+    srcs = _CATALOGS_BRANDS_SRCS,
+    product_area_default = "PRODUCTS_API",
+    visibility = ["//catalogs:__subpackages__"],
+    deps = [
+        "//backend/backend-client/src/testFixtures/kotlin:backend_client",
+        "//catalogs/catalogs-testing/src/main/kotlin:catalogs_testing",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//events/events-brands/src/main/kotlin:events_brands",
+        "//events/src/main/kotlin:events",
+        "//protos/protos-core-data-storage:faire_core_data_storage_data_storage_jar",
+        "//protos/src/main/proto/faire/brands/core_brands:faire_brands_brand_jar",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+catalogs_detekt_test(
+    srcs = glob(
+        ["**/*.kt"],
+        allow_empty = True,
+        exclude = ["com/faire/catalogs/post_transaction_work/**"],
+    ),
+)

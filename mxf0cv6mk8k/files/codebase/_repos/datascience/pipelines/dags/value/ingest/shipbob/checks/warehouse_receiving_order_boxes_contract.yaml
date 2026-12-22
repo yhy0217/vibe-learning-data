@@ -1,0 +1,120 @@
+table_uri: raw_shipbob.shipbob_warehouse_receiving_order_boxes
+description: >-
+  Boxes on Shipbob warehouse receiving orders, one row per box as
+  GET /receiving/{id}/boxes returns it. A box is one handling unit of the order: the
+  thing the brand labels and tracks and ShipBob scans at the dock, holding one or more
+  items. Per ShipBob it is a carton for package_type Package, a pallet for Pallet and
+  the whole container for FloorLoadedContainer. The row carries its status and the arrived /
+  counting-started / received timestamps ShipBob records against it, typed into columns
+  with nothing derived. Structured layer of the boxes chain of
+  shipbob_ingest_warehouse_receiving_orders, rebuilt each run from
+  RAW_SHIPBOB.SHIPBOB_RAW_WAREHOUSE_RECEIVING_ORDER_BOXES. The box's `box_items` are
+  in SHIPBOB_WAREHOUSE_RECEIVING_ORDER_BOX_ITEMS and the parent order in
+  SHIPBOB_WAREHOUSE_RECEIVING_ORDERS. Covers boxes of every order fetched at least
+  once: all open orders plus those that changed in the lookback are refreshed each
+  run; older orders need the DAG's all_boxes run.
+
+tags:
+  - value
+  - shipbob
+  - fulfillment
+
+owners:
+  - '#data-alerts-financial-products'
+
+subject_matter_experts:
+  - 'derek.dai@faire.com'
+  - 'matthew.garrelick@faire.com'
+
+columns:
+  - name: BOX_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob box id. Rebuild primary key with USER_ID and WRO_ID.
+    not_null: true
+
+  - name: WRO_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob warehouse receiving order the box was fetched under; joins to
+      SHIPBOB_WAREHOUSE_RECEIVING_ORDERS. Rebuild primary key with USER_ID and BOX_ID.
+    not_null: true
+
+  - name: USER_ID
+    datatype: VARCHAR
+    description: >-
+      Shipbob merchant user ID — the brand, as maintained in Shipbob's own database. Not
+      a Faire brand token. Rebuild primary key with WRO_ID and BOX_ID.
+    not_null: true
+
+  - name: BOX_NUMBER
+    datatype: NUMBER
+    description: Position of the box within its order, 1-based (Shipbob).
+
+  - name: BOX_STATUS
+    datatype: VARCHAR
+    description: >-
+      Shipbob box state: Awaiting, Arrived, Counting, Stowing, Completed, Cancelled or
+      InternalTransfer.
+    not_null: true
+
+  - name: TRACKING_NUMBER
+    datatype: VARCHAR
+    description: Carrier tracking number the brand gave for the box (Shipbob), as returned; empty when none was given.
+
+  - name: ARRIVED_DATE
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      ShipBob's `arrived_date` ("Date the box arrived"): the dock scan at the
+      fulfillment center, the point its status becomes Arrived. Null until then.
+
+  - name: COUNTING_STARTED_DATE
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      ShipBob's `counting_started_date` ("Date counting of the box's inventory items
+      started"): the contents are being counted against the order, the point its status
+      becomes Counting. Null until then.
+
+  - name: RECEIVED_DATE
+    datatype: TIMESTAMP_NTZ
+    description: >-
+      ShipBob's `received_date` ("Date the box was received"): the count is done and
+      the contents are accepted into inventory, after which the box is Stowing (being
+      put away) and then Completed. It is not a completion timestamp: Completed is
+      undated in the API (a box-level completion date is an open feature request), and
+      the value has been seen to change on a box between Stowing and Completed. See
+      docs/explanation/shipbob-warehouse-receiving-order-box-timestamps.md. Null until
+      ShipBob sets it.
+
+  - name: _INSERTED_AT
+    datatype: TIMESTAMP_NTZ
+    description: When this run rebuilt the row. When the box was last fetched is _INSERTED_AT on the raw row.
+    not_null: true
+
+statistics:
+  - description: "The rebuild landed rows"
+    statistic: count(*)
+    statistic_conditions:
+      - '> 0'
+
+  - description: "One row per account, order and box"
+    statistic: count(*) - count(distinct user_id, wro_id, box_id)
+    statistic_conditions:
+      - '= 0'
+
+custom:
+  - description: "box_status is one Shipbob documents"
+    sql: |
+      select count_if(box_status not in (
+          'Awaiting', 'Arrived', 'Counting', 'Stowing', 'Completed', 'Cancelled',
+          'InternalTransfer'
+      )) = 0
+      from raw_shipbob.shipbob_warehouse_receiving_order_boxes
+
+  # counting_started_date <= received_date is deliberately not asserted: a box has been
+  # seen with counting restarted after it was received.
+  - description: "a box does not start counting, or finish being received, before it arrived"
+    sql: |
+      select count_if(arrived_date > counting_started_date) = 0
+         and count_if(arrived_date > received_date) = 0
+      from raw_shipbob.shipbob_warehouse_receiving_order_boxes

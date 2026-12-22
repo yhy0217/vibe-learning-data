@@ -1,0 +1,113 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//bazel/test:kt_jvm_test_faire.bzl", "kt_jvm_test_faire")
+load("//misk-core:detekt.bzl", "misk_core_detekt_test")
+load("//misk-core/bazel:misk_integration_test_deps.bzl", "MISK_CORE_INTEGRATION_TEST_DEPS")
+
+kt_jvm_library(
+    name = "sessions_integration_test_library",
+    testonly = True,
+    srcs = ["ActionScopedSessionDataProviderTestAction.kt"],
+    associates = [
+        "//misk-core/src/main/kotlin:misk_core",
+        "//misk-core/src/testFixtures/kotlin:misk_core",
+    ],
+    visibility = ["//visibility:private"],
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+        "//core/core-capabilities/core-capabilities-api/src/main/kotlin:core_capabilities_api",
+        "//core/core-secure-utils/src/main/kotlin:core_secure_utils",
+        "//protos/protos-capabilities/src/main/proto:com_faire_capabilities_proto",
+        "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+    ],
+)
+
+_SESSIONS_ASSOCIATES = [
+    "//misk-core/src/main/kotlin:misk_core",
+    "//misk-core/src/testFixtures/kotlin:misk_core",
+    ":sessions_integration_test_library",
+]
+
+# ActionScopedSessionDataProviderTest.kt defines two @MiskTest classes; filename != class name,
+# so each class gets its own target (same pattern as auto_expand one-class-per-select).
+_ACTION_SCOPED_SESSION_TEST_SRCS = ["ActionScopedSessionDataProviderTest.kt"]
+
+kt_jvm_test_faire(
+    name = "sessions_based_action_scoped_session_data_provider_test",
+    size = "medium",
+    timeout = "moderate",
+    srcs = _ACTION_SCOPED_SESSION_TEST_SRCS,
+    args = ["--select-class=com.faire.misk.sessions.SessionsBasedActionScopedSessionDataProviderTest"],
+    associates = _SESSIONS_ASSOCIATES,
+    auto_expand = False,
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+        "//core/core-ratelimiter/src/main/kotlin:core_ratelimiter",
+        "//core/core-requests/core-requests-api/src/main/kotlin:core_requests_api",
+        "//core/core-secret-config-vars/core-secret-config-vars-api/src/main/kotlin:core_secret_config_vars_api",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//protos/src/main/proto/faire/session:com_faire_session",
+        "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+        "@maven//:com_nimbusds_nimbus_jose_jwt",
+    ],
+)
+
+kt_jvm_test_faire(
+    name = "jwt_based_action_scoped_session_data_provider_test",
+    size = "medium",
+    timeout = "moderate",
+    srcs = _ACTION_SCOPED_SESSION_TEST_SRCS,
+    args = ["--select-class=com.faire.misk.sessions.JwtBasedActionScopedSessionDataProviderTest"],
+    associates = _SESSIONS_ASSOCIATES,
+    auto_expand = False,
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+        "//core/core-ratelimiter/src/main/kotlin:core_ratelimiter",
+        "//core/core-requests/core-requests-api/src/main/kotlin:core_requests_api",
+        "//core/core-secret-config-vars/core-secret-config-vars-api/src/main/kotlin:core_secret_config_vars_api",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//protos/src/main/proto/faire/session:com_faire_session",
+        "//protos/src/main/proto/faire/users/core_users:faire_users_user_jar",
+        "@maven//:com_nimbusds_nimbus_jose_jwt",
+    ],
+)
+
+kt_jvm_test_faire(
+    name = "jwt_based_incoming_session_jwt_kid_presence_metric_action_scoped_session_data_provider_test",
+    size = "medium",
+    timeout = "moderate",
+    srcs = ["IncomingSessionJwtKidPresenceMetricActionScopedSessionDataProviderTest.kt"],
+    args = [
+        "--select-class=com.faire.misk.sessions.JwtBasedIncomingSessionJwtKidPresenceMetricActionScopedSessionDataProviderTest",
+    ],
+    associates = _SESSIONS_ASSOCIATES,
+    auto_expand = False,
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+        "//core/core-observability/src/main/kotlin:counter_metrics",
+        "//core/core-observability/src/main/kotlin:metric_base",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//protos/src/main/proto/faire/session:com_faire_session",
+        "@maven//:com_nimbusds_nimbus_jose_jwt",
+    ],
+)
+
+kt_jvm_test_faire(
+    name = "sessions_based_incoming_session_jwt_kid_presence_metric_action_scoped_session_data_provider_test",
+    size = "medium",
+    timeout = "moderate",
+    srcs = ["IncomingSessionJwtKidPresenceMetricActionScopedSessionDataProviderTest.kt"],
+    args = [
+        "--select-class=com.faire.misk.sessions.SessionsBasedIncomingSessionJwtKidPresenceMetricActionScopedSessionDataProviderTest",
+    ],
+    associates = _SESSIONS_ASSOCIATES,
+    auto_expand = False,
+    deps = MISK_CORE_INTEGRATION_TEST_DEPS + [
+        "//core/core-observability/src/main/kotlin:counter_metrics",
+        "//core/core-observability/src/main/kotlin:metric_base",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//protos/src/main/proto/faire/session:com_faire_session",
+        "@maven//:com_nimbusds_nimbus_jose_jwt",
+    ],
+)
+
+misk_core_detekt_test(
+    srcs = glob(["**/*.kt"]),
+    classpath_targets = _SESSIONS_ASSOCIATES,
+    friend_path_targets = _SESSIONS_ASSOCIATES,
+)

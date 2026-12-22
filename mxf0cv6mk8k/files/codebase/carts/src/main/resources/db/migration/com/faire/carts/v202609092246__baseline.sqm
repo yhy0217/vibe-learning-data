@@ -1,0 +1,1496 @@
+CREATE TABLE brands (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	active BOOL NOT NULL,
+	vacation_start_date TIMESTAMP(0) NULL,
+	vacation_end_date TIMESTAMP(0) NULL,
+	lead_time_days INT8 NULL,
+	forbids_social_media_only_retailers BOOL NOT NULL,
+	forbids_online_only_retailers BOOL NOT NULL,
+	based_in VARCHAR(3) NULL,
+	ships_from VARCHAR(3) NULL,
+	inferred_ships_from VARCHAR(3) NULL,
+	based_in_state VARCHAR(12) NULL,
+	default_shipping_country VARCHAR(3) NULL,
+	default_shipping_state VARCHAR(12) NULL,
+	allows_scheduled_orders BOOL NULL DEFAULT FALSE,
+	lower_bound_lead_time_days INT8 NULL,
+	upper_bound_lead_time_days INT8 NULL,
+	profile_image_token VARCHAR(32) NULL,
+	shipping_address_token VARCHAR(32) NULL,
+	number_of_stockists INT8 NULL,
+	first_active_at TIMESTAMP(0) NULL,
+	shop_currency VARCHAR(3) NOT NULL,
+	has_available_product BOOL NOT NULL DEFAULT FALSE,
+	is_currently_top_shop BOOL NULL DEFAULT FALSE,
+	updated_at TIMESTAMP(0) NULL,
+	owner_user_token VARCHAR(32) NULL,
+	made_in VARCHAR(3) NULL,
+	fulfilled_by_faire_status VARCHAR(255) NULL DEFAULT 'NOT_ENROLLED',
+	forbids_business_use_buyers BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT brands_pkey PRIMARY KEY (token ASC),
+	INDEX brands_active_has_available_product_idx (active ASC, has_available_product ASC)
+);
+CREATE TABLE brand_minimums (
+	id INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	country VARCHAR(3) NULL,
+	country_group VARCHAR(255) NULL,
+	first_order_minimum_amount_cents INT8 NULL,
+	reorder_minimum_amount_cents INT8 NULL,
+	currency VARCHAR(3) NOT NULL,
+	CONSTRAINT brand_minimums_pkey PRIMARY KEY (brand_token ASC, id ASC)
+);
+CREATE TABLE item_customizations (
+	token VARCHAR(32) NOT NULL,
+	cart_item_token VARCHAR(32) NOT NULL,
+	order_item_token VARCHAR(32) NULL,
+	type VARCHAR(255) NOT NULL,
+	additional_charge_amount_cents INT8 NOT NULL DEFAULT 0,
+	value VARCHAR(1024) NOT NULL DEFAULT '',
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_customization_token VARCHAR(32) NOT NULL,
+	currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+	version INT8 NOT NULL DEFAULT 0,
+	cart_token VARCHAR(32) NOT NULL,
+	file_token VARCHAR(32) NULL,
+	allowed_value_token VARCHAR(32) NULL,
+	CONSTRAINT item_customizations_pkey PRIMARY KEY (token ASC),
+	INDEX idx_cart_item_token (cart_item_token ASC)
+);
+CREATE TABLE brand_carts (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	checked_out_at TIMESTAMP(0) NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	requested_ship_date TIMESTAMP(0) NULL,
+	state VARCHAR(30) NOT NULL,
+	id INT8 NOT NULL,
+	source_version INT8 NULL,
+	eligible_for_insider BOOL NOT NULL DEFAULT FALSE,
+	has_positive_quantity_item BOOL NOT NULL DEFAULT FALSE,
+	last_item_added_at TIMESTAMP(0) NULL,
+	nudge_show_time TIMESTAMP(0) NULL,
+	retailer_token VARCHAR(32) NULL,
+	last_updated_by_retailer_at TIMESTAMP(0) NOT NULL,
+	item_count INT8 NULL DEFAULT 0,
+	last_moved_by_system_at TIMESTAMP(0) NULL,
+	fulfilled_by_faire_benefits_type VARCHAR(255) NULL,
+	has_active_removal_resolution BOOL NOT NULL DEFAULT FALSE,
+	last_ready_for_checkout_push_sent_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_carts_pkey PRIMARY KEY (cart_token ASC, token ASC),
+	UNIQUE INDEX brand_carts_token_key (token ASC),
+	INDEX idx__cart_token__brand_token (cart_token ASC, brand_token ASC),
+	UNIQUE INDEX brand_carts_id_key (id ASC),
+	INDEX brand_carts_retailer_token_idx (retailer_token ASC),
+	INDEX brand_carts_state_cart_token_last_updated_by_retailer_at_fulfilled_by_faire_benefits_type_idx (state ASC, cart_token ASC, last_updated_by_retailer_at ASC, fulfilled_by_faire_benefits_type ASC) STORING (has_positive_quantity_item, retailer_token),
+	INDEX idx__cart_token__last_updated_by_retailer_at__fulfilled_by_faire_benefits_type__has_active_removal_resolution (cart_token ASC, last_updated_by_retailer_at ASC, fulfilled_by_faire_benefits_type ASC, has_active_removal_resolution DESC) STORING (has_positive_quantity_item, retailer_token),
+	INDEX idx_brand_token__checked_out_at__has_positive_quantity_item__token (brand_token ASC, checked_out_at ASC, has_positive_quantity_item ASC, token ASC)
+);
+CREATE TABLE cart_items (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	cart_token VARCHAR(32) NOT NULL,
+	brand_cart_token VARCHAR(32) NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	product_option_token VARCHAR(32) NOT NULL,
+	product_collection_token VARCHAR(32) NULL,
+	price_cents INT8 NOT NULL,
+	retail_price_cents INT8 NOT NULL,
+	currency VARCHAR(3) NOT NULL,
+	quantity INT8 NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	added_to_cart_at TIMESTAMP(0) NULL,
+	checked_out_at TIMESTAMP(0) NULL,
+	includes_tester BOOL NULL DEFAULT FALSE,
+	tester_price_cents INT8 NULL,
+	estimated_duties_and_taxes_cents INT8 NULL,
+	has_positive_quantity BOOL NOT NULL AS (quantity > 0) STORED,
+	id INT8 NOT NULL,
+	source_version INT8 NULL,
+	saved_for_later BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT cart_items_pkey PRIMARY KEY (cart_token ASC, token ASC),
+	UNIQUE INDEX cart_items_token_key (token ASC),
+	INDEX idx_cart_token__quantity__brand_token (cart_token ASC, quantity ASC, brand_token ASC),
+	INDEX idx_cart_token__has_positive_quantity__brand_token (cart_token ASC, has_positive_quantity ASC, brand_token ASC),
+	INDEX idx_cart_token__has_positive_quantity__added_to_cart_at (cart_token ASC, has_positive_quantity ASC, added_to_cart_at ASC),
+	INDEX idx_product_token__has_positive_quantity (product_token ASC, has_positive_quantity ASC),
+	INDEX idx_product_option_token__has_positive_quantity (product_option_token ASC, has_positive_quantity ASC),
+	INDEX idx_collection_token__has_positive_quantity__product_option_token (product_collection_token ASC, has_positive_quantity ASC, product_option_token ASC),
+	INDEX idx_brand_token__has_positive_quantity (brand_token ASC, has_positive_quantity ASC),
+	INDEX idx_brand_cart_token (brand_cart_token ASC),
+	UNIQUE INDEX cart_items_id_key (id ASC)
+);
+CREATE TABLE carts (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	active BOOL NOT NULL DEFAULT TRUE,
+	retailer_token VARCHAR(32) NULL,
+	requested_ship_dates VARCHAR(3072) NOT NULL DEFAULT '{}',
+	id INT8 NOT NULL,
+	source_version INT8 NULL,
+	is_for_purchase_order BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT carts_pkey PRIMARY KEY (token ASC),
+	INDEX idx_retailer_token (retailer_token ASC),
+	UNIQUE INDEX carts_id_key (id ASC)
+);
+CREATE TABLE tax_details (
+	token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL,
+	tax_type VARCHAR(64) NULL,
+	name VARCHAR(256) NULL,
+	taxable_value_cents INT8 NULL,
+	description VARCHAR(1024) NULL,
+	amount_cents INT8 NOT NULL,
+	currency VARCHAR(16) NOT NULL DEFAULT 'USD',
+	brand_token VARCHAR(32) NULL,
+	CONSTRAINT tax_details_pkey PRIMARY KEY (cart_token ASC, token ASC),
+	UNIQUE INDEX idx_token (token ASC),
+	INDEX idx_cart_token__brand_token (cart_token ASC, brand_token ASC)
+);
+CREATE TABLE cart_item_tax_details (
+	cart_item_token VARCHAR(32) NOT NULL,
+	tax_detail_token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT cart_item_tax_details_pkey PRIMARY KEY (cart_item_token ASC, tax_detail_token ASC)
+);
+CREATE TABLE brand_business_identifiers (
+	version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	identifier_type VARCHAR(50) NOT NULL,
+	identifier_value VARCHAR(50) NULL,
+	state VARCHAR(255) NOT NULL,
+	CONSTRAINT brand_business_identifiers_pkey PRIMARY KEY (brand_token ASC, identifier_type ASC)
+);
+CREATE TABLE images (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	width INT8 NULL,
+	height INT8 NULL,
+	sequence INT8 NULL,
+	url VARCHAR(1024) NULL,
+	type VARCHAR(60) NULL,
+	CONSTRAINT images_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE image_tags (
+	image_token VARCHAR(32) NOT NULL,
+	tag VARCHAR(255) NOT NULL,
+	CONSTRAINT image_tags_pkey PRIMARY KEY (image_token ASC, tag ASC)
+);
+CREATE TABLE addresses (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	postal_code VARCHAR(10) NOT NULL,
+	state_or_province VARCHAR(12) NULL,
+	latitude FLOAT8 NULL,
+	longitude FLOAT8 NULL,
+	usps_type VARCHAR(30) NULL,
+	city VARCHAR(100) NULL,
+	source_version INT8 NOT NULL DEFAULT 0,
+	retailer_token VARCHAR(32) NULL,
+	active BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT addresses_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE brand_relationships (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	reason VARCHAR(50) NOT NULL,
+	confirmed_at TIMESTAMP(0) NULL,
+	confirmation_reason VARCHAR(255) NULL,
+	refreshed_at TIMESTAMP(0) NULL,
+	deleted BOOL NOT NULL DEFAULT FALSE,
+	source_brand_relationship_activity_type VARCHAR(52) NULL,
+	email_address VARCHAR(255) NULL,
+	email_domain VARCHAR(255) NULL,
+	expires_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_relationships_pkey PRIMARY KEY (retailer_token ASC, token ASC),
+	UNIQUE INDEX brand_relationships_token_key (token ASC),
+	INDEX idx_brand_token__confirmation_reason__reason (brand_token ASC, confirmation_reason ASC, reason ASC)
+);
+CREATE TABLE offers (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	state VARCHAR(100) NOT NULL,
+	name VARCHAR(50) NOT NULL,
+	expire_at TIMESTAMP(0) NULL,
+	discount_bps INT8 NULL,
+	discount_bps_cap_minor INT8 NULL,
+	currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+	excluded_brands VARCHAR(4095) NULL DEFAULT '[]',
+	source VARCHAR(100) NULL,
+	CONSTRAINT offers_pkey PRIMARY KEY (retailer_token ASC, token ASC),
+	UNIQUE INDEX offers_token_key (token ASC),
+	INDEX offers_retailer_token_name_state_expire_at_idx (retailer_token ASC, name ASC, state ASC, expire_at ASC)
+);
+CREATE TABLE product_collections (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	type VARCHAR(20) NOT NULL,
+	state VARCHAR(20) NOT NULL,
+	description STRING NULL,
+	CONSTRAINT product_collections_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE product_collection_items (
+	token VARCHAR(32) NOT NULL,
+	product_collection_token VARCHAR(32) NOT NULL,
+	product_option_token VARCHAR(32) NOT NULL,
+	quantity INT8 NOT NULL,
+	CONSTRAINT product_collection_items_pkey PRIMARY KEY (product_collection_token ASC, token ASC),
+	UNIQUE INDEX product_collection_items_token_key (token ASC),
+	INDEX product_collection_items_product_option_token_idx (product_option_token ASC)
+);
+CREATE TABLE elevate_signup_discounts (
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	amount_cents INT8 NOT NULL,
+	currency VARCHAR(3) NOT NULL,
+	free_shipping_until TIMESTAMP(0) NULL,
+	expires_at TIMESTAMP(0) NULL,
+	claimed_at TIMESTAMP(0) NULL,
+	num_days_extended INT8 NOT NULL,
+	amount_bps INT8 NULL DEFAULT 0,
+	max_amount_cents INT8 NULL,
+	CONSTRAINT elevate_signup_discounts_pkey PRIMARY KEY (retailer_token ASC, brand_token ASC)
+);
+CREATE TABLE brand_orders (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	state VARCHAR(100) NOT NULL,
+	is_sample_order BOOL NOT NULL,
+	is_elevate_order BOOL NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	shipping_address_country VARCHAR(3) NOT NULL,
+	ship_from_country VARCHAR(3) NULL,
+	original_preorder_ship_date TIMESTAMP(0) NULL,
+	shipping_address_token VARCHAR(32) NULL,
+	CONSTRAINT brand_orders_pkey PRIMARY KEY (retailer_token ASC, token ASC),
+	UNIQUE INDEX brand_orders_token_key (token ASC),
+	INDEX brand_orders_retailer_token_shipping_address_country_idx (retailer_token ASC, shipping_address_country ASC) STORING (ship_from_country, brand_token)
+);
+CREATE TABLE brand_walkthroughs (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	completed_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_walkthroughs_pkey PRIMARY KEY (brand_token ASC)
+);
+CREATE TABLE orders (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	state VARCHAR(50) NOT NULL,
+	platform VARCHAR(100) NULL,
+	CONSTRAINT orders_pkey PRIMARY KEY (retailer_token ASC, token ASC),
+	UNIQUE INDEX orders_token_key (token ASC)
+);
+CREATE TABLE products (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	taxonomy_type_token VARCHAR(32) NULL,
+	best_image_token VARCHAR(32) NULL,
+	name VARCHAR(255) NULL,
+	state VARCHAR(100) NOT NULL,
+	lifecycle_state VARCHAR(100) NOT NULL,
+	min_order_quantity INT8 NOT NULL,
+	unit_multiplier INT8 NOT NULL,
+	per_style_min_order_quantity INT8 NOT NULL,
+	allow_sales_when_out_of_stock BOOL NOT NULL,
+	preorderable BOOL NOT NULL,
+	expected_ship_date TIMESTAMP(0) NULL,
+	expected_ship_window_days INT8 NULL,
+	non_returnable_reason VARCHAR(64) NULL,
+	custom BOOL NOT NULL,
+	updated_at TIMESTAMP(0) NULL,
+	maker_best_seller BOOL NOT NULL DEFAULT FALSE,
+	first_purchasable_at TIMESTAMP(0) NULL,
+	merchandising_type VARCHAR(20) NULL,
+	made_in_country VARCHAR(4) NULL,
+	name_localizable_string_id VARCHAR(36) NULL,
+	CONSTRAINT products_pkey PRIMARY KEY (token ASC),
+	INDEX products_brand_token_lifecycle_state_state_preorderable_idx (brand_token ASC, lifecycle_state ASC, state ASC, preorderable ASC),
+	INDEX products_best_image_token_idx (best_image_token ASC)
+);
+CREATE TABLE products_localized_data (
+	product_token VARCHAR(32) NOT NULL,
+	locale_id VARCHAR(7) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	name STRING NOT NULL,
+	CONSTRAINT products_localized_data_pkey PRIMARY KEY (product_token ASC, locale_id ASC)
+);
+CREATE TABLE product_customizations (
+	token VARCHAR(32) NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	type VARCHAR(255) NOT NULL,
+	required BOOL NOT NULL,
+	additional_charge_amount_cents INT8 NOT NULL,
+	min_order_quantity INT8 NOT NULL,
+	active BOOL NOT NULL DEFAULT TRUE,
+	version INT8 NOT NULL DEFAULT 0,
+	retailer_input_max_chars INT8 NOT NULL DEFAULT 255,
+	allowed_value_tokens VARCHAR(1024) NOT NULL DEFAULT '[]',
+	CONSTRAINT product_customizations_pkey PRIMARY KEY (product_token ASC, token ASC),
+	INDEX product_customizations_token_idx (token ASC)
+);
+CREATE TABLE product_tester_prices (
+	product_token VARCHAR(32) NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	country_group VARCHAR(255) NOT NULL,
+	source_version INT8 NOT NULL,
+	amount_minor INT8 NOT NULL,
+	currency VARCHAR(3) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT product_tester_prices_pkey PRIMARY KEY (product_token ASC, country ASC, country_group ASC)
+);
+CREATE TABLE brand_customers (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NULL,
+	source_version INT8 NULL,
+	brand_token VARCHAR(32) NULL,
+	retailer_token VARCHAR(32) NULL,
+	email_address VARCHAR(255) NULL,
+	deleted BOOL NULL,
+	name VARCHAR(255) NULL,
+	source VARCHAR(100) NULL,
+	state VARCHAR(100) NULL,
+	type VARCHAR(20) NULL,
+	created_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_customers_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX brand_customers_email_address_brand_token_key (email_address ASC, brand_token ASC),
+	INDEX brand_customers_retailer_token_deleted_brand_token_idx (retailer_token ASC, deleted ASC, brand_token ASC)
+);
+CREATE TABLE category_tree_node_brands (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	category_tree_node_token VARCHAR(32) NOT NULL,
+	category_tree_name VARCHAR(100) NOT NULL,
+	category_tree_node_path_identifier VARCHAR(191) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	deleted BOOL NOT NULL,
+	CONSTRAINT category_tree_node_brands_pkey PRIMARY KEY (brand_token ASC, category_tree_node_token ASC)
+);
+CREATE TABLE category_tree_node_products (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	category_tree_node_token VARCHAR(32) NOT NULL,
+	category_tree_name VARCHAR(100) NOT NULL,
+	category_tree_node_path_identifier VARCHAR(191) NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	deleted BOOL NOT NULL,
+	CONSTRAINT category_tree_node_products_pkey PRIMARY KEY (product_token ASC, category_tree_node_token ASC)
+);
+CREATE TABLE brand_promo_collections (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	type VARCHAR(20) NOT NULL,
+	program VARCHAR(32) NOT NULL,
+	state VARCHAR(20) NOT NULL,
+	code VARCHAR(20) NOT NULL,
+	start_at TIMESTAMP(0) NOT NULL,
+	end_at TIMESTAMP(0) NULL,
+	retailer_audience VARCHAR(30) NOT NULL,
+	product_ship_availability VARCHAR(50) NOT NULL,
+	is_brand_funded BOOL NULL,
+	promotional_event_type VARCHAR(64) NULL,
+	scheduled_start_at TIMESTAMP(0) NULL,
+	scheduled_end_at TIMESTAMP(0) NULL,
+	promotional_event_key VARCHAR(64) NULL,
+	CONSTRAINT brand_promo_collections_pkey PRIMARY KEY (token ASC),
+	INDEX idx_brand_token__state__type (brand_token ASC, state ASC, type ASC)
+);
+CREATE TABLE brand_promos (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	brand_promo_collection_token VARCHAR(32) NOT NULL,
+	product_token VARCHAR(32) NULL,
+	currency VARCHAR(3) NOT NULL,
+	free_shipping BOOL NOT NULL,
+	discount_cents INT8 NULL,
+	discount_bps INT8 NULL,
+	minimum_cents INT8 NOT NULL,
+	countries_available_in VARCHAR(512) NOT NULL,
+	country_groups_available_in VARCHAR(512) NOT NULL,
+	order_index INT8 NULL,
+	CONSTRAINT brand_promos_pkey PRIMARY KEY (token ASC),
+	INDEX idx_brand_promo_collection_token_storing (brand_promo_collection_token ASC) STORING (version, product_token, currency, free_shipping, discount_cents, discount_bps, minimum_cents, countries_available_in, country_groups_available_in, order_index)
+);
+CREATE TABLE brand_promo_discount_amounts (
+	version INT8 NOT NULL,
+	brand_promo_token VARCHAR(32) NOT NULL,
+	currency VARCHAR(3) NOT NULL,
+	amount_cents INT8 NOT NULL,
+	CONSTRAINT brand_promo_discount_amounts_pkey PRIMARY KEY (brand_promo_token ASC, currency ASC)
+);
+CREATE TABLE product_options (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	brand_code VARCHAR(191) NULL,
+	orderability_type VARCHAR(20) NULL,
+	expected_ship_date TIMESTAMP(0) NULL,
+	expected_ship_window_days INT8 NULL,
+	available_units INT8 NULL,
+	best_image_token VARCHAR(32) NULL,
+	lifecycle_state VARCHAR(100) NOT NULL,
+	state VARCHAR(100) NOT NULL,
+	has_testers BOOL NULL,
+	sold_in_pre_packs BOOL NULL,
+	updated_at TIMESTAMP(0) NULL,
+	name STRING NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	tariff_code VARCHAR(32) NULL,
+	predicted_tariff_code VARCHAR(32) NULL,
+	size_index INT8 NULL,
+	global_trade_item_number CHAR(14) NULL,
+	physical_measurements_id INT8 NULL,
+	case_measurements_id INT8 NULL,
+	CONSTRAINT product_options_pkey PRIMARY KEY (token ASC),
+	INDEX product_options_product_token_idx (product_token ASC),
+	INDEX product_options_best_image_token_idx (best_image_token ASC)
+);
+CREATE TABLE product_option_inventory_units (
+	product_option_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	available_units INT8 NULL,
+	product_token VARCHAR(32) NOT NULL,
+	CONSTRAINT product_option_inventory_units_pkey PRIMARY KEY (product_option_token ASC)
+);
+CREATE TABLE brand_loyalty_program_enrollment_cycles (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	token VARCHAR(32) NOT NULL,
+	start_date TIMESTAMP(0) NULL,
+	end_date TIMESTAMP(0) NULL,
+	program_type VARCHAR(100) NOT NULL,
+	CONSTRAINT brand_loyalty_program_enrollment_cycles_pkey PRIMARY KEY (token ASC),
+	INDEX idx_program_type__start_date__end_date (program_type ASC, start_date ASC, end_date ASC)
+);
+CREATE TABLE product_option_localized_variation_fields (
+	version INT8 NOT NULL,
+	product_option_token VARCHAR(32) NOT NULL,
+	locale_id VARCHAR(7) NOT NULL,
+	style_name STRING NOT NULL,
+	style_group_name STRING NOT NULL,
+	source_version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT product_option_localized_variation_fields_pkey PRIMARY KEY (product_option_token ASC, locale_id ASC)
+);
+CREATE TABLE order_promo_codes (
+	order_token VARCHAR(32) NOT NULL,
+	code VARCHAR(100) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	CONSTRAINT order_promo_codes_pkey PRIMARY KEY (order_token ASC, code ASC),
+	INDEX idx_retailer_token_code (retailer_token ASC, code ASC)
+);
+CREATE TABLE retailers (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	state_or_province VARCHAR(12) NULL,
+	insider_experiment_state VARCHAR(12) NULL,
+	shipping_country VARCHAR(3) NULL,
+	shipping_state_or_province VARCHAR(12) NULL,
+	address_country VARCHAR(3) NULL,
+	address_state_or_province VARCHAR(12) NULL,
+	first_order_minimum_amount_cents INT8 NULL,
+	first_order_at TIMESTAMP(0) NULL,
+	last_order_at TIMESTAMP(0) NULL,
+	best_location_token VARCHAR(32) NULL,
+	first_order_free_shipping_enabled BOOL NULL,
+	employee_granted_free_shipping_end_at TIMESTAMP(0) NULL,
+	currency_unit VARCHAR(3) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	order_minimum_override_brand_tokens VARCHAR(3) NULL,
+	owner_user_token VARCHAR(32) NULL,
+	social_seller BOOL NOT NULL DEFAULT FALSE,
+	online_only BOOL NOT NULL DEFAULT FALSE,
+	cart_token VARCHAR(32) NULL,
+	identity_confirmed BOOL NOT NULL DEFAULT FALSE,
+	membership_eligibility VARCHAR(64) NOT NULL DEFAULT 'NOT_ELIGIBLE',
+	blacklisted BOOL NOT NULL DEFAULT FALSE,
+	bankrupted BOOL NOT NULL DEFAULT FALSE,
+	shipping_postal_code VARCHAR(10) NULL,
+	shipping_city VARCHAR(100) NULL,
+	address_token VARCHAR(32) NULL,
+	best_address_postal_code VARCHAR(10) NULL,
+	best_address_h3_index VARCHAR(20) NULL,
+	is_reseller BOOL NULL,
+	CONSTRAINT retailers_pkey PRIMARY KEY (token ASC),
+	INDEX retailers_owner_user_token_idx (owner_user_token ASC),
+	INDEX retailers_cart_token_idx (cart_token ASC)
+);
+CREATE TABLE memberships (
+	token VARCHAR(32) NOT NULL,
+	type VARCHAR(256) NOT NULL,
+	state VARCHAR(256) NOT NULL,
+	current_period_start_at TIMESTAMP(0) NOT NULL,
+	current_period_end_at TIMESTAMP(0) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	active BOOL NOT NULL,
+	local_free_shipping_type VARCHAR(255) NULL,
+	xb_free_shipping_type VARCHAR(255) NULL,
+	free_duty_type VARCHAR(255) NULL,
+	discount_bps INT8 NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	membership_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT '1900-01-01 00:00:00',
+	channel VARCHAR(64) NULL,
+	CONSTRAINT memberships_pkey PRIMARY KEY (token ASC),
+	INDEX idx_retailer_token (retailer_token ASC)
+);
+CREATE TABLE retailer_business_identifiers (
+	retailer_token VARCHAR(32) NOT NULL,
+	identifier_type VARCHAR(50) NOT NULL,
+	identifier_value VARCHAR(50) NULL,
+	state VARCHAR(255) NOT NULL,
+	vat_validation_status VARCHAR(100) NULL,
+	vies_validation_status VARCHAR(100) NULL,
+	CONSTRAINT retailer_business_identifiers_pkey PRIMARY KEY (retailer_token ASC, identifier_type ASC)
+);
+CREATE TABLE order_minimum_overrides (
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	CONSTRAINT order_minimum_overrides_pkey PRIMARY KEY (retailer_token ASC, brand_token ASC)
+);
+CREATE TABLE taxonomy_types (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	CONSTRAINT taxonomy_types_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE taxonomy_types_localized_data (
+	taxonomy_type_token VARCHAR(32) NOT NULL,
+	locale_id VARCHAR(7) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	CONSTRAINT taxonomy_types_localized_data_pkey PRIMARY KEY (taxonomy_type_token ASC, locale_id ASC)
+);
+CREATE TABLE restricted_geos (
+	brand_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	country_group INT8 NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	state VARCHAR(2) NOT NULL,
+	CONSTRAINT restricted_geos_pkey PRIMARY KEY (brand_token ASC, country_group ASC, country ASC, state ASC)
+);
+CREATE TABLE users (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	locale_key VARCHAR(32) NULL,
+	address_countries VARCHAR(2048) NOT NULL DEFAULT '[]',
+	email_address VARCHAR(255) NOT NULL,
+	first_name VARCHAR(255) NULL,
+	last_name VARCHAR(255) NULL,
+	full_name VARCHAR(511) NULL,
+	profile_image_token VARCHAR(32) NULL,
+	default_shipping_address_token VARCHAR(32) NULL,
+	CONSTRAINT users_pkey PRIMARY KEY (token ASC),
+	INDEX users_email_address_idx (email_address ASC)
+);
+CREATE TABLE product_customization_additional_charge_amounts (
+	product_customization_token VARCHAR(32) NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	country_group VARCHAR(255) NOT NULL,
+	price_cents INT8 NOT NULL,
+	currency VARCHAR(3) NOT NULL,
+	deleted BOOL NOT NULL,
+	created_at TIMESTAMP(0) NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT product_customization_additional_charge_amounts_pkey PRIMARY KEY (product_customization_token ASC, country ASC, country_group ASC)
+);
+CREATE TABLE product_option_prices (
+	product_option_token VARCHAR(32) NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	country_group INT8 NOT NULL,
+	wholesale_price_cents INT8 NULL,
+	retail_price_cents INT8 NULL,
+	currency VARCHAR(3) NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	price_region VARCHAR(20) NOT NULL,
+	CONSTRAINT product_option_prices_pkey PRIMARY KEY (product_option_token ASC, price_region ASC)
+);
+CREATE TABLE cart_item_issues (
+	cart_item_token VARCHAR(32) NOT NULL,
+	reason VARCHAR(50) NOT NULL,
+	version INT8 NOT NULL,
+	stale_entity_version INT8 NOT NULL,
+	stale_entity_token VARCHAR(32) NOT NULL,
+	message VARCHAR(200) NOT NULL,
+	state VARCHAR(30) NOT NULL,
+	updated_wholesale_price_amount_minor INT8 NULL,
+	updated_wholesale_price_currency VARCHAR(3) NULL,
+	updated_tester_price_amount_minor INT8 NULL,
+	updated_has_tester BOOL NULL,
+	suggested_quantity INT8 NULL,
+	cart_token VARCHAR(32) NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT cart_item_issues_pkey PRIMARY KEY (cart_item_token ASC, reason ASC),
+	INDEX idx_cart_token (cart_token ASC)
+);
+CREATE TABLE cart_item_issue_actions (
+	cart_item_token VARCHAR(32) NOT NULL,
+	reason VARCHAR(50) NOT NULL,
+	action VARCHAR(30) NOT NULL,
+	CONSTRAINT cart_item_issue_actions_pkey PRIMARY KEY (cart_item_token ASC, reason ASC, action ASC)
+);
+CREATE TABLE promotional_discount_matching_caps (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	promotional_event_type VARCHAR(64) NOT NULL,
+	configuration_type VARCHAR(64) NOT NULL,
+	brand_audience_criteria VARCHAR(256) NULL,
+	retailer_audience_criteria VARCHAR(256) NULL,
+	discount_match_cap_bps INT8 NOT NULL,
+	promotional_event_key VARCHAR(64) NULL,
+	CONSTRAINT promotional_discount_matching_caps_pkey PRIMARY KEY (id ASC),
+	INDEX promotional_discount_matching_caps_promotional_event_type_configuration_type_brand_audience_criteria_retailer_audience_criteria_idx (promotional_event_type ASC, configuration_type ASC, brand_audience_criteria ASC, retailer_audience_criteria ASC),
+	UNIQUE INDEX promotional_discount_matching_caps_promotional_event_key_configuration_type_brand_audience_criteria_retailer_audience_criteria_key (promotional_event_key ASC, configuration_type ASC, brand_audience_criteria ASC, retailer_audience_criteria ASC),
+	INDEX promotional_discount_matching_caps_promotional_event_key_idx (promotional_event_key ASC)
+);
+CREATE TABLE retailer_knowledge_graph_brands (
+	retailer_token VARCHAR(32) NOT NULL,
+	knowledge_graph_brand_tokens VARCHAR(1024) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	CONSTRAINT retailer_knowledge_graph_brands_pkey PRIMARY KEY (retailer_token ASC)
+);
+CREATE TABLE brand_invoices (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	state VARCHAR(100) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	order_token VARCHAR(32) NULL,
+	CONSTRAINT brand_invoices_pkey PRIMARY KEY (token ASC),
+	INDEX brand_invoices_cart_token_state_order_token_brand_token_idx (cart_token ASC, state ASC, order_token ASC, brand_token ASC)
+);
+CREATE TABLE brand_cart_review_events (
+	token VARCHAR(32) NOT NULL,
+	brand_cart_token VARCHAR(32) NOT NULL,
+	user_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	type VARCHAR(30) NOT NULL,
+	created_at TIMESTAMP(0) NULL,
+	updated_at TIMESTAMP(0) NULL,
+	cancelled_at TIMESTAMP(0) NULL,
+	cancellation_reason VARCHAR(30) NULL,
+	CONSTRAINT brand_cart_review_events_pkey PRIMARY KEY (token ASC),
+	INDEX brand_cart_review_events_brand_cart_token_created_at_idx (brand_cart_token ASC, created_at ASC),
+	INDEX brand_cart_review_events_brand_cart_token_type_idx (brand_cart_token ASC, type ASC),
+	INDEX brand_cart_review_events_user_token_idx (user_token ASC)
+);
+CREATE TABLE brand_cart_requested_reviewers (
+	token VARCHAR(32) NOT NULL,
+	review_event_token VARCHAR(32) NOT NULL,
+	requested_from_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	CONSTRAINT brand_cart_requested_reviewers_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX brand_cart_requested_reviewers_review_event_token_requested_from_token_key (review_event_token ASC, requested_from_token ASC),
+	INDEX brand_cart_requested_reviewers_requested_from_token_idx (requested_from_token ASC)
+);
+CREATE TABLE shop_preferences (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	hide_preorderable_products BOOL NOT NULL,
+	should_show_vertical_imagery BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT shop_preferences_pkey PRIMARY KEY (brand_token ASC)
+);
+CREATE TABLE brand_cart_collaborators (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	user_token VARCHAR(32) NOT NULL,
+	brand_cart_token VARCHAR(32) NOT NULL,
+	brand_order_token VARCHAR(32) NULL,
+	created_at TIMESTAMP(0) NULL,
+	updated_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_cart_collaborators_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX brand_cart_collaborators_brand_cart_token_user_token_key (brand_cart_token ASC, user_token ASC),
+	INDEX brand_cart_collaborators_brand_order_token_idx (brand_order_token ASC),
+	INDEX brand_cart_collaborators_brand_cart_token_created_at_idx (brand_cart_token ASC, created_at ASC)
+);
+CREATE TABLE brand_restricted_product_exemptions (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	exemption_type VARCHAR(64) NOT NULL,
+	exemption_status VARCHAR(64) NOT NULL,
+	CONSTRAINT brand_restricted_product_exemptions_pkey PRIMARY KEY (brand_token ASC, exemption_type ASC)
+);
+CREATE TABLE retailers_flattened (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	cart_retailer JSONB NOT NULL,
+	CONSTRAINT retailers_flattened_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE products_flattened (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	cart_product JSONB NULL,
+	cart_product_flattened JSONB NULL,
+	CONSTRAINT products_flattened_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE product_options_flattened (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	cart_product_option_flattened JSONB NULL,
+	available_units INT8 NULL,
+	fulfillment_strategy VARCHAR(100) NOT NULL DEFAULT 'FULFILLED_BY_BRAND',
+	fulfilled_by_faire_out_of_stock_behavior VARCHAR(100) NOT NULL DEFAULT 'STOP_SELLING',
+	CONSTRAINT product_options_flattened_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE account_users (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	status VARCHAR(30) NOT NULL,
+	user_token VARCHAR(32) NULL,
+	brand_token VARCHAR(32) NULL,
+	retailer_token VARCHAR(32) NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT account_users_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX account_users_retailer_token_user_token_key (retailer_token ASC, user_token ASC),
+	UNIQUE INDEX account_users_brand_token_user_token_key (brand_token ASC, user_token ASC),
+	INDEX account_users_user_token_idx (user_token ASC)
+);
+CREATE TABLE rate_limits (
+	id INT8 NOT NULL DEFAULT unique_rowid(),
+	topic VARCHAR(200) NOT NULL,
+	acquired_at_millis INT8 NOT NULL,
+	CONSTRAINT rate_limits_pkey PRIMARY KEY (id ASC),
+	INDEX idx_topic_acquired_at_millis (topic ASC, acquired_at_millis ASC)
+);
+CREATE TABLE product_based_collections (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	type VARCHAR(20) NOT NULL,
+	state VARCHAR(20) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	CONSTRAINT product_based_collections_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE product_based_collection_items (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	product_based_collection_token VARCHAR(32) NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	CONSTRAINT product_based_collection_items_pkey PRIMARY KEY (product_based_collection_token ASC, token ASC),
+	UNIQUE INDEX product_based_collection_items_token_key (token ASC),
+	INDEX product_based_collection_items_product_token_idx (product_token ASC)
+);
+CREATE TABLE product_based_collection_promo (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	product_based_collection_token VARCHAR(32) NOT NULL,
+	display_product_token VARCHAR(32) NOT NULL,
+	type VARCHAR(20) NOT NULL,
+	qualification_type VARCHAR(20) NOT NULL,
+	min_order_amount_cents INT8 NULL,
+	min_order_amount_currency VARCHAR(3) NULL,
+	min_order_quantity INT8 NULL,
+	is_active BOOL NOT NULL,
+	CONSTRAINT product_based_collection_promo_pkey PRIMARY KEY (product_based_collection_token ASC, token ASC),
+	UNIQUE INDEX product_based_collection_promo_token_key (token ASC),
+	INDEX product_based_collection_promo_display_product_token_idx (display_product_token ASC)
+);
+CREATE TABLE task_runs (
+	id INT8 NOT NULL DEFAULT unique_rowid(),
+	token VARCHAR(32) NOT NULL,
+	host_token VARCHAR(100) NOT NULL,
+	name VARCHAR(100) NOT NULL,
+	started_at TIMESTAMP(0) NOT NULL,
+	completed_at TIMESTAMP(0) NULL,
+	error_at TIMESTAMP(0) NULL,
+	shutdown_at TIMESTAMP(0) NULL,
+	CONSTRAINT task_runs_pkey PRIMARY KEY (id ASC),
+	INDEX idx_token (token ASC),
+	INDEX idx_started_at (started_at ASC),
+	INDEX idx_name_completed_at (completed_at ASC),
+	INDEX idx_host_token (host_token ASC),
+	INDEX idx_name__started_at__completed_at (name ASC, started_at ASC, completed_at ASC)
+);
+CREATE TABLE brand_retailer_blacklists (
+	token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NULL,
+	deleted BOOL NOT NULL,
+	retailer_token VARCHAR(32) NULL,
+	action VARCHAR(50) NOT NULL,
+	reason VARCHAR(255) NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	CONSTRAINT brand_retailer_blacklists_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE auto_moved_brand_carts (
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_cart_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT auto_moved_brand_carts_pkey PRIMARY KEY (retailer_token ASC, brand_cart_token ASC)
+);
+CREATE TABLE auto_moved_brand_carts_cooldown (
+	retailer_token VARCHAR(32) NOT NULL,
+	undo_date TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT auto_moved_brand_carts_cooldown_pkey PRIMARY KEY (retailer_token ASC),
+	INDEX auto_moved_brand_carts_cooldown_undo_date_idx (undo_date ASC)
+);
+CREATE TABLE listing_quality_hero_image_suggestions (
+	product_token VARCHAR(32) NOT NULL,
+	suggested_image_token VARCHAR(32) NOT NULL,
+	current_image_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	model_version VARCHAR(32) NOT NULL DEFAULT 'V2',
+	brand_token VARCHAR(32) NULL,
+	metadata VARCHAR(512) NULL,
+	type VARCHAR(128) NOT NULL DEFAULT 'CROP',
+	CONSTRAINT listing_quality_hero_image_suggestions_pkey PRIMARY KEY (product_token ASC, model_version ASC)
+);
+CREATE TABLE product_listing_quality_recommendations (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	token VARCHAR(32) NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	state VARCHAR(32) NOT NULL DEFAULT 'NEW',
+	recommendation_type VARCHAR(32) NOT NULL DEFAULT 'TYPE_UNKNOWN',
+	CONSTRAINT product_listing_quality_recommendations_pkey PRIMARY KEY (id ASC),
+	UNIQUE INDEX unq_token (token ASC),
+	INDEX idx_updated_at (updated_at ASC),
+	INDEX idx_product_token__state (product_token ASC, state ASC)
+);
+CREATE TABLE product_listing_quality_recommendation_titles (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_listing_quality_recommendation_token VARCHAR(32) NOT NULL,
+	recommended_title VARCHAR(2048) NOT NULL,
+	override_title VARCHAR(2048) NULL,
+	replaced_title VARCHAR(255) NULL,
+	application_rule VARCHAR(32) NULL,
+	model_version VARCHAR(32) NULL DEFAULT 'V1',
+	CONSTRAINT product_listing_quality_recommendation_titles_pkey PRIMARY KEY (id ASC),
+	INDEX idx_updated_at (updated_at ASC),
+	INDEX idx_product_listing_quality_recommendation_token (product_listing_quality_recommendation_token ASC)
+);
+CREATE TABLE product_listing_quality_recommendation_descriptions (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_listing_quality_recommendation_token VARCHAR(32) NOT NULL,
+	recommended_description STRING NOT NULL,
+	override_description STRING NULL,
+	replaced_description STRING NULL,
+	application_rule VARCHAR(32) NULL,
+	CONSTRAINT product_listing_quality_recommendation_descriptions_pkey PRIMARY KEY (id ASC),
+	INDEX idx_updated_at (updated_at ASC),
+	INDEX idx_product_listing_quality_recommendation_token (product_listing_quality_recommendation_token ASC)
+);
+CREATE TABLE product_listing_quality_recommendation_hero_images (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_listing_quality_recommendation_token VARCHAR(32) NOT NULL,
+	recommended_image_token VARCHAR(32) NOT NULL,
+	override_image_token VARCHAR(32) NULL,
+	replaced_image_token VARCHAR(32) NULL,
+	application_rule VARCHAR(32) NULL,
+	CONSTRAINT product_listing_quality_recommendation_hero_images_pkey PRIMARY KEY (id ASC),
+	INDEX idx_updated_at (updated_at ASC),
+	INDEX idx_product_listing_quality_recommendation_token (product_listing_quality_recommendation_token ASC)
+);
+CREATE TABLE brand_shipping_zones (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	name VARCHAR(200) NULL,
+	rates_json JSONB NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	deleted_at TIMESTAMP(0) NULL,
+	free_shipping_threshold_minor INT8 NULL,
+	free_shipping_threshold_currency VARCHAR(3) NULL,
+	CONSTRAINT brand_shipping_zones_pkey PRIMARY KEY (token ASC),
+	INDEX idx__brand_token (brand_token ASC)
+);
+CREATE TABLE shipping_regions (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	country VARCHAR(3) NOT NULL,
+	state_or_province VARCHAR(12) NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT shipping_regions_pkey PRIMARY KEY (id ASC),
+	UNIQUE INDEX shipping_regions_country_state_or_province_key (country ASC, state_or_province ASC),
+	INDEX idx_state_or_province (state_or_province ASC)
+);
+CREATE UNIQUE INDEX unq_shipping_regions_country__null_state ON shipping_regions (country ASC) WHERE state_or_province IS NULL;
+CREATE TABLE brand_shipping_zones_shipping_regions (
+	brand_shipping_zone_token VARCHAR(32) NOT NULL,
+	shipping_region_id INT8 NOT NULL,
+	CONSTRAINT brand_shipping_zones_shipping_regions_pkey PRIMARY KEY (brand_shipping_zone_token ASC, shipping_region_id ASC)
+);
+CREATE TABLE global_holidays (
+	id INT8 NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	date_of_holiday TIMESTAMP(0) NOT NULL,
+	holiday_name VARCHAR(256) NOT NULL,
+	source_version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT global_holidays_pkey PRIMARY KEY (id ASC),
+	INDEX idx_country__date_of_holiday (country ASC, date_of_holiday ASC)
+);
+CREATE TABLE currency_conversion_rates (
+	id INT8 NOT NULL,
+	from_currency VARCHAR(3) NOT NULL,
+	to_currency VARCHAR(3) NOT NULL,
+	rate DECIMAL(18,10) NOT NULL,
+	effective_at TIMESTAMP(0) NOT NULL,
+	CONSTRAINT currency_conversion_rates_pkey PRIMARY KEY (id ASC),
+	INDEX index_from_currency__to_currency (from_currency ASC, to_currency ASC) STORING (rate, effective_at)
+);
+CREATE TABLE brand_accounts (
+	token VARCHAR(32) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NULL,
+	featured_new_arrivals_experience VARCHAR(20) NULL,
+	featured_new_arrivals_start_at TIMESTAMP(0) NULL,
+	fd_adoption_experience VARCHAR(40) NULL,
+	fd_adoption_incentive_completed_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_accounts_pkey PRIMARY KEY (token ASC),
+	INDEX idx_brand_accounts__brand_token__featured_new_arrivals_start_at (brand_token ASC, featured_new_arrivals_start_at ASC),
+	INDEX idx_brand_accounts_fd_adoption_incentive_completed_at (fd_adoption_incentive_completed_at ASC)
+);
+CREATE TABLE order_items (
+	token VARCHAR(32) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_order_token VARCHAR(32) NOT NULL,
+	product_token VARCHAR(32) NOT NULL,
+	product_option_token VARCHAR(32) NOT NULL,
+	product_collection_token VARCHAR(32) NULL,
+	quantity INT8 NOT NULL,
+	type VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	prepack_items_quantity INT8 NULL,
+	CONSTRAINT order_items_pkey PRIMARY KEY (token ASC),
+	INDEX idx_brand_order_token (brand_order_token ASC)
+);
+CREATE TABLE unlisted_products (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	brand_order_token VARCHAR(32) NULL,
+	product_token VARCHAR(32) NULL,
+	state VARCHAR(100) NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	quantity INT8 NOT NULL,
+	wholesale_price_cents INT8 NULL,
+	price_currency VARCHAR(3) NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	url VARCHAR(1024) NULL,
+	CONSTRAINT unlisted_products_pkey PRIMARY KEY (token ASC),
+	INDEX idx_brand_token__state (brand_token ASC, state ASC),
+	INDEX idx_brand_order_token__state (brand_order_token ASC, state ASC),
+	INDEX idx_brand_token__cart_token__state (brand_token ASC, cart_token ASC, state ASC),
+	INDEX idx_cart_token__state (cart_token ASC, state ASC),
+	INDEX idx_brand_token__retailer_token__state (brand_token ASC, retailer_token ASC, state ASC)
+);
+CREATE TABLE retailer_brand_volume_based_discount_status (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	tier VARCHAR(255) NOT NULL,
+	year INT8 NOT NULL,
+	CONSTRAINT retailer_brand_volume_based_discount_status_pkey PRIMARY KEY (id ASC),
+	UNIQUE INDEX unq__retailer_token__brand_token__year (retailer_token ASC, brand_token ASC, year ASC)
+);
+CREATE TABLE retailer_brand_yearly_stats (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	year INT8 NOT NULL,
+	retailer_instrument_total_minor INT8 NOT NULL,
+	retailer_gross_items_minor INT8 NOT NULL,
+	retailer_items_total_after_item_level_discount_minor INT8 NOT NULL,
+	CONSTRAINT retailer_brand_yearly_stats_pkey PRIMARY KEY (id ASC),
+	UNIQUE INDEX unq__retailer_token__brand_token__year (retailer_token ASC, brand_token ASC, year ASC)
+);
+CREATE TABLE cart_shipping_cost_estimates (
+	version INT8 NOT NULL DEFAULT 0,
+	token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	cart_items_hash VARCHAR(64) NOT NULL,
+	shipping_window_start TIMESTAMP(0) NULL,
+	shipping_window_duration INT8 NULL,
+	estimated_shipping_cost_minor INT8 NOT NULL DEFAULT 0,
+	estimated_shipping_cost_currency VARCHAR(3) NOT NULL,
+	last_estimated_at TIMESTAMP(0) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	estimate_policy VARCHAR(64) NOT NULL,
+	free_shipping_reason VARCHAR(64) NULL,
+	CONSTRAINT carts_shipping_cost_estimates_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX unq_cart_token__brand_token__cart_items_hash (cart_token ASC, brand_token ASC, cart_items_hash ASC),
+	INDEX idx_last_estimated_at (last_estimated_at ASC) STORING (cart_token, brand_token, shipping_window_start, shipping_window_duration)
+);
+CREATE TABLE retailer_stores (
+	token VARCHAR(32) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	deleted BOOL NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	default_store BOOL NOT NULL DEFAULT FALSE,
+	storefront_address_token VARCHAR(32) NULL,
+	CONSTRAINT retailer_stores_pkey PRIMARY KEY (token ASC),
+	INDEX idx_retailer_token (retailer_token ASC)
+);
+CREATE TABLE retailer_store_defaults (
+	retailer_store_token VARCHAR(32) NOT NULL,
+	default_shipping_address_token VARCHAR(32) NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	CONSTRAINT retailer_store_defaults_pkey PRIMARY KEY (retailer_store_token ASC),
+	INDEX idx_default_shipping_address_token (default_shipping_address_token ASC)
+);
+CREATE TABLE physical_measurements (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL,
+	mass_unit VARCHAR(50) NULL,
+	weight DECIMAL(10,4) NULL,
+	distance_unit VARCHAR(50) NULL,
+	length DECIMAL(10,4) NULL,
+	width DECIMAL(10,4) NULL,
+	height DECIMAL(10,4) NULL,
+	CONSTRAINT physical_measurements_pkey PRIMARY KEY (id ASC)
+);
+CREATE TABLE brand_shipping_packages (
+	token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	mass_unit VARCHAR(32) NULL,
+	distance_unit VARCHAR(32) NULL,
+	container_weight DECIMAL(10,4) NOT NULL,
+	packaging_weight DECIMAL(10,4) NULL,
+	length DECIMAL(10,4) NULL,
+	width DECIMAL(10,4) NULL,
+	height DECIMAL(10,4) NULL,
+	is_default BOOL NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	deleted_at TIMESTAMP(0) NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	CONSTRAINT brand_shipping_packages_pkey PRIMARY KEY (token ASC),
+	INDEX idx_brand_token (brand_token ASC),
+	INDEX idx_is_default (is_default ASC)
+);
+CREATE TABLE retailer_order_timestamps (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	retailer_token VARCHAR(32) NOT NULL,
+	first_confirmed_order_at TIMESTAMP(0) NULL,
+	first_confirmed_marketplace_order_at TIMESTAMP(0) NULL,
+	first_faire_direct_order_at TIMESTAMP(0) NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	CONSTRAINT retailer_order_timestamp_pkey PRIMARY KEY (id ASC),
+	INDEX idx_retailer_token (retailer_token ASC)
+);
+CREATE TABLE product_certifications (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	deleted_at TIMESTAMP(0) NULL,
+	product_token VARCHAR(32) NOT NULL,
+	certification_type VARCHAR(255) NOT NULL,
+	CONSTRAINT product_certifications_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX unq_product_token__certification_type (product_token ASC, certification_type ASC)
+);
+CREATE TABLE cart_item_issue_resolutions (
+	version INT8 NOT NULL DEFAULT 0,
+	cart_item_token VARCHAR(32) NOT NULL,
+	original_issue_reason VARCHAR(50) NOT NULL,
+	type VARCHAR(255) NOT NULL,
+	string_key VARCHAR(255) NOT NULL,
+	metadata JSONB NULL,
+	is_ready_for_clean_up BOOL NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	token VARCHAR(32) NOT NULL,
+	brand_cart_token VARCHAR(32) NULL,
+	CONSTRAINT cart_item_issue_resolutions_pkey PRIMARY KEY (token ASC),
+	INDEX idx_is_ready_for_clean_up__updated_at (is_ready_for_clean_up ASC, updated_at ASC),
+	INDEX cart_item_issue_resolutions_type_cart_item_token_idx (type ASC, cart_item_token ASC) STORING (is_ready_for_clean_up),
+	INDEX idx__brand_cart_token (brand_cart_token ASC),
+	INDEX idx_cart_item_token_original_issue_reason_cleanup (cart_item_token ASC, original_issue_reason ASC, is_ready_for_clean_up ASC)
+);
+CREATE TABLE back_in_stock_subscriptions (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	event_identifier VARCHAR(50) NOT NULL,
+	recipient_identifier VARCHAR(50) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	active BOOL NOT NULL DEFAULT TRUE,
+	CONSTRAINT back_in_stock_subscriptions_pkey PRIMARY KEY (recipient_identifier ASC, event_identifier ASC)
+);
+CREATE TABLE sync_configs (
+	id INT8 NOT NULL,
+	unique_identifier_name VARCHAR(64) NOT NULL,
+	job_run_interval_seconds INT8 NOT NULL,
+	is_enabled BOOL NOT NULL DEFAULT TRUE,
+	created_at TIMESTAMP(3) NOT NULL DEFAULT current_timestamp(3),
+	updated_at TIMESTAMP(3) NOT NULL DEFAULT current_timestamp(3),
+	minimum_jobs_to_publish INT8 NULL,
+	CONSTRAINT sync_configs_pkey PRIMARY KEY (id ASC),
+	UNIQUE INDEX unq_unique_identifier_name (unique_identifier_name ASC)
+);
+CREATE TABLE sync_job_runs (
+	sync_job_name VARCHAR(64) NOT NULL,
+	identifier_token VARCHAR(64) NOT NULL,
+	enqueued_at TIMESTAMP(3) NOT NULL,
+	handler_completed_at TIMESTAMP(3) NOT NULL DEFAULT current_timestamp(3),
+	created_at TIMESTAMP(3) NOT NULL DEFAULT current_timestamp(3),
+	updated_at TIMESTAMP(3) NOT NULL DEFAULT current_timestamp(3),
+	CONSTRAINT sync_job_runs_pkey PRIMARY KEY (sync_job_name ASC, identifier_token ASC),
+	INDEX idx__sync_job_name__enqueued_at__handler_completed_at (sync_job_name ASC, enqueued_at ASC, handler_completed_at ASC),
+	INDEX idx_identifier_token (identifier_token ASC)
+);
+CREATE TABLE brand_cart_resolution_tickets (
+	brand_cart_token VARCHAR(32) NOT NULL,
+	created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	version INT8 NOT NULL DEFAULT 0,
+	CONSTRAINT brand_cart_resolution_tickets_pkey PRIMARY KEY (brand_cart_token ASC)
+);
+CREATE TABLE cart_brokerage_fee_estimates (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	cart_items_hash VARCHAR(64) NOT NULL,
+	estimated_brokerage_fee_minor INT8 NOT NULL DEFAULT 0,
+	estimated_brokerage_fee_currency VARCHAR(3) NOT NULL,
+	estimate_policy VARCHAR(64) NOT NULL,
+	last_estimated_at TIMESTAMP(0) NOT NULL,
+	is_deferred BOOL NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT cart_brokerage_fee_estimates_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX unq_cart_token__brand_token__cart_items_hash (cart_token ASC, brand_token ASC, cart_items_hash ASC)
+);
+CREATE TABLE exclusivity_agreements (
+	source_version INT8 NOT NULL DEFAULT 0,
+	version INT8 NOT NULL DEFAULT 0,
+	token VARCHAR(32) NOT NULL,
+	retailer_token VARCHAR(32) NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	brand_customer_token VARCHAR(32) NULL,
+	state VARCHAR(25) NOT NULL,
+	start_at TIMESTAMP(0) NOT NULL,
+	end_at TIMESTAMP(0) NOT NULL,
+	applicable_geo_index VARCHAR(18) NOT NULL,
+	resolution INT8 NOT NULL,
+	layers INT8 NOT NULL,
+	CONSTRAINT exclusivity_agreements_pkey PRIMARY KEY (token ASC),
+	INDEX idx_retailer_token__state__brand_token (retailer_token ASC, state ASC, brand_token ASC)
+);
+CREATE TABLE protected_zip_codes (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	zip_code VARCHAR(32) NOT NULL,
+	expires_at TIMESTAMP(0) NULL,
+	CONSTRAINT protected_zip_codes_pkey PRIMARY KEY (token ASC),
+	INDEX idx_zip_code__expires_at__brand_token (zip_code ASC, expires_at ASC, brand_token ASC)
+);
+CREATE TABLE product_geo_restrictions (
+	id INT8 NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	product_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	country VARCHAR(3) NOT NULL,
+	state_or_province VARCHAR(12) NULL,
+	is_active BOOL NOT NULL DEFAULT TRUE,
+	restriction_scope VARCHAR(100) NOT NULL,
+	CONSTRAINT product_geo_restrictions_pkey PRIMARY KEY (id ASC),
+	UNIQUE INDEX unq_product_token_country_state_or_province (product_token ASC, country ASC, state_or_province ASC),
+	INDEX idx_product_token_is_active (product_token ASC, is_active ASC)
+);
+CREATE TABLE product_option_purchasability_tracking (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_option_token VARCHAR(32) NOT NULL,
+	last_became_unpurchasable_at TIMESTAMP(0) NULL,
+	last_became_purchasable_at TIMESTAMP(0) NULL,
+	CONSTRAINT product_option_purchasability_tracking_pkey PRIMARY KEY (product_option_token ASC)
+);
+CREATE TABLE brand_first_year_value_classifications (
+	brand_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	classification VARCHAR(50) NOT NULL,
+	CONSTRAINT brand_first_year_value_classifications_pkey PRIMARY KEY (brand_token ASC)
+);
+CREATE TABLE brand_cart_details (
+	token VARCHAR(32) NOT NULL,
+	cart_token VARCHAR(32) NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	minimum_reached BOOL NOT NULL DEFAULT FALSE,
+	contains_sale BOOL NOT NULL DEFAULT FALSE,
+	eligible_for_insider BOOL NOT NULL DEFAULT FALSE,
+	total_price_minor INT8 NOT NULL DEFAULT 0,
+	currency VARCHAR(3) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	last_computed_at TIMESTAMP(0) NOT NULL,
+	CONSTRAINT unq__cart_token__token PRIMARY KEY (cart_token ASC, token ASC),
+	UNIQUE INDEX unq__token (token ASC)
+);
+CREATE TABLE brand_promo_collection_retailer_targets (
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	brand_promo_collection_token VARCHAR(32) NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	usage_count INT4 NOT NULL DEFAULT 0,
+	deleted BOOL NOT NULL DEFAULT FALSE,
+	expires_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_promo_collection_retailer_targets_pkey PRIMARY KEY (brand_promo_collection_token ASC, retailer_token ASC),
+	INDEX idx_retailer_token (retailer_token ASC)
+);
+CREATE TABLE product_lead_time (
+	product_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	lower_bound_lead_time_days INT8 NULL,
+	upper_bound_lead_time_days INT8 NULL,
+	deleted BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT product_lead_time_pkey PRIMARY KEY (product_token ASC)
+);
+CREATE TABLE retailer_faire_source_nudge_dismissals (
+	retailer_token VARCHAR(32) NOT NULL,
+	dismissed_at TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT retailer_faire_source_nudge_dismissals_pkey PRIMARY KEY (retailer_token ASC)
+);
+CREATE TABLE brand_shipping_preferences (
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	brand_token VARCHAR(32) NOT NULL,
+	ddp_whitelisted BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT brand_shipping_preferences_pkey PRIMARY KEY (brand_token ASC)
+);
+CREATE TABLE promo_codes (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	code STRING(100) COLLATE en_US_u_ks_level2 NOT NULL,
+	type VARCHAR(64) NOT NULL,
+	started_at TIMESTAMP(0) NOT NULL,
+	expired_at TIMESTAMP(0) NULL,
+	minimum_order_amount_cents INT8 NULL,
+	single_use BOOL NULL,
+	brand_token VARCHAR(32) NULL,
+	discount_percentage INT8 NULL,
+	is_free_shipping BOOL NULL,
+	currency VARCHAR(3) NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	cancellation_state VARCHAR(32) NULL,
+	last_reactivated_at TIMESTAMP(0) NULL,
+	retailer_token VARCHAR(32) NULL,
+	rule_type VARCHAR(32) NULL,
+	is_opening_order_only BOOL NOT NULL DEFAULT FALSE,
+	excludes_faire_direct_orders BOOL NOT NULL DEFAULT FALSE,
+	only_faire_direct_orders BOOL NOT NULL DEFAULT FALSE,
+	new_brands_only BOOL NOT NULL DEFAULT FALSE,
+	new_retailers_only BOOL NOT NULL DEFAULT FALSE,
+	country VARCHAR(3) NULL,
+	country_group VARCHAR(32) NULL,
+	deprecated BOOL NULL,
+	discount_amount_minor INT8 NULL,
+	discount_percentage_cap_minor INT8 NULL,
+	CONSTRAINT promo_codes_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX unq_code__brand_token (code ASC, brand_token ASC),
+	INDEX idx_brand_token (brand_token ASC),
+	INDEX idx_retailer_token (retailer_token ASC)
+);
+CREATE TABLE retailer_balances (
+	token VARCHAR(32) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	available_balance_minor INT8 NOT NULL DEFAULT 0,
+	spent_from_balance_minor INT8 NOT NULL DEFAULT 0,
+	currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+	CONSTRAINT retailer_balances_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE product_option_variations (
+	version INT8 NOT NULL,
+	product_option_token VARCHAR(32) NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	value VARCHAR(255) NOT NULL,
+	type VARCHAR(100) NULL,
+	name_localizable_string_id VARCHAR(36) NULL,
+	value_localizable_string_id VARCHAR(36) NULL,
+	CONSTRAINT product_option_variations_pkey PRIMARY KEY (product_option_token ASC, name ASC, value ASC),
+	INDEX idx__value_localizable_string_id (value_localizable_string_id ASC)
+);
+CREATE TABLE brand_specific_credits (
+	token VARCHAR(32) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	exclusivity_agreement_token VARCHAR(32) NULL,
+	parent_credit_token VARCHAR(32) NULL,
+	retailer_token VARCHAR(32) NULL,
+	brand_token VARCHAR(32) NULL,
+	type VARCHAR(100) NULL,
+	amount_minor INT8 NOT NULL DEFAULT 0,
+	retailer_currency VARCHAR(3) NOT NULL,
+	expires_at TIMESTAMP(0) NOT NULL,
+	payout_state VARCHAR(100) NOT NULL,
+	outgoing_payment_amount_minor INT8 NULL,
+	outgoing_payment_currency VARCHAR(3) NULL,
+	outgoing_payment_state VARCHAR(100) NULL,
+	outgoing_payment_created_at TIMESTAMP(0) NULL,
+	CONSTRAINT brand_specific_credits_pkey PRIMARY KEY (token ASC)
+);
+CREATE TABLE product_option_fulfillment_strategy (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_option_token VARCHAR(32) NOT NULL,
+	fulfillment_strategy VARCHAR(100) NOT NULL DEFAULT 'FULFILLED_BY_BRAND',
+	CONSTRAINT product_option_fulfillment_strategy_pkey PRIMARY KEY (product_option_token ASC)
+);
+CREATE TABLE retailer_accounts (
+	token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	retailer_token VARCHAR(32) NULL,
+	is_upmarket_plus_retailer BOOL NULL,
+	is_certificate_of_insurance_required BOOL NULL,
+	email_domain VARCHAR(255) NULL,
+	franchise_type VARCHAR(255) NULL,
+	CONSTRAINT retailer_accounts_pkey PRIMARY KEY (token ASC),
+	UNIQUE INDEX unq_retailer_token (retailer_token ASC)
+);
+CREATE TABLE brand_discounts (
+	token VARCHAR(32) NOT NULL,
+	created_at TIMESTAMP(0) NOT NULL,
+	updated_at TIMESTAMP(0) NOT NULL,
+	version INT8 NOT NULL,
+	source_version INT8 NOT NULL,
+	retailer_token VARCHAR(32) NOT NULL,
+	brand_order_token VARCHAR(32) NOT NULL,
+	type VARCHAR(100) NOT NULL,
+	amount_bps INT8 NOT NULL DEFAULT 0,
+	retailer_amount_minor INT8 NOT NULL DEFAULT 0,
+	retailer_currency VARCHAR(3) NOT NULL,
+	applied_brand_specific_credit_token VARCHAR(32) NULL,
+	order_item_token VARCHAR(32) NULL,
+	CONSTRAINT brand_discounts_pkey PRIMARY KEY (token ASC),
+	INDEX brand_discounts_retailer_token_brand_order_token_idx (retailer_token ASC, brand_order_token ASC),
+	INDEX brand_discounts_applied_brand_specific_credit_token_idx (applied_brand_specific_credit_token ASC)
+);
+CREATE TABLE product_prepack_settings (
+	product_token VARCHAR(32) NOT NULL,
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	enable_open_sizing_for_unpublished_pre_packs BOOL NOT NULL DEFAULT FALSE,
+	CONSTRAINT product_prepack_settings_pkey PRIMARY KEY (product_token ASC)
+);
+CREATE TABLE product_option_fulfillment_preferences (
+	version INT8 NOT NULL DEFAULT 0,
+	source_version INT8 NOT NULL DEFAULT 0,
+	created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	product_option_token VARCHAR(32) NOT NULL,
+	fulfilled_by_faire_out_of_stock_behavior VARCHAR(100) NOT NULL DEFAULT 'STOP_SELLING',
+	CONSTRAINT product_option_fulfillment_preferences_pkey PRIMARY KEY (product_option_token ASC)
+);

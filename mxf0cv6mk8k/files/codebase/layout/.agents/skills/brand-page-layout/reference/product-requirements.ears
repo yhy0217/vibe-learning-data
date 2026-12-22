@@ -1,0 +1,137 @@
+# Brand Page Infinite Scroll — EARS requirements
+# IDs are stable. Never renumber. Cite unbracketed in tests as @Requirement("BPIS-1").
+# System name is "THE system" unless the constraint is a specific deployable.
+
+[BPIS-2]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL fetch at most 60 product tiles per page and SHALL NOT serve a page whose offset would exceed 10,000 Elasticsearch results.
+
+[BPIS-3]
+WHERE Brand Page infinite scroll is enabled
+AND the brand catalog has enough product tiles
+THE system SHALL insert nonempty bottom carousel slots after product tiles 60, 90, 120, and 150 in priority order,
+each at the first full-row boundary at or after that position for the viewport's column count per BPIS-4.
+THE system SHALL omit empty slots without reserving their insertion points, including an empty Faire Source mini-shop slot.
+THE system SHALL NOT insert more than four carousels into the feed, counting the Faire Source mini-shop.
+
+[BPIS-4]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL evaluate the two-full-rows check independently per viewport from the backend-emitted grid column counts (mobile 2, tablet 4 on web and 5 on apps, desktop 5, xLarge 6).
+IF remaining catalog product tiles before the next carousel insertion point are fewer than two full rows at a viewport's column count
+THEN THE system SHALL collapse the remaining recommendation carousels for that viewport into consecutive full-width stacked carousels after the remaining product tiles, matching today's below-grid placement and order.
+THE system SHALL emit per-viewport layout configs for that decision and SHALL NOT require clients to compute column counts or collapse.
+THE system SHALL place each carousel at the first full-row boundary at or after its insertion point for that viewport's column count, and SHALL NOT leave a partly filled row before a carousel.
+THE system SHALL NOT leave empty row gaps and SHALL NOT merge remaining carousels into one combined carousel.
+
+[BPIS-5]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL render the Faire Source mini-shop as a single-row carousel and SHALL NOT render it as a two-row product grid.
+
+[BPIS-6]
+WHERE Brand Page infinite scroll is enabled
+WHILE a search query or product filter is applied to the brand grid
+THE system SHALL still insert the recommendation carousels into the feed using BPIS-3 and BPIS-4.
+
+[BPIS-7]
+WHERE Brand Page infinite scroll is enabled
+IF the brand catalog has fewer product tiles than the first carousel insertion point
+THEN THE system SHALL still present the remaining recommendation carousels after the last product tile, collapsed per BPIS-4.
+
+[BPIS-13]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL record product and brand tile impression positions local to each page and each container, starting at 1 on every page for the product grid and for each carousel.
+
+[BPIS-16]
+THE system SHALL assign Brand Page infinite scroll independently of the SDUI grid killswitch, and SHALL NOT enable infinite-scroll treatment when the SDUI grid is off.
+
+[BPIS-18]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL render each bottom recommendation carousel at most once in the feed and SHALL NOT also render the same carousels in a below-grid stack.
+
+[BPIS-19]
+WHERE Brand Page infinite scroll is enabled
+WHEN the retailer changes sort, filters, query, or category navigation on the brand grid
+THE system SHALL discard previously appended pages and load page 1 of the new result set.
+
+[BPIS-20]
+WHERE Brand Page infinite scroll is enabled
+WHEN the last available page within the 10,000-result window has been appended
+THE system SHALL stop requesting further pages and SHALL present return-to-top.
+
+[BPIS-21]
+THE system SHALL leave Collections and Reorder brand-page grids on their existing pagination and SHALL NOT apply infinite-scroll treatment to those surfaces.
+
+[BPIS-22]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL leave above-the-fold samples and other NOT_BOTTOM carousels in their current landing placement and SHALL NOT move them into later feed pages.
+
+[BPIS-23]
+WHERE the SDUI brand grid is enabled
+THE system SHALL NOT present an unlisted-product call to action in the product feed.
+
+[BPIS-24]
+WHERE the SDUI brand grid is enabled
+WHEN the page holding the assignment tile of the grid is rendered
+THE system SHALL assign the Brand Page infinite scroll experiment on the assignment tile only, whatever the page size.
+THE system SHALL use the 20th product tile as the assignment tile for mobile web requests (a web client sending the MOBILE client size)
+and the 60th product tile for every other client.
+IF the catalog has fewer product tiles than the assignment tile's position
+THEN THE system SHALL NOT assign the Brand Page infinite scroll experiment.
+
+[BPIS-25]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL advertise automatic page-fetch mode on the brand-page grid shell so every client uses scroll-triggered loading rather than a client-local scroll-mode map.
+
+[BPIS-26]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL keep first-page product ranking, filters, and category-nav carousel rules identical to the control grid for the same query.
+
+[BPIS-27]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL render each interleaved recommendation carousel on the mobile app and on the mobile web viewport between a muted hairline divider above and below the carousel's section, with no background fill and a single shared divider between carousels that stack back to back, and on wider web viewports inside a muted outline, design token BORDER_MUTED, with medium corner radius and no background fill.
+
+[BPIS-28]
+WHERE Brand Page infinite scroll is enabled
+IF a search query or product filter returns zero product tiles
+THEN THE system SHALL present no-results text and SHALL present the remaining recommendation carousels as consecutive full-width stacked carousels immediately under that text, matching today's below-grid carousel placement with no empty grid container between them.
+
+[BPIS-29]
+WHERE Brand Page infinite scroll is enabled
+WHEN the system composes a page of the brand product feed
+THE system SHALL execute the brand catalog product search at most once for that request.
+THE system SHALL derive the product tiles, the catalog total used for carousel placement, and the pagination returned to the client from that single search result.
+THE system SHALL NOT issue an additional brand catalog product search in order to learn the catalog total.
+
+[BPIS-30]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL decide whether each recommendation carousel renders, and whether the remaining carousels collapse, from the catalog total produced by the search described in BPIS-29, evaluating remaining tiles as the catalog total minus the feed position of the insertion point.
+THE system SHALL NOT derive that decision from page number and page size alone.
+
+[BPIS-31]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL decide recommendation-carousel placement only after the catalog total for that request is known.
+THE system SHALL NOT return a page whose carousel placement reflects a different catalog total than the pagination returned in the same response.
+
+[BPIS-32]
+WHERE Brand Page infinite scroll is enabled
+IF the catalog total for the request shows that no bottom carousel insertion can appear on the page being composed
+THEN THE system SHALL skip retrieving bottom carousel recommendations for that request.
+THE system SHALL evaluate bottom carousel availability on insertion pages to determine compacted priority order consistently
+across independent page requests, including the collapse and zero-result cases.
+
+[BPIS-33]
+WHEN the brand's own user, or an admin editing as that brand, requests the SDUI brand grid shell, filtered components, or refinements for that brand
+THE system SHALL serve them regardless of the SDUI grid killswitch and of whether the brand is active, as the legacy from-brand product query does,
+and SHALL NOT extend that exemption to any other session or brand.
+
+[BPIS-34]
+WHERE Brand Page infinite scroll is enabled
+THE system SHALL show, on every viewport wider than mobile, one more whole tile per carousel slide than the same carousel shows outside infinite scroll, keeping any partial peek of the next tile unchanged, for each interleaved recommendation carousel whose tile width is server-sized,
+SHALL show the same tiles per slide as outside infinite scroll on the mobile viewport,
+and SHALL place the referral prompt tile in the brands-you-may-like carousel at the last visible slot of each viewport's slide.
+
+[BPIS-35]
+WHERE Brand Page infinite scroll is enabled
+WHILE the Preorder tab is open, with or without a Preorder-scoped category, sort, or other filter applied
+THE system SHALL NOT insert recommendation carousels into the feed and SHALL NOT retrieve them,
+taking precedence over BPIS-3, BPIS-6, and BPIS-7.

@@ -1,0 +1,52 @@
+load("//bazel/detekt:detekt_macros.bzl", "detekt_test")
+load("//bazel/test:kt_jvm_test_faire.bzl", "kt_jvm_component_test_faire")
+
+TEST_DEPS = [
+    "//core/core-carts/core-carts-api/src/main/kotlin:core_carts_api",
+    "//core/core-clock/src/main/kotlin:core_clock",
+    "//core/core-ids/src/main/kotlin:core_ids",
+    "//core/core-inject/src/main/kotlin:core_inject",
+    "//core/core-logging/src/main/kotlin:core_logging",
+    "//core/core-money/src/main/kotlin:core_money",
+    "//core/core-session/src/main/kotlin:core_session",
+    "//core/core-session/src/testFixtures/kotlin:core_session",
+    "//core/core-settings/src/testFixtures/kotlin:core_settings",
+    "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+    "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
+    "//protos/src/main/proto/faire/carts:faire_carts_cart_entities_jar",
+    "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+    "//protos/src/main/proto/indigofair:indigofair_data_jar",
+    "@maven//:jakarta_inject_jakarta_inject_api",
+    "@maven//:junit_junit",
+    "@maven//:org_assertj_assertj_core",
+    "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    "@maven//:org_joda_joda_money",
+]
+
+kt_jvm_component_test_faire(
+    name = "carts_migrating_component_test",
+    associates = ["//carts/carts-migrating/src/main/kotlin:carts_migrating"],
+    package = "com.faire.carts.v2.cart_summary",
+    runtime_deps = [
+        "@maven//:org_junit_vintage_junit_vintage_engine",
+    ],
+    deps = TEST_DEPS + [
+        "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+        "//protos/src/main/proto/faire/carts:faire_carts_cart_item_jar",
+        "//protos/src/main/proto/faire/money:faire_money_money_jar",
+        "@maven//:com_google_inject_guice",
+    ],
+)
+
+# `carts_detekt_test` force-injects the carts *service* main + testFixtures friend paths.
+# carts-migrating must stay independent of the service module, so the shared macro is used
+# directly with only this module's own friend path.
+detekt_test(
+    external_classpath_targets = [
+        "//carts/carts-migrating/src/main/kotlin:carts_migrating",
+    ] + TEST_DEPS,
+    friend_path_targets = [
+        "//carts/carts-migrating/src/main/kotlin:carts_migrating",
+    ],
+    module_srcs = glob(["**/*.kt"]),
+)

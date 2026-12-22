@@ -1,0 +1,88 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/backend_shipping/shipping_data.proto";
+import "faire/common/token.proto";
+import "faire/geography/currency_conversion.proto";
+import "faire/shipping/shipment_event_data.proto";
+import "faire/shipping/swf_rates_common.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+// Vendor-neutral request to buy and create return shipments. The shipping service performs the
+// vendor API calls (today: EasyPost createOrder + buyOrder) outside its transaction and then
+// writes the resulting DbShipments via DbShipmentFactory in a single transaction.
+message BuyAndCreateReturnShipmentsRpcRequest {
+  // For logging / vendor reference.
+  optional string returnOrderToken = 1 [(.faire.common.tokenType) = RETURN_ORDER];
+  // Owner of the resulting shipments — return shipments are owned by the retailer.
+  optional string retailerToken = 2 [(.faire.common.tokenType) = RETAILER];
+  optional string retailerCurrency = 3;
+
+  // Sender of the return (retailer) and recipient (warehouse or brand). Reuses
+  // GetSwfRatesExpandedAddress as a generic "address with company / email" carrier; the SWF-prefixed
+  // name is a historical artifact and can be renamed later.
+  optional GetSwfRatesExpandedAddress senderAddress = 4;
+  optional GetSwfRatesExpandedAddress recipientAddress = 5;
+
+  // The shipping service buys one label per parcel; all parcels share the same dimensions and
+  // customs info.
+  optional int32 numberOfParcels = 6;
+  optional faire.shipping.Parcel parcel = 7;
+  // Customs items, empty for domestic shipments. Reuses GetSwfRatesCustomsItem; same caveat about
+  // the SWF prefix.
+  repeated GetSwfRatesCustomsItem customsItems = 8;
+
+  // Carrier name (matches ShipmentCarrier easyPostName) and carrier service to buy on the order.
+  // Resolved by the caller from the origin country (RETURN_ORDER_CARRIER_SERVICE setting).
+  optional string carrier = 9;
+  optional string carrierService = 10;
+
+  optional string brandOrderIssueReturnToken = 11 [(.faire.common.tokenType) = BRAND_ORDER_ISSUE_RETURN];
+}
+
+message BuyAndCreateReturnShipmentsRpcResponse {
+  // One ShipmentEventData per shipment the shipping service successfully bought and wrote.
+  repeated ShipmentEventData shipmentEvents = 1;
+}
+
+// Request to buy and create a maker-buyback return shipment from the warehouse to the brand.
+// One shipment per request.
+message BuyAndCreateBuybackShipmentsRpcRequest {
+  // For logging / vendor reference.
+  optional string makerBuybackReturnToken = 1 [(.faire.common.tokenType) = MAKER_BUYBACK_RETURN];
+  // Owner of the resulting shipment — buyback shipments are owned by the brand.
+  optional string brandOwnerToken = 2 [(.faire.common.tokenType) = BRAND];
+  optional string brandCurrency = 3;
+  optional indigofair.data.CurrencyConversionRate brandToUsdRate = 4;
+
+  // Sender (warehouse) and recipient (brand).
+  optional GetSwfRatesExpandedAddress senderAddress = 5;
+  optional GetSwfRatesExpandedAddress recipientAddress = 6;
+
+  optional faire.shipping.Parcel parcel = 7;
+  repeated GetSwfRatesCustomsItem customsItems = 8;
+
+  // Carrier name (matches ShipmentCarrier easyPostName) and carrier service to buy on the order.
+  optional string carrier = 9;
+  optional string carrierService = 10;
+}
+
+message BuyAndCreateBuybackShipmentsRpcResponse {
+  repeated ShipmentEventData shipmentEvents = 1;
+}
+
+message CancelReturnShipmentsRpcRequest {
+  repeated string shipmentTokens = 1 [(.faire.common.tokenType) = SHIPMENT];
+}
+
+message CancelReturnShipmentsRpcResponse {}
+
+message ProcessReturnShipmentRpcRequest {
+  repeated string shipmentTokens = 1 [(.faire.common.tokenType) = SHIPMENT];
+}
+
+message ProcessReturnShipmentRpcResponse {}

@@ -1,0 +1,292 @@
+load("//backend:detekt.bzl", "backend_detekt_main_per_library")
+load("//bazel/kotlin:kotlin_plugins.bzl", "kt_jvm_library_with_faire_plugins")
+
+_BACKEND_INVENTORY_ORDER_WRITE_LOCATION_RESOLVER_SRCS = [
+    "com/faire/products/inventory/OrderInventoryWriteLocationModule.kt",
+    "com/faire/products/inventory/RealOrderInventoryWriteLocationResolver.kt",
+]
+
+_BACKEND_INVENTORY_ORDERING_PRODUCT_INVENTORY_CACHE_TTL_SRCS = [
+    "com/faire/products/inventory/OrderingProductInventoryCacheTtlModule.kt",
+]
+
+_BACKEND_INVENTORY_ORDER_AND_AVAILABILITY_SRCS = [
+    "com/faire/products/inventory/CanceledOrderItemCommittedInventoryAdjustmentResolver.kt",
+    "com/faire/products/inventory/FulfilledByFaireOpenOrderMigrationResolver.kt",
+    "com/faire/products/inventory/ProductOptionAvailableUnitsWireFilter.kt",
+]
+
+_BACKEND_INVENTORY_SERVICE_ROUTER_SRCS = [
+    "com/faire/products/inventory/BackendInventoryRouterModule.kt",
+    "com/faire/products/inventory/LocationInventoryDataReader.kt",
+    "com/faire/products/inventory/RealBackendCombinedInventoryQuantityReader.kt",
+]
+
+_BACKEND_INVENTORY_PRODUCT_OPTION_AVAILABLE_INVENTORY_FETCHER_SRCS = [
+    "com/faire/products/inventory/BackendProductOptionAvailableInventoryFetcher.kt",
+    "com/faire/products/inventory/BackendProductOptionAvailableInventoryFetcherDataLoader.kt",
+    "com/faire/products/inventory/ProductOptionAvailableInventoryFetcherModule.kt",
+]
+
+_BACKEND_INVENTORY_PRODUCT_INVENTORY_ADJUSTER_SRCS = [
+    "com/faire/products/inventory/committed_inventory/AdjustProductInventoryJob.kt",
+    "com/faire/products/inventory/committed_inventory/ProductInventoryAdjusterModule.kt",
+    "com/faire/products/inventory/committed_inventory/RealProductInventoryAdjuster.kt",
+]
+
+_BACKEND_INVENTORY_ADJUST_PRODUCT_INVENTORY_JOB_SRCS = [
+    "com/faire/products/inventory/committed_inventory/AdjustProductInventoryJobHandler.kt",
+    "com/faire/products/inventory/committed_inventory/AdjustProductInventoryJobModule.kt",
+]
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory",
+    srcs = glob(
+        ["**/*.kt"],
+        exclude = _BACKEND_INVENTORY_ORDERING_PRODUCT_INVENTORY_CACHE_TTL_SRCS + _BACKEND_INVENTORY_PRODUCT_INVENTORY_ADJUSTER_SRCS + _BACKEND_INVENTORY_PRODUCT_OPTION_AVAILABLE_INVENTORY_FETCHER_SRCS + _BACKEND_INVENTORY_SERVICE_ROUTER_SRCS + _BACKEND_INVENTORY_ORDER_WRITE_LOCATION_RESOLVER_SRCS + _BACKEND_INVENTORY_ORDER_AND_AVAILABILITY_SRCS + _BACKEND_INVENTORY_ADJUST_PRODUCT_INVENTORY_JOB_SRCS,
+    ),
+    allopen_cfg = "service",
+    associates = [
+        ":backend_inventory_order_and_availability",
+        ":backend_inventory_order_write_location_resolver",
+        ":backend_inventory_product_inventory_adjuster",
+        ":backend_inventory_service_router",
+    ],
+    entity_deps = False,
+    noarg_cfg = "service",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    exports = [
+        ":backend_inventory_order_write_location_resolver",
+        ":backend_inventory_product_inventory_adjuster",
+        ":backend_inventory_product_option_available_inventory_fetcher",
+        ":backend_inventory_service_router",
+    ],
+    deps = [
+        ":backend_inventory_adjust_product_inventory_job",
+        ":backend_inventory_ordering_product_inventory_cache_ttl",
+        ":backend_inventory_product_option_available_inventory_fetcher",
+        "//backend/backend-database/src/main/kotlin:backend_database",
+        "//backend/backend-orders/backend-orders-api/src/main/kotlin:backend_orders_api",
+        "//backend/backend-persistence/src/main/kotlin/com/faire:backend_persistence_retailers_db_retailer",
+        "//backend/backend-products/backend-inventory/backend-inventory-api/src/main/kotlin:backend_inventory_api",
+        "//backend/backend-products/backend-inventory/backend-inventory-settings/src/main/kotlin:backend_inventory_settings",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence_replicated_entities",
+        "//backend/backend-shipments/backend-shipments-api/src/main/kotlin:backend_shipments_api",
+        "//backfila/client/src/main/kotlin:client",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/client:catalogs_client",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client_events",  # unused_deps: keep
+        "//core/core-annotations/src/main/kotlin:core_annotations",
+        "//core/core-endpoints/src/main/kotlin:core_endpoints",
+        "//core/core-env/src/main/kotlin:core_env",
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_api",
+        "//core/core-events/core-events-api/src/main/kotlin:core_events_base_api",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-fbf/core-fbf-settings/src/main/kotlin:core_fbf_settings",
+        "//core/core-fbf/src/main/kotlin:core_fbf",
+        "//core/core-http/src/main/kotlin:core_http",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+        "//core/core-logging/src/main/kotlin:core_logging",
+        "//core/core-observability/src/main/kotlin:counter_metrics",
+        "//core/core-observability/src/main/kotlin:metric_base",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-persistence/src/main/kotlin:core_persistence",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//core/core-protos/core-protos-api/src/main/kotlin:core_protos_api",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "//core/vendor/amazon/s3/src/main/kotlin:s3",
+        "//events/events-brands/src/main/kotlin:events_brands",
+        "//events/events-orders/src/main/kotlin:events_orders",
+        "//orders/orders-migrating/orders-migrating-persistence/src/main/kotlin:orders_migrating_persistence",
+        "//protos/src/main/kotlin/com/google/protobuf/faire:com_google_protobuf_faire",
+        "//protos/src/main/proto/faire/brands/core_brands:faire_brands_brand_jar",
+        "//protos/src/main/proto/faire/catalogs:com_faire_catalogs_proto_inventory",
+        "//protos/src/main/proto/faire/catalogs:faire_products_catalogs_service_jar",
+        "//protos/src/main/proto/faire/catalogs:faire_products_fulfillment_product_fulfillment_jar",
+        "//protos/src/main/proto/faire/core/observability:faire_observability_metric_unit_jar",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "//protos/src/main/proto/faire/orders/brand_orders:faire_orders_brand_orders_core_brand_orders_jar",
+        "//protos/src/main/proto/faire/shipping:faire_shipping_shipping_service_fulfillment_jar",
+        "//shipping/src/main/kotlin/com/faire/shipping/client/fulfillment:fulfillment_client",
+        "@maven//:app_cash_backfila_client",
+        "@maven//:app_cash_backfila_client_s3",
+        "@maven//:com_faire_yawn_yawn_api",
+        "@maven//:com_google_guava_guava",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_hibernate_hibernate_core",
+        "@maven//:org_jetbrains_annotations",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_adjust_product_inventory_job",
+    srcs = _BACKEND_INVENTORY_ADJUST_PRODUCT_INVENTORY_JOB_SRCS,
+    allopen_cfg = "service",
+    noarg_cfg = "service",
+    product_area_default = "INVENTORY",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    deps = [
+        ":backend_inventory_product_inventory_adjuster",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+        "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//protos/src/main/proto/faire/catalogs:com_faire_catalogs_proto_inventory",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_order_and_availability",
+    srcs = _BACKEND_INVENTORY_ORDER_AND_AVAILABILITY_SRCS,
+    allopen_cfg = "service",
+    module_name = "backend_backend-products_backend-inventory_src_main_kotlin-backend_inventory",
+    noarg_cfg = "service",
+    product_area_default = "INVENTORY",
+    service_deps = True,
+    visibility = ["//backend/backend-products/backend-inventory:__subpackages__"],
+    deps = [
+        "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client",
+        "//core/core-extensions/src/main/kotlin:core_extensions",
+        "//core/core-http/src/main/kotlin:core_http",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//protos/src/main/proto/faire/orders/brand_orders:faire_orders_brand_orders_core_brand_orders_jar",
+        "//protos/src/main/proto/faire/products:faire_products_products_core_jar",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_ordering_product_inventory_cache_ttl",
+    srcs = _BACKEND_INVENTORY_ORDERING_PRODUCT_INVENTORY_CACHE_TTL_SRCS,
+    allopen_cfg = "service",
+    module_name = "backend_backend-products_backend-inventory_src_main_kotlin-backend_inventory",
+    noarg_cfg = "service",
+    product_area_default = "FULFILLED_BY_FAIRE",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    deps = [
+        "//backend/backend-products/backend-inventory/backend-inventory-settings/src/main/kotlin:backend_inventory_settings",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+        "@maven//:com_google_inject_guice",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_order_write_location_resolver",
+    srcs = _BACKEND_INVENTORY_ORDER_WRITE_LOCATION_RESOLVER_SRCS,
+    allopen_cfg = "service",
+    module_name = "backend_backend-products_backend-inventory_src_main_kotlin-backend_inventory",
+    noarg_cfg = "service",
+    product_area_default = "INVENTORY",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    deps = [
+        "//backend/backend-products/backend-inventory/backend-inventory-api/src/main/kotlin:backend_inventory_api",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_service_router",
+    srcs = _BACKEND_INVENTORY_SERVICE_ROUTER_SRCS,
+    allopen_cfg = "service",
+    entity_deps = False,
+    module_name = "backend_backend-products_backend-inventory_src_main_kotlin-backend_inventory",
+    noarg_cfg = "service",
+    product_area_default = "INVENTORY",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    deps = [
+        ":backend_inventory_order_write_location_resolver",
+        "//backend/backend-products/backend-inventory/backend-inventory-api/src/main/kotlin:backend_inventory_api",
+        "//backend/backend-products/backend-inventory/backend-inventory-api/src/main/kotlin:backend_inventory_api_combined_inventory_quantity_reader",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client_events",  # unused_deps: keep
+        "//core/core-endpoints/src/main/kotlin:core_endpoints",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-logging/src/main/kotlin:core_logging",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//protos/src/main/proto/faire/catalogs:com_faire_catalogs_proto_inventory",
+        "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:joda_time_joda_time",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_product_option_available_inventory_fetcher",
+    srcs = _BACKEND_INVENTORY_PRODUCT_OPTION_AVAILABLE_INVENTORY_FETCHER_SRCS,
+    allopen_cfg = "service",
+    module_name = "backend_backend-products_backend-inventory_src_main_kotlin-backend_inventory",
+    noarg_cfg = "service",
+    product_area_default = "INVENTORY",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    deps = [
+        "//backend/backend-products/backend-inventory/backend-inventory-api/src/main/kotlin:backend_inventory_api_combined_inventory_quantity_reader",
+        "//backend/backend-products/backend-products-persistence/src/main/kotlin:backend_products_persistence",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "//protos/src/main/proto/faire/catalogs:com_faire_catalogs_proto_inventory",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_jetbrains_annotations",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+kt_jvm_library_with_faire_plugins(
+    name = "backend_inventory_product_inventory_adjuster",
+    srcs = _BACKEND_INVENTORY_PRODUCT_INVENTORY_ADJUSTER_SRCS,
+    allopen_cfg = "service",
+    module_name = "backend_backend-products_backend-inventory_src_main_kotlin-backend_inventory",
+    noarg_cfg = "service",
+    product_area_default = "INVENTORY",
+    service_deps = True,
+    visibility = ["//backend:__subpackages__"],
+    deps = [
+        "//backend/backend-products/backend-inventory/backend-inventory-api/src/main/kotlin:backend_inventory_api",
+        "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client",
+        "//core/core-ids/src/main/kotlin:core_ids",
+        "//core/core-inject/src/main/kotlin:core_inject",
+        "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+        "@maven//:com_squareup_misk_misk_inject",
+        "@maven//:jakarta_inject_jakarta_inject_api",
+        "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
+    ],
+)
+
+backend_detekt_main_per_library(
+    main_kt_jvm_library = ":backend_inventory",
+)
