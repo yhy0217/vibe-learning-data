@@ -1,0 +1,350 @@
+syntax = "proto2";
+
+package faire.products;
+
+import "faire/common/token.proto";
+import "faire/core-data-storage/data_storage.proto";
+import "faire/core/inventory/inventory_core.proto";
+import "faire/core/inventory/inventory_location.proto";
+import "faire/core_products/measurements.proto";
+import "faire/geography/translations.proto";
+import "faire/money/money.proto";
+import "faire/products/prepacks.proto";
+import "faire/products/product_creation_source.proto";
+import "faire/products/products_core.proto";
+import "faire/products/products_customizations.proto";
+import "faire/products/products_variations.proto";
+import "faire/proto-extensions/proto_differ.proto";
+import "faire/proto-extensions/redacted.proto";
+import "faire/taxonomy/taxonomy_attribute_type.proto";
+import "indigofair/brand-product.proto";
+import "indigofair/products_data_core.proto";
+
+option java_generic_services = true;
+option java_package = "com.faire.proto.products";
+
+message DeleteProductRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional faire.catalogs.ProductCreationSource changeSource = 2;
+}
+
+message DeleteProductResponse {}
+
+/**
+ * Remove the specified image from the product. Only if it's directly on the product (rather than on an option).
+ */
+message RemoveProductImageRequest {
+  optional string productToken = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional string imageToken = 2 [(.faire.common.tokenType) = IMAGE];
+}
+
+message RemoveProductImageResponse {}
+
+message GetProductResponse {
+  optional indigofair.data.Product product = 1;
+  optional indigofair.data.UserTranslatedString userTranslatedProductName = 2;
+  optional indigofair.data.UserTranslatedString userTranslatedProductDescription = 3;
+  optional indigofair.data.UserTranslatedString userTranslatedProductMadeIn = 4;
+  /** Prepacks for this product. Does not include starter collections */
+  map<string, indigofair.data.ProductCollection> prePacks = 5;
+  optional bool swatchPromotionBannerDismissed = 6 [default = false];
+}
+
+message GetProductsBatchRequest {
+  repeated string tokens = 1 [(.faire.common.tokenType) = PRODUCT];
+  optional bool includeCreationSource = 2 [default = false];
+}
+
+message GetProductsBatchResponse {
+  repeated indigofair.data.Product products = 1 [
+    (faire.common.uniqueKey) = "token",
+    (faire.common.diffAs) = ORDERED
+  ];
+}
+
+message DismissSwatchPromotionBannerResponse {}
+
+message BrandProductOption {
+  optional string token = 1;
+  optional string idempotenceToken = 2;
+  optional string productToken = 3;
+  optional string displayName = 4;
+  /** The measurements of this specific option. */
+  optional faire.measurements.Measurements measurements = 5;
+  /** eventual replacement field for active & deleted */
+  optional indigofair.data.Product.State state = 6;
+  /** the product lifecycle state */
+  optional indigofair.data.Product.LifecycleState lifecycleState = 7;
+  optional indigofair.data.ProductOption.OrderabilityType orderabilityType = 8;
+  optional indigofair.data.ProductOption.ProductOptionLevelPrepackState productOptionLevelPrepackState = 9;
+  optional int64 unitsPerProductOptionLevelPrepack = 10;
+  /**
+   * @deprecated This value is deprecated, please read this value from other protos or access
+   *             ProductOptionAvailableInventoryFetcher directly.
+   *
+   * If non-null, how much stock this option has. Normally, retailers can only purchase this much.
+   *    Based on other factors, such as [Product.allowSalesWhenOutOfStock] retailers may be able to purchase more
+   *    than this amount.
+   * If null, assume infinite stock.
+   */
+  optional int64 availableUnits = 11 [deprecated = true];
+  /** When this option should become available for sale again. */
+  optional int64 backorderedUntilDate = 12;
+  /**
+   * Shipping window for this pre-order product.
+   * This is the start (first day) of the window in milliseconds.
+   * The window lasts for expectedShipWindowDays days.
+   */
+  optional int64 expectedShipDate = 13;
+  /**
+   * Shipping window for this pre-order product.
+   * This is how many days after [expectedShipDate] the window is.
+   * The default is 0, meaning there is no window, and products/orders ship exactly on expectedShipDate.
+   */
+  optional uint64 expectedShipWindowDays = 14 [default = 0];
+  /**
+   * [Product.keepActivePastOrderByDate] == true -> [stopSellingAt] = null
+   * [Product.orderByDate] != null -> [stopSellingAt] = [Product.orderByDate]
+   * [Product.expectedShipDate] != null -> [stopSellingAt] = [Product.expectedShipDate]
+   */
+  optional int64 stopSellingAt = 15;
+  optional string tariffCode = 16;
+  /** The SKU number assigned to this product option by the brand. */
+  optional string brandCode = 17;
+  /** Shown to brands to represent inventory state */
+  optional indigofair.data.Product.BrandAvailability brandAvailability = 18;
+  /** The case measurements of this specific option. */
+  optional faire.measurements.Measurements caseMeasurements = 19;
+  /** For now, MOQ is equal to the parent product's, unless it's a prepack */
+  optional int64 minOrderQuantity = 20;
+  repeated indigofair.data.Image images = 21;
+  /**
+   * READ-ONLY
+   * A single price.
+   * In USD during backend processing (i.e. after DbProductOption.toWire).
+   * In the requester's currency when sent to clients (i.e. after CountrySpecificPricingFilter runs).
+   */
+  optional indigofair.data.FaireMoney wholesalePrice = 22;
+  /**
+   * READ-ONLY
+   * A single price.
+   * In USD during backend processing (i.e. after DbProductOption.toWire).
+   * In the requester's currency when sent to clients (i.e. after CountrySpecificPricingFilter runs).
+   */
+  optional indigofair.data.FaireMoney retailPrice = 23;
+  /**
+   * A list of country-specific prices.
+   * On Retailer READ, should be redacted down to only the prices we want to provide to a given customer.
+   */
+  repeated indigofair.data.ProductOption.Price prices = 24 [
+    (faire.common.diffAs) = UNORDERED,
+    (faire.common.uniqueKey) = "geoConstraint"
+  ];
+  repeated indigofair.data.ProductVariation variations = 25;
+  /** Whether this product option offers testers. */
+  optional bool hasTesters = 26;
+  optional string gtin = 27;
+}
+
+/**
+   This proto is a minimal view to be used with the Brand Product Editor
+*/
+message BrandProduct {
+  message BrandProductInformation {
+    /** The name of the product information field, such as "Fabric Type" */
+    optional indigofair.data.ProductInformation.FieldName fieldName = 1;
+
+    /** The content of the product information field, such as "50% Wool, 50% Cool" */
+    optional string fieldContent = 2;
+  }
+
+  message ProductTaxonomyAttributeValues {
+    message ProductTaxonomyAttribute {
+      optional string token = 1;
+      optional indigofair.data.TaxonomyAttributeType type = 2;
+    }
+    message ProductTaxonomyAttributeValue {
+      optional string token = 1;
+      // populated for ProductTaxonomyAttributeType PERCENTAGE (basis points), INTEGER, DECIMAL
+      optional int64 intValue = 3;
+      // populated for ProductTaxonomyAttributeType SHORT_STRING, LONG_STRING
+      optional string strValue = 5;
+    }
+
+    optional ProductTaxonomyAttribute attribute = 1;
+    /*
+     * Should contain:
+     * - one value for CONSTRAINED_STRING_SINGLE attributes
+     * - one or more values for CONSTRAINED_STRING_MULTI attributes
+     * - one or more values for SELECT_CONSTRAINED_STRING attributes up to maxNumberOfValues
+     * - one value for PERCENTAGE attributes
+     */
+    repeated ProductTaxonomyAttributeValue values = 2 [
+      (faire.common.diffAs) = UNORDERED,
+      (faire.common.uniqueKey) = "token"
+    ];
+  }
+
+  message ProductCustomization {
+    optional string token = 1;
+    optional bool active = 2;
+    optional int64 minOrderQuantity = 3;
+    optional bool required = 4;
+    optional string instructions = 5;
+    optional int64 retailerInputMaxChars = 6;
+    repeated indigofair.data.ProductCustomizationAdditionalCharge additionalCharges = 7;
+    optional indigofair.data.ProductCustomizationTypeEnum.CustomizationType type = 8;
+    optional string fieldName = 9;
+    repeated indigofair.data.ProductCustomizationAllowedValue allowedValues = 10;
+    repeated string acceptedFileTypes = 11;
+  }
+
+  message TaxonomyType {
+    optional string token = 1;
+    reserved 2;
+  }
+
+  message ProductVariationMap {
+    message Entry {
+      message Value {
+        optional string value = 1;
+        optional indigofair.data.Image image = 2;
+      }
+
+      optional string name = 1;
+      repeated Value entryValues = 2;
+      optional indigofair.data.ProductVariationType type = 3;
+    }
+
+    /**
+     * The map entry keys (names) must be unique, but we cannot enforce this with protos
+     */
+    repeated Entry entries = 1;
+  }
+
+  /** To be used only internal by the server, not for external APIs. */
+  optional int64 id = 1 [(indigofair.data.redacted) = true];
+  optional string token = 2;
+  optional string idempotenceToken = 3;
+  optional string description = 4;
+  optional string name = 5;
+  optional string brandToken = 6;
+  /** the product lifecycle state */
+  optional indigofair.data.Product.LifecycleState lifecycleState = 7;
+  optional indigofair.data.Product.CreatedWith createdWith = 8;
+  optional int64 createdAt = 9;
+  /** Also known as case size or case quantity. This is the unit size that this product ships in. */
+  optional int64 unitMultiplier = 10;
+  /**
+   * Original version of MOQ. A retailer must order >= MOQ of each product option they select.
+   * Also used to manage inventory and determine when an option should no longer be sold
+   */
+  optional int64 minOrderQuantity = 11;
+  /** We expose the version for caching purposes. */
+  optional int64 version = 12;
+  /** When the earliest option should become available for sale again. */
+  optional int64 backorderedUntilDate = 13;
+  /** Shown to brands to represent inventory state */
+  optional indigofair.data.Product.BrandAvailability brandAvailability = 14;
+  /**
+   * Whether this product is currently pre-orderable.
+   */
+  optional bool preorderable = 15;
+  /**
+   * The last date this product can be ordered / active on Faire
+   */
+  optional int64 orderByDate = 16;
+  /**
+   * Keep products active past their orderByDate.
+   *
+   * Products are traditionally auto deactivated at order date (or start ship date as fallback). Setting
+   * this flag to true avoids this auto deactivation and requires brand to explicitly deactivate the product.
+   *
+   * When a product reaches the order by date and this flag is true, the order remains active and it can still be
+   * ordered: preordered before start ship date, and "immediately" ordered after the start ship date.
+   */
+  optional bool keepActivePastOrderByDate = 17;
+  /**
+   * Shipping window for this pre-order product.
+   * This is the start (first day) of the window.
+   * The window lasts for expectedShipWindowDays days.
+   */
+  optional int64 expectedShipDate = 18;
+  /**
+   * Shipping window for this pre-order product.
+   * This is how many days after [expectedShipDate] the window is.
+   * The default is 0, meaning there is no window, and products/orders ship exactly on expectedShipDate.
+   */
+  optional uint64 expectedShipWindowDays = 19 [default = 0];
+  /** eventual replacement field for active & deleted */
+  optional indigofair.data.Product.State state = 20;
+  /**
+   * Open sizing version of MOQ. A retailer can meet MOQ by combining multiple product options that are
+   * different sizes of the same style. This only makes sense on multi-variant products that have a "Size" variation.
+   */
+  optional uint64 perStyleMinOrderQuantity = 21;
+  /** determines if the state of the options can be SALES_PAUSED for stock reasons */
+  optional bool allowSalesWhenOutOfStock = 22;
+  /** The ISO Alpha-3 country code where this product was produced. */
+  optional string madeInCountry = 23;
+  optional int64 updatedAt = 24 [(indigofair.data.redacted) = true];
+  /** List of the product information fields associated with this product. Not filtered by category */
+  repeated BrandProductInformation productInformation = 25;
+  repeated ProductTaxonomyAttributeValues attributeValues = 26 [
+    (faire.common.diffAs) = UNORDERED,
+    (faire.common.uniqueKey) = "attribute.token"
+  ];
+  /** Deprecated: use `customizationsV2`. Kept for clients that have not moved to it yet. */
+  // TODO(henry.bullingham): remove once every reader and writer uses `customizationsV2`.
+  repeated ProductCustomization customizations = 27;
+  /** If this product offers testers, this is the price of each tester (regardless of option) by currency. */
+  repeated indigofair.data.ProductTesterPrice testerPrices = 28;
+  repeated indigofair.data.TranslationOverride translationOverrides = 29;
+  repeated indigofair.data.Image images = 30;
+  optional TaxonomyType taxonomyType = 31;
+  repeated BrandProductOption options = 32 [
+    (faire.common.uniqueKey) = "token",
+    (faire.common.diffAs) = UNORDERED
+  ];
+  optional ProductVariationMap variationMap = 33;
+  /** The product's customizations: one product-level surcharge, `required` flag and minimum, and ordered fields. */
+  optional indigofair.data.ProductCustomizationsV2 customizationsV2 = 34;
+}
+
+message GetBrandProductResponse {
+  /** prepacks for this product. Does not include starter collections */
+  map<string, indigofair.data.ProductCollection> collections = 1;
+  map<string, BrandProduct> products = 2;
+  /**
+   *Map of product tokens to taxConfigurations
+   * TODO(FD-196520) diffIgnore should be removed when tax configurations are implemented in catalogs
+   */
+  map<string, indigofair.data.TaxConfiguration> productTaxConfigurations = 3 [(faire.common.diffIgnore) = ALWAYS];
+  optional bool swatchPromotionBannerDismissed = 4 [default = false];
+  /**
+   * A map of product option tokens to the BRAND location's inventory quantities.
+   * Use `productOptionLocationInventoryQuantities` for every location.
+   */
+  map<string, indigofair.data.ProductOptionInventoryQuantities> productOptionInventoryQuantities = 5;
+  /**
+   * Inventory signals for this product (availability badge in the product editor). Absent when the
+   * product has no renderable signal. Mirrors one entry of GetBrandProductsResponse.signalsByProductToken.
+   */
+  optional indigofair.brand.products.ProductSignals signals = 6;
+  /** The brand's inventory locations. Keys of `productOptionLocationInventoryQuantities` come from this list. */
+  repeated indigofair.data.InventoryLocation inventoryLocations = 7;
+  /** A map of product option tokens to the option's inventory quantities at each inventory location. */
+  map<string, indigofair.data.ProductOptionLocationInventoryQuantities> productOptionLocationInventoryQuantities = 8 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}
+
+message BulkUSMCACertificationResponse {}
+
+message GetProductCertificationsResponse {
+  repeated indigofair.data.ProductCertificationType certifications = 1;
+}
+
+message ReplaceProductCertificationsRequest {
+  repeated indigofair.data.ProductCertificationType certifications = 1;
+}
+
+message ReplaceProductCertificationsResponse {}

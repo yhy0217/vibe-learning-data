@@ -1,0 +1,96 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/backend_shipping/inbound_shipment_basics.proto";
+import "faire/common/token.proto";
+import "faire/proto-extensions/validation.proto";
+import "faire/shipping/fulfillment_create_requests.proto";
+import "faire/shipping/fulfillment_enums.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_outer_classname = "ShippingServiceFulfillmentProtos";
+option java_package = "com.faire.shipping.proto";
+
+service FulfillmentRPCServiceApis {
+  rpc CreateFulfillmentRequest(CreateFulfillmentRequestRpcRequest) returns (CreateFulfillmentRequestRpcResponse);
+  rpc CreateBatchedFulfillmentRequest(CreateBatchedFulfillmentRequestRpcRequest) returns (CreateBatchedFulfillmentRequestRpcResponse);
+  rpc FilterBrandsWithFulfillmentConfigEnabled(FilterBrandsWithFulfillmentConfigEnabledRpcRequest) returns (FilterBrandsWithFulfillmentConfigEnabledRpcResponse);
+  rpc ValidateFulfillmentRequestReady(ValidateFulfillmentRequestReadyRpcRequest) returns (ValidateFulfillmentRequestReadyRpcResponse);
+  rpc HasSubmittedInboundShipment(HasSubmittedInboundShipmentRpcRequest) returns (HasSubmittedInboundShipmentRpcResponse);
+  rpc GetInboundShipmentSummary(GetInboundShipmentSummaryRpcRequest) returns (GetInboundShipmentSummaryRpcResponse);
+  rpc PauseInventorySync(PauseInventorySyncRpcRequest) returns (PauseInventorySyncRpcResponse);
+  rpc ResumeInventorySync(ResumeInventorySyncRpcRequest) returns (ResumeInventorySyncRpcResponse);
+}
+
+message PauseInventorySyncRpcRequest {
+  optional string brandToken = 1 [
+    (.faire.common.tokenType) = BRAND,
+    (.faire.validation.validationRule) = notNull
+  ];
+}
+
+message PauseInventorySyncRpcResponse {}
+
+message ResumeInventorySyncRpcRequest {
+  optional string brandToken = 1 [
+    (.faire.common.tokenType) = BRAND,
+    (.faire.validation.validationRule) = notNull
+  ];
+}
+
+message ResumeInventorySyncRpcResponse {}
+
+message HasSubmittedInboundShipmentRpcRequest {
+  optional string brandToken = 1 [
+    (.faire.common.tokenType) = BRAND,
+    (.faire.validation.validationRule) = notNull
+  ];
+}
+
+message HasSubmittedInboundShipmentRpcResponse {
+  optional bool hasSubmittedInboundShipment = 1;
+}
+
+message GetInboundShipmentSummaryRpcRequest {
+  optional string brandToken = 1 [
+    (.faire.common.tokenType) = BRAND,
+    (.faire.validation.validationRule) = notNull
+  ];
+  /** Statuses of the shipments to summarize. Summarizes no shipments when empty. */
+  repeated .faire.shipping.InboundShipmentStatus.Status statuses = 2 [(.faire.validation.maxSize) = 20];
+}
+
+/** Summarizes the brand's inbound shipments in the requested statuses, excluding deleted ones. */
+message GetInboundShipmentSummaryRpcResponse {
+  optional int32 inboundShipmentCount = 1;
+  /** Earliest expected arrival date (yyyy-MM-dd) across the shipments. Unset when none has one. */
+  optional string earliestExpectedArrivalDate = 2;
+  /** Latest expected arrival date (yyyy-MM-dd) across the shipments. Unset when none has one. */
+  optional string latestExpectedArrivalDate = 3;
+}
+
+message FilterBrandsWithFulfillmentConfigEnabledRpcRequest {
+  repeated string brandTokens = 1 [(.faire.common.tokenType) = BRAND];
+  optional FulfillmentVendor fulfillmentVendor = 2;
+  optional FulfillmentConfigType configType = 3;
+}
+
+message FilterBrandsWithFulfillmentConfigEnabledRpcResponse {
+  repeated string enabledBrandTokens = 1 [(.faire.common.tokenType) = BRAND];
+}
+
+message ValidateFulfillmentRequestReadyRpcRequest {
+  repeated string productOptionTokens = 1 [
+    (.faire.common.tokenType) = PRODUCT_OPTION,
+    (.faire.validation.maxSize) = 500
+  ];
+  optional FulfillmentVendor fulfillmentVendor = 2;
+  repeated FulfillmentItem fulfillmentItems = 3 [(.faire.validation.maxSize) = 500];
+}
+
+message ValidateFulfillmentRequestReadyRpcResponse {
+  optional bool isReady = 1;
+  repeated string unmappedProductOptionTokens = 2 [(.faire.common.tokenType) = PRODUCT_OPTION];
+}

@@ -1,0 +1,69 @@
+syntax = "proto2";
+
+package faire.shipping;
+
+import "faire/common/token.proto";
+import "faire/money/money.proto";
+import "faire/proto-extensions/protobuf.proto";
+import "faire/proto-extensions/validation.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_package = "com.faire.shipping.proto";
+
+message FulfillmentItem {
+  optional string productOptionToken = 1 [
+    (.faire.common.tokenType) = PRODUCT_OPTION,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional int64 quantity = 2 [
+    (.faire.validation.validationRule) = notNull,
+    (.faire.validation.minValue) = 1
+  ];
+  optional FulfillmentRequestItemType itemType = 3;
+  optional string productCollectionToken = 4 [(.faire.common.tokenType) = PRODUCT_COLLECTION];
+  optional string productToken = 5 [(.faire.common.tokenType) = PRODUCT];
+
+  enum FulfillmentRequestItemType {
+    FULFILLMENT_REQUEST_ITEM_TYPE_UNKNOWN = 0;
+    REGULAR = 1;
+    TESTER = 2;
+  }
+}
+
+message CreateFulfillmentRequestRpcRequest {
+  optional string fulfillmentOrderToken = 1 [(.faire.common.tokenType) = FULFILLMENT_ORDER];
+  optional int64 startFulfillmentAt = 2 [(.faire.protobuf.validation) = TIMESTAMP_MILLIS];
+  optional indigofair.data.FaireMoney totalOrderValue = 3;
+  optional string sourceOrderReferenceId = 4;
+  repeated FulfillmentItem fulfillmentItems = 5;
+  optional string shippingAddressToken = 6 [(.faire.common.tokenType) = ADDRESS];
+  optional string recipientName = 7;
+  repeated string orderTags = 8;
+}
+
+message CreateFulfillmentRequestRpcResponse {}
+
+message CreateBatchedFulfillmentRequestRpcRequest {
+  optional string fulfillmentOrderToken = 1 [
+    (.faire.common.tokenType) = FULFILLMENT_ORDER,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional int64 startFulfillmentAt = 2 [
+    (.faire.protobuf.validation) = TIMESTAMP_MILLIS,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional indigofair.data.FaireMoney totalOrderValue = 3 [(.faire.validation.validationRule) = notNull];
+  optional string sourceOrderReferenceId = 4 [(.faire.validation.validationRule) = notNull];
+  repeated FulfillmentItem fulfillmentItems = 5 [(.faire.validation.minSize) = 1];
+  optional string shippingAddressToken = 6 [
+    (.faire.common.tokenType) = ADDRESS,
+    (.faire.validation.validationRule) = notNull
+  ];
+  optional string recipientName = 7;
+  // Labels provided to the 3rd party logistics provider. Allows us to join to various
+  // Faire entities later by reading these fields from future requests.
+  repeated string orderTags = 8;
+}
+
+message CreateBatchedFulfillmentRequestRpcResponse {}

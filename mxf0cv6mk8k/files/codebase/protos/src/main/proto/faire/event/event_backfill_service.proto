@@ -1,0 +1,31 @@
+syntax = "proto2";
+
+package com.faire.core.event;
+
+import "faire/proto-extensions/validation.proto";
+
+option java_generic_services = true;
+option java_multiple_files = true;
+option java_outer_classname = "EventBackfillServiceProtos";
+
+message PostEventsRequest {
+  // Name of the event stream that these events belong to.
+  optional string eventStreamName = 1;
+  // JSON encoded event data.
+  repeated string events = 2;
+  // Consumers on the stream that don't receive these events, matched by class simple name, fully qualified name, or
+  // full type name including type arguments. Empty delivers to every consumer on the stream. The request fails if any
+  // name matches no consumer, or if the names exclude every consumer on the stream.
+  repeated string excludedConsumerNames = 3 [(.faire.validation.maxSize) = 50];
+}
+
+message PostEventsResponse {
+  // Set to true when the receiver applied a non-empty PostEventsRequest.excludedConsumerNames. Senders that set
+  // excludedConsumerNames must check it: a receiver running older code drops the unknown field and delivers to every
+  // consumer, including the excluded ones.
+  optional bool excludedConsumerNamesApplied = 1;
+}
+
+service EventBackfill {
+  rpc PostEvents(PostEventsRequest) returns (PostEventsResponse) {}
+}
