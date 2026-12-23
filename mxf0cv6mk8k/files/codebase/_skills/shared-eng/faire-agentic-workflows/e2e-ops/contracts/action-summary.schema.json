@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "action-summary.schema.json",
+  "title": "E2E Culprit Finder v2 Action Summary",
+  "description": "Run-level tally of outcomes: revert/re-jail actions taken, plus non-actionable `follow-up` outcomes counted in `non_action_counts_by_outcome`.",
+  "type": "object",
+  "required": [
+    "planned_action_count",
+    "revert_pr_count",
+    "re_jail_count",
+    "re_jail_test_count",
+    "re_jail_pr_count",
+    "non_action_count",
+    "failed_action_count"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "generated_at": { "type": "string" },
+    "mode": { "type": "string" },
+    "planned_action_count": { "type": "integer" },
+    "attempted_action_count": { "type": "integer" },
+    "revert_pr_count": { "type": "integer" },
+    "slack_notification_count": { "type": "integer" },
+    "re_jail_count": { "type": "integer" },
+    "re_jail_test_count": { "type": "integer" },
+    "re_jail_pr_count": { "type": "integer" },
+    "non_action_count": {
+      "type": "integer",
+      "description": "Count of non-actionable `follow-up` outcomes."
+    },
+    "non_action_counts_by_outcome": {
+      "type": "object",
+      "description": "Breakdown of non-actionable outcomes, keyed by bucket-result `action.type` (currently `follow-up`). The finer infra / regression-unlocalized / intermittent / inconclusive split lives in `non_action_reasons`.",
+      "additionalProperties": { "type": "integer" }
+    },
+    "non_action_reasons": {
+      "type": "object",
+      "description": "Breakdown of `follow-up` outcomes by bucket-result `action.reason` (infra / regression-unlocalized / intermittent / inconclusive / systemic-wave / test-needs-update). Empty when no follow-up carried a reason — a persistently empty map while `non_action_count` is high means the analysis step is omitting `action.reason`.",
+      "additionalProperties": { "type": "integer" }
+    },
+    "no_action_reason": {
+      "type": ["string", "null"],
+      "description": "Single most-actionable reason a run ended in `no_action`, for dashboards/monitors: `pipeline_failure`, `revert_failed`, `revert_blocked`, `revert_already_handled`, `followup_<reason>` (regression_unlocalized / infra / inconclusive / intermittent), `followup_other`, or `no_culprit_found`. Null unless `action` is `no_action`.",
+      "enum": [
+        "pipeline_failure",
+        "revert_failed",
+        "revert_blocked",
+        "revert_already_handled",
+        "revert_previously_declined",
+        "followup_regression_unlocalized",
+        "followup_infra",
+        "followup_inconclusive",
+        "followup_intermittent",
+        "followup_other",
+        "no_culprit_found",
+        null
+      ]
+    },
+    "failed_action_count": { "type": "integer" }
+  }
+}

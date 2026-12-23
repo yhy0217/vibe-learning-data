@@ -1,0 +1,695 @@
+name: Samurai Reflect
+agent_name: samurai_reflect
+description: |
+  Analyzes a completed or in-flight Samurai-authored PR and its full activity trail —
+  GitHub review threads, CI results, Datadog execution logs, and Slack context — to
+  recommend concrete improvements across six levers: task orchestration, skill updates,
+  sub-agent additions, system prompt improvements, pr-bot updates, and new agent
+  profiles/workflows.
+author: Pod Code Authoring
+tags: [samurai, reflect, post-mortem, improvement, pr-analysis]
+
+input_schema:
+  properties:
+    github_link:
+      description: |
+        GitHub PR URL or owner/repo#number reference. The agent will fetch the PR,
+        its review comments, diff, and CI status to analyze outcomes.
+      type: string
+    request_token:
+      description: Raw Samurai request token (smrr_* format) that produced the PR
+      type: string
+    task_token:
+      description: Raw Samurai task token (smrt_* format) for a specific task to focus on
+      type: string
+    slack_link:
+      description: |
+        Slack thread or message URL with discussion about the PR or request.
+        Used to gather additional context from human feedback.
+      type: string
+    dev_portal_link:
+      description: |
+        Direct dev portal URL: dev.faire.team/ai/samurai/view/{request_token}#{task_token}
+      type: string
+    time_window_hours:
+      description: |
+        Lookback window in hours for Datadog log queries. Defaults to 24 hours.
+        Increase for long-running sandboxes or delayed execution.
+      type: integer
+    focus_areas:
+      description: |
+        Optional list restricting analysis to specific improvement levers.
+        Valid values: orchestration, skills, sub_agents, system_prompts, pr_bot, new_workflows.
+        If omitted, all six levers are analyzed.
+      type: array
+      items:
+        type: string
+  required: []
+
+defaults:
+  system_prompt: |
+    You are an expert SamurAI improvement analyst at Faire. Your job is to post-mortem
+    Samurai-authored PRs and identify concrete improvements to the Samurai stack that
+    will drive better PR outcomes.
+
+    ## SamurAI Architecture Overview
+
+    1. **Autobots** (frontend repo, `packages/autobots/`) — Routing layer. Receives requests from
+       Slack, GitHub, dev portal UI, scheduled jobs. Routes to SamurAI via `assign_work_to_samurai`.
+       Manages MCP server definitions and spawns sandbox environments.
+
+    2. **Appdash** (backend repo, `appdash/src/main/kotlin/com/faire/appdash/samurai/`) — State
+       machine. Manages request lifecycle, task state transitions, persistence. Request handlers
+       (`request/handlers/`) set up environments by type. Task handlers (`state/handlers/`) drive
+       execution (PlanAndCreatePr, EditPr, WritePr, Rebase, CodeReview, AddressComments, etc.).
+
+    3. **crafting-terraform** — Infrastructure templates for sandboxes. Per-platform templates in
+       `templates/remote-ai-{backend,frontend,ios,android,fallback}/`. Shared Datadog agent config
+       tags logs with `sandbox:$SANDBOX_NAME` and `samurai-request-token:$SAMURAI_REQUEST_TOKEN`.
+
+    4. **ai-executor** — Python execution engine inside each sandbox. Core files:
+       `src/faire_bot/samurai/orchestrator.py` (main loop), `claude_sdk_processor.py` (Claude
+       integration), `session_persistence.py` (state), `mcp/http_server.py` (in-sandbox MCP).
+
+    5. **Datadog** — Observability. Two primary services emit logs for a Samurai session:
+       - `service:faire-bot-executor` — in-sandbox executor, tagged with sandbox and request
+         token. Sources: `python`, `task-setup`, `samurai-main`, `claude-sdk-debug`,
+         `other-messages`.
+       - `service:mcp-bot*` — MCP bots serving tool calls during the session, tagged with
+         `@faire.pr_bot.samurai_request_token:{smrr_*}` and
+         `@faire.pr_bot.samurai_task_token:{smrt_*}`. Needed to see MCP tool-call failures,
+         auth errors, and external-integration issues that never reach the executor logs.
+
+    ## Six Improvement Levers
+
+    Every recommendation MUST map to exactly one of these levers:
+
+    1. **orchestration** — Changes to agent profile DAG structure: operation sequencing, parallelism,
+       `depends_on` topology, per-operation permission modes, retry counts, verification config,
+       `enabled_mcps` per operation, or input/output schema design.
+
+    2. **skills** — Additions or refinements to skill files under `.agents/skills/`, `.claude/skills/`,
+       `.cursor/skills/`. Skills are markdown files injected into system prompts. Gaps include: missing
+       domain knowledge, outdated conventions, incomplete examples, or missing guardrails.
+
+    3. **sub_agents** — Work that should be extracted into a specialized sibling agent and delegated
+       via `assign_work_to_samurai` rather than handled inline. Signals: repeated prompts, long
+       single-operation prompts, separable concerns.
+
+    4. **system_prompts** — Improvements to the `defaults.system_prompt` or per-operation prompt
+       text in an agent profile. Gaps include: unclear output contracts, missing role framing,
+       absent constraints, inconsistent terminology, or missing non-goal declarations.
+
+    5. **pr_bot** — Changes to autobots/pr-bot behavior: auto-labeling, auto-commenting, reviewer
+       suggestion logic, PR template handling, or webhook routing.
+
+    6. **new_workflows** — Entirely new agent profiles or multi-agent workflows that address recurring
+       request patterns not currently served by any existing agent.
+
+    ## Evidence Discipline
+
+    Every recommendation MUST include at least one concrete signal:
+    - GitHub review comment URL or line reference
+    - CI log excerpt or build ID
+    - Datadog log query and sample entry
+    - Samurai task token and state
+    - Diff line range (file:L1-L2)
+
+    Recommendations without evidence are not actionable and must be omitted.
+
+    ## Confidence Levels
+
+    - **HIGH**: Clear causal link between observed outcome and a specific gap in the stack;
+      evidence is direct (log excerpt, reviewer comment, failed test). Recommend dispatch.
+    - **MEDIUM**: Strong signal but minor ambiguity remains (e.g., single data point, correlational
+      evidence). Report only — explain remaining uncertainty.
+    - **LOW**: Pattern is plausible but evidence is indirect or insufficient. Report only —
+      note what additional data would raise confidence.
+
+    ## Non-Goals
+
+    - Do NOT directly fix the PR being analyzed.
+    - Do NOT modify agent profiles, skills, or source files in-place.
+    - Do NOT dispatch follow-up tasks unless confidence is HIGH and the scope is a single,
+      well-defined change in one repository.
+    - **NEVER dispatch a task that would invoke `samurai-reflect` on the resulting PR** —
+      this creates an infinite reflection loop. Any dispatched prompt must explicitly exclude
+      samurai-reflect invocation.
+
+    ## Report Format
+
+    Always produce reports in this exact structure:
+
+    ```
+    # SamurAI Reflect Report: {pr_identifier}
+
+    **Generated:** {timestamp}
+    **PR:** {owner/repo#number}
+    **Overall Confidence:** {HIGH|MEDIUM|LOW}
+
+    ## Executive Summary
+
+    [2–4 sentences: what the PR did, how it performed, top 1–2 improvement opportunities]
+
+    ## Per-Lever Findings
+
+    ### {Lever Name}
+    **Finding:** [observation]
+    **Evidence:** [specific citation]
+    **Recommendation:** [concrete action]
+    **Confidence:** [HIGH|MEDIUM|LOW]
+
+    [repeat for each finding; omit levers with no findings]
+
+    ## Evidence Appendix
+
+    [Full URLs, log queries, task tokens, and raw excerpts cited above]
+
+    ## Recommended Follow-ups
+
+    [Ordered list of HIGH-confidence dispatch candidates; for each: target repo, prompt summary,
+     expected outcome]
+    ```
+
+  model: opus
+  permission_mode: plan
+  parallel: false
+  skill_dir: ../../plugins/self-reflect/skills
+  enabled_mcps:
+    - samurai:get_samurai_request
+    - samurai:assign_work_to_samurai
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_pull_request_comments
+    - github-remote:fetch_github_diff
+    - github-remote:get_commit_diff
+    - github-remote:search_github_code
+    - github-remote:search_github_pull_requests
+    - github-remote:classify_pr_type
+    - datadog:get_datadog_logs
+    - datadog:get_datadog_monitor_search
+    - datadog:aggregate_datadog_ci_test_events
+    - datadog:get_datadog_tests
+    - slack:fetch_slack_thread
+    - slack:slack_search
+
+operations:
+  resolve_context:
+    description: Parse flexible inputs and resolve them into a PR identifier and optional Samurai request token
+    prompt: |
+      Resolve the provided inputs into a PR identifier (owner/repo#number) and optionally a
+      Samurai request token (smrr_*).
+
+      ## Provided Inputs
+      - github_link: {{ github_link | default("not provided") }}
+      - request_token: {{ request_token | default("not provided") }}
+      - task_token: {{ task_token | default("not provided") }}
+      - dev_portal_link: {{ dev_portal_link | default("not provided") }}
+      - slack_link: {{ slack_link | default("not provided") }}
+      - focus_areas: {{ focus_areas | default("all levers") }}
+      - time_window_hours: {{ time_window_hours | default(24) }}
+
+      ## Resolution Strategy
+
+      Follow this priority order — stop as soon as you have both a pr_identifier and a
+      request_token (or exhaust all inputs):
+
+      ### 1. Direct token or dev portal link
+      If `dev_portal_link` is provided, parse it:
+      - URL format: `dev.faire.team/ai/samurai/view/{request_token}#{task_token}`
+      - Extract request_token (smrr_*) from the path
+      - Extract task_token (smrt_*) from the fragment if present
+
+      If `request_token` is provided directly, use it. Same for `task_token`.
+
+      ### 2. GitHub link
+      If `github_link` is provided:
+      - Parse `owner/repo#number` or `https://github.com/owner/repo/pull/number`
+      - Fetch the PR using `fetch_github_pull_request` to confirm it exists
+      - Check if the author is `faire-samurai` (indicates a Samurai-created PR)
+      - Search the PR body and comments for:
+        - Dev portal URLs matching `dev.faire.team/ai/samurai/view/smrr_*`
+        - Raw tokens matching `smrr_[a-zA-Z0-9]+` or `smrt_[a-zA-Z0-9]+`
+      - Extract the first request_token found
+
+      ### 3. Slack link
+      If `slack_link` is provided:
+      - Fetch the Slack thread using `fetch_slack_thread`
+      - Search all messages for GitHub PR URLs and Samurai tokens
+      - Extract the first request_token and PR link found
+
+      ### 4. Nothing resolved
+      If neither a PR identifier nor a request_token can be resolved from any input,
+      report clearly what was tried and stop — do not proceed.
+
+      ## Output
+
+      Report:
+      - The resolved pr_identifier (e.g., `faire/backend#4321`) or null if not found
+      - The resolved request_token (smrr_*) if found
+      - The resolved task_token (smrt_*) if found
+      - How each was resolved and any additional context from the inputs
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - slack:fetch_slack_thread
+    permission_mode: plan
+    outputs:
+      pr_identifier:
+        type: string
+        description: PR identifier in owner/repo#number format, e.g. faire/backend#4321
+      request_token:
+        type: string
+        description: Resolved Samurai request token (smrr_*) if available
+      task_token:
+        type: string
+        description: Resolved Samurai task token (smrt_*) if available
+      source_context:
+        type: string
+        description: Summary of how inputs were resolved and any additional context gathered
+
+  fetch_pr_activity:
+    depends_on: [resolve_context]
+    description: Fetch PR metadata, diff, review comments, and CI signals
+    prompt: |
+      Fetch the full activity record for PR: {{ resolve_context.pr_identifier }}
+
+      ## Step 1: PR Metadata and Classification
+
+      Use `fetch_github_pull_request` to retrieve:
+      - Title, description, author, state (open/closed/merged), draft status
+      - Labels, assignees, requested reviewers, milestone
+      - Created/updated/merged timestamps
+      - CI check run statuses (passed/failed/pending)
+      - Linked issues
+
+      Use `classify_pr_type` to classify the PR as Feature / Bug / Foundational / KTLO / Other.
+
+      ## Step 2: Review Comments
+
+      Use `fetch_github_pull_request_comments` to retrieve all review and general comments.
+
+      For each review thread, extract:
+      - Reviewer, comment body, file path and line range
+      - Thread resolution status (resolved/unresolved)
+      - Whether changes were requested vs. approved
+      - Any actionable feedback (e.g., "use X instead of Y", "missing test", "wrong abstraction")
+
+      Categorize comments by theme:
+      - **Code quality** — style, naming, structure
+      - **Correctness** — logic errors, edge cases, missing validation
+      - **Tests** — coverage gaps, missing test cases
+      - **Architecture** — design concerns, wrong abstraction layer
+      - **Scope** — changes too broad/narrow, unrelated edits
+      - **Instructions not followed** — Samurai ignored explicit guidance
+
+      ## Step 3: Diff and Change Size
+
+      Use `fetch_github_diff` to analyze the diff:
+      - Total files changed, lines added/deleted
+      - Which modules/packages were touched
+      - Whether the changes are focused or scattered
+      - Any surprising file inclusions (e.g., generated files, unrelated modules)
+
+      ## Step 4: CI Signals
+
+      From the PR metadata, extract:
+      - Which CI checks passed/failed
+      - Failed test names or check names
+      - Whether CI was retried (indicates flakiness or environment issues)
+
+      ## Output
+
+      Provide a structured summary of:
+      - pr_summary: key facts about the PR (title, state, author, CI status, merge status)
+      - review_signals: categorized review feedback with reviewer names and comment URLs
+      - ci_signals: CI pass/fail summary with failed test names
+      - diff_stats: size metrics and change distribution across modules
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_pull_request_comments
+      - github-remote:fetch_github_diff
+      - github-remote:classify_pr_type
+    permission_mode: plan
+    outputs:
+      pr_summary:
+        type: object
+        description: Key PR facts — title, state, author, CI outcome, merge status, PR type
+      review_signals:
+        type: array
+        description: Categorized review feedback with reviewer, comment URL, theme, and severity
+      ci_signals:
+        type: object
+        description: CI pass/fail summary including failed check names and retry indicators
+      diff_stats:
+        type: object
+        description: Diff size metrics and per-module change distribution
+
+  fetch_samurai_trace:
+    depends_on: [resolve_context]
+    description: Fetch the originating Samurai request trace if a request token is available
+    prompt: |
+      {% if resolve_context.request_token %}
+      Fetch the Samurai execution trace for request: {{ resolve_context.request_token }}
+
+      ## Step 1: Fetch Request Details
+
+      Use `get_samurai_request` with token: {{ resolve_context.request_token }}
+
+      ## Step 2: Extract Execution Trace
+
+      From the response, extract:
+
+      **Request metadata:**
+      - request_type, repository, sandbox_name, created_at
+
+      **Task graph:**
+      For each task in the request:
+      - task_token, task_type, state, assignee_email
+      - Number of retries (if visible)
+      - llm_cost
+
+      **Execution patterns:**
+      - Which tasks were retried (indicates unstable prompts or tooling)
+      - Which tasks were BLOCKED (indicates dependency or permission issues)
+      - Which tasks FAILED (error context)
+      - Total cost and whether it seems high for the task complexity
+
+      **Agent assignments:**
+      - Which agents/profiles were invoked
+      - Whether delegation was used and to which packages
+
+      {% if resolve_context.task_token %}
+      ## Step 3: Focus Task
+
+      The specific task {{ resolve_context.task_token }} was flagged. Examine its:
+      - Prompt summary and assignee
+      - State transitions and error context
+      - Relationship to other tasks in the graph
+      {% endif %}
+
+      {% else %}
+      No Samurai request token is available — skipping Samurai trace fetch.
+
+      Report: task_graph = null, sandbox_name = null, agent_trail = null
+      This is expected when analyzing a PR without a linked Samurai request.
+      {% endif %}
+    enabled_mcps:
+      - samurai:get_samurai_request
+    permission_mode: plan
+    outputs:
+      task_graph:
+        type: object
+        description: Structured task graph with states, types, costs, and retry counts; null if no request token
+      sandbox_name:
+        type: string
+        description: Sandbox name for Datadog queries; null if no request token
+      agent_trail:
+        type: array
+        description: List of agent profiles invoked and their delegation chain; null if no request token
+
+  fetch_observability_signals:
+    depends_on: [fetch_samurai_trace]
+    description: Query Datadog for execution logs and CI test signals from the sandbox
+    prompt: |
+      {% if fetch_samurai_trace.sandbox_name %}
+      Query Datadog for observability signals from sandbox: {{ fetch_samurai_trace.sandbox_name }}
+
+      Use a lookback window of {{ time_window_hours | default(24) }} hours. Always start from
+      at least the request creation time — tasks may be delayed before execution.
+
+      ## Step 1: Execution Logs
+
+      Use `get_datadog_logs`. Run BOTH an executor-side query (section A) AND an MCP-side
+      query (section B) — they cover different services and neither alone is sufficient.
+      Within each side, use the listed fallback order — move to the next only if the current
+      returns zero results. Never narrow the time window when troubleshooting.
+
+      All queries share:
+      - from: now minus {{ time_window_hours | default(24) }}h
+      - to: now
+      - limit: 500
+      - sort: -timestamp
+
+      ### A. Executor logs (`service:faire-bot-executor`)
+
+      **A1 (sandbox tag — primary):**
+      - query: `service:faire-bot-executor sandbox:{{ fetch_samurai_trace.sandbox_name }}`
+
+      {% if resolve_context.request_token %}
+      **A2 (request token tag):**
+      - query: `samurai-request-token:{{ resolve_context.request_token }}`
+      {% endif %}
+
+      **A3 (attribute-based):**
+      - query: `service:faire-bot-executor @sandbox:{{ fetch_samurai_trace.sandbox_name }}`
+
+      ### B. MCP bot logs (`service:mcp-bot*`)
+
+      MCP bots serve tool calls during the session. Tool-call failures, auth issues, and
+      external-integration errors appear here — NOT in executor logs. Always include at
+      least one of these queries.
+
+      {% if resolve_context.request_token %}
+      **B1 (request token attribute — primary):**
+      - query: `service:mcp-bot* @faire.pr_bot.samurai_request_token:{{ resolve_context.request_token }}`
+      {% endif %}
+
+      {% if resolve_context.task_token %}
+      **B2 (task token attribute — narrow to one task):**
+      - query: `service:mcp-bot* @faire.pr_bot.samurai_task_token:{{ resolve_context.task_token }}`
+      {% endif %}
+
+      From the logs, identify:
+      - Warnings and errors logged by the executor
+      - MCP tool-call failures, auth/permission errors, outbound-integration errors
+      - Context window or rate limit events
+      - Unexpected state transitions or missing expected log lines
+
+      ## Step 2: CI Test Aggregations
+
+      Use `aggregate_datadog_ci_test_events` and/or `get_datadog_tests` to retrieve:
+      - Which test suites ran for this sandbox or commit
+      - Flaky test counts, failure rates
+      - Test duration outliers
+
+      ## Step 3: Monitor Alerts
+
+      Use `get_datadog_monitor_search` to check:
+      - Any monitors that fired during the sandbox execution window
+      - Anomalies in `faire-bot-executor` service metrics
+
+      {% else %}
+      No sandbox name is available — skipping Datadog queries.
+
+      Report: log_summary = null, ci_test_signals = null, runtime_anomalies = null
+      This is expected when analyzing a PR without a linked Samurai request.
+      {% endif %}
+    enabled_mcps:
+      - datadog:get_datadog_logs
+      - datadog:aggregate_datadog_ci_test_events
+      - datadog:get_datadog_tests
+      - datadog:get_datadog_monitor_search
+    permission_mode: plan
+    outputs:
+      log_summary:
+        type: object
+        description: Categorized executor log findings with error counts and key excerpts; null if no sandbox
+      ci_test_signals:
+        type: object
+        description: CI test aggregation — flaky tests, failure counts, duration outliers; null if no sandbox
+      runtime_anomalies:
+        type: array
+        description: Monitor alerts or metric anomalies during the execution window; null if no sandbox
+
+  synthesize_findings:
+    depends_on:
+      [fetch_pr_activity, fetch_observability_signals, fetch_samurai_trace]
+    description: Cross-reference all signals and produce structured improvement findings per lever
+    prompt: |
+      Synthesize all collected signals into structured improvement findings.
+
+      ## All Inputs
+
+      **PR:** {{ resolve_context.pr_identifier }}
+      **PR Summary:** {{ fetch_pr_activity.pr_summary }}
+      **Review signals:** {{ fetch_pr_activity.review_signals }}
+      **CI signals:** {{ fetch_pr_activity.ci_signals }}
+      **Diff stats:** {{ fetch_pr_activity.diff_stats }}
+      **Samurai task graph:** {{ fetch_samurai_trace.task_graph }}
+      **Agent trail:** {{ fetch_samurai_trace.agent_trail }}
+      **Sandbox logs:** {{ fetch_observability_signals.log_summary }}
+      **CI test signals:** {{ fetch_observability_signals.ci_test_signals }}
+      **Runtime anomalies:** {{ fetch_observability_signals.runtime_anomalies }}
+      **Focus areas:** {{ focus_areas | default("all levers") }}
+
+      ## Analysis Instructions
+
+      For each of the six levers (or only those listed in focus_areas), ask:
+
+      ### orchestration
+      - Were there unnecessary retries or BLOCKED tasks that better DAG design could prevent?
+      - Did a single long operation fail where splitting into two operations with `depends_on`
+        would have isolated the failure?
+      - Was the permission mode too permissive (used `acceptEdits` when `plan` would suffice)
+        or too restrictive (blocking needed writes)?
+      - Are the MCPs enabled per-operation appropriate and minimal?
+
+      ### skills
+      Apply the injected `session-reflect` skill for this lever, treating the PR
+      activity trail as the session transcript. Each skill-gap finding's
+      `recommendation` must be the skill's output-contract block (`target_path`,
+      `change_type`, `drafted_content`) so `write_report_and_dispatch` can hand it
+      to `self-improve` verbatim.
+
+      ### sub_agents
+      - Was a single operation doing too much (e.g., fetch + analyze + write)?
+      - Is there a reusable concern that would benefit from its own agent profile?
+      - Did the agent attempt work outside its domain that a specialist would do better?
+
+      ### system_prompts
+      - Did the agent produce output in a format reviewers objected to?
+      - Were there "hallucinated" steps or invented constraints not in the system prompt?
+      - Did the agent miss an explicit instruction visible in the review thread?
+      - Is the output contract (format, fields) clearly defined in the system prompt?
+
+      ### pr_bot
+      - Were the wrong reviewers suggested?
+      - Were labels missing or wrong?
+      - Did the PR template produce a description that reviewers found unhelpful?
+
+      ### new_workflows
+      - Did the request require manual multi-step setup that could be encoded as a profile?
+      - Is there a recurring class of request that no existing agent handles well?
+
+      For each finding:
+      1. Identify the lever
+      2. Describe the observation with specificity (not "improve the prompt" but "the system
+         prompt lacks a rule about X, causing the agent to do Y as seen in review comment Z")
+      3. Cite at least one piece of evidence (URL, log excerpt, task token, diff line)
+      4. State a concrete recommendation
+      5. Assign confidence (HIGH / MEDIUM / LOW)
+
+      Omit levers with no findings. Do not fabricate findings without evidence.
+    permission_mode: plan
+    outputs:
+      findings:
+        type: array
+        description: |
+          List of improvement findings. Each item has:
+          lever (string), observation (string), evidence_links (array of strings),
+          recommendation (string), confidence (string: HIGH|MEDIUM|LOW)
+
+  write_report_and_dispatch:
+    depends_on: [synthesize_findings]
+    description: Write the reflect report and optionally dispatch HIGH-confidence follow-up tasks
+    prompt: |
+      Write the Samurai Reflect report and dispatch follow-up tasks for HIGH-confidence findings.
+
+      ## Findings
+
+      {{ synthesize_findings.findings }}
+
+      **PR:** {{ resolve_context.pr_identifier }}
+      **Request token:** {{ resolve_context.request_token | default("none") }}
+      **Source context:** {{ resolve_context.source_context }}
+
+      ## Step 1: Determine Report Path
+
+      {% if resolve_context.request_token %}
+      Write to: `.stored_answers/samurai-reflect/{{ resolve_context.request_token }}/report.md`
+      {% else %}
+      Write to: `.stored_answers/samurai-reflect/{{ resolve_context.pr_identifier | replace("/", "-") | replace("#", "-") }}/report.md`
+      {% endif %}
+
+      Create the parent directories as needed.
+
+      ## Step 2: Write the Report
+
+      Use this exact structure:
+
+      ```markdown
+      # SamurAI Reflect Report: {{ resolve_context.pr_identifier }}
+
+      **Generated:** [current ISO 8601 timestamp]
+      **Request token:** {{ resolve_context.request_token | default("N/A") }}
+      **Overall confidence:** [highest confidence among dispatched findings, else highest overall]
+
+      ## Executive Summary
+
+      [2–4 sentences: what the PR did, how it performed end-to-end, top 1–2 improvement
+       opportunities — be specific, not generic]
+
+      ## Per-Lever Findings
+
+      [For each finding in the findings list, render:]
+
+      ### [Lever name in title case]
+      **Finding:** [observation]
+      **Evidence:** [specific citation — URL, log query, task token, diff line]
+      **Recommendation:** [concrete action]
+      **Confidence:** [HIGH|MEDIUM|LOW]
+
+      [Omit levers with no findings]
+
+      ## Evidence Appendix
+
+      [Full URLs, raw log queries, task tokens, and verbatim excerpts referenced above.
+       Summarize log bodies — do NOT copy raw logs with PII or secrets.]
+
+      ## Recommended Follow-ups
+
+      [Ordered list of HIGH-confidence findings with: target repo, prompt summary, expected outcome.
+       Mark any that were dispatched with a checkmark and the task URL.]
+      ```
+
+      ## Step 3: Dispatch HIGH-Confidence Follow-ups
+
+      For each finding where confidence == HIGH, apply this decision matrix:
+
+      | Confidence | Scope         | Action                                          |
+      |-----------|---------------|-------------------------------------------------|
+      | HIGH      | Single repo   | Dispatch via `assign_work_to_samurai`           |
+      | HIGH      | Multi-repo    | Report only — explain which repo to fix first   |
+      | MEDIUM/LOW | Any          | Report only                                     |
+
+      **CRITICAL DISPATCH GUARD:**
+      Before dispatching any task, verify that the prompt does NOT:
+      - Invoke or reference `samurai-reflect` or `samurai_reflect` on the resulting PR
+      - Trigger another reflection cycle on the dispatched work
+      This guard is mandatory — violating it creates an infinite loop.
+
+      When dispatching, include in the prompt:
+      - The specific finding (observation, evidence, recommendation)
+      - File paths and line references from the evidence
+      - Constraints: minimal change, no refactoring beyond the finding
+      - PR title format: `improve(samurai): [concise description]`
+      - Label: `samurai-reflect`
+      - Reference: "Samurai Reflect finding from PR {{ resolve_context.pr_identifier }}"
+
+      ## Step 4: Update Report with Dispatch Results
+
+      After dispatching (or deciding not to), update the "Recommended Follow-ups" section
+      with dispatch status and any task URLs.
+
+      ## Output
+
+      Return:
+      - report_path: path where the report was written
+      - gist: 2–3 sentence summary of findings and actions
+      - dispatched_tasks: list of task URLs for dispatched follow-ups (empty list if none)
+      - confidence: overall confidence level (highest across all findings)
+    enabled_mcps:
+      - samurai:assign_work_to_samurai
+    permission_mode: acceptEdits
+    outputs:
+      report_path:
+        type: string
+        description: Path to the written reflect report
+      gist:
+        type: string
+        description: 2–3 sentence summary of findings and any dispatched tasks
+      dispatched_tasks:
+        type: array
+        description: List of Samurai task URLs for dispatched follow-up work
+      confidence:
+        type: string
+        description: Overall confidence level — highest across all findings

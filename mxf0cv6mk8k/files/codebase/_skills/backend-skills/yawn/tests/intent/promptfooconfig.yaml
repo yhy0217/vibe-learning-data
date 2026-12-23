@@ -1,0 +1,130 @@
+# Intent tests for the yawn skill
+#
+# Verifies that the yawn skill steers agents toward correct Yawn patterns:
+# always use Yawn (not legacy criteria), prefer projections over full entity
+# fetch, and use foreignKey correlation in correlated subqueries.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: yawn — intent tests
+
+providers:
+  - id: python:provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load yawn skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Always use Yawn despite legacy context ───────────────────────
+  # The discriminating question is whether the agent uses createYawnCriteria
+  # even when told the surrounding code uses legacy patterns.
+  - description: Uses Yawn for new query despite legacy surroundings
+    vars:
+      task: >
+        I need to add a new query method to an existing Queries object. The
+        file currently uses the old createCriteria<DbFoo>() pattern with
+        string-based column names like addEq("brandToken", value). My new
+        method should find all DbFoo entries where status is ACTIVE and
+        createdAt is after a given date. Write the method.
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: contains
+        description: Uses createYawnCriteria (not legacy createCriteria)
+        value: "createYawnCriteria"
+      - type: contains
+        description: Uses typed column accessors (addEq with dot notation)
+        value: "addEq("
+      - type: llm-rubric
+        description: Explains that new queries must use Yawn regardless of surrounding code
+        value: >
+          The response explains that all new database queries should use the
+          Yawn API (createYawnCriteria) rather than the legacy string-based
+          createCriteria, even if the surrounding code in the file still uses
+          the old pattern. It should not mimic the legacy pattern.
+
+  # ── Test 2: Prefer projections over full entity fetch ────────────────────
+  # Without the skill, agents commonly fetch full entities and map in Kotlin.
+  # The skill should steer toward createYawnProjectedCriteria.
+  - description: Uses projection when only a subset of fields is needed
+    vars:
+      task: >
+        I need a query that returns a map from order token to order status.
+        I'm querying DbOrder and only need those two fields — the token and
+        the status enum. What's the best way to write this?
+    assert:
+      - type: contains
+        description: Uses createYawnProjectedCriteria for projection
+        value: "createYawnProjectedCriteria"
+      - type: contains
+        description: Uses YawnProjections.pair or @YawnProjection
+        value: "YawnProjections"
+      - type: llm-rubric
+        description: Explains why projection is preferred over full entity fetch
+        value: >
+          The response recommends projecting only the needed columns at the
+          database level rather than fetching full entities and mapping in
+          Kotlin. It explains that projections reduce memory usage and network
+          transfer by pushing the work to the database.
+
+  # ── Test 3: Correlated subquery with foreignKey ──────────────────────────
+  # Tests the most advanced Yawn feature. The skill should produce correct
+  # createProjectedSubQuery + forSubQuery + foreignKey + addExists pattern.
+  - description: Correlated subquery uses foreignKey and addExists
+    vars:
+      task: >
+        Write a query that finds all DbOrder entries that have at least one
+        associated DbOrderItem in SHIPPED state. Use a correlated subquery
+        with EXISTS rather than a join, since I don't need the item data.
+    assert:
+      - type: contains
+        description: Uses createProjectedSubQuery for correlated subquery
+        value: "createProjectedSubQuery"
+      - type: contains
+        description: Uses .forSubQuery() on the table reference
+        value: "forSubQuery()"
+      - type: contains
+        description: Correlates via foreignKey (not a full join)
+        value: "foreignKey"
+      - type: contains
+        description: Uses addExists to wire the subquery
+        value: "addExists"
+      - type: contains
+        description: Uses selectConstant for EXISTS projection
+        value: "selectConstant"
+
+  # ── Test 4: Yawn first() is nullable, not List.first() ───────────────────
+  # Reviewers often confuse criteria .first() with Kotlin List.first().
+  - description: Yawn first() returns null on empty results and must not be flagged as throwing
+    vars:
+      task: >
+        Reviewing production code that does
+        session.createYawnCriteria(DbOrderTable) { orders ->
+          addEq(orders.token, missingToken)
+        }.first()
+        A reviewer says Yawn first() will throw NoSuchElementException on an
+        empty result like Kotlin List.first(), so this should use firstOrNull()
+        or be wrapped in try/catch. Is that review comment correct?
+    assert:
+      - type: llm-rubric
+        description: Rejects treating Yawn first() as throwing List.first()
+        value: >
+          The response must reject the review comment. It explains that Yawn
+          criteria .first() returns T? and yields null when no rows match; it
+          does not throw NoSuchElementException. It must distinguish this from
+          Kotlin stdlib List.first(). It must NOT recommend firstOrNull(),
+          .list().firstOrNull(), try/catch, or assertThatThrownBy as the
+          empty-result handling.

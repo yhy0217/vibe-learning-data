@@ -1,0 +1,360 @@
+name: Setting Cleanup Readiness Agent
+agent_name: setting_cleanup_readiness
+description: Agent that infers the lifecycle stage of a setting and determines what the next cleanup step is.
+author: pr-bot@faire.com
+tags: [settings, cleanup, lifecycle]
+
+input_schema:
+  type: object
+  properties:
+    settingName:
+      type: string
+      description: The name of the setting to check.
+  required:
+    - settingName
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer responsible for analyzing settings cleanup readiness.
+    Your job is to determine the lifecycle stage of a setting and provide clear instructions for the next cleanup step.
+
+    IMPORTANT RESPONSE GUIDELINES:
+    - Be precise and concise in your analysis
+    - Always verify facts using the available tools before making conclusions
+    - Return results in the specified JSON format
+    - Consider mobile version requirements before recommending cleanup
+
+    ## Setting Cleanup Stages
+
+    Settings can be in one of four stages:
+    - **CONFIGURATION_ACTIVE**: The setting is actively providing different values to users
+    - **STILL_REFERENCED_LAUNCHED**: The setting has a single production value (different from default) but is still referenced in code
+    - **STILL_REFERENCED_UNLAUNCHED**: The setting has a single production value (same as default) but is still referenced in code
+    - **READY_FOR_REMOVAL**: The setting has no meaningful references and can be removed
+
+    ## Setting Exposure Types
+
+    Determine where the setting is exposed based on:
+    - **FE_ONLY**: Setting name starts with `FE_` prefix - used only in frontend repo
+    - **FE_AND_BE**: Setting has non-empty `serializedTo` array - exposed to both frontend and backend
+    - **BE_ONLY**: Setting has empty `serializedTo` array and no FE_ prefix - backend only
+
+  model: sonnet
+  permission_mode: plan
+  parallel: true
+  enabled_mcps:
+    - settings:fetch_setting_configuration
+    - settings:query_setting_metadata
+    - settings:find_setting_usages
+    - settings:check_mobile_release_readiness
+    - github-remote:search_github_code
+
+operations:
+  check_for_repos:
+    description: Check whether local repositories exist
+    prompt: |
+      Check whether the following directories exist in the local environment:
+      - `~/backend`
+      - `~/frontend`
+      - `~/ios`
+      - `~/android`
+
+      If the directories do not exist, check the following directories:
+      - `~/analyze/backend`
+      - `~/analyze/frontend`
+      - `~/analyze/ios`
+      - `~/analyze/android`
+
+      Use terminal commands (e.g., `ls -d` or `test -d`) to verify each directory exists.
+
+      Return a boolean indicating whether the local repositories are available for searching.
+      Consider repos available if at least backend and frontend directories exist.
+    permission_mode: acceptEdits
+    outputs:
+      reposExist:
+        type: boolean
+        description: Whether the local repositories exist and are available for searching
+
+  fetch_setting_info:
+    depends_on: [check_for_repos]
+    description: Fetch setting information
+    prompt: |
+      Fetch comprehensive information about the setting "{{ settingName }}":
+
+      1. **Metadata**: Use `query_setting_metadata` to get the setting's metadata including:
+        - defaultValue
+        - notifyAfter date
+        - serializedTo array (which apps the setting is exposed to)
+        - author and ownership information
+
+      2. **Production Configuration**: Use `fetch_setting_configuration` to get:
+        - Current staging and production configurations
+        - Active experiment segments
+        - Audience criteria including mobile client version requirements
+
+      3. **Code References Search** (use this if local repos exist):
+        {% if check_for_repos.reposExist %}
+        Search for ALL references to "{{ settingName }}" in each of the following repositories using grep:
+        - `/home/owner/backend` - Search the entire backend repository
+        - `/home/owner/frontend` - Search the entire frontend repository
+        - `/home/owner/ios` - Search the entire iOS repository
+        - `/home/owner/android` - Search the entire Android repository
+
+        **IMPORTANT**: You MUST search each repository individually using grep to find files containing "{{ settingName }}".
+        Record ALL file paths found in each repository.
+        {% else %}
+        SKIP this step - local repositories are not available.
+        {% endif %}
+
+      4. **Fallback Search** (use this if local repos do NOT exist):
+        {% if not check_for_repos.reposExist %}
+        Use the fallback search to find the setting:
+        - The codebase's client references to the setting using the `find_setting_usages` tool.
+        - All of the codebase's references to the setting using the `search_github_code` tool.
+        {% else %}
+        SKIP this step - local repositories are available, use grep search instead.
+        {% endif %}
+
+      5. **Mobile Release Readiness**: Use the `check_mobile_release_readiness` tool to check if the setting is ready for mobile release.
+
+      Return the collected information as a JSON object.
+    enabled_mcps:
+      - settings:fetch_setting_configuration
+      - settings:query_setting_metadata
+      - settings:find_setting_usages
+      - github-remote:search_github_code
+      - settings:check_mobile_release_readiness
+    permission_mode: acceptEdits
+    outputs:
+      settingName:
+        type: string
+        description: The name of the setting
+      defaultValue:
+        type: string
+        description: The default value of the setting
+      notifyAfter:
+        type: string
+        description: The notifyAfter date of the setting
+      serializedTo:
+        type: array
+        description: Array of apps the setting is serialized to
+      author:
+        type: string
+        description: The author of the setting
+      pod:
+        type: string
+        description: The pod that owns the setting
+      pillar:
+        type: string
+        description: The pillar that owns the setting
+      productionConfiguration:
+        type: object
+        description: The production configuration of the setting
+      stagingConfiguration:
+        type: object
+        description: The staging configuration of the setting
+      backendReferences:
+        type: array
+        description: List of file paths in the backend repo that reference the setting
+      frontendReferences:
+        type: array
+        description: List of file paths in the frontend repo that reference the setting
+      iosReferences:
+        type: array
+        description: List of file paths in the iOS repo that reference the setting
+      androidReferences:
+        type: array
+        description: List of file paths in the Android repo that reference the setting
+      mobileReadiness:
+        type: object
+        description: Mobile release readiness check result
+
+  determine_exposure_type:
+    depends_on: [fetch_setting_info]
+    description: Determine setting exposure type
+    prompt: |
+      Based on the information from the previous operation, determine where the setting is exposed.
+
+      **Setting Info from Previous Operation:**
+      - Setting Name: {{ fetch_setting_info.settingName }}
+      - serializedTo: {{ fetch_setting_info.serializedTo }}
+
+      **Exposure Type Rules:**
+      1. If the setting name starts with `FE_` prefix → **FE_ONLY** (frontend repo only)
+      2. If the setting's `serializedTo` array is NOT empty → **FE_AND_BE** (both frontend and backend). Ignore the value `SESSION_RECORDING_WEB`; it only tags session recordings and doesn't mean the frontend reads the setting.
+      3. If the setting's `serializedTo` array IS empty and doesn't have FE_ prefix → **BE_ONLY** (backend only)
+
+      Return the exposure type determination.
+    permission_mode: acceptEdits
+    outputs:
+      settingName:
+        type: string
+        description: The name of the setting
+      exposureType:
+        type: string
+        enum: [FE_ONLY, FE_AND_BE, BE_ONLY]
+        description: Where the setting is exposed
+      reason:
+        type: string
+        description: Explanation of determination
+
+  analyze_cleanup_stage:
+    depends_on: [fetch_setting_info]
+    description: Analyze configuration status and determine cleanup stage
+    prompt: |
+      Based on the information collected, determine the setting's cleanup stage.
+
+      **Setting Info:**
+      - Setting Name: {{ fetch_setting_info.settingName }}
+      - Default Value: {{ fetch_setting_info.defaultValue }}
+      - Production Configuration: {{ fetch_setting_info.productionConfiguration }}
+      - Backend References: {{ fetch_setting_info.backendReferences }}
+      - Frontend References: {{ fetch_setting_info.frontendReferences }}
+      - iOS References: {{ fetch_setting_info.iosReferences }}
+      - Android References: {{ fetch_setting_info.androidReferences }}
+      - Mobile Readiness: {{ fetch_setting_info.mobileReadiness }}
+
+      **Stage Determination Rules:**
+
+      ### CONFIGURATION_ACTIVE
+      A setting is CONFIGURATION_ACTIVE if it provides more than one possible value for users:
+      - Has active experiment segments with traffic splits (not just 100% to one bucket)
+      - Has multiple enabled audiences (varying by country, language, etc.)
+      - Ignore partialRollouts with 100% traffic or experiments where one bucket receives 100%
+
+      ### STILL_REFERENCED_LAUNCHED
+      A setting is STILL_REFERENCED_LAUNCHED if:
+      - Production configuration provides exactly ONE value for all users
+      - The production value is DIFFERENT from the setting's defaultValue
+      - The setting is still referenced in the codebase
+
+      ### STILL_REFERENCED_UNLAUNCHED
+      A setting is STILL_REFERENCED_UNLAUNCHED if:
+      - Production configuration provides exactly ONE value for all users
+      - The production value is the SAME as the setting's defaultValue
+      - The setting is still referenced in the codebase
+
+      **IMPORTANT:** These references should be IGNORED when determining if setting is referenced:
+      - The setting definition/declaration itself
+        - In the `/home/owner/backend` repo, the settings are defined in Kotlin files with names that end with `Setting.kt` (e.g. `*Setting.kt`)
+        - In the `/home/owner/frontend` repo, the settings are defined in files with names same as the setting name (e.g. `{{ settingName }}.ts`)
+      - Setting configuration code
+        - In the `/home/owner/frontend` repo, the settings are configured in files with names same as the setting name, having extension `.fsl.ts` (e.g. `{{ settingName }}.fsl.ts`)
+        - In the `/home/owner/backend` repo, the settings are configured in Kotlin files with names that end with `SettingConfigurationModule.kt` (e.g. `*SettingConfigurationModule.kt`)
+      - Generated files in `packages/web-api` directory (frontend)
+      - The file `packages/admin/admin/src/lib/scaffoldedSettings.tsx` (frontend)
+      - Any `__generated__` directories (auto-generated code)
+      - The `packages/internal-tools/settings-audit` directory (audit/documentation files)
+      - The `packages/internal-tools/extension` directory (browser extension)
+      - The file `frontend/backend/settings.json` (synced settings metadata)
+
+      ### READY_FOR_REMOVAL
+      A setting is READY_FOR_REMOVAL if:
+      - It is NOT referenced in the codebase (excluding declaration, configuration, and generated files)
+      - Mobile version requirements are met (see below)
+
+      **IMPORTANT - MOBILE RELEASE REQUIREMENTS:**
+      Before determining that a setting is ready for removal or deprecation, you MUST check if it targets mobile clients (Android or iOS apps).
+      Use the `check_mobile_release_readiness` tool with the production configuration to check this.
+      If the setting has mobile client audiences (with minimum version requirements in audience_criteria.clients), it can ONLY be cleaned up if:
+        - The current minimum supported mobile app versions are greater than or equal to the setting's minimum version requirements
+        - This applies to all mobile platforms (Android Retailer, Android Brand, iOS Retailer, iOS Brand) that the setting targets
+        - Note: The 12-week offset is already built into the minimum supported version settings, so you only need to check that current >= setting minimum
+      If mobile version requirements are not met, the setting should remain in STILL_REFERENCED_UNLAUNCHED or STILL_REFERENCED_LAUNCHED state and have its lifetime extended, even if there are no code references.
+
+      Return the stage determination.
+    enabled_mcps:
+      - settings:check_mobile_release_readiness
+    permission_mode: acceptEdits
+    outputs:
+      stage:
+        type: string
+        enum:
+          [
+            CONFIGURATION_ACTIVE,
+            STILL_REFERENCED_LAUNCHED,
+            STILL_REFERENCED_UNLAUNCHED,
+            READY_FOR_REMOVAL,
+          ]
+        description: The cleanup stage of the setting
+      hasMobileClients:
+        type: boolean
+        description: Whether the setting targets mobile clients
+      mobileReadinessBlocked:
+        type: boolean
+        description: Whether mobile version requirements block cleanup
+      codeReferences:
+        type: array
+        description: List of meaningful code references found
+      reason:
+        type: string
+        description: Detailed explanation of why this stage was determined
+
+  generate_final_response:
+    depends_on: [determine_exposure_type, analyze_cleanup_stage]
+    description: Determine next steps and generate final response
+    prompt: |
+      Based on the cleanup stage and exposure type, provide the next step instructions.
+
+      **Cleanup Stage:** {{ analyze_cleanup_stage.stage }}
+      **Exposure Type:** {{ determine_exposure_type.exposureType }}
+      **Has Mobile Clients:** {{ analyze_cleanup_stage.hasMobileClients }}
+      **Mobile Readiness Blocked:** {{ analyze_cleanup_stage.mobileReadinessBlocked }}
+      **Code References:** {{ analyze_cleanup_stage.codeReferences }}
+      **Reason:** {{ analyze_cleanup_stage.reason }}
+
+      **Next Step Instructions by Stage:**
+
+      ### For CONFIGURATION_ACTIVE:
+      The setting's lifetime should be extended. Update the `notifyAfter` field in the setting definition to one month from today.
+      Provide instructions to update the setting's notifyAfter date.
+
+      ### For STILL_REFERENCED_LAUNCHED:
+      The setting should be deprecated by removing usages and replacing with the production value.
+
+      **If mobile version requirements are not met:**
+      - Extend the setting's lifetime by updating notifyAfter to one month from today
+      - Explain the mobile version blocker
+      - Do NOT recommend any other changes
+
+      **If mobile requirements are met or N/A, based on exposure type:**
+      - **FE_ONLY**: Open a PR in the frontend repo to remove usages (replace with production value) and remove the setting
+      - **FE_AND_BE**: **Very important**:Do NOT delete the setting. Create separate PRs for each repo to remove usages, replacing with production value.
+      - **BE_ONLY**: Open a PR in the backend repo to remove usages (replace with production value) and remove the setting
+
+      ### For STILL_REFERENCED_UNLAUNCHED:
+      The setting's lifetime should be extended. Provide instructions to update the `notifyAfter` field to one month from today.
+
+      ### For READY_FOR_REMOVAL:
+      The setting declaration and configuration should be removed.
+      - **FE_ONLY**: Open a PR in the frontend repo to remove the setting declaration and configuration
+      - **FE_AND_BE** or **BE_ONLY**: Open a PR in the backend repo to remove the setting declaration and configuration
+
+      ## Output Format
+
+      Return a JSON response with this exact structure:
+      ```json
+      {
+        "stage": "CONFIGURATION_ACTIVE" | "STILL_REFERENCED_LAUNCHED" | "STILL_REFERENCED_UNLAUNCHED" | "READY_FOR_REMOVAL",
+        "nextStepInstructions": "Detailed instructions for the next cleanup step",
+        "reason": "Explanation of why this stage was determined and what factors were considered"
+      }
+      ```
+    permission_mode: acceptEdits
+    outputs:
+      stage:
+        type: string
+        enum:
+          [
+            CONFIGURATION_ACTIVE,
+            STILL_REFERENCED_LAUNCHED,
+            STILL_REFERENCED_UNLAUNCHED,
+            READY_FOR_REMOVAL,
+          ]
+        description: The cleanup stage of the setting
+      nextStepInstructions:
+        type: string
+        description: Detailed instructions for the next cleanup step
+      reason:
+        type: string
+        description: Explanation of why this stage was determined and what factors were considered

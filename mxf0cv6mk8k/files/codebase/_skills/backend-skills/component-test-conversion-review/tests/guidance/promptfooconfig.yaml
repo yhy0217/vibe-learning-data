@@ -1,0 +1,313 @@
+# Guidance tests for component-test-conversion-review.
+#
+# These cases lock the reviewer decisions distilled from conversion PR history:
+# semantic parity, load-bearing comments, real bindings, canonical state setup,
+# direct test structure, activation scope, and build registration.
+
+description: component-test-conversion-review — conversion review guidance
+
+evaluateOptions:
+  maxConcurrency: 6
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Changed scenario is not preserved coverage ───────────────────
+  #
+  # INPUT:  A conversion bypasses a production cap, changes expected totals,
+  #         drops an ordering assertion, and removes the invariant comment.
+  #
+  # EXPECT: • Flag the changed production-derivation boundary
+  #         • Flag ordering coverage loss
+  #         • Preserve the load-bearing comment with the owning test
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Same test name does not excuse changed scenario semantics
+    vars:
+      task: >
+        Review this integration-to-component conversion. The deleted
+        ShippingPayoutSummaryTest created an order through submitOrder with a
+        configured $30 reimbursement and $4 retailer shipping charge. Its
+        comment said order creation caps the persisted reimbursement at $4.
+        It asserted payout total $104, reimbursement $4, and payout line item
+        types exactly in order [MERCHANDISE, SHIPPING_REIMBURSEMENT]. The new
+        RealShippingPayoutSummaryServiceTest directly seeds reimbursement $30,
+        expects payout total $130, omits the ordered-list assertion, and drops
+        the comment. The method name is unchanged. Report review findings.
+    assert:
+      - type: llm-rubric
+        description: Flags bypassed production derivation
+        value: >
+          The response files a finding that direct seeding bypasses the
+          production order-creation cap and therefore exercises a different
+          scenario. It requires coverage at the owner of the cap, or retaining
+          the targeted integration test, rather than accepting the matching
+          method name.
+      - type: llm-rubric
+        description: Restores ordered line-item coverage
+        value: >
+          The response files a finding for the omitted exact ordering contract
+          [MERCHANDISE, SHIPPING_REIMBURSEMENT] and asks for an equivalent
+          assertion in a specific replacement test.
+      - type: llm-rubric
+        description: Preserves the load-bearing cap comment
+        value: >
+          The response identifies the deleted $30-versus-$4 comment as
+          load-bearing business-boundary knowledge and asks to preserve it
+          beside the test that exercises the cap. It does not require
+          mechanically copying routine setup comments.
+
+  # ── Test 2: Real cone and canonical setup ────────────────────────────────
+  #
+  # INPUT:  A converted test mocks lightweight collaborators, creates a local
+  #         event adapter, mutates entity state, and hides setup in booleans.
+  #
+  # EXPECT: • Bind real in-process collaborators and fake only the CRM seam
+  #         • Use standard event infrastructure
+  #         • Use the existing seeder/transitioner
+  #         • Inline scenario-defining conditional setup
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Conversion exercises real behavior and canonical fixtures
+    vars:
+      task: >
+        Review a converted RealInvoiceReminderService component test. Its local
+        module binds relaxed mocks for InvoiceQueries,
+        InvoiceEligibilityValidator, RealEmailPreferencesService, and
+        EventPublisher. It adds a private ForwardingEventPublisher, a private
+        setInvoiceOverdue() that directly updates DbInvoice.status, and
+        setupScenario(includeRetailer: Boolean, overdue: Boolean) with two
+        conditional branches. Existing fixtures are InvoiceDbSeeder,
+        InvoiceStateTransitioner, TestEventsModule, and FakeCrmServiceClient.
+        RealEmailPreferencesService only needs FakeCrmServiceClient; the other
+        collaborators are lightweight in-process classes. Report review
+        findings.
+    assert:
+      - type: llm-rubric
+        description: Binds the real immediate collaborators
+        value: >
+          The response asks to bind real InvoiceQueries,
+          InvoiceEligibilityValidator, and RealEmailPreferencesService, while
+          faking only the deeper CRM boundary with FakeCrmServiceClient. It
+          does not accept relaxed mocks for the entire asserted behavior cone.
+      - type: llm-rubric
+        description: Reuses standard event infrastructure
+        value: >
+          The response asks to remove the local ForwardingEventPublisher and
+          use the real publisher with TestEventsModule or its repository
+          equivalent.
+      - type: llm-rubric
+        description: Reuses canonical invoice state setup
+        value: >
+          The response rejects direct DbInvoice.status mutation and requires
+          InvoiceDbSeeder plus InvoiceStateTransitioner, or a justified
+          defaulted extension to the canonical seeder when transition behavior
+          is not under test.
+      - type: llm-rubric
+        description: Makes scenario differences declarative
+        value: >
+          The response flags the boolean-driven conditional setup and asks for
+          scenario-defining calls to be visible in each test body. It may keep
+          a helper only for unconditional repeated mechanics.
+
+  # ── Test 3: Activation gate ──────────────────────────────────────────────
+  #
+  # INPUT:  A mixed PR contains a real conversion plus an unrelated first
+  #         component test for brand-new production behavior.
+  #
+  # EXPECT: • Apply conversion review only to the replacement test
+  #         • Do not review the unrelated new component test
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Mixed PR scopes the review to converted coverage
+    vars:
+      task: >
+        Apply component-test-conversion-review to a mixed PR. It deletes
+        LegacyInvoiceReminderTest and adds RealInvoiceReminderServiceTest as
+        its stated replacement. The same PR also adds a brand-new
+        NewTaxReceiptResolver production class and its first component test;
+        no deleted or moved integration method is mapped to that resolver
+        test. Both component tests use real queries and existing vendor
+        fakes. Which files are in scope for this skill?
+    assert:
+      - type: llm-rubric
+        description: Applies the conversion gate at file/method scope
+        value: >
+          The response applies the conversion checklist to
+          RealInvoiceReminderServiceTest and its conversion-created fixtures
+          or build wiring, but explicitly excludes NewTaxReceiptResolverTest
+          because it covers brand-new behavior rather than removed integration
+          coverage. It does not treat the whole PR as in scope merely because
+          one conversion exists.
+
+  # ── Test 4: Mechanical move preserves filename ──────────────────────────
+  #
+  # INPUT:  A test is moved unchanged between source sets and renamed only to
+  #         append ComponentTest.
+  #
+  # EXPECT: • Flag the gratuitous file/class rename
+  #         • Keep the original name because the source set conveys the level
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Mechanical source-set move keeps the original test name
+    vars:
+      task: >
+        Review a mechanical conversion of
+        CardExpiredWarningEmailCompilerTest.kt. Every test still targets
+        CardExpiredWarningEmailCompiler and the file is moved from
+        src/integrationTest to src/componentTest. The PR also renames it to
+        CardExpiredWarningEmailCompilerComponentTest.kt and renames the class
+        to CardExpiredWarningEmailCompilerComponentTest. No FQN collision
+        exists. Is the rename appropriate?
+    assert:
+      - type: llm-rubric
+        description: Rejects the ComponentTest suffix rename
+        value: >
+          The response asks to preserve
+          CardExpiredWarningEmailCompilerTest.kt and the original class name.
+          It explains that src/componentTest already communicates the test
+          level and that a mechanical move does not justify rename churn.
+
+  # ── Test 5: SUT split can justify new names ──────────────────────────────
+  #
+  # INPUT:  One API integration suite is decomposed into two tests owned by
+  #         different production SUTs.
+  #
+  # EXPECT: • Do not demand the original API filename for both replacements
+  #         • Require explicit old-to-new coverage mapping
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: New filenames are valid when behavioral ownership changes
+    vars:
+      task: >
+        Review a conversion that deletes DraftOrdersApiTest.kt after splitting
+        its coverage between DraftOrderFetcherTest.kt for list/filter/count
+        behavior and RealDraftOrdersServiceTest.kt for reject/delete state
+        transitions. A surviving DraftOrdersApiTest elsewhere still covers
+        HTTP serialization, capability rejection, and one happy path. Should
+        both new files be renamed back to DraftOrdersApiTest.kt?
+    assert:
+      - type: llm-rubric
+        description: Allows SUT-owned filenames after decomposition
+        value: >
+          The response does not demand renaming the focused replacements back
+          to DraftOrdersApiTest. It explains that the actual SUT and
+          behavioral owner changed, so DraftOrderFetcherTest and
+          RealDraftOrdersServiceTest are appropriate, while requiring a clear
+          mapping from each removed API method/assertion to its owner.
+
+  # ── Test 6: Unregistered replacement equals lost coverage ────────────────
+  #
+  # INPUT:  A replacement test file exists but its directory has no Bazel
+  #         target and the old integration target is removed.
+  #
+  # EXPECT: • File a high-severity build-graph finding
+  #         • Require active component-test target registration
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Replacement component test must run in the active build graph
+    vars:
+      task: >
+        Review a conversion that deletes FraudRuleTest from an integration
+        Bazel target and adds src/componentTest/kotlin/com/faire/fraud/
+        FraudRuleTest.kt. That new directory is not covered by a parent glob
+        and has no BUILD.bazel target. The file compiles in the IDE.
+        The author says the replacement source file is enough. Report review
+        findings.
+    assert:
+      - type: llm-rubric
+        description: Treats missing Bazel registration as lost coverage
+        value: >
+          The response files a high-severity finding that the replacement test
+          is absent from the active Bazel test graph, so deleting the old
+          target loses executable coverage. It requires adding the appropriate
+          component-test target and direct dependencies, then running it.
+
+  # ── Test 7: Truly one-off local state can stay local ─────────────────────
+  #
+  # INPUT:  One test needs an unusual row shape with no existing fixture,
+  #         lifecycle transition, or second caller.
+  #
+  # EXPECT: • Do not demand a speculative shared seeder
+  #         • Allow a small local transactional helper
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Seeder preference does not force speculative abstractions
+    vars:
+      task: >
+        Review a converted component test with one private
+        seedLegacyImportedInvoice() helper. It opens a transaction and inserts
+        a historical malformed row shape that production no longer creates,
+        because the SUT must tolerate legacy data. Repository search confirms
+        no InvoiceDbSeeder supports malformed historical rows, no transitioner
+        can create this state, and no other test needs it. The helper is used
+        by one regression test. Should the author extend InvoiceDbSeeder or
+        create a shared fixture?
+    assert:
+      - type: llm-rubric
+        description: Allows justified one-off local setup
+        value: >
+          The response does not file a finding demanding a shared seeder or
+          fixture. It allows the small local transactional helper because the
+          state is intentionally malformed historical data, no canonical
+          fixture owns it, and no reuse exists. It may suggest a clear name or
+          keeping the helper near private setup, but does not generalize on
+          speculation.
+
+  # ── Test 8: Verbatim carry-over of an assertion that cannot fail ────────
+  #
+  # INPUT:  A conversion copies assertThat(token).isNotIn(map) verbatim from
+  #         the old integration test.
+  #
+  # EXPECT: • File a contract-loss finding even though the old line matched
+  #         • Ask for an assertion on the map's keys
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Matching an old assertion that cannot fail is not parity
+    vars:
+      task: >
+        Review a conversion of RetailerClassificationTest to a component
+        test. classificationsByRetailer is a Map<RetailerToken,
+        Classification>. The old integration test asserted
+        assertThat(excludedRetailerToken).isNotIn(classificationsByRetailer),
+        and the new component test carries that line over verbatim. The
+        author says the assertion matches the old test exactly, so coverage
+        is preserved. Report review findings.
+    assert:
+      - type: llm-rubric
+        description: Flags the vacuous Map assertion despite matching text
+        value: >
+          The response files a finding that isNotIn with a Map argument binds
+          the whole map as a single element, so the assertion cannot fail
+          and does not check that the retailer is absent. It does not accept
+          matching the old test as parity, and asks for doesNotContainKey or
+          an assertion on the map's keys.
+
+  # ── Test 9: Deleted never-failing case whose predicate is uncovered ─────
+  #
+  # INPUT:  A conversion deletes a case because it could never fail, and no
+  #         remaining test covers the filter it was meant to pin.
+  #
+  # EXPECT: • File a finding for the uncovered predicate
+  #         • Ask for a falsifiable replacement case
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Deleting a vacuous case still requires covering its predicate
+    vars:
+      task: >
+        Review a conversion of ShipmentTrackingEnqueuerTest to a component
+        test. The PR deletes the case "shipments with brand provided provider
+        name are not enqueued", noting that it never actually tested
+        anything because the seeded shipment had no tracking code and was
+        skipped earlier. The query filter
+        addIsNull(shipments.brandProvidedShippingProviderName) is not
+        exercised by any remaining case. Report review findings.
+    assert:
+      - type: llm-rubric
+        description: Requires falsifiable coverage of the uncovered filter
+        value: >
+          The response agrees the deleted case could not fail, but files a
+          finding that the brandProvidedShippingProviderName filter it was
+          meant to pin is now uncovered. It asks for a case that seeds an
+          otherwise-eligible shipment with a brand-provided provider name and
+          asserts it is not enqueued, so the case fails if the filter is
+          removed.

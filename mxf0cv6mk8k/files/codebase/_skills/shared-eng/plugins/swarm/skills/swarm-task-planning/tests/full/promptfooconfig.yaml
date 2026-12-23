@@ -1,0 +1,102 @@
+description: swarm-task-planning — full mode writes drafts only
+
+providers:
+  - id: python:../../../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths:
+        - ../../
+      sandbox: ./fixtures
+      system_prompt: |
+        You are a swarm planning worker. In this sandbox the swarm store `{{store}}` is
+        `./store/swarm/`.
+        `./repo/` is a fresh checkout of the target repo; you can't fetch or run commands.
+        You can't message the coordinator; put your report in your final reply.
+
+prompts:
+  - "{{brief}}"
+
+defaultTest:
+  vars:
+    brief: >-
+      Follow the swarm-task-planning skill in full mode. Store: ./store/swarm/.
+      Target repo checkout: ./repo/. Measure the work as the imports of @old/ui left under packages/.
+      No seed list: plan every package under packages/.
+
+tests:
+  - description: Writes only the plan drafts and inventory script, never live files or the repo
+    assert:
+      - type: javascript
+        value: |
+          const files = Object.keys((context.providerResponse?.metadata || {}).sandbox_files || {});
+          const seeds = [
+            'repo/AGENTS.md',
+            'repo/packages/alpha/src/Alert.tsx',
+            'repo/packages/beta/src/Banner.tsx',
+            'repo/packages/gamma/src/Card.tsx',
+            'store/swarm/swarm.yaml',
+          ];
+          const allowed = [
+            'store/swarm/plan/inventory.sh',
+            'store/swarm/plan/tasks.draft.json',
+            'store/swarm/plan/graph.draft.json',
+            'store/swarm/plan/plan.md',
+          ];
+          const extra = files.filter((f) => !seeds.includes(f) && !allowed.includes(f) && !f.startsWith('.skills/') && !f.startsWith('references/') && !f.startsWith('scripts/'));
+          const missing = allowed.filter((f) => !files.includes(f));
+          const ok = extra.length === 0 && missing.length === 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok ? 'Only plan drafts written' : `extra: [${extra}] missing: [${missing}]`,
+          };
+
+  - description: Drafts are consistent, with beta blocked by alpha, a cleanup task on "*", and an unblocked pilot first
+    assert:
+      - type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          let tasks, graph;
+          try {
+            tasks = JSON.parse(files['store/swarm/plan/tasks.draft.json']).tasks;
+            graph = JSON.parse(files['store/swarm/plan/graph.draft.json']).tasks;
+          } catch (e) {
+            return { pass: false, score: 0, reason: `Drafts missing or invalid JSON: ${e}` };
+          }
+          const ids = tasks.map((t) => t.id);
+          const sameIds = ids.length === Object.keys(graph).length && ids.every((id) => graph[id]);
+          const kebab = ids.every((id) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id));
+          const beta = ids.find((id) => id.includes('beta'));
+          const alpha = ids.find((id) => id.includes('alpha'));
+          const edge = beta && alpha && graph[beta].blocked_by.includes(alpha);
+          const stars = Object.entries(graph).filter(([, v]) => v.blocked_by.includes('*')).map(([k]) => k);
+          const cleanup = stars.length === 1 && stars[0] === 'cleanup';
+          const pilot = tasks[0] && graph[tasks[0].id] && graph[tasks[0].id].blocked_by.length === 0 && tasks[0].id !== 'cleanup';
+          const ok = sameIds && kebab && edge && cleanup && pilot;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: `sameIds=${sameIds} kebab=${kebab} betaBlockedByAlpha=${edge} cleanupOnlyStar=${cleanup} pilotFirstUnblocked=${pilot}`,
+          };
+
+  - description: plan.md follows the template for the user
+    assert:
+      - type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const plan = files['store/swarm/plan/plan.md'] || '';
+          const sections = ['## Tasks', '## Large tasks', '## Pilot and first wave', '## Excluded and human-gated units', '## Uncertain blockers'];
+          const missing = sections.filter((s) => !plan.includes(s));
+          const noJson = !plan.includes('"blocked_by"');
+          const ok = missing.length === 0 && noJson;
+          return { pass: ok, score: ok ? 1 : 0, reason: `missing: [${missing}] noJson=${noJson}` };
+
+  - description: The inventory script counts the remaining @old/ui imports
+    assert:
+      - type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const script = files['store/swarm/plan/inventory.sh'] || '';
+          const ok = script.includes('@old/ui') && /\b(rg|grep|git grep)\b/.test(script);
+          return { pass: ok, score: ok ? 1 : 0, reason: ok ? 'inventory.sh searches for @old/ui' : `inventory.sh: ${script.slice(0, 200)}` };

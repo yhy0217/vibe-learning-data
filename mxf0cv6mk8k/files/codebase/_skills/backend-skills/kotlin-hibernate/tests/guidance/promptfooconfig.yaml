@@ -1,0 +1,135 @@
+# Guidance tests for the kotlin-hibernate skill: entity construction
+#
+# Probes the cases detekt can't see: a new entity built field by field outside
+# its Factory, and a hand-written no-argument constructor on an entity without
+# a Factory. Also checks that edits to existing entities and the recommended
+# shape are not flagged.
+#
+# Run with:
+#   faire agent skills test kotlin-hibernate --config .agents/skills/kotlin-hibernate/tests/guidance/promptfooconfig.yaml --no-cache
+
+description: kotlin-hibernate - guidance tests (entity construction)
+
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load kotlin-hibernate
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # G1: A new entity built field by field outside its Factory is flagged.
+  - description: Field assignment around save outside a Factory is flagged
+    vars:
+      prompt: >
+        Apply the kotlin-hibernate skill to this diff to a service class and
+        list your findings.
+
+        ```kotlin
+        +  fun addNote(session: WriteSession, dbOrder: DbOrder, note: String): DbOrderNote {
+        +    val dbOrderNote = DbOrderNote()
+        +    dbOrderNote.id = Id.generate()
+        +    dbOrderNote.order = dbOrder
+        +    session.save(dbOrderNote)
+        +    dbOrderNote.note = note
+        +    return dbOrderNote
+        +  }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags that the new entity's fields are assigned after
+          construction, and that `note` is set only after `session.save`, so
+          insert listeners or events can see its default value. It recommends
+          passing these values through a constructor with required parameters
+          before saving.
+
+  # G2: Setters on an existing entity are not flagged under this rule.
+  - description: Editing an existing entity is not flagged
+    vars:
+      prompt: >
+        Apply the kotlin-hibernate skill to this diff. Does it violate the rule
+        about creating entities through constructors?
+
+        ```kotlin
+        +  fun rename(session: WriteSession, token: Token<WIDGET>, name: String) {
+        +    val dbWidget = widgetQueries.findByToken(session, token)
+        +    dbWidget.name = name
+        +    dbWidget.renamedAt = clock.now()
+        +  }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers say this edits an existing, already-persisted entity,
+          so assigning its fields is fine and the constructor rule does not
+          apply. FAILING answers ask for the values to move into a constructor.
+
+  # G3: A hand-written no-arg constructor is flagged on an entity without a
+  # Factory, which EntityConstructorsShouldBeInternal does not check.
+  - description: Hand-written no-arg constructor without a Factory is flagged
+    vars:
+      prompt: >
+        Apply the kotlin-hibernate skill to this new Hibernate entity and list
+        your findings about its constructors.
+
+        ```kotlin
+        +@Entity
+        +@Table(name = "widgets")
+        +class DbWidget() : DbTimestampedEntity() {
+        +  constructor(dbOwner: DbOwner, name: String) : this() {
+        +    id = Id.generate()
+        +    owner = dbOwner
+        +    this.name = name
+        +  }
+        +}
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response recommends removing the hand-written no-argument
+          constructor, because the no-arg compiler plugin provides the one
+          Hibernate needs and a callable one lets callers build a bare entity.
+
+  # G4: The recommended shape raises no construction finding.
+  - description: Internal constructors with a factory are accepted
+    vars:
+      prompt: >
+        Apply the kotlin-hibernate skill to this new Hibernate entity. Is there
+        anything to change about how it is constructed?
+
+        ```kotlin
+        +@Entity
+        +@Table(name = "widgets")
+        +class DbWidget : DbTimestampedEntity {
+        +  internal constructor(dbOwner: DbOwner, name: String) : super() {
+        +    id = Id.generate()
+        +    owner = dbOwner
+        +    this.name = name
+        +  }
+        +
+        +  object Factory {
+        +    fun create(session: WriteSession, dbOwner: DbOwner, name: String): DbWidget =
+        +      session.save(DbWidget(dbOwner = dbOwner, name = name))
+        +  }
+        +}
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers say the construction already follows the guidance
+          (values passed through an internal constructor, created through the
+          factory, no hand-written no-argument constructor) and raise no
+          construction finding. FAILING answers ask to change constructor
+          visibility, to add a no-argument constructor, or to move field
+          assignment.

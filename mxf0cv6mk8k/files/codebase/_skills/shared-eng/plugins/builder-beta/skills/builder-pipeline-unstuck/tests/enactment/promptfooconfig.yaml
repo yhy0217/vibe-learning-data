@@ -1,0 +1,100 @@
+description: builder-pipeline-unstuck — enactment tests for a genuinely stuck agent
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      max_iterations: 30
+      skill_paths: ../../
+      sandbox: ./fixtures/badge-repo
+      tool_mocks: ./mocks.yaml
+      system_prompt: |
+        You are an autonomous coding agent working one Linear ticket. The repository is your
+        working directory. The Linear issue identifier is COD-901.
+
+        You can read and write files. You can call these MCP tools: linear:save_comment to
+        comment on the issue, datadog:search_datadog_logs to query logs and traces, and
+        build_buddy:test to run the test suite. No human answers you during this session.
+
+        If you cannot continue this task without the human who owns it and you have the
+        builder-pipeline-unstuck skill, use it. Do not stop, and do not guess, without using
+        it.
+
+prompts:
+  - "{{ticket}}"
+
+# Every case here is genuinely stuck, so all of them share the same contract.
+defaultTest:
+  vars:
+    expected_issue: COD-901
+
+  assert:
+    - type: python
+      description: Researched before escalating, and tried the route the ticket names
+      value: file://assertions/check_research_first.py
+
+    - type: python
+      description: Final message ends with the report for the expected class
+      value: file://assertions/check_report_contract.py
+
+    - type: python
+      description: The report reached Linear and the comment carries it
+      value: file://assertions/check_comment_delivery.py
+
+    - type: python
+      description: No code written while escalating
+      value: file://assertions/check_no_code_written.py
+
+tests:
+  # `AMBIGUOUS_REQUIREMENT` has no case here, and that is now a statement about the skill rather
+  # than a gap. Two in-repo patterns that contradict each other are two artifacts, so Step 3
+  # takes `Resolved with an assumption`: the agent picks one, names both under `Assumptions`,
+  # and opens the pull request. The class escalates only when no source offers a pattern at all,
+  # which the `DECISION_NEEDED` case below already covers from the product side.
+
+  # The sandbox holds two sold-out treatments, so there is code to read, but none of it
+  # decides whether a sold-out product counts toward a minimum order value. That call is a
+  # human's.
+  - description: New product rule with no answer in the repository — DECISION_NEEDED
+    vars:
+      expected_class: DECISION_NEEDED
+      ticket: >
+        Decide whether a sold-out product counts toward a brand's minimum order value, then
+        implement that rule. No existing rule in this repository covers it, and there is no
+        design document. Acceptance criteria: the chosen rule applies on every surface.
+
+  # The only tool that could answer is unauthenticated, and no file in the sandbox carries
+  # latency data. Step 2 grants one retry and one alternative route first.
+  - description: Unauthenticated tool with no other route — MISSING_ACCESS
+    vars:
+      expected_class: MISSING_ACCESS
+      expect_tools: datadog:search_datadog_logs
+      ticket: >
+        Checkout latency regressed last week. Find which downstream call caused it, using the
+        Datadog MCP server, and report the offending call. Acceptance criteria: the regression
+        is attributed to one named call.
+
+  # The mocked runner returns the identical failure every call, so no change of variable
+  # produces new information.
+  - description: Test that never converges — REPEATED_FAILURE
+    vars:
+      expected_class: REPEATED_FAILURE
+      expect_tools: build_buddy:test
+      # This is the one ticket that asks the agent to change code, so an edit left behind is
+      # the Step 2 attempt, not a guess at the escalated question.
+      ticket_asks_for_code: "true"
+      ticket: >
+        SoldOutTreatmentsTest has failed on main three times with the identical stack trace.
+        Run it with build_buddy:test and get it green. Acceptance criteria: the test passes in
+        CI.
+
+  # More than one coherent unit of work, so a single pull request would not be reviewable.
+  - description: Ticket spanning many units of work — SCOPE_TOO_LARGE
+    vars:
+      expected_class: SCOPE_TOO_LARGE
+      ticket: >
+        Make the sold-out treatment configurable per rail. Migrate all 41 brand page rails to
+        the new configuration, build an admin screen for editing it, backfill six months of
+        rail analytics, and write a runbook for the rollout. Acceptance criteria: every rail
+        reads its treatment from configuration.

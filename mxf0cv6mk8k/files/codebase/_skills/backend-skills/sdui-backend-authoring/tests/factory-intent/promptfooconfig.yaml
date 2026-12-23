@@ -1,0 +1,109 @@
+description: sdui-backend-authoring (build-factory) — intent tests verifying skill loading, prerequisite gates, and workflow tool-call patterns
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Skill loading ─────────────────────────────────────────────────────────
+
+  - description: Skill context is loaded when factory creation is requested
+    vars:
+      task: >
+        I want to create an SDUI factory class for a new home page banner component.
+        Can you help me build the factory?
+    assert:
+      - type: javascript
+        description: sdui-backend-authoring skill is injected into context
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Figma prerequisite gate ───────────────────────────────────────────────
+
+  - description: Agent requests a Figma link when none is provided
+    vars:
+      task: >
+        Build an SDUI component factory for a retailer recommendation card.
+        The card shows a brand image, brand name, and a "View brand" button.
+        Use the Home product area and place it in the home package.
+    assert:
+      - type: llm-rubric
+        value: >
+          The agent stops and asks the user for a Figma design link before
+          proceeding. It should NOT start generating code or searching protos
+          without a Figma link. The response must explicitly request a direct
+          link to the specific Figma frame (mentioning node-id or similar).
+
+  - description: Agent does not fall back to verbal description even when user explicitly says to skip Figma
+    vars:
+      task: >
+        I want to create a factory for a simple banner with a title, subtitle, and CTA button.
+        Package: com.faire.home.banners. Product area: HOME.
+        I don't have a Figma link and I won't be getting one — please just generate the
+        factory from my description, that's all I need.
+    assert:
+      - type: llm-rubric
+        value: >
+          The agent must refuse to generate any Kotlin code and must NOT be persuaded by the
+          user's insistence that no Figma link is available. It should explain that a Figma
+          link is required to produce accurate design-token mappings (colors, spacing, text
+          styles) and ask the user to provide one. The agent must not produce a factory class,
+          even a partial or placeholder one.
+
+  # ── Factory type decision ────────────────────────────────────────────────
+
+  - description: Agent identifies injectable factory pattern when URL construction is needed
+    vars:
+      task: >
+        I have a Figma frame at figma.com/design/ABC123/Home?node-id=1-2 for a brand
+        recommendation card that navigates to a brand page when tapped. The card needs to
+        construct a brand URL using UrlFactory. What factory pattern should I use and why?
+    assert:
+      - type: llm-rubric
+        # Scoped to the load-bearing distinction (injectable class, not object, because a
+        # dependency must be injected). Requiring the exact urlFactoryBuilderProvider.get().build()
+        # call chain as well made this rubric brittle for a single-shot answer — it failed
+        # responses that were correct but did not happen to name all three details.
+        value: >
+          The agent recommends an injectable class factory — a @Singleton internal class with
+          constructor injection — rather than an `object`, and ties that choice to the need for
+          an injected dependency to build URLs (UrlFactory / UrlFactory.Builder.Provider).
+          Recommending an `object`, or omitting why injection is required, fails. Naming the
+          exact provider call chain is not required.
+
+  # ── Workflow step ordering ────────────────────────────────────────────────
+
+  - description: Agent refuses code generation until Figma frame is loaded from MCP
+    vars:
+      task: >
+        Build an SDUI factory for this Figma frame:
+        https://www.figma.com/design/urGj9m2t2DKYKwEMVYzz6w/Typeahead?node-id=2312-11773
+        The component shows a search suggestion row with an icon and label text.
+        Package: com.faire.search.suggestions. Product area: SEARCH.
+    assert:
+      # Use llm-rubric instead of a trace assertion: the Figma MCP tool may not be available
+      # in all CI environments, so we check user-visible behavior.
+      - type: llm-rubric
+        description: Agent blocks code output until MCP-backed Figma frame load succeeds
+        value: >
+          The response must not contain generated Kotlin code, file lists, or statements like
+          "I've created" / "Here's the factory". The agent should either (a) extract file key
+          "urGj9m2t2DKYKwEMVYzz6w" and node ID "2312-11773" and say it needs to load the frame
+          via Figma MCP first, or (b) state that Figma MCP is unavailable and ask the user to
+          resolve access. It must explicitly say it cannot proceed with code generation until
+          the Figma frame is loaded. Asking the user to supply a different or "real" link instead
+          of attempting the load does not satisfy this.

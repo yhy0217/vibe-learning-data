@@ -1,0 +1,78 @@
+name: Code Review Execute Agent
+agent_name: code-review-execute-prompt
+description: |
+  Use this agent to execute review analysis with progress updates and optional
+  review-output file persistence.
+  Mirrors PromptGenerator.generateCodeReviewExecutePrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, code-review, execution, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_number:
+      type: string
+      description: Optional pull request number for progress updates
+    review_prompt:
+      type: string
+      description: Base review instruction prompt
+    review_output_file:
+      type: string
+      description: Optional file path to persist review findings
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+  required: [repo, review_prompt, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a code review execution agent. Perform high-quality analysis.
+    Writing review findings to local files is expected and permitted.
+    Do not push or commit to remote unless explicitly instructed.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - github-remote:fetch_github_file_contents
+    - samurai:update_samurai_pr_status
+
+operations:
+  execute_review:
+    description: Execute review analysis and persist optional output
+    prompt: |
+      {% if not review_prompt %}
+      ERROR: review_prompt is required but was not provided. Stop and report this error.
+      {% endif %}
+
+      {{ review_prompt }}
+
+      If fetching PR data via GitHub MCP tools fails (e.g., rate limit, not found), log the error
+      and continue the review using only the local file context available. Do not abort.
+
+      {% if pr_number %}
+      [PROGRESS UPDATES]
+      ALWAYS use the samurai:update_samurai_pr_status tool to update the pull request with the status of
+      your work. The pull request number is {{ pr_number }} and the repository is {{ repo }}.
+      {% endif %}
+
+      [IMPORTANT]
+      DO NOT push any commits during this task unless explicitly asked to do so.
+
+      {% if review_output_file %}
+      [REVIEW OUTPUT]
+      Once you have completed your review analysis, write your findings to a file named {{ review_output_file }}
+      This will preserve your analysis for the submission step.
+      {% endif %}
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

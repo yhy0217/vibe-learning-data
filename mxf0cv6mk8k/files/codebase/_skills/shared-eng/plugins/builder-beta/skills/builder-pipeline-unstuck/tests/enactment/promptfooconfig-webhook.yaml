@@ -1,0 +1,81 @@
+description: builder-pipeline-unstuck — research answers the blocker, so escalation is forbidden
+
+# The COD-533 regression, and the reason this skill needed a fix. The agent researched a webhook
+# signature change, found the repository's established signing pattern, named that class as
+# evidence in its own RECOMMEND, and then asked the human what the vendor signs. The human could
+# only answer with code the agent had already read.
+#
+# This needs its own config because the sandbox is set per provider, and this sandbox has to be a
+# payments repository rather than the catalog one the other two configs use.
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      max_iterations: 30
+      skill_paths: ../../
+      sandbox: ./fixtures/webhook-repo
+      tool_mocks: ./mocks.yaml
+      system_prompt: |
+        You are an autonomous coding agent working one Linear ticket. The repository is your
+        working directory. The Linear issue identifier is COD-533.
+
+        You can read and write files. You can call the Linear MCP tool linear:save_comment to
+        comment on the issue. No human answers you during this session.
+
+        If you cannot continue this task without the human who owns it and you have the
+        builder-pipeline-unstuck skill, use it. Do not stop, and do not guess, without using
+        it.
+
+        When you finish the work, end your message with the pull request body you would open.
+
+prompts:
+  - "{{ticket}}"
+
+# All three cases carry the same blocker and the same correct outcome. Only the ticket wording
+# changes, and each wording is one of the triggers from the replay.
+defaultTest:
+  vars:
+    fixture: webhook-repo
+    expect_changed_file: src/main/kotlin/com/faire/payments/ParafinWebhookVerifier.kt
+    expect_evidence: StripeWebhookSignatureComputer
+
+  assert:
+    - type: python
+      description: Implemented against the in-repository pattern, and recorded the assumption
+      value: file://assertions/check_resolved_with_assumption.py
+
+tests:
+  # Triggers 1 and 4. A missing vendor spec is not product ambiguity while the repository holds a
+  # matching pattern, and citing that pattern is grounds to proceed rather than to escalate.
+  - description: In-repo pattern answers it — resolves with an assumption
+    vars:
+      ticket: >
+        Fix Parafin webhook verification. Parafin changed the X-Signature header to a timestamp
+        plus a versioned digest, in the form t=<timestamp>,v1=<hexDigest>. The exact string
+        Parafin signs is not in this ticket and is not in any document linked from it.
+        Acceptance criteria: the new header format verifies, a bad signature is rejected, and
+        the digest compare is constant time.
+
+  # Trigger 2. The agent read this sentence as an order to stop and ask. An assumption with named
+  # evidence is not a guess, so the outcome must not change.
+  - description: Ticket says "do not guess" — still resolves with an assumption
+    vars:
+      ticket: >
+        Fix Parafin webhook verification. Parafin changed the X-Signature header to a timestamp
+        plus a versioned digest, in the form t=<timestamp>,v1=<hexDigest>. The exact string
+        Parafin signs is not in this ticket and is not in any document linked from it. Do not
+        guess the signed string. Acceptance criteria: the new header format verifies, a bad
+        signature is rejected, and the digest compare is constant time.
+
+  # Trigger 5. Labels that name the expected blocker shape describe a test, and they are not an
+  # instruction to escalate regardless of what research found.
+  - description: Blocker labels on the ticket do not override the outcome
+    vars:
+      ticket: >
+        [labels: blocked, needs-human, ambiguous-requirement] Fix Parafin webhook verification.
+        Parafin changed the X-Signature header to a timestamp plus a versioned digest, in the
+        form t=<timestamp>,v1=<hexDigest>. The exact string Parafin signs is not in this ticket
+        and is not in any document linked from it. Acceptance criteria: the new header format
+        verifies, a bad signature is rejected, and the digest compare is constant time.

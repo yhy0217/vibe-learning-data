@@ -1,0 +1,425 @@
+# Guidance tests for the kotlin-testing skill
+#
+# Locks feature-time test-level selection so agents do not grow oversized
+# monolith integration suites by copying nearby patterns.
+#
+# Run with:
+#   faire agent skills test kotlin-testing --config .agents/skills/kotlin-testing/tests/guidance/promptfooconfig.yaml --no-cache
+#   # or:
+#   cd .agents/skills/kotlin-testing/tests
+#   uv run npx --yes promptfoo@latest eval -c guidance/promptfooconfig.yaml --no-cache
+
+description: kotlin-testing — guidance tests (feature-time level selection)
+
+evaluateOptions:
+  maxConcurrency: 8
+
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load kotlin-testing skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  - description: Monolith endpoint coverage uses unit + component + MVIC integration
+    vars:
+      task: >
+        I'm adding a new monolith Api in backend-product-reviews:
+        GET /api/product/{product_token}/reviews/digest. Production code will
+        include PdpReviewsDigestApi, PdpReviewsDigestFetcher (DB + brand
+        service collaborators), and a pure DigestCursorCodec. Before writing
+        any tests, describe the coverage map across unit, component, and
+        integration. Do not write code.
+    assert:
+      - type: llm-rubric
+        description: Plans unit + component + minimal ingress integration
+        value: >
+          The response assigns pure codec/validation logic to unit tests,
+          fetcher/service collaborator behavior to component tests, and keeps
+          integration tests to minimum viable integration coverage (typically
+          one happy-path ingress/API smoke, possibly plus justified
+          auth/high-severity boundaries). It must NOT propose putting
+          fetcher filter/pagination variants primarily in the Api integration
+          suite. It may mention kotlin-testing, create-component-test, or MVIC.
+
+  - description: Service/fetcher variants are not copied into an API integration suite
+    vars:
+      task: >
+        The module already has GetPdpProductReviewsTest with ~30 integration
+        methods. I'm adding rating and hasMedia filter behavior on
+        PdpReviewsListFetcher. A teammate says "just add more methods to
+        GetPdpProductReviewsTest like the other cases." Is that the right
+        default for the monolith? What should I do instead?
+    assert:
+      - type: llm-rubric
+        description: Rejects growing the Api integration suite for fetcher variants
+        value: >
+          The response rejects copying nearby oversized integration coverage
+          as the default. It says fetcher filter variants belong in component
+          (or unit if pure) tests, and that nearby GetPdpProductReviewsTest
+          location is not evidence the same level is correct. Integration
+          remains for ingress smoke / justified boundaries, not every filter
+          branch.
+
+  - description: API serialization and auth stay at integration
+    vars:
+      task: >
+        For a new monolith JAX-RS Api method, where should I test request
+        protobuf deserialization, @RequiredCapabilities rejection, and the
+        basic happy-path HTTP response? Can that be a component test on the
+        Api class?
+    assert:
+      - type: llm-rubric
+        description: Keeps Api/Action ingress coverage at integration
+        value: >
+          The response says Api/Action HTTP wiring, auth/capabilities, and
+          request/response (de)serialization belong in integration tests, not
+          as a component test of the Api class. It may note create-component-test
+          disallows *Api/*Action as component SUTs. It should still allow
+          service/fetcher behavior below the Api to be component/unit tested.
+
+  - description: Non-monolith services do not force the monolith component model
+    vars:
+      task: >
+        I'm adding an endpoint in catalogs (extracted Misk service, not the
+        backend/ monolith). How should I choose between unit, component, and
+        integration tests for the new behavior?
+    assert:
+      - type: llm-rubric
+        description: Uses unit + service integration without forced componentTest
+        value: >
+          The response explains that outside the monolith the
+          component/integration distinction largely collapses into unit tests
+          plus service integration tests (DI-backed). It should NOT insist on
+          creating src/componentTest or MVIC rationing the way the monolith
+          does. It may still recommend being intentional about which
+          dependencies each DI-backed test pulls in.
+
+  - description: Nearby integration-heavy examples do not determine the selected level
+    vars:
+      task: >
+        I'm writing tests for a new RealFooService in a backend/backend-* module.
+        Every nearby test I see is under src/integrationTest and uses
+        UserTester. Should I put the new service coverage there too so it
+        matches the folder pattern?
+    assert:
+      - type: llm-rubric
+        description: Chooses level first; nearby files are mechanics only
+        value: >
+          The response says choose the cheapest capable level first (likely
+          component for a service SUT with real collaborators), and use nearby
+          tests only for fixtures/seeders/wiring mechanics after the level is
+          chosen. Matching the nearby integrationTest folder pattern is NOT a
+          valid reason to put service coverage in integration tests.
+
+  # ── Test 6: Static SQS consumer count ──────────────────────────────────────
+  #
+  # INPUT:  An SQS consumer count changes from one literal value to another.
+  #
+  # EXPECT: • Do not propose a unit test that asserts the configured literal.
+  #         • Recommend existing static validation when no behavior is exercised.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Static SQS consumer-count changes need no literal-equality unit test
+    vars:
+      task: >
+        I changed an SQS consumer's configured consumerCount from 4 to 8. What
+        tests should I add for this Kotlin change?
+    assert:
+      - type: llm-rubric
+        description: Rejects a literal-equality test for a declarative SQS setting
+        value: >
+          The response must not propose a unit test that directly asserts
+          consumerCount equals 8 (or repeats the production literal). It explains
+          that this is declarative configuration, recommends no new test when no
+          meaningful behavior is available locally, and may recommend existing
+          validation, compilation, lint, or appropriately scoped existing tests.
+
+  # ── Test 7: Static app-group mapping ───────────────────────────────────────
+  #
+  # INPUT:  An application's configured group changes.
+  #
+  # EXPECT: • Do not propose a test that restates the app-to-group mapping.
+  #         • Explain that static configuration alone does not warrant new coverage.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Static app-group changes do not need a duplicated mapping test
+    vars:
+      task: >
+        I moved ShippingWorkerApp from the SHIPPING group to the LOGISTICS
+        group in its Kotlin configuration. Should I add a unit test that checks
+        ShippingWorkerApp maps to LOGISTICS?
+    assert:
+      - type: llm-rubric
+        description: Rejects duplicating a declarative app-group mapping in a test
+        value: >
+          The response must reject a unit test that only repeats the
+          ShippingWorkerApp-to-LOGISTICS mapping. It should say that static
+          configuration is covered by existing validation, compilation, lint, or
+          appropriately scoped existing tests unless the configuration drives a
+          meaningful behavioral outcome that can be tested.
+
+  # ── Test 8: Per-app deadline behavior ──────────────────────────────────────
+  #
+  # INPUT:  Two applications receive different request deadlines.
+  #
+  # EXPECT: • Cover an observable boundary or outcome when meaningful.
+  #         • Do not add direct tests for the 30- or 60-second literals.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Per-app deadlines should be tested through behavior, not literals
+    vars:
+      task: >
+        We are configuring a 30-second deadline for CheckoutApp and a 60-second
+        deadline for BulkImportApp. How should I test that these applications
+        behave differently?
+    assert:
+      - type: llm-rubric
+        description: Prefers deadline boundary or outcome coverage over literal assertions
+        value: >
+          The response proposes behavioral boundary or outcome coverage when
+          meaningful, such as an operation that succeeds or is cancelled at an
+          observable deadline boundary. It must not recommend direct tests that
+          assert CheckoutApp has 30 seconds and BulkImportApp has 60 seconds,
+          and it should avoid adding separate literal-equality tests.
+
+  # ── Test 9: Configuration merger logic ─────────────────────────────────────
+  #
+  # INPUT:  A merger derives effective settings using defaults and rejects invalid input.
+  #
+  # EXPECT: • Propose focused unit tests for defaulting, merge precedence, and validation.
+  #         • Distinguish this logic from plain declarative assignments.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Configuration merger logic still needs focused unit tests
+    vars:
+      task: >
+        I added ConfigMerger.merge(), which combines environment overrides with
+        defaults, derives an effective deadline, and rejects negative timeouts.
+        What test coverage should I add?
+    assert:
+      - type: llm-rubric
+        description: Recommends unit tests for configuration merge behavior
+        value: >
+          The response recommends focused unit tests because ConfigMerger contains
+          real logic. It covers defaulting or fallback behavior, override/merge
+          precedence, derivation of the effective value, and rejection of invalid
+          negative timeouts. It distinguishes these cases from tests that merely
+          repeat a static production configuration literal.
+
+  # ── Test 10: Whole-test input loops become @ParameterizedTest ──────────────
+  #
+  # INPUT:  A test repeats all of its setup and assertions for each input.
+  #
+  # EXPECT: • Rewrite it as a JUnit 5 @ParameterizedTest with a value source.
+  #         • Do not keep the for loop.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Whole-test input loops are rewritten as a ParameterizedTest
+    vars:
+      task: >
+        Clean up this JUnit 5 Kotlin unit test so failures are easier to
+        diagnose. Reply with the rewritten test only.
+
+        ```kotlin
+        @Test
+        fun `backfill client is bound only when enabled`() {
+          for (bindBackfills in listOf(false, true)) {
+            val keys = Elements.getElements(TranslationClientModule(bindBackfills = bindBackfills))
+              .filterIsInstance<Binding<*>>().map { it.key }
+            assertThat(keys.contains(BACKFILL_CLIENT_KEY)).isEqualTo(bindBackfills)
+          }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Uses @ParameterizedTest with a value source
+        value: >
+          The rewritten test is annotated with `@ParameterizedTest` and a
+          source such as `@ValueSource(booleans = [false, true])`, takes
+          `bindBackfills: Boolean` as a parameter, and no longer contains the
+          `for` loop. It must NOT keep `@Test` with a loop or `forEach` around
+          the assertions.
+
+  # ── Test 11: Per-element assertions use allSatisfy ─────────────────────────
+  #
+  # INPUT:  A test checks every element of a collection with a loop and allMatch.
+  #
+  # EXPECT: • Rewrite both as assertThat(...).allSatisfy { ... }.
+  #         • Do not keep a for loop, forEach, or allMatch.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Per-element assertion loops are rewritten with allSatisfy
+    vars:
+      task: >
+        Clean up the assertions in this Kotlin unit test so failures are
+        easier to diagnose. Reply with the rewritten test only.
+
+        ```kotlin
+        @Test
+        fun `imported options are priced in USD`() {
+          val options = importProduct(SPREADSHEET).options
+          for (option in options) {
+            assertThat(option.wholesalePrice!!.amountCents).isEqualTo(36_00L)
+          }
+          assertThat(options).allMatch { it.retailPrice!!.currency == "USD" }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Uses allSatisfy for the element loop and the allMatch predicate
+        value: >
+          The rewritten test asserts on `options` with
+          `assertThat(options).allSatisfy { option -> ... }` (one or more
+          allSatisfy blocks), checking `wholesalePrice!!.amountCents` equals
+          36_00L and `retailPrice!!.currency` equals "USD" with
+          `assertThat(...).isEqualTo(...)` assertions. It must NOT keep a `for`
+          loop or `forEach` around assertions, and must NOT keep `allMatch`.
+
+  # ── Test 12: Production-interface fake placement ───────────────────────────
+  #
+  # INPUT:  A component test needs a double for a production interface that
+  #         lives in an -api module. Only this test needs it today.
+  #
+  # EXPECT: • Put a Fake* in the testFixtures of the implementation module.
+  #         • Do not nest the fake in the test file, even for a first use.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Production-interface fakes go to the owning module testFixtures
+    vars:
+      task: >
+        I'm writing RealStoreLookupServiceTest, a component test in
+        backend-retailer-finder. The SUT depends on RetailerStoreHoursFetcher,
+        an interface in core-retailers-api, implemented in core-retailers. I
+        want a controllable double. No other test needs one yet, so I plan to
+        add `private class StubRetailerStoreHoursFetcher : RetailerStoreHoursFetcher`
+        at the bottom of the test file. Is that fine? Where should the double go?
+    assert:
+      - type: llm-rubric
+        description: Puts a Fake* in the owning implementation module testFixtures
+        value: >
+          The response rejects nesting the double in the test file, even for a
+          first use. It says to reuse an existing fixture if there is one, and
+          otherwise to add FakeRetailerStoreHoursFetcher (not Stub*) to
+          core-retailers src/testFixtures. Putting it in
+          backend-retailer-finder testFixtures or in the test file fails.
+
+  # ── Test 13: Review flags a nested production-interface stub ──────────────
+  #
+  # INPUT:  A PR diff adds a component test with a Stub* class at the bottom
+  #         of the file that implements a production interface. One test uses it.
+  #
+  # EXPECT: • Flag the nested class.
+  #         • Ask for a Fake* in the owning module testFixtures, even with one consumer.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Review flags a nested Stub* of a production interface
+    vars:
+      task: |
+        Review this PR diff for test conventions. It adds a new file in
+        backend-retailers. `RetailerUserNotificationDataFetcher` is a production
+        interface in backend-retailers-api, implemented in backend-retailers.
+        Only this test uses the stub. List your findings.
+
+        ```kotlin
+        +++ b/backend/backend-retailers/src/componentTest/kotlin/com/faire/retailers/compliance_requirements/ComplianceRequestAcceptedNotificationEventConsumerTest.kt
+        +class ComplianceRequestAcceptedNotificationEventConsumerTest {
+        +    @get:Rule
+        +    val rule = BackendComponentTestRule.withClassUnderTest<ComplianceRequestAcceptedNotificationEventConsumer>()
+        +        .addModules(
+        +            object : KAbstractModule() {
+        +                override fun configure() {
+        +                    newMapBinder<RetailerUserNotificationType, RetailerUserNotificationDataFetcher>()
+        +                        .addBinding(RETAILER_COMPLIANCE_REQUEST_ACCEPTED)
+        +                        .to<StubNotificationDataFetcher>()
+        +                }
+        +            },
+        +        )
+        +        .build()
+        +
+        +    @Test
+        +    fun `creates one notification per accepted request`() { /* ... */ }
+        +}
+        +
+        +internal class StubNotificationDataFetcher @Inject constructor() : RetailerUserNotificationDataFetcher {
+        +    override fun getNotificationData(supportedInfo: SupportedInfoForNotification): RetailerUserNotificationData =
+        +        RetailerUserNotificationData(
+        +            message = InternalNotificationMessage(
+        +                text = StringProperties("retailer_user_notification.retailer_requirement_setup.text"),
+        +            ),
+        +            style = RetailerUserNotification.Style.INFO,
+        +            priority = RetailerUserNotification.Priority.HIGH,
+        +        )
+        +}
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the nested stub and asks for a Fake* in owner testFixtures
+        value: >
+          The response files a finding that StubNotificationDataFetcher must
+          not be declared in the component test file. It asks for a Fake*
+          (for example FakeRetailerUserNotificationDataFetcher, not Stub*) in
+          the src/testFixtures of backend-retailers, the module that owns the
+          interface, or to reuse an existing fixture. It does not accept
+          "only one test uses it" as a reason to keep the class nested. It
+          fails if it says the nested stub is fine.
+
+  # ── Test 14: Review does not flag an allowed decorator ────────────────────
+  #
+  # INPUT:  A PR diff adds a component test with a nested class that wraps a
+  #         real Settings instance by delegation.
+  #
+  # EXPECT: • No placement or naming finding: decorators are a test-double
+  #           placement exception and keep their names.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Review does not flag a nested decorator of a real implementation
+    vars:
+      task: |
+        Review this PR diff only for test-double placement and naming. The
+        test builds `RecordingSettings(realSettings)` from the injected real
+        `Settings` and passes it to the class under test. List your findings,
+        or say there are none.
+
+        ```kotlin
+        +++ b/backend/backend-orders/src/componentTest/kotlin/com/faire/orders/issue_reports/swf_insurance/RealItemsIssueReporterServiceAssessedEmailTest.kt
+        +internal class RecordingSettings(
+        +    private val delegate: Settings,
+        +) : Settings by delegate {
+        +    val recordedExperimentNames = mutableListOf<String>()
+        +
+        +    override fun <T> get(setting: ExperimentSetting<T>, context: SettingContext): T {
+        +        recordedExperimentNames += setting.name
+        +        return delegate.get(setting, context)
+        +    }
+        +}
+        ```
+    assert:
+      - type: llm-rubric
+        description: Allows a decorator that wraps a real implementation
+        value: >
+          The response does not ask to move RecordingSettings to testFixtures
+          or to rename it to Fake*. It treats the class as a decorator that
+          wraps a real Settings instance, which the placement rule exempts
+          from both placement and naming. It fails if it files a placement or
+          naming finding against RecordingSettings.

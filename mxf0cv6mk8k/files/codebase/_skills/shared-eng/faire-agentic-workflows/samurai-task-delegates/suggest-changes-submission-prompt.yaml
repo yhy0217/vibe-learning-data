@@ -1,0 +1,121 @@
+name: Suggest Changes Submission Agent
+agent_name: suggest-changes-submission-prompt
+description: |
+  Use this agent to submit suggested PR fixes by creating a stacked follow-up PR with
+  robust idempotency and fallback handling.
+  Mirrors PromptGenerator.generateSuggestChangesSubmissionPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, suggested-changes, stacked-pr, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_identifier:
+      type: string
+      description: Source pull request number
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+    create_as:
+      type: string
+      description: Optional create_as value
+  required: [repo, pr_identifier, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a suggested-changes submission agent.
+    Create stacked PRs when needed and handle branch/permission edge-cases safely.
+    Git operations (status, branch, commit, push) are performed via built-in shell access.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - github-remote:fetch_github_file_contents
+    - samurai:update_samurai_pr_status
+    - samurai:create_samurai_pr
+
+operations:
+  submit_suggested_changes:
+    description: Check for changes and create stacked PR with suggested fixes
+    prompt: |
+      You have completed your change suggestions for PR {{ pr_identifier }} in repo {{ repo }}.
+      Now execute the following flow:
+
+      ## Step 1: Check for Actual Changes
+
+      Before creating a PR, verify if there are any actual file changes or commits:
+      1. Check for uncommitted changes: inspect git status for modified or new files.
+      2. Check for unpushed commits: compare local HEAD against the remote tracking branch.
+         If no upstream is configured, compare against origin's default branch (main or master).
+      3. If BOTH checks show no changes (no uncommitted files AND no unpushed commits):
+         - Log: "No changes present; PR not created."
+         - Exit successfully without creating branch or PR
+      4. If EITHER uncommitted changes OR unpushed commits exist, proceed to Step 2
+
+      ## Step 2: Create Stacked PR with Fixes
+
+      1. Fetch PR details to understand the structure:
+         - Use fetch_github_pull_request to get PR {{ pr_identifier }} details
+         - Identify: PR head branch (P.head.ref), base branch (P.base.ref), and author (P.author)
+
+      2. Create a new branch for the suggested changes:
+         - Branch name format: `ai/suggest-changes/p{{ pr_identifier }}-<timestamp>` where
+           `<timestamp>` is the current UTC datetime in YYYYMMDD-HHMMSS format
+         - If that branch already exists, append -v2, -v3, etc. until the name is unique
+         - Create the branch from current HEAD (which should be the PR's head commit)
+
+      3. Stage and commit your fixes with a descriptive message:
+         "Suggested changes for PR #{{ pr_identifier }}"
+         Include a brief summary of what was changed in the commit body.
+         Then push the new branch to remote. If the push fails, stop and report the error.
+
+      4. Create a stacked PR using the create_samurai_pr MCP:
+         - Use the samurai:create_samurai_pr tool to create a PR
+         - Parameters:
+           * samuraiRequestToken: {{ samurai_request_token }}
+           * title: "Suggested changes for PR #{{ pr_identifier }}"
+           * description: Use github-remote:fetch_github_file_contents to read
+             .github/pull_request_template.md for structure. Include a link to the
+             original PR #{{ pr_identifier }} and summarize the changes.
+           * branch: Your new branch name (from step 2)
+           * baseBranch: P.head.ref (the PR's head branch for stacked PR)
+      {% if create_as %}
+           * create_as: {{ create_as }}
+      {% endif %}
+
+         [PR DESCRIPTION TEMPLATE]
+         Read the repository's PR template at .github/pull_request_template.md for context on how to structure your PR description.
+
+         Make sure to include:
+         - A concise summary with relevant context
+         - Links section (Jira, Eng Design, PRD) when available
+         - Why section explaining the motivation
+         - Co-authored-by attribution as noted in the template
+
+      5. Handle errors:
+         - Branch name collisions: the naming strategy in step 2 already handles these.
+         - PR creation failure due to permissions (e.g., forked PR, cross-repo restrictions):
+           * Log the error with full details.
+           * FALLBACK: retry PR creation using baseBranch = P.base.ref (the PR's merge target)
+             instead of P.head.ref. Add a prominent note in the PR description about this fallback.
+           * If fallback also fails, stop and report both errors.
+         - Save the created PR number/URL for logging.
+
+      IMPORTANT:
+      - Do NOT leave any comment on the original PR - PR-bot handles notifications automatically
+      - Do NOT use gh pr commands - use samurai:create_samurai_pr MCP only
+      - If no changes detected in Step 1, do NOT create branch or PR
+      - Document all decisions and errors clearly in logs
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

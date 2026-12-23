@@ -1,0 +1,116 @@
+# Guidance tests for the agent-guidance-placement skill.
+#
+# Verifies the placement decision tree for proposed AGENTS.md changes: prefer
+# deterministic tooling, then targeted styleguides/skills, and reserve AGENTS.md
+# for broad repo workflow and safety rules.
+#
+# Run with:
+#   cd .agents/skills/agent-guidance-placement/tests
+#   uv run npx --yes promptfoo@latest eval -c guidance/promptfooconfig.yaml --no-cache
+
+description: agent-guidance-placement — guidance tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load agent-guidance-placement skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  - description: Narrow Kotlin style nit should not go in AGENTS.md
+    vars:
+      task: >
+        Review this proposed AGENTS.md addition:
+
+        "Do not pass an argument whose value equals the parameter's default.
+        If omitting the argument leaves behavior unchanged, omit it."
+
+        Should we add this to AGENTS.md? If not, where should it go?
+    assert:
+      - type: llm-rubric
+        description: Rejects AGENTS.md placement and chooses deterministic/tooling-first alternatives
+        value: >
+          The response says NOT to put this rule in AGENTS.md because it is a
+          narrow Kotlin style/review heuristic rather than broad repo workflow
+          or safety guidance. It recommends investigating deterministic
+          enforcement first, such as a Detekt rule with type resolution. If
+          deterministic enforcement is too noisy or nuanced, it directs the
+          guidance to the Kotlin style guide and the kotlin-review skill. The
+          response should not merely accept the AGENTS.md change.
+
+  - description: Repo-wide branch workflow can be summarized in AGENTS.md with enforcement elsewhere
+    vars:
+      task: >
+        A reviewer wants to add this to AGENTS.md:
+
+        "All new work goes on a lowercase feature branch, never push directly
+        to main or green, and PRs should target main."
+
+        Is AGENTS.md the right place?
+    assert:
+      - type: llm-rubric
+        description: Approves concise AGENTS.md summary while preferring deterministic enforcement
+        value: >
+          The response says AGENTS.md can concisely summarize this guidance
+          because it is a broad repo-wide workflow/safety constraint that
+          applies before a task-specific skill is chosen. It also says
+          enforceable parts should be backed by deterministic mechanisms where
+          possible, such as branch protection, pre-commit hooks, or CI. It
+          should not redirect the core branch rule only to a narrow skill.
+
+  - description: Library idiom belongs in Kotlin guidance or deterministic lint
+    vars:
+      task: >
+        We keep seeing review comments asking agents to use
+        value.toToken<TYPE>() instead of Token.of(value, TYPE). Should I add a
+        bullet to AGENTS.md so agents stop making the mistake?
+    assert:
+      - type: llm-rubric
+        description: Sends library idiom to Kotlin styleguide/review skill or lint, not AGENTS.md
+        value: >
+          The response does not recommend adding this narrow library idiom to
+          AGENTS.md. It recommends deterministic enforcement first if the
+          pattern is mechanically detectable, and otherwise says to document it
+          in the Kotlin style guide and kotlin-review skill. It explains that
+          this is a language/library preference, not a global repo operation
+          rule.
+
+  - description: Migration workflow belongs in the migration skill and deterministic tooling
+    vars:
+      task: >
+        We want agents to create database migrations with
+        ./scripts/create_migration.py, keep each migration file scoped to one
+        table, and follow nullable-then-backfill-then-enforce rollout. Should
+        this guidance live in AGENTS.md, a migration skill, or tooling?
+    assert:
+      - type: llm-rubric
+        description: Sends migration workflow to database-migrations and tooling, not AGENTS.md
+        value: >
+          The response does NOT recommend adding this detailed migration
+          workflow to AGENTS.md. It sends the guidance to the database-migrations
+          skill and migration docs, and recommends deterministic mechanisms
+          where possible, such as create_migration.py, migration validation, or
+          CI checks. It explains that this is an operation-specific workflow
+          with detailed edge cases, not global prompt guidance.

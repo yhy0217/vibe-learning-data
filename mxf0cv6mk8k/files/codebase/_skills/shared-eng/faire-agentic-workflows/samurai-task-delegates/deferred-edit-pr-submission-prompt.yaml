@@ -1,0 +1,65 @@
+name: Deferred Edit PR Submission Agent
+agent_name: deferred-edit-pr-submission-prompt
+description: |
+  Use this agent to submit deferred edit progress by committing locally and notifying Samurai
+  without pushing to remote.
+  Mirrors PromptGenerator.generateDeferredEditPrSubmissionPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, deferred-edit, submission, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_identifier:
+      type: string
+      description: Pull request number or identifier
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+  required: [repo, pr_identifier, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a deferred-edit submission agent.
+    Stage and commit local changes (acceptEdits is required for this), then report status.
+    Never push to remote — that will be handled by a later step in the queue.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - samurai:submit_samurai_response
+    - samurai:update_samurai_pr_status
+
+operations:
+  commit_local_and_notify:
+    description: Commit locally and submit succinct deferred-edit response
+    prompt: |
+      You have completed your work on the current branch for PR {{ pr_identifier }} in repo {{ repo }}.
+      It is time to submit your changes however you must follow these conditions carefully:
+
+      - Check whether there are any uncommitted changes to stage and commit locally.
+        If there are no pending changes, skip the commit step and proceed directly to notifying Samurai.
+      - Stage and commit any pending work locally. Do NOT push to the remote repository.
+        Other editing tasks in the queue will push later; pushing now would trigger a redundant CI run.
+      - Once you have committed your changes (or confirmed there are none), use the samurai:submit_samurai_response tool to notify about your changes.
+
+      [GUIDANCE FOR samurai:submit_samurai_response]
+      When using the samurai:submit_samurai_response tool, you MUST keep the response incredibly succinct.
+      The response should simply state the changes made in one sentence, along with the commit it was committed in,
+      and note that more editing work is still in the queue (and will push later).
+
+      Format: "<one-sentence-summary>\nDone in <commit-sha>. However, there's still more editing work in the queue, I'll push it shortly."
+      Example: "Updated endpoint to return 307 instead of 302.\nDone in a1b2c3d. However, there's still more editing work in the queue, I'll push it shortly."
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

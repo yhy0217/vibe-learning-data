@@ -1,0 +1,1 @@
+../../create-component-test/references/component-test-conventions.md

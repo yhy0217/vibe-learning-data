@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "deduped-results.schema.json",
+  "title": "E2E Culprit Finder v2 Deduped Results",
+  "description": "Run-level fan-in of per-bucket outcomes, split by action: `revert_commits` (revert outcomes, deduped by culprit SHA), `re_jail_tests` (re-jail outcomes), and `followups` (non-actionable outcomes — infra, regression-unlocalized, intermittent, inconclusive, systemic-wave, or test-needs-update; see bucket-result `action.reason`).",
+  "type": "object",
+  "required": ["revert_commits", "re_jail_tests", "followups"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "generated_at": { "type": "string" },
+    "result_count": { "type": "integer" },
+    "source_result_files": { "type": "array", "items": { "type": "string" } },
+    "deduped_results_file": { "type": "string" },
+    "revert_commits": {
+      "type": "array",
+      "description": "Deduped `revert` outcomes, one entry per culprit SHA. Drives revert-PR dispatch in production mode.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "commit_sha": { "type": "string" },
+          "confidence": { "type": "string", "enum": ["High", "Med", "Low"] },
+          "tests": {
+            "type": "array",
+            "items": { "type": ["object", "string"] }
+          },
+          "buckets": {
+            "type": "array",
+            "items": { "$ref": "bucket-result.schema.json" }
+          }
+        }
+      }
+    },
+    "re_jail_tests": {
+      "type": "array",
+      "description": "`re-jail` outcomes — flaky or recently un-jailed tests. Drives re-jail-PR dispatch in production mode.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "bucket_id": { "type": ["string", "null"] },
+          "bucket_slug": { "type": "string" },
+          "label": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "tests": {
+            "type": "array",
+            "items": { "type": ["object", "string"] }
+          },
+          "result_file": { "type": "string" }
+        }
+      }
+    },
+    "followups": {
+      "type": "array",
+      "description": "Non-actionable `follow-up` outcomes surfaced for humans (infra, regression-unlocalized, intermittent, inconclusive, systemic-wave, or test-needs-update — see each bucket's `action.reason`). No PR is opened; a `test-needs-update` one gets a ticket in stage 5.",
+      "items": { "$ref": "bucket-result.schema.json" }
+    }
+  }
+}

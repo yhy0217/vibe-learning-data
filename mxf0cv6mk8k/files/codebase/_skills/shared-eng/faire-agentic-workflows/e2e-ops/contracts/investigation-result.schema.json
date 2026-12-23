@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "investigation-result.schema.json",
+  "title": "E2E Culprit Investigation Result",
+  "description": "Shared contract for main/smoke/sandbox_startup investigations.",
+  "type": "object",
+  "required": [
+    "action_type",
+    "confidence",
+    "suspected_change",
+    "root_cause",
+    "evidence"
+  ],
+  "properties": {
+    "action_type": {
+      "type": "string",
+      "description": "Action verdict; see contracts/verdicts.md (\"After-investigation action\").",
+      "enum": ["revert", "re-jail", "follow-up"]
+    },
+    "failure_class": {
+      "type": "string",
+      "enum": ["test", "infra"],
+      "description": "Root-cause class of the failure: `test` or `infra`. Meanings: contracts/verdicts.md (\"Intake decision\"). Not the workflow's `failure_type` (main, smoke, sandbox_startup)."
+    },
+    "follow_up_reason": {
+      "type": ["string", "null"],
+      "description": "Set when action_type is `follow-up`: why no automated action is safe. Meanings: contracts/verdicts.md (\"Follow-up reason\").",
+      "enum": [
+        "infra",
+        "regression-unlocalized",
+        "intermittent",
+        "inconclusive",
+        "systemic-wave",
+        "test-needs-update",
+        "critique-override",
+        "investigation-incomplete",
+        null
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["High", "Med", "Low", "unknown"]
+    },
+    "suspected_change": {
+      "type": "object",
+      "required": ["repo", "sha"],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "enum": [
+            "frontend",
+            "backend",
+            "crafting-terraform",
+            "platform-config",
+            "unknown"
+          ]
+        },
+        "sha": {
+          "type": ["string", "null"]
+        },
+        "author": {
+          "type": ["string", "null"]
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
+    "root_cause": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "test_tracker_run_id": {
+      "type": ["string", "null"],
+      "description": "main/smoke only: run_id from e2e:fetch_test_bisect_context for the Test Tracker link; null if unavailable."
+    },
+    "failed_services": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "sandbox_startup only: services reported failed by the latest heartbeat."
+    },
+    "buildkite_cross_repo_signal": {
+      "type": "string",
+      "enum": ["frontend-only", "backend-only", "both-shared", "unknown"]
+    },
+    "re_jail_reason": {
+      "type": ["string", "null"],
+      "description": "Why this is a re-jail candidate."
+    },
+    "critique": {
+      "type": "object",
+      "description": "Critique result (contracts/verdicts.md, \"Critique verdict\"); absent if it didn't run.",
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": ["confirmed", "downgraded", "overridden"]
+        },
+        "narrows_to": {
+          "type": "string",
+          "description": "Log re-check result vs. the candidate's diff.",
+          "enum": [
+            "candidate",
+            "elsewhere",
+            "inconclusive",
+            "token_unavailable"
+          ]
+        },
+        "rubric": {
+          "type": "object",
+          "description": "Per-criterion finding + evidence.",
+          "properties": {
+            "simplicity": {
+              "type": "string"
+            },
+            "evidence_sufficiency": {
+              "type": "string"
+            },
+            "feasibility": {
+              "type": "string"
+            }
+          }
+        },
+        "reasoning": {
+          "type": "string",
+          "description": "Plain-English basis; carries the override reason too (no `reason` field here)."
+        }
+      }
+    }
+  }
+}

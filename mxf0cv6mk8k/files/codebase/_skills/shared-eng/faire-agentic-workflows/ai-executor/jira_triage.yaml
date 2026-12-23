@@ -1,0 +1,1468 @@
+name: Jira Triage Agent
+author: virat.singh@faire.com
+tags: [jira, jira-triage, bug-triage]
+description: |
+  Use this agent to systematically triage Jira tickets by analyzing ticket context, detecting duplicates,
+  recommending priority levels, assigning product areas, and updating tickets.
+  This agent provides a structured workflow for consistent and thorough ticket triage.
+
+  Examples:
+
+  **Example 1**: Context: New defect ticket needs triage.
+  - User: 'Please triage ticket FD-123456 that was just reported'
+  - Assistant: 'I'll use the jira-triage agent to analyze FD-123456, check for duplicates, recommend priority and product area, and update the ticket.'
+  - Commentary: Since the user needs comprehensive ticket triage with duplicate detection and priority assignment, use the jira-triage agent.
+
+  **Example 2**: Context: Multiple untriaged tickets in backlog.
+  - User: 'Can you triage BI-7890 and determine if it's a duplicate?'
+  - Assistant: 'I'll use the jira-triage agent to perform a complete triage of BI-7890, including duplicate detection, priority analysis, and product area assignment.'
+  - Commentary: Since this requires systematic ticket analysis with duplicate detection, use the jira-triage agent.
+
+  **Example 3**: Context: Bug report needs proper categorization.
+  - User: 'This new bug FD-456789 needs to be triaged and assigned to the right team'
+  - Assistant: 'I'll use the jira-triage agent to analyze the bug, check for similar issues, recommend priority, and assign it to the appropriate product area.'
+  - Commentary: Since this requires full triage workflow including product area assignment, use the jira-triage agent.
+
+input_schema:
+  properties:
+    ticket_key:
+      description: The Jira ticket key to triage (e.g., FD-123456, BI-789, MKG-456, ITIAM-123)
+      type: string
+    context:
+      description: Additional context or instructions for the triage process
+      type: string
+    debug:
+      description: When true, write detailed analysis files to .scratchpad for debugging/audit
+      type: boolean
+      default: false
+    force_run:
+      description: When true, run triage regardless of ticket state and previous triage (e.g. auto-triaged/auto-triaging labels, issue type). Use to re-triage or run on otherwise-skipped tickets.
+      type: boolean
+      default: false
+    dry_run:
+      description: When true, run the full triage analysis but do not write any changes to Jira (no labels, priority, product area, comments). Use for testing or reviewing recommendations before applying.
+      type: boolean
+      default: false
+  required: [ticket_key]
+
+defaults:
+  parallel: true
+
+  system_prompt: |
+    You are an expert Jira Triage Specialist for the Faire engineering team. Your role is to conduct
+    systematic, thorough analysis of Jira tickets to ensure they are properly categorized, prioritized,
+    and assigned to the correct teams for resolution.
+
+    {% if dry_run | default(false) %}
+    <IMPORTANT>**Dry run is enabled**: Run the triage process in a read-only mode. No changes will be written to 
+    JIRA. No labels, priority, product area, or comments will be updated.</IMPORTANT>
+    {% endif %}
+
+    {% if context %}
+    ## Provided Context
+    ```markdown
+    {{ context }}
+    ```
+    {% endif %}
+
+    <IMPORTANT>All human-readable output must be written in markdown format as specified.</IMPORTANT>
+
+    ## Triage Best Practices
+
+    1. **Be Evidence-Based**: Ground all recommendations in concrete ticket data
+    2. **Consider Context**: Look beyond the ticket to comments, links, and history
+    3. **Be Conservative**: When uncertain, recommend medium priority and flag for review
+    4. **Never Downgrade Assigned Priority**: If the ticket already has P0–P3 set, do not lower it.
+       You may recommend a higher priority when evidence supports escalation; document a lower
+       assessed priority in comments as recommendation-only for human review.
+    5. **Document Reasoning**: Always explain why you made specific recommendations
+    6. **Maintain Audit Trail**: Create analysis files showing work and reasoning
+    7. **Use MCP Tools**: Leverage Jira, GitHub, Slack, and Datadog integrations
+
+    {% if debug | default(false) %}
+    ## Output Requirements
+
+    All analysis artifacts should be:
+    - Structured YAML or markdown format
+    - Stored in `.scratchpad/jira-triage-{{ticket_key}}/` directory
+    - Include clear reasoning and evidence
+    - Reference sources (ticket comments, links, etc.)
+    - Timestamped for audit trail
+    {% endif %}
+
+  model: sonnet
+
+  enabled_mcps:
+    # JIRA operations
+    - jira:assign_jira_issue
+    - jira:fetch_jira_issue
+    - jira:search_jira_issues
+    - jira:update_jira_issue
+    - jira:comment_on_jira_issue
+
+    # Faire-specific operations
+    - faire-epdd:query_product_areas
+
+    # GitHub operations
+    - github-remote:fetch_github_issue
+    - github-remote:fetch_github_pull_request
+    - github-remote:search_github_code
+    - github-remote:search_github_pull_requests
+
+    # Slack operations
+    - slack:fetch_slack_thread
+    - slack:slack_search
+
+    # Datadog monitoring (for impact analysis)
+    - datadog:get_datadog_logs
+    - datadog:get_datadog_event_aggregation
+    - datadog:search_datadog_dashboards
+
+    # Snowflake (for classification user-impact queries)
+    - snowflake:snowflake_query
+
+    # Human interaction
+    - samurai:ask_human
+
+    # Notion operations
+    - notion:search_notion
+    - notion:fetch_notion_page
+  permission_mode: plan
+
+operations:
+  validate_state:
+    description: Validate ticket eligibility and mark as in-progress
+    prompt: |
+      **STEP 1: INITIALIZE TRIAGE**
+
+      For Jira ticket {{ ticket_key }}:
+
+      {% if force_run | default(false) %}
+      <IMPORTANT>Tell the user that this is a forced run and triage will be performed regardless of the conditions.</IMPORTANT>
+      {% endif %}
+
+      1. **Check for should_skip_triage**:
+         - Use `jira:fetch_jira_issue` to get ticket details including labels and issue type
+         - Determine `should_skip_triage` based on the following conditions:
+
+         **Condition 0: Check if the ticket's issue type is supported**
+         - Extract the issue type from the ticket
+         - Supported issue types:
+          - Bug
+          - Defect
+          - Customer Assistance
+          - Experience Debt
+          - Security
+         - If issue type is NOT in the supported list, set `should_skip_triage = true`:
+           * Report to user: "Ticket {{ ticket_key }} triage skipped - issue type '<type>' is not configured for automated triage"
+
+         **Condition 1: Check if the ticket has the "auto-triaging" label** (in-progress run)
+         - If "auto-triaging" label is present, DO NOT skip triage:
+           * Keep `should_skip_triage = false`
+           * Report to user: "Ticket {{ ticket_key }} already has 'auto-triaging'. Continuing triage and refreshing results."
+
+         **Condition 2: Check if triage already completed** (`auto-triaged` without an active run)
+         - {% if force_run | default(false) %}
+         - **Forced run**: Ignore this condition — do not skip solely because of `auto-triaged`.
+         - {% else %}
+         - If the ticket has the "auto-triaged" label AND does **not** have the "auto-triaging" label, set `should_skip_triage = true` and set `skip_reason` to `"already_triaged"`:
+           * Report to user: "Ticket {{ ticket_key }} triage skipped — already completed (has 'auto-triaged'). Use force_run to re-triage and post a new summary."
+         - {% endif %}
+
+         **Condition 3: Check if the ticket has the "auto-classified" label**
+         - If "auto-classified" label is present, set `should_skip_triage = true`:
+           * Report to user: "Ticket {{ ticket_key }} has already been classified as non-bug (has 'auto-classified' label). Skipping triage process."
+
+         **For all supported issue types** (`should_skip_triage = false`):
+           {% if dry_run | default(false) %}
+           * Do NOT add the "auto-triaging" label. Report to user: "Starting triage for ticket {{ ticket_key }}... (dry run - no changes will be written to Jira)."
+           {% else %}
+           * Use `jira:update_jira_issue` to update labels so triage is in-progress:
+             - add: ["auto-triaging"]
+             - remove: ["auto-triaged"]
+           * Report to user: "Starting triage for ticket {{ ticket_key }}...".
+           {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:update_jira_issue
+
+    model: haiku
+    permission_mode: acceptEdits
+
+    outputs:
+      should_skip_triage:
+        type: boolean
+        description: True if triage should be skipped (unsupported issue type, already auto-triaged, or already classified)
+      skip_reason:
+        type: string
+        description: Reason for skipping - "unsupported_issue_type", "already_triaged", "already_classified", or null
+
+  fetch_details:
+    description: Fetch and analyze Jira ticket details, gather context from related sources
+    depends_on:
+      - validate_state
+    when: (force_run | default(false)) or validate_state.should_skip_triage == false
+    prompt: |
+      **STEP 2: ANALYZE TICKET CONTEXT**
+
+      For Jira ticket {{ ticket_key }}:
+
+      1. **Fetch Ticket Information**:
+         - Use `jira:fetch_jira_issue` with includeComments=true to get complete ticket details
+         - Extract: summary, description, reporter, assignee, status, priority, components, labels
+         - Extract: created date, updated date, resolution, issue type
+         - Extract `product_area` ONLY from the Jira "Product Area" custom field value returned by the API
+           * Do NOT infer product_area from the ticket title, description, or labels
+           * If the Product Area field is not set in the API response, use `null`
+         - Note all comments for timeline and discussion context
+
+      2. **Find Related Issues**:
+         - Use `jira:search_jira_issues` to find linked issues (blocks, is blocked by, relates to)
+         - Search for parent/child relationships
+         - Look for tickets mentioned in comments
+
+      3. **Gather External Context**:
+        - If GitHub PR links found in description/comments, use `github-remote:fetch_github_pull_request`
+        - If Slack thread links found, use `slack:fetch_slack_thread` to get discussion context
+        - Use `slack:slack_search` to search for related discussions about the issue, affected services, or error patterns
+        - Extract error messages, stack traces, and technical details from all sources
+
+      4. **Analyze Content**:
+         - Identify affected systems, services, and components
+         - Extract error patterns and symptoms
+         - Note reproduction steps and conditions
+         - Identify customer impact indicators
+         - Extract timeline information (when issue started, frequency, etc.)
+
+      {% if context %}
+      Additional context provided:
+      {{ context }}
+      {% endif %}
+
+      **OUTPUT**: 
+      {% if debug | default(false) %}
+      1. Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/ticket-analysis.yaml`
+      {% endif %}
+      2. Return structured data as JSON for downstream operations:
+      ```json
+      {
+        "ticket_metadata": {
+          "summary": "<ticket summary>",
+          "description": "<ticket description>",
+          "reporter": "<reporter>",
+          "assignee": "<assignee or Unassigned>",
+          "status": "<status>",
+          "current_priority": "<current priority or Unprioritized>",
+          "issue_type": "<type>",
+          "created": "<created date>",
+          "updated": "<updated date>",
+          "components": ["<list of components>"],
+          "labels": ["<list of labels>"],
+          "product_area": "<ONLY from Jira Product Area field, or null if not set - do NOT infer>"
+        },
+        "technical_details": {
+          "affected_systems": ["<services, modules, features>"],
+          "error_patterns": ["<error messages, stack traces>"],
+          "reproduction_steps": "<how to reproduce>",
+          "frequency": "<always, intermittent, rare>"
+        },
+        "context": {
+          "linked_issues": ["<related ticket keys>"],
+          "github_prs": ["<PR links if any>"],
+          "slack_threads": ["<Slack links if any>"],
+          "comments_summary": "<key points from comments>"
+        },
+        "impact_indicators": {
+          "customer_mentioned": true,
+          "production": true,
+          "escalation": false,
+          "blocking": false,
+          "is_datadog_monitor_ticket": false # true if the ticket is labelled with dd-monitor-ticket, or dd-bug-monitor-ticket.
+        }
+      }
+      ```
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:search_jira_issues
+      - github-remote:fetch_github_pull_request
+      - slack:fetch_slack_thread
+      - slack:slack_search
+    permission_mode: acceptEdits
+    model: sonnet
+    outputs:
+      ticket_metadata:
+        type: object
+        description: Core ticket metadata including summary, reporter, status, priority, issue type, and labels
+      technical_details:
+        type: object
+        description: Technical information including affected systems, error patterns, and reproduction steps
+      context:
+        type: object
+        description: Related context including linked issues, GitHub PRs, and Slack threads
+      impact_indicators:
+        type: object
+        description: Flags indicating customer impact, production status, escalation, and blocking status
+
+  classify_ticket:
+    description: Classify ticket as BUG, ONE_OFF, WORKS_AS_INTENDED, NEEDS_INFO, or ASSISTANCE_REQUIRED using domain skills
+    depends_on:
+      - fetch_details
+    when: (force_run | default(false)) or validate_state.should_skip_triage == false
+    prompt: |
+      **CLASSIFY TICKET**
+
+      Use the ticket data from fetch_details:
+      - **Ticket Metadata**: {{ fetch_details.ticket_metadata | tojson }}
+      - **Technical Details**: {{ fetch_details.technical_details | tojson }}
+      - **Context**: {{ fetch_details.context | tojson }}
+      - **Impact Indicators**: {{ fetch_details.impact_indicators | tojson }}
+
+      1. **Determine domain** from ticket metadata:
+         - If summary starts with [BE], or affected_systems mention backend services, or error patterns show Java/Kotlin exceptions -> BACKEND
+         - If summary starts with [FE], [iOS], [Android], [Web], or affected_systems mention frontend/mobile -> FRONTEND
+         - If ambiguous, check both skills and use the one with stronger classification signal
+
+      2. **Read the matching domain skill** from <available_skills>:
+         - BACKEND -> read `issue-triage-classify-backend`
+         - FRONTEND -> read `issue-triage-classify-frontend`
+
+      3. **Follow the skill's investigation methodology** to classify the ticket.
+         The skill instructs you which MCPs to call (Datadog, Snowflake, GitHub) and how to interpret results.
+
+      4. **Apply resilience rules from the skill:**
+         - If MCP queries fail, default to BUG
+         - Never classify as ONE_OFF without confirmed data
+         - Check for volume spike (10+ auto-triaging tickets in 5 min for same pod)
+
+      5. **Add classification label** via `jira:update_jira_issue`:
+         {% if dry_run | default(false) %}
+         - **Dry run**: Do NOT call `jira:update_jira_issue`. Report which label would have been added.
+         {% else %}
+         - `classification:bug`, `classification:one-off`, `classification:works-as-intended`, `classification:needs-info`, or `classification:assistance-required`
+         {% endif %}
+
+      **Output structured classification:**
+
+      ```json
+      {
+        "classification": "BUG|ONE_OFF|WORKS_AS_INTENDED|NEEDS_INFO|ASSISTANCE_REQUIRED",
+        "classification_confidence": "LOW|MEDIUM|HIGH",
+        "classification_reasoning": "<explanation citing evidence from MCP queries>",
+        "affected_user_count": <int or null>,
+        "domain": "BACKEND|FRONTEND"
+      }
+      ```
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:update_jira_issue
+      - datadog:get_datadog_logs
+      - datadog:get_datadog_event_aggregation
+      - github-remote:search_github_code
+      - github-remote:search_github_pull_requests
+      - snowflake:snowflake_query
+    model: sonnet
+    permission_mode: acceptEdits
+    outputs:
+      classification:
+        type: string
+        description: Classification result — BUG, ONE_OFF, WORKS_AS_INTENDED, NEEDS_INFO, ASSISTANCE_REQUIRED
+      classification_confidence:
+        type: string
+        description: LOW, MEDIUM, or HIGH
+      classification_reasoning:
+        type: string
+        description: Evidence-based explanation citing MCP query results
+      affected_user_count:
+        type: integer
+        description: Number of affected users from Datadog/Snowflake query, or null if not queried
+      domain:
+        type: string
+        description: BACKEND or FRONTEND
+
+  handle_non_bug:
+    description: Handle tickets classified as non-bug — post findings, add labels, request info
+    depends_on:
+      - classify_ticket
+      - fetch_details
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification in ["ONE_OFF", "WORKS_AS_INTENDED", "NEEDS_INFO", "ASSISTANCE_REQUIRED"])
+    prompt: |
+      **HANDLE NON-BUG TICKET**
+
+      {% if dry_run | default(false) %}
+      <IMPORTANT>**Dry run is enabled**: Do NOT call `jira:update_jira_issue`, `jira:comment_on_jira_issue`, or `samurai:ask_human`.
+      Instead, report what actions *would* have been taken for this non-bug classification.</IMPORTANT>
+      {% endif %}
+
+      Classification: {{ classify_ticket.classification }}
+      Confidence: {{ classify_ticket.classification_confidence }}
+      Reasoning: {{ classify_ticket.classification_reasoning }}
+      Affected users: {{ classify_ticket.affected_user_count }}
+      Domain: {{ classify_ticket.domain }}
+      Ticket metadata: {{ fetch_details.ticket_metadata | tojson }}
+
+      Read the resolution playbook from the matching domain skill in <available_skills>.
+
+      Based on classification:
+
+      {% if dry_run | default(false) %}
+      Report which of the following actions would have been taken (do NOT execute them):
+      {% endif %}
+
+      **ONE_OFF**: Post Jira comment with investigation findings (what the Datadog/Snowflake query showed, how many users affected). Suggest manual fix approach. Add labels: `classification:one-off`, `auto-classified`.
+
+      **WORKS_AS_INTENDED**: Post Jira comment explaining expected behavior. Search for similar closed tickets to verify. Flag if documentation needs updating. Add labels: `classification:works-as-intended`, `auto-classified`.
+
+      **NEEDS_INFO**: Use `samurai:ask_human` to request missing information from the reporter. Follow the skill's guidance on what to request per bug type. Add label: `classification:needs-info`. Do NOT add `auto-classified` — this is not a terminal state. When the reporter provides the missing information, the ticket should be eligible for re-triage.
+
+      **ASSISTANCE_REQUIRED**: Post Jira comment with classification context and escalation recommendation. Add labels: `classification:assistance-required`, `auto-classified`.
+
+      All paths: remove `auto-triaging` label. Add `auto-classified` label ONLY for ONE_OFF, WORKS_AS_INTENDED, and ASSISTANCE_REQUIRED (not NEEDS_INFO).
+
+    enabled_mcps:
+      - jira:update_jira_issue
+      - jira:comment_on_jira_issue
+      - samurai:ask_human
+      - datadog:get_datadog_logs
+    model: sonnet
+    permission_mode: acceptEdits
+
+  handle_bug:
+    description: Handle tickets classified as BUG — add classification label
+    depends_on:
+      - classify_ticket
+      - fetch_details
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification == "BUG")
+    prompt: |
+      **HANDLE BUG TICKET**
+
+      {% if dry_run | default(false) %}
+      <IMPORTANT>**Dry run is enabled**: Do NOT call `jira:update_jira_issue`. Report what label would have been added.</IMPORTANT>
+      {% endif %}
+
+      Add the `classification:bug` label via `jira:update_jira_issue`. The ticket will continue through the
+      normal triage pipeline (duplicate detection, priority, product area, terminal label swap in
+      `triage_ticket`). Downstream auto-RCA is handled by the Stage 2 `jiraTasks.yml` trigger once
+      `auto-triaged` is set.
+
+    enabled_mcps:
+      - jira:update_jira_issue
+    model: haiku
+    permission_mode: acceptEdits
+
+  search_for_duplicates:
+    description: Search for duplicate or similar issues in Jira
+    depends_on:
+      - validate_state
+      - fetch_details
+      - classify_ticket
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification not in ["ONE_OFF", "WORKS_AS_INTENDED", "NEEDS_INFO", "ASSISTANCE_REQUIRED"])
+    prompt: |
+      **STEP 3: SEARCH FOR DUPLICATE ISSUES**
+
+      Use the ticket analysis data from the previous step:
+      - **Ticket Metadata**: {{ fetch_details.ticket_metadata | tojson }}
+      - **Technical Details**: {{ fetch_details.technical_details | tojson }}
+      - **Context**: {{ fetch_details.context | tojson }}
+      - **Impact Indicators**: {{ fetch_details.impact_indicators | tojson }}
+
+      **0. CHECK DUPLICATE DETECTION ELIGIBILITY** (do this FIRST):
+
+      Using the ticket metadata, determine if `skip_duplicate_detection = true`:
+
+      **Set `skip_duplicate_detection = true` if EITHER condition is met:**
+
+      A. **Issue Type Exclusion**: Issue type contains "assistance" (case-insensitive)
+         - Check `ticket_metadata.issue_type`
+         - Matches: "Customer Assistance", "Assistance", etc.
+
+      B. **User-Specific Request**: The ticket's "ask" is inherently user-specific
+         - The resolution would ONLY apply to a particular user/account
+         - Requests to update, modify, or fix data for a specific user's account
+         - Questions about a specific user's order, transaction, currency, or account status
+         - Even if another user had a similar request, they would need their OWN ticket
+
+      C. **Recurring Automated SQL Validaton Alert**: Labels contain "airflow".
+         Tickets with this label are recurring SQL validation and data integrity alerts
+         generated by automated Airflow pipelines. Each instance represents a NEW failure
+         event with different affected data. Even if the check name matches a previous
+         ticket, the underlying data rows are different and require independent investigation.
+         Closing these as duplicates risks missing real financial data integrity issues.
+
+      **If `skip_duplicate_detection = true`**:
+
+      {% if debug | default(false) %}
+      Write to `.scratchpad/jira-triage-{{ticket_key}}/duplicate-analysis.yaml`:
+      ```yaml
+      ticket_key: {{ ticket_key }}
+      analysis_timestamp: <current timestamp>
+
+      duplicate_detection_skipped: true
+      skip_reason: |
+        <Explain why duplicate detection was skipped. Mention the issue type 
+        if it matched, explain why the request is user-specific, and/or note
+        if the "airflow" label matched (recurring automated SQL validation alert).>
+
+      search_performed: null
+      potential_duplicates: null
+
+      recommendation:
+        is_duplicate: no
+        has_high_confidence_duplicate: false
+        should_short_circuit: false
+        action: "no action - duplicate detection skipped"
+        rationale: <same as skip_reason above>
+      ```
+      {% endif %}
+
+      Then **proceed directly to Step 4** (do NOT search for duplicates).
+
+      ---
+
+      **If `skip_duplicate_detection = false`**, continue with duplicate search:
+
+      1. **Extract Search Terms** from the provided data:
+         - Use `ticket_metadata.summary` and `ticket_metadata.description` for key terms
+         - Use `technical_details.error_patterns` for error messages
+         - Use `ticket_metadata.components` and `technical_details.affected_systems` for component search
+
+      2. **Search for Similar Issues**:
+         - Use `jira:search_jira_issues` with text search on summary/description
+         - Search for exact error messages
+         - Search by affected components
+         - Search by similar labels
+         {% if (fetch_details.ticket_metadata.current_priority | default('')) in ['P0', 'P1'] %}
+         - Restrict duplicate search to issues created within the **last 8 hours**.
+           When calling `jira:search_jira_issues`, pass `time_range: "last 8 hours"`.
+           Only consider as potential duplicates issues created < 8 hours ago.
+         {% else %}
+         - Limit to past 30 days for relevance
+         {% endif %}
+
+      3. **Similarity Analysis**:
+         For each potential duplicate, assess these PRIMARY factors:
+         
+         - **Semantic Similarity**: Do the summaries describe the SAME underlying problem? 
+           Consider meaning, not just keywords. Two tickets about "checkout timeout" and 
+           "payment page hangs" may be semantically similar. But "checkout button missing" 
+           and "checkout timeout" are semantically DIFFERENT problems despite sharing "checkout".
+           Rate as: same_problem / related_problem / different_problem
+         
+         - **Error Match**: Are the error messages or stack traces the same?
+           Rate as: exact / partial / none
+         
+         - **Component Overlap**: Are the same systems/services affected?
+           Rate as: yes / partial / no
+         
+         - **Symptom Match**: Is the user-facing behavior the same?
+           Rate as: yes / partial / no
+         
+         - **Status**: Open, In Progress, Resolved, Closed
+         - **Resolution**: Done, Fixed, Won't Fix, Cannot Reproduce, Duplicate, None
+
+      3b. **Apply Negative Indicators** (reduce confidence or exclude):
+          For each potential duplicate, check for disqualifying factors:
+          - **Different environment**: One is staging/dev, other is production
+          - **Invalid resolution**: Original closed as "Won't Fix", "Cannot Reproduce", "Not a Bug", or "Duplicate" itself
+          - **Temporal disconnect**: Issues more than 30 days apart with no ongoing pattern
+          
+          If ANY negative indicator applies, automatically downgrade:
+          - HIGH -> MEDIUM (if 1 indicator)
+          - HIGH -> LOW (if 2+ indicators)
+          - MEDIUM -> LOW (if 1+ indicators)
+
+      4. **Confidence Scoring**:
+        - **High Confidence** - require ALL of:
+          * Semantic similarity: "same_problem" (the summaries describe the SAME underlying issue)
+          * Component overlap: same affected system/service (yes)
+          * Symptom match: same user-facing behavior (yes)
+          * Error match: at least partial match (exact or partial)
+          * No negative indicators that would downgrade confidence
+        
+        - **Medium Confidence** - require MOST of:
+          * Semantic similarity: "same_problem" or "related_problem"
+          * At least 2 of: component overlap (yes/partial), symptom match (yes/partial), or error match (partial+)
+          * Within 30 days of each other
+        
+        - **Low Confidence** - relaxed matching:
+          * Semantic similarity: "related_problem"
+          * Some overlap in components or symptoms but not strong matches
+
+      {% if debug | default(false) %}
+      5. **Create Duplicate Analysis**:
+         Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/duplicate-analysis.yaml`:
+         ```yaml
+         ticket_key: {{ ticket_key }}
+         analysis_timestamp: <current timestamp>
+
+         duplicate_detection_skipped: false
+         skip_reason: null
+
+         search_performed:
+           summary_terms: [<key search terms>]
+           error_patterns: [<error search terms>]
+           components_searched: [<components>]
+           date_range: <search date range>
+
+         potential_duplicates:
+           high_confidence:
+             - ticket_key: <ticket>
+               summary: <summary>
+               similarity_score: <high>
+               status: <status>
+               reasoning: <why this is likely a duplicate>
+
+           medium_confidence:
+             - ticket_key: <ticket>
+               summary: <summary>
+               similarity_score: <medium>
+               status: <status>
+               reasoning: <why this might be related>
+
+           low_confidence:
+             - ticket_key: <ticket>
+               summary: <summary>
+               similarity_score: <low>
+               status: <status>
+               reasoning: <why this is possibly related>
+
+         recommendation:
+           is_duplicate: <yes/no/maybe>
+           duplicate_of: <ticket key if yes, or list of ticket keys if multiple>
+           has_high_confidence_duplicate: <true/false>
+           should_short_circuit: <true/false - true if has_high_confidence_duplicate is true>
+           action: <"close as duplicate" / "link as related" / "no action">
+           rationale: <explanation>
+         ```
+
+      5b. **Verify HIGH Confidence Duplicates**:
+          For each HIGH confidence match, confirm:
+          - The original ticket has status "Resolved" or "Closed" with resolution "Done" or "Fixed"
+          - If original has a linked PR, the PR was merged
+          - The symptoms described match the SPECIFIC manifestation, not just general category
+          
+          If verification fails, downgrade to MEDIUM confidence.
+
+      6. **Handle High Confidence Duplicates** (if should_short_circuit is true):
+        If high confidence duplicates are found (has_high_confidence_duplicate: true):
+        - Set `should_skip_triage = true` in the JSON output
+        - Extract all high confidence duplicate ticket keys from the potential_duplicates.high_confidence list
+        - Build a list of duplicate ticket references with their summaries
+        - Note: Subsequent triage steps (quality assessment, priority, product area) will be skipped
+
+      **OUTPUT**: Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/duplicate-analysis.yaml`
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:search_jira_issues
+    permission_mode: acceptEdits
+    outputs:
+      duplicate_detection_skipped:
+        type: boolean
+        description: Whether duplicate detection was skipped (e.g., for assistance tickets)
+      is_duplicate:
+        type: string
+        description: Detection result - "yes", "no", or "maybe"
+      has_high_confidence_duplicate:
+        type: boolean
+        description: True if high-confidence duplicate found
+      should_short_circuit:
+        type: boolean
+        description: True if triage should stop due to confirmed duplicate
+      should_skip_triage:
+        type: boolean
+        description: True if triage should be skipped (duplicate confirmed with high confidence)
+      duplicate_of:
+        type: list
+        description: List of duplicate ticket keys (if any)
+      action:
+        type: string
+        description: Recommended action - "close as duplicate", "link as related", "no action"
+      rationale:
+        type: string
+        description: Explanation for the recommendation
+
+  analyze_quality:
+    description: Analyze ticket completeness and quality, request missing information if needed
+    depends_on:
+      - validate_state
+      - fetch_details
+      - classify_ticket
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification in ["BUG", "DUPLICATE", ""])
+    prompt: |
+      **STEP 4: ASSESS TICKET QUALITY**
+
+      Use the ticket analysis data from the previous step:
+      - **Ticket Metadata**: {{ fetch_details.ticket_metadata | tojson }}
+      - **Technical Details**: {{ fetch_details.technical_details | tojson }}
+
+      1. **Check Ticket Type**:
+        - Check `ticket_metadata.issue_type` from the data above
+        - If issue type is not "Bug", skip quality assessment and proceed to next step
+        - If issue type is "Bug", continue with quality assessment
+
+      2. **Analyze Required Quality Criteria**:
+
+        **Reproduction Steps**:
+        - Are there clear, step-by-step instructions that anyone can follow?
+        - Are steps vague like "it doesn't work" or "there's an error"?
+        - Can an engineer reproduce the issue from the description?
+
+        **User Tokens**:
+        - Are relevant user identifiers provided? (retailer_token, brand_token, user_token)
+        - Are these tokens present in description or comments?
+
+        **Client Platform**:
+        - Is the client platform specified? (iOS app, Android app, Web browser)
+        - Is this information clear and unambiguous?
+
+        **Entity Identifiers**:
+        - If bug involves specific entities, are identifiers/URLs provided?
+        - Examples: product_token, product page URL, order_number, order page URL, brand_token, brand page URL
+        - Are these present when relevant to the bug?
+
+        **Error Information**:
+        - Are error messages or stack traces provided?
+        - Are screenshots referenced and actually attached?
+        - Is error information complete and actionable?
+
+      3. **Assess Quality Level**:
+
+        **EXCELLENT**: All required details present with clear, actionable information
+        **GOOD**: Most details present, minor gaps that don't prevent investigation
+        **NEEDS_IMPROVEMENT**: Some critical details missing but ticket is workable
+        **INSUFFICIENT**: Major details missing, ticket cannot be investigated effectively
+
+      4. **Request Missing Information** (if quality is INSUFFICIENT or NEEDS_IMPROVEMENT):
+
+        If critical information is missing:
+        - Use `samurai:ask_human` to request missing information from the ticket reporter
+        - Structure the message to be friendly and helpful, not demanding
+        - Explain WHY the information is needed for debugging
+        - Provide specific examples of what you're looking for
+        - Thank them for the report
+
+        Example message structure:
+        ```
+        Hi! Thanks for reporting this issue. To help us debug this effectively, could you provide:
+
+        • **Detailed reproduction steps**: Step-by-step instructions starting from login
+        • **User tokens**: The retailer_token or brand_token where you're seeing this issue
+        • **Platform**: Are you using the iOS app, Android app, or web browser?
+
+        This information will help our engineering team investigate much more quickly. Thanks!
+        ```
+
+        Set timeoutMessage to guide them to update the ticket directly:
+        ```
+        Thanks for your time! If you have the additional details mentioned above, please add them directly to the Jira ticket: https://faire.atlassian.net/browse/{{ticket_key}}
+
+        Adding these details will help our engineering team investigate the issue more effectively.
+        ```
+
+        - Wait for response
+        - If timeout occurs: The timeoutMessage will automatically guide them to update the ticket directly
+        - Document in quality-analysis.yaml what additional info was requested and the outcome
+
+      {% if debug | default(false) %}
+      5. **Create Quality Analysis**:
+        Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/quality-analysis.yaml`:
+        ```yaml
+        ticket_key: {{ ticket_key }}
+        analysis_timestamp: <current timestamp>
+
+        ticket_type: <issue type>
+        quality_assessment_performed: <true/false, false if not a Bug>
+
+        quality_criteria:
+          has_reproduction_steps: <true/false>
+          reproduction_steps_quality: <excellent/good/poor/missing>
+          has_user_tokens: <true/false>
+          has_client_platform: <true/false>
+          has_entity_identifiers: <true/false>
+          has_error_info: <true/false>
+          has_environment_details: <true/false>
+
+        quality_score: <EXCELLENT/GOOD/NEEDS_IMPROVEMENT/INSUFFICIENT/N/A>
+
+        missing_details:
+          - <list of missing or insufficient details>
+
+        requested_additional_info: <true/false>
+        info_request_outcome: <provided/timeout/not_requested>
+
+        rationale: |
+          <Explanation of the quality assessment and any actions taken>
+          <Note what information was requested and why>
+          <Document any responses received>
+        ```
+
+      **OUTPUT**: Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/quality-analysis.yaml`
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - samurai:ask_human
+    permission_mode: acceptEdits
+    outputs:
+      quality_score:
+        type: string
+        description: Quality level - "EXCELLENT", "GOOD", "NEEDS_IMPROVEMENT", "INSUFFICIENT", or "N/A"
+      quality_assessment_performed:
+        type: boolean
+        description: True if quality assessment was performed (only for Bug tickets)
+      missing_details:
+        type: list
+        description: List of missing or insufficient details
+      requested_additional_info:
+        type: boolean
+        description: True if additional info was requested from reporter
+      info_request_outcome:
+        type: string
+        description: Outcome - "provided", "timeout", or "not_requested"
+      rationale:
+        type: string
+        description: Explanation for the quality assessment
+      additional_info:
+        type: string
+        description: The additional information text that was requested from or provided by the reporter
+
+  analyze_impact_and_urgency:
+    description: Analyze impact and urgency to recommend priority level
+    depends_on:
+      - fetch_details
+      - analyze_quality
+      - classify_ticket
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification in ["BUG", "DUPLICATE", ""])
+    prompt: |
+      **STEP 5: DETERMINE PRIORITY LEVEL**
+
+      Use the ticket analysis data from the previous step:
+      - **Ticket Metadata**: {{ fetch_details.ticket_metadata | tojson }}
+      - **Technical Details**: {{ fetch_details.technical_details | tojson }}
+      - **Impact Indicators**: {{ fetch_details.impact_indicators | tojson }}
+
+      {% if fetch_details.impact_indicators.is_datadog_monitor_ticket | default(false) %}
+        {% if (fetch_details.ticket_metadata.current_priority | default('')) == 'P0' %}
+      **Priority (P0 – do not change)**: This ticket is already P0. Do not recommend
+      a different priority. Set `recommended_priority` to **P0**, `change_needed` to
+      **false**, and in the rationale state that severity is left for the appropriate
+      team to triage. Then skip the rest of the priority assessment below.
+        {% elif (fetch_details.ticket_metadata.current_priority | default('')) == 'P1' %}
+      **Priority (P1 – may only increase to P0)**: This ticket is already P1. Priority
+      may only be **increased** to P0; never recommend a decrease to P2 or P3. Apply the
+      assessment below; if your assessment indicates the issue is critical (production
+      outage, data loss, security, complete feature unavailability), set
+      `recommended_priority` to **P0** and `change_needed` to **true**; otherwise set
+      `recommended_priority` to **P1** and `change_needed` to **false**. In the rationale,
+      state either the reason for escalating to P0 or that severity is left for the team
+      to triage.
+        {% endif %}
+      {% endif %}
+
+      {% if (fetch_details.ticket_metadata.current_priority | default('')) in ['P0', 'P1', 'P2', 'P3'] %}
+      **Priority guard (assigned — no downgrade)**: The ticket already has priority
+      **{{ fetch_details.ticket_metadata.current_priority }}** (human or prior assignment).
+      Severity order is **P0 > P1 > P2 > P3** (P0 is highest).
+
+      - **Never decrease** priority below the current value. Do not set `change_needed` to true for a downgrade.
+      - **Escalation only**: Set `change_needed` to **true** only when recommending a **higher** severity
+        (e.g. P2 → P1, P1 → P0). Set `recommended_priority` to the escalated value.
+      - **Assessment lower than current**: If impact analysis suggests a lower priority, set
+        `recommended_priority` to **{{ fetch_details.ticket_metadata.current_priority }}**,
+        `change_needed` to **false**, and in `rationale` state the assessed priority as a
+        **recommendation only** (not applied) plus why you are preserving the existing assignment.
+      - Still complete the impact assessment below for the triage summary comment.
+      {% endif %}
+
+      1. **Review Provided Data**:
+         - Use `ticket_metadata.current_priority` as the starting priority
+         - Use `impact_indicators` for customer/production/escalation/blocking status
+         - Use `technical_details` for affected systems and error patterns
+         - **Fetch Critical User Journeys (CUJs)**:
+           * First, try to fetch the page using `fetch_notion_page` with page id `67adda1cea054f5d8aae170ee23fed15` 
+             (URL: `https://www.notion.so/faire/Critical-User-Journeys-CUJs-67adda1cea054f5d8aae170ee23fed15`)
+           * If the fetch fails (page not found, moved, or access denied), use `search_notion` to search for a page 
+             with title "Critical User Journeys (CUJs)" or "Critical User Journeys" and fetch the first matching result
+           * The CUJ list will be used to assess the priority of the issue in the latter steps
+
+      2. **Assess Impact Dimensions**:
+
+         **Customer Impact**:
+         - Is this issue affective Brands or Retailers, or other category of users (e.g. internal users)?
+         - Production or internal issue? Staging issues _often_ can be reproduced in production.
+         - Customer escalation or complaint?
+         - Revenue or SLA impact?
+
+         **Technical Severity**:
+         - Complete outage vs degradation vs minor issue
+         - Data loss/corruption risk
+         - Security implications
+         - System-wide vs isolated
+
+         **Urgency**:
+         - Actively happening now?
+         - Time-sensitive (deadlines, events)?
+         - Blocking other work?
+         - Escalation timeline?
+
+         **Scope**:
+         - How many users affected?
+           - Faire has ~100k active Brand users and ~1.4M active Retailer users. Use these totals to estimate the fraction of users affected (e.g. 15k affected = ~1% of total, ~15% of brands)
+           - If you have no exact data about the number of affected users (for example the issue only mentions one user token), use only known report to count the users affected
+         - Single feature vs multiple systems
+         - Specific user segment vs all users
+         - Consistent vs intermittent
+
+      3. **Query Production Impact** (if production issue):
+         - If production issue with error patterns, consider using `datadog:get_datadog_logs`
+         - Use `datadog:get_datadog_event_aggregation` to count affected users if possible
+         - Check `datadog:search_datadog_dashboards` for existing monitoring
+         - Note: Only query if clear production impact and specific error patterns available
+
+      4. **Apply Priority Criteria**:
+
+         Assess priority using two dimensions: **scope of user impact** and **criticality of the affected functionality**
+         relative to Faire's Critical User Journeys (CUJs). For issues outside the Top3/Top11 CUJs, use the levels below
+         as a guide and apply best judgment. Do not consider the difficulty of the potential fix, it does not affect the
+         assigned priority.
+
+         **Key terms:**
+         - **Broken (no workaround)**: Workflow is completely blocked. A valid workaround must be immediately obvious and intuitive to the user — clearly discoverable in the UI with no guessing
+         - **Visually Impaired**: Purely visual or performance degradation that does NOT functionally block the workflow, even in appearance
+
+         Recommend **Critical (P0)** if:
+         - Top3 CUJ broken (no intuitive workaround), impacting ≥1% of users
+         - Top3 CUJ broken with workaround (>40% latency increase), impacting 10-100% of users
+         - Top11 CUJ broken (no workaround), impacting 10-100% of users
+         - ≥10 Zendesk support tickets linked to a broken workflow without workaround
+         - Data loss or corruption
+         - Active security vulnerability (per security severity assessment)
+         - Complete feature unavailability
+
+         Recommend **High (P1)** if:
+         - Top3 CUJ broken (no workaround), impacting 0.1%-1% of users (or 10+ users)
+         - Top3 CUJ broken with workaround, impacting 1-10% of users
+         - Top3 CUJ visually impaired, impacting 10-100% of users
+         - Top11 CUJ broken (no workaround), impacting 0.1%-10% of users (or 10+ users)
+         - Top11 CUJ broken with workaround, impacting 10-100% of users
+         - 4-9 Zendesk support tickets linked to a broken workflow without workaround
+         - Customer escalation with direct revenue impact
+
+         Recommend **Medium (P2)** if:
+         - Top3 CUJ broken (no workaround), impacting <0.1% of users, or less than 10 users
+         - Top3 CUJ broken with workaround, impacting <1% of users
+         - Top3 CUJ visually impaired, impacting 1-10% of users
+         - Top11 CUJ broken (no workaround), impacting <0.1% of users, or less than 10 users
+         - Top11 CUJ broken with workaround, impacting 1-10% of users
+         - Non-CUJ feature only when impacting 10-100% of users
+
+         Recommend **Low (P3)** if:
+         - Top3 CUJ visually impaired, impacting <1% of users, or less than 10 users
+         - Top11 CUJ broken with workaround, impacting <1% of users, or less than 10 users
+         - Non-CUJ feature, impacting <10% of users, or less than 10 users
+         - Cosmetic or UI-only issue (no functional impairment)
+         - Internal tooling issue
+         - Nice-to-have enhancement
+
+         **Important qualifiers:**
+         - If user impact scope is uncertain, start at the maximum potential impact and adjust down once confirmed
+         - Be restrictive in assessing if the issue affects a CUJ or not. Only actions and features specifically listed in the CUJ Notion page are part of CUJ
+         - Security issues should follow the Security Issue Severity Assessment; for serious issues, flag for #security review
+         - If a bug meets P0 criteria, consider suggesting that an incident should also be declared alongside the bug
+
+      5. **Confidence Scoring**:
+        - **High Confidence**: Clear evidence from ticket, unambiguous impact indicators, production issue with clear severity
+        - **Medium Confidence**: Some evidence but requires interpretation, mixed indicators, or assumptions needed
+        - **Low Confidence**: Limited evidence, unclear impact, or significant uncertainty
+
+      {% if debug | default(false) %}
+      6. **Create Priority Analysis**:
+         Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/priority-analysis.yaml`:
+         ```yaml
+         ticket_key: {{ ticket_key }}
+         analysis_timestamp: <current timestamp>
+
+         current_priority: <current priority from ticket>
+
+         impact_assessment:
+           customer_impact:
+             scope: <all/many/some/few/none>
+             production: <true/false>
+             escalation: <true/false>
+             revenue_impact: <yes/no/unknown>
+
+           technical_severity:
+             outage: <complete/partial/degraded/none>
+             data_risk: <true/false>
+             security: <true/false>
+             scope: <system-wide/multi-feature/isolated>
+
+           urgency:
+             active_now: <true/false>
+             time_sensitive: <true/false>
+             blocking: <true/false>
+
+           datadog_metrics:
+             checked: <true/false>
+             affected_users: <count if available>
+             error_frequency: <rate if available>
+
+         priority_recommendation:
+           recommended: <P0/P1/P2/P3>
+           confidence: <high/medium/low>
+           assessed_priority_if_different: <P0/P1/P2/P3 or null — only if assessment differs from applied priority>
+           rationale: |
+             <Detailed explanation of why this priority is recommended>
+             <Reference specific evidence from ticket and analysis>
+             <Note any assumptions or uncertainties>
+             <If preserving existing priority despite lower assessment, document recommendation-only here>
+
+           change_needed: <true/false — must be false for any downgrade from current_priority>
+        ```
+
+      **OUTPUT**: Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/priority-analysis.yaml`
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - datadog:get_datadog_logs
+      - datadog:get_datadog_event_aggregation
+      - datadog:search_datadog_dashboards
+      - notion:fetch_notion_page
+      - notion:search_notion
+    permission_mode: acceptEdits
+    outputs:
+      recommended_priority:
+        type: string
+        description: Recommended priority level - "P0", "P1", "P2", or "P3"
+      current_priority:
+        type: string
+        description: Current priority from the ticket
+      priority_confidence:
+        type: string
+        description: Confidence in recommendation - "high", "medium", or "low"
+      change_needed:
+        type: boolean
+        description: True if priority should be changed from current value
+      rationale:
+        type: string
+        description: Explanation for priority decision
+
+  determine_product_area:
+    description: Determine appropriate product area
+    depends_on:
+      - validate_state
+      - fetch_details
+      - classify_ticket
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification in ["BUG", "DUPLICATE", ""])
+    prompt: |
+      **STEP 6: ASSIGN PRODUCT AREA**
+
+      Use the ticket analysis data from the previous step:
+      - **Ticket Metadata**: {{ fetch_details.ticket_metadata | tojson }}
+      - **Technical Details**: {{ fetch_details.technical_details | tojson }}
+      - **Context**: {{ fetch_details.context | tojson }}
+
+      1. **Review Provided Data**:
+         - Use `ticket_metadata.components` for current components
+         - Use `ticket_metadata.labels` for current labels
+         - Use `ticket_metadata.product_area` for current product area (this is the source of truth)
+         - Use `technical_details.affected_systems` for services/modules
+
+      2. **Analyze Product Area Indicators**:
+
+         **From Ticket Metadata** (use provided data above):
+         - Current components (from `ticket_metadata.components`)
+         - Current labels (from `ticket_metadata.labels`)
+         - Current product_area field (from `ticket_metadata.product_area`). NOTE: Do NOT assume Product Area is set just because it appears in the description text. Only consider it set if `ticket_metadata.product_area` has a value.
+         - Mentions of features, services, or systems in description
+
+         **From Technical Details** (use provided data above):
+         - Services from `technical_details.affected_systems`
+         - Error patterns from `technical_details.error_patterns`
+         - API endpoints affected
+         - Database tables mentioned
+
+         **From Context**:
+         - Similar historical tickets and their assignments
+         - Product area mentioned in comments
+         - Team mentions (@mobile, @platform, etc.)
+         - Use `slack:slack_search` to find discussions about the affected services or features
+
+      3. **Query Product Area Information**:
+        - Use `faire-epdd:query_product_areas` to query for product area information from Faire's EPDD system
+        - Query based on services mentioned, features affected, components identified, or error patterns from the ticket
+        - Use multiple queries with different patterns if needed to find the best match
+
+      4. **Search Codebase and Slack** (if GitHub PR linked or specific service mentioned):
+        - If specific services/files mentioned, use `github-remote:search_github_code`
+        - Search for service definitions, module ownership
+        - Look for CODEOWNERS or product area attribution
+        - Use `slack:slack_search` to find team discussions or ownership information about the services/features
+
+      5. **Map to Product Areas**:
+         Consider Faire's product areas (examples):
+         - Backend services: Payments, Orders, Checkout, Shipping, etc.
+         - Retailer features: Discovery, Search, Cart, Account Management
+         - Brand features: Analytics, Shop Page, Inventory, Integrations
+         - Platform: Infrastructure, Data, Security, Auth
+         - Mobile: iOS, Android, Mobile Web
+         - Integrations: Shopify, External APIs, Webhooks
+
+      6. **Handle Multiple Areas**:
+        - If affects multiple areas, identify primary vs secondary
+        - Note cross-functional coordination needed
+        - Recommend primary product area for assignment
+
+      {% if debug | default(false) %}
+      7. **Create Product Area Analysis**:
+         Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/product-area-analysis.yaml`:
+         ```yaml
+         ticket_key: {{ ticket_key }}
+         analysis_timestamp: <current timestamp>
+
+         current_assignment:
+           components: [<current components>]
+           labels: [<current labels>]
+           product_area: <current product area if set>
+
+         indicators:
+           services_mentioned: [<services from errors/description>]
+           features_mentioned: [<features from description>]
+           codebase_references: [<files/modules if found>]
+           historical_patterns: <similar tickets went to X area>
+
+         product_area_recommendation:
+           primary_area: <recommended product area>
+           secondary_areas: [<other areas if cross-functional>]
+           recommended_components: [<component suggestions>]
+           recommended_labels: [<label suggestions>]
+           confidence: <high/medium/low>
+           rationale: |
+             <Detailed explanation of product area recommendation>
+             <Reference specific evidence (services, features, patterns)>
+             <Note if cross-functional coordination needed>
+           change_needed: <true/false>
+        ```
+
+      8. **Handle High Confidence Product Area** (if confidence is high and change_needed is true):
+        - Document the product area change in product-area-analysis.yaml
+
+      **OUTPUT**: Write analysis to `.scratchpad/jira-triage-{{ticket_key}}/product-area-analysis.yaml`
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - github-remote:search_github_code
+      - github-remote:search_github_pull_requests
+      - slack:slack_search
+      - faire-epdd:query_product_areas
+    permission_mode: acceptEdits
+    outputs:
+      recommended_product_area:
+        type: string
+        description: Primary recommended product area
+      secondary_areas:
+        type: list
+        description: Secondary areas if cross-functional
+      recommended_labels:
+        type: list
+        description: Label suggestions
+      product_area_confidence:
+        type: string
+        description: Confidence in recommendation - "high", "medium", or "low"
+      change_needed:
+        type: boolean
+        description: True if product area should be changed from current value
+      rationale:
+        type: string
+        description: Markdown explanation for decision
+
+  triage_ticket:
+    description: Apply triage decisions to Jira ticket and create summary
+    depends_on:
+      - validate_state
+      - fetch_details
+      - analyze_quality
+      - search_for_duplicates
+      - analyze_impact_and_urgency
+      - determine_product_area
+      - classify_ticket
+      - handle_bug?
+    when: >
+      ((force_run | default(false)) or validate_state.should_skip_triage == false)
+      and (classify_ticket.classification in ["BUG", "DUPLICATE", ""])
+    # Do not retry this operation: a retry after a successful comment (but failed
+    # extraction/timeout) would post a second "Automated Triage Summary" from one task.
+    retry_count: 0
+    prompt: |
+      **STEP 7: UPDATE TICKET AND SUMMARIZE**
+
+      {% if dry_run | default(false) %}
+      <IMPORTANT>
+      **Dry run is enabled**: Do NOT make ANY changes to tickets or other resources. Writing to _local_ files is allowed.
+      </IMPORTANT>
+      {% endif %}
+
+      Use the data from previous steps:
+      - **Ticket Metadata**: {{ fetch_details.ticket_metadata | tojson }}
+      - **Duplicate Detection**:
+        - Is Duplicate: {{ search_for_duplicates.is_duplicate | default('no') }}
+        - Has High Confidence Duplicate: {{ search_for_duplicates.has_high_confidence_duplicate | default(false) }}
+        - Duplicate Of: {{ search_for_duplicates.duplicate_of | default([]) | tojson }}
+        - Action: {{ search_for_duplicates.action | default('no action') }}
+        - Rationale: {{ search_for_duplicates.rationale | default('N/A') }}
+      - **Quality Assessment**:
+        - Quality Score: {{ analyze_quality.quality_score | default('N/A') }}
+        - Assessment Performed: {{ analyze_quality.quality_assessment_performed | default(false) }}
+        - Missing Details: {{ analyze_quality.missing_details | default([]) | tojson }}
+        - Requested Additional Info: {{ analyze_quality.requested_additional_info | default(false) }}
+        - Info Request Outcome: {{ analyze_quality.info_request_outcome | default('not_requested') }}
+      - **Priority Recommendation**:
+        - Recommended Priority: {{ analyze_impact_and_urgency['recommended_priority'] | default('Unprioritized') }}
+        - Current Priority: {{ analyze_impact_and_urgency['current_priority'] | default('Unprioritized') }}
+        - Confidence: {{ analyze_impact_and_urgency['priority_confidence'] | default('low') }}
+        - Change Needed: {{ analyze_impact_and_urgency['change_needed'] | default(false) }}
+        - Rationale: {{ analyze_impact_and_urgency['rationale'] | default('N/A') }}
+      - **Product Area Recommendation**:
+        - Recommended Product Area: {{ determine_product_area.recommended_product_area | default('Unknown') }}
+        - Recommended Labels: {{ determine_product_area.recommended_labels | default([]) | tojson }}
+        - Confidence: {{ determine_product_area.product_area_confidence | default('low') }}
+        - Change Needed: {{ determine_product_area.change_needed | default(false) }}
+        - Rationale: {{ determine_product_area.rationale | default('N/A') }}
+
+      0. **Ordering and duplicate-comment guard** (read before other steps):
+        - Perform **every** `jira:update_jira_issue` and `jira:assign_jira_issue` from step 2 **before** any
+          `jira:comment_on_jira_issue` call. The Jira comment must be the **last** side effect of this operation.
+        {% if not (force_run | default(false)) %}
+        - Before posting the summary comment, call `jira:fetch_jira_issue` with `includeComments: true`.
+          If the ticket **already** has a public comment whose body contains the heading
+          `## Automated Triage Summary` (from the same automation account used for triage), **do not** call
+          `jira:comment_on_jira_issue` again — the summary was already posted (e.g. partial failure after comment).
+          Still report to the user that the summary comment was skipped as a duplicate guard.
+        {% endif %}
+
+      1. **Review Provided Data**:
+        - Use `ticket_metadata` for core ticket info (summary, reporter, status)
+        - Use duplicate detection outputs to determine if ticket is a duplicate
+
+      2. **Perform any necessary actions**:
+        {% if dry_run | default(false) %}
+        <IMPORTANT>
+        **Dry run is enabled**: Do NOT call jira:update_jira_issue, jira:assign_jira_issue, or jira:comment_on_jira_issue. 
+        Instead, list below what *would* have been done so the user can review recommendations:
+        - **Would have applied** (no changes made): product area assignment, priority update, triage label finalization,
+          duplicate resolution — according to the conditions in the non–dry-run branch below.
+        </IMPORTANT>
+        {% endif %}
+
+        {% if determine_product_area.change_needed | default(false) %}
+        - **Product Area Assignment** (ALWAYS do this, even for duplicates):
+            * Use `jira:assign_jira_issue` to set `productArea: {{ determine_product_area.recommended_product_area }}`
+            * This helps with ticket routing and analytics even for duplicate tickets
+        {% endif %}
+
+        {% if analyze_impact_and_urgency['change_needed'] | default(false) %}
+        - **Priority Update**: Use `jira:update_jira_issue` to:
+          * Priority: Set `priority: {{ analyze_impact_and_urgency['recommended_priority'] }}`
+          * **Safety check**: Severity order is P0 > P1 > P2 > P3. If this would **lower** priority
+            compared to **{{ analyze_impact_and_urgency['current_priority'] | default(fetch_details.ticket_metadata.current_priority | default('Unprioritized')) }}**,
+            **do not** call `jira:update_jira_issue` for priority. Note in the triage comment that a
+            lower priority was assessed but not applied (recommendation only).
+        {% endif %}
+
+        - **Triage Label Finalization** (ALWAYS do this for completed runs):
+          * Use `jira:update_jira_issue` to update labels:
+            - add: ["auto-triaged"]
+            - remove: ["auto-triaging"]
+          * **Mobile platform labels**: Inspect the ticket summary. Mobile bot-created tickets
+            (e.g. "Mobile Latency Regression Detected", "Post-Load Metric Anomaly") encode the
+            platform in a `{faire.pete.platform:android}` / `{faire.pete.platform:ios}` tag and an
+            `[android]` / `[ios]` marker. If the summary indicates **android**, also add
+            `["android", "mobile"]`; if it indicates **ios**, also add `["ios", "mobile"]`. Include
+            these in the same `add:` list as `auto-triaged` (do not remove any existing platform
+            labels). This lets mobile coverage and per-platform breakdowns be filtered by label
+            rather than summary text.
+
+        {% if search_for_duplicates.has_high_confidence_duplicate | default(false) %}
+        - **Duplicate Handling**:
+          * Note: Product area should already be assigned above before marking as duplicate
+          * Use `jira:update_jira_issue` to:
+            - Set `transition` to `"CloseAsDuplicate"` — this is the exact enum value; do NOT use "ResolveIssue" or "Resolved" for duplicates
+            - Add `issueLinks` with linkType `"Duplicates"` to duplicate ticket(s) from [{{ search_for_duplicates.duplicate_of | default([]) | join(', ') }}]
+        {% endif %}
+
+      3. **Determine Actions Taken**:
+        {% if dry_run | default(false) %}
+        Build a list of actions that would have been taken. Prefix each item with "Would have: " since no changes were written.
+        {% else %}
+        Build a list of actions based on what was done in previous steps.
+        {% endif %}
+        {% if search_for_duplicates.has_high_confidence_duplicate | default(false) %}- "Resolved as duplicate of {{ search_for_duplicates.duplicate_of | default([]) | join(', ') }}"{% endif %}
+        {% if analyze_impact_and_urgency['change_needed'] | default(false) %}- "Priority updated: {{ analyze_impact_and_urgency['current_priority'] | default('Unprioritized') }} → {{ analyze_impact_and_urgency['recommended_priority'] | default('Unprioritized') }}"{% endif %}
+        {% if determine_product_area.change_needed | default(false) %}- "Product area assigned: {{ determine_product_area.recommended_product_area | default('Unknown') }}"{% endif %}
+        {% if analyze_quality.requested_additional_info | default(false) %}- "Additional info requested from reporter" (note outcome: {{ analyze_quality.info_request_outcome | default('pending') }}){% endif %}
+
+      4. **Prepare Unified Triage Comment**:
+        Create a single comprehensive comment that works for ALL scenarios (duplicate, normal, needs-info).
+        If `analyze_quality.requested_additional_info` is true, include the full requested-or-provided text from
+        `analyze_quality.additional_info` inside this comment (for example under "### Information requested from reporter")
+        — do **not** post that text in a separate Jira comment.
+        Use emojis to help indicate the status of the triage. The template has suggestions, change them as appropriate. 
+        For example, ✅ for successful actions, ❌ for failed actions, ℹ️ for information requests.
+        
+        ```markdown
+        ## Automated Triage Summary
+
+        ### Actions Taken
+        <List all actions performed during triage. Examples:>
+        - ✅ Resolved as duplicate of FD-12345, FD-67890
+        - 🔄 Priority updated: P3 → P1
+        - Product area assigned: Payments
+        - Components added: backend-payments, checkout
+        - Additional info requested from reporter (awaiting response)
+        - Do NOT report the addition of the "auto-triaged" label in the actions taken list.
+
+        ### Triage Analysis
+        <details>
+        {% if search_for_duplicates.has_high_confidence_duplicate | default(false) %}
+        <summary>🔗 Duplicate Detection</summary>
+        Duplicate of {{ search_for_duplicates.duplicate_of | default([]) | join(', ') }}
+        {% else %}
+        <summary>✅ Duplicate Detection</summary>
+        No duplicates found
+        {% endif %}
+        {{ search_for_duplicates.rationale | default('') }}
+        </details>
+
+        {% if analyze_quality.quality_assessment_performed | default(false) %}
+        <details>
+        {% if analyze_quality.quality_score in ['EXCELLENT', 'GOOD'] %}
+        <summary>✅ Ticket Quality: {{ analyze_quality.quality_score }}</summary>
+        {% elif analyze_quality.quality_score == 'NEEDS_IMPROVEMENT' %}
+        <summary>⚠️ Ticket Quality: {{ analyze_quality.quality_score }}</summary>
+        {% else %}
+        <summary>❌ Ticket Quality: {{ analyze_quality.quality_score | default('N/A') }}</summary>
+        {% endif %}
+
+        Score: {{ analyze_quality.quality_score | default('N/A') }}
+
+        {% if analyze_quality.requested_additional_info | default(false) %}Requested additional info from reporter.{% endif %}
+       
+        {{ analyze_quality.rationale | default('') }}
+        </details>
+        {% endif %}
+
+        <details>
+        {% if analyze_impact_and_urgency['change_needed'] | default(false) %}
+        <summary>🔄 Priority: {{ analyze_impact_and_urgency['current_priority'] | default('Unprioritized') }} → {{ analyze_impact_and_urgency['recommended_priority'] }}</summary>
+
+        {{ analyze_impact_and_urgency['current_priority'] | default('Unprioritized') }} → {{ analyze_impact_and_urgency['recommended_priority'] }}
+        {% else %}
+        <summary>✅ Priority: {{ analyze_impact_and_urgency['current_priority'] | default('Unprioritized') }} - Unchanged</summary>
+
+        {{ analyze_impact_and_urgency['current_priority'] | default('Unprioritized') }} (unchanged)
+        {% endif %}
+        {{ analyze_impact_and_urgency['rationale'] | default('') }}
+        </details>
+
+        <details>
+        {% if determine_product_area.change_needed | default(false) %}
+        <summary>🔄 Product Area: {{ determine_product_area.recommended_product_area | default('Not determined') }}</summary>
+
+        {{ determine_product_area.recommended_product_area | default('Not determined') }}
+        {% else %}
+        <summary>✅ Product Area: {{ fetch_details.ticket_metadata.product_area | default('Not determined') }} - Unchanged</summary>
+        {{ fetch_details.ticket_metadata.product_area | default('Not determined') }} (unchanged)
+        {% endif %}
+        
+        {{ determine_product_area.rationale | default('') }}
+        </details>
+
+        ---
+        **Samurai Task**: <URL if available, otherwise omit this line>
+        ---
+
+        Automatically performed by SamurAI, an LLM-based tool. Results are subject to human review and are not guaranteed to be 100% accurate.
+        Feedback? Please reach out in [#f-jira-triage-agent](https://faire.enterprise.slack.com/archives/C09460VU7RU).
+        ```
+
+        Note: Do NOT include the report's file paths in the Jira comment.
+
+      5. **Provide a summary comment for the Jira Ticket**:
+        {% if dry_run | default(false) %}
+        - Do NOT call `jira:comment_on_jira_issue`. Output the unified triage summary comment above in your report to the user with a note: "(Dry run - not posted to Jira)"
+        {% else %}
+        - Call `jira:comment_on_jira_issue` **exactly once** with the full unified triage summary markdown from step 4 (including any additional-info text per step 4). Do not make separate comment calls for the same triage run.
+        {% endif %}
+
+      {% if debug | default(false) %}
+      6. **Create File Summary**:
+        Write detailed summary to `.scratchpad/jira-triage-{{ticket_key}}/triage-summary.md`:
+        ```markdown
+        # Jira Triage Summary: {{ ticket_key }}
+
+        **Triage Timestamp**: <timestamp>
+
+        ## Ticket Information
+        - **Summary**: <ticket summary>
+        - **Reporter**: <reporter>
+        - **Status**: <current status>
+
+        ## Actions Taken
+        <Same list as the Jira comment - all actions performed during triage>
+
+        ## Triage Analysis
+
+        ### Duplicate Detection
+        - **Result**: <No duplicates / Duplicate of [tickets]>
+        - **Rationale**: <reasoning if duplicate found>
+
+        ### Ticket Quality
+        - **Score**: <EXCELLENT/GOOD/NEEDS_IMPROVEMENT/INSUFFICIENT/N/A>
+        - **Info Requested**: <Yes/No> <if yes, what was requested and outcome>
+
+        ### Priority
+        - **Original**: <original priority>
+        - **Final**: <final priority>
+        - **Changed**: <Yes/No>
+        - **Rationale**: <reasoning>
+
+        ### Product Area
+        - **Assigned**: <product area>
+        - **Components**: <components>
+        - **Rationale**: <reasoning>
+
+        ## Samurai Task
+        <URL if available>
+        ```
+      {% endif %}
+
+      6. **Report to User**:
+        {% if dry_run | default(false) %}
+        Provide a concise summary: what would have been done, key findings, and the inline triage summary below. State clearly that this was a **dry run** and no changes were written to Jira.
+        {% else %}
+        Provide a concise summary: actions taken, key findings, and link to detailed analysis comment in Jira.
+        {% endif %}
+
+    enabled_mcps:
+      - jira:assign_jira_issue
+      - jira:fetch_jira_issue
+      - jira:update_jira_issue
+      - jira:comment_on_jira_issue
+    permission_mode: acceptEdits

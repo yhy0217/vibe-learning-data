@@ -1,0 +1,180 @@
+name: E2E Culprit Finder
+description: |-
+  E2E failure investigation and auto-revert for main, smoke, and sandbox
+  startup failures, routed by the caller-supplied `failure_type`. Defaults
+  to production so CI-triggered runs can open eligible revert PRs. The stages are
+  defined by the `e2e-culprit-finder-orchestrator` skill, shared with the Warp Lead Agent. Runs
+  long: dispatch or invoke asynchronously rather than holding a synchronous
+  call open, since a production run commonly outlives a caller's own MCP
+  idle timeout (~300s).
+author: aniela.cole@faire.com
+agent_name: e2e_culprit_finder
+tags: [e2e, culprit-finder, orchestrator]
+
+mcpServers:
+  e2e:
+    type: http
+    url: https://mcp-bot-api.faire.team/mcp/e2e
+    timeout: 3600
+  datadog:
+    type: http
+    url: https://mcp-bot-api.faire.team/mcp/datadog
+    timeout: 3600
+  buildkite:
+    type: http
+    url: https://mcp-bot-api.faire.team/mcp/buildkite
+    timeout: 3600
+  slack:
+    type: http
+    url: https://mcp-bot-api.faire.team/mcp/slack
+    timeout: 3600
+  linear:
+    type: http
+    url: https://mcp-bot-api.faire.team/mcp/linear
+    timeout: 3600
+
+input_schema:
+  type: object
+  properties:
+    failure_type:
+      {
+        type: string,
+        enum: [main, smoke, sandbox_startup],
+        description: Caller-supplied failure class; selects which operations run.,
+      }
+    mode:
+      {
+        type: string,
+        enum: [local, shadow, test, production],
+        default: production,
+        description: production opens/reuses revert PRs directly; only test skips the Slack report.,
+      }
+    repo:
+      {
+        type: string,
+        enum: [all, frontend, backend],
+        default: all,
+        description: "Required frontend/backend for main; smoke/sandbox_startup default to all. When unspecified, repo_to_bisect_path starts at frontend; repo_backend_path preserves the backend checkout for a backend smoke culprit.",
+      }
+    commit_sha:
+      {
+        type: string,
+        description: Commit under investigation. Required for main/smoke.,
+      }
+    branch: { type: string, default: main }
+    e2e_project:
+      {
+        type: string,
+        description: Required for main; optional suite/project name for smoke.,
+      }
+    trigger_from: { type: string }
+    sandbox_id: { type: string, description: Required for sandbox_startup. }
+    heartbeat:
+      {
+        type: object,
+        description: Optional - latest Sandman heartbeat payload.,
+      }
+    datadog_logs_url: { type: string, description: Optional. }
+    test_tracker_url:
+      {
+        type: string,
+        description: "Optional. Test Tracker run page for main/smoke; linked from revert PRs, else derived from the finding's test_tracker_run_id.",
+      }
+  required: [failure_type, mode]
+
+defaults:
+  system_prompt: |-
+    E2E culprit-finder orchestrator. The `e2e-culprit-finder-orchestrator` skill
+    holds every instruction; this workflow only supplies inputs. Mode:
+    "{{ mode }}"; production opens/reuses revert PRs directly. Only the
+    skill may post to Slack, as its references/notifications.md says. Foreground
+    tools and workers only; no background agents.
+  permission_mode: acceptEdits
+  # CI grant list.
+  enabled_mcps:
+    - e2e:fetch_test_bisect_context
+    - e2e:fetch_latest_e2e_test_runs
+    - e2e:fetch_e2e_results
+    - e2e:fetch_e2e_regressions
+    - e2e:analyze_e2e_failure
+    - e2e:get_flaky_jail_history
+    - e2e:get_e2e_test_ownership
+    - e2e:add_test_to_flaky_jail
+    - datadog:get_datadog_logs
+    - datadog:aggregate_datadog_ci_test_events
+    - datadog:get_datadog_tests
+    - buildkite:get_pipeline_build_status
+    - buildkite:get_buildkite_build_details
+    - buildkite:get_failing_build_jobs
+    - slack:send_slack_message
+    - slack:slack_add_reaction
+    - slack:slack_remove_reaction
+    - linear:list_issues
+    - linear:get_issue
+    - linear:save_issue
+    - linear:list_teams
+
+delegates: []
+
+operations:
+  resolve_repos:
+    description: Resolve app, test-code, and infra (crafting-terraform/platform-config) repo paths
+    script: scripts/resolve_repos.py
+    args:
+      repo-type: "{{ repo if repo in ['frontend', 'backend'] else 'frontend' }}"
+      commit-sha: "{{ commit_sha | default('', true) }}"
+      branch: "{{ branch | default('main', true) }}"
+      e2e-project: "{{ e2e_project | default('', true) }}"
+      trigger-from: "{{ trigger_from | default('', true) }}"
+      workspace: "{{ working_dir }}"
+      # Absolute, so a later `cd` (a revert worktree, a repo checkout) cannot move the run's files.
+      artifacts-path: "{{ working_dir }}/tmp"
+    outputs:
+      inputs:
+        {
+          type: object,
+          description: Canonicalized inputs; see contracts/resolve-repos.schema.json.,
+        }
+      shared_eng_path: { type: string }
+      repo_to_bisect_path: { type: string }
+      repo_test_code_path: { type: string }
+      repo_backend_path: { type: string }
+      infra_repo_paths:
+        {
+          type: object,
+          description: crafting-terraform/platform-config local paths.,
+        }
+
+  run_culprit_finder:
+    description: Run the shared-eng orchestrator, including the critique step before action planning
+    depends_on: [resolve_repos]
+    on_error: continue
+    model: sonnet
+    permission_mode: acceptEdits
+    prompt: |
+      Run stages `intake` through `notify` from `/home/owner/shared-eng/skills/e2e-culprit-finder-orchestrator/SKILL.md`; read that file directly, not through the Skill tool. `workflow` and `resolved` are supplied, so `intake` skips resolving them.
+      Inputs: {{ {"workflow": {"failure_type": failure_type, "mode": mode, "repo": repo, "sandbox_id": sandbox_id | default('', true), "heartbeat": heartbeat | default({}, true), "datadog_logs_url": datadog_logs_url | default('', true), "test_tracker_url": test_tracker_url | default('', true)}, "resolved": resolve_repos} | tojson }}
+    outputs:
+      dispatch_plan_file: { type: string }
+      revert_count: { type: integer }
+      completed_revert_count: { type: integer }
+      failed_revert_count: { type: integer }
+      unresolved_revert_count:
+        {
+          type: integer,
+          description: Planned revert entries without a revert PR after every fallback.,
+        }
+      culprit_finder_channel: { type: string }
+      culprit_finder_thread_ts: { type: string }
+
+after_run:
+  description: Write the run-outcome record, log it for Datadog and upload the eval fixture on every termination path.
+  script: scripts/summarize_run_outcome.py
+  # Must match run_eval_replay.py's SUPPORTED_WORKFLOW and
+  # compare_run_outcome.py's DECISION_SPECS key, so a real run's uploaded
+  # outcome lands where the eval corpus (and any future replay) expects it.
+  args:
+    {
+      workspace: "{{ working_dir }}",
+      workflow-name: e2e_failure_culprit_finder_v2,
+    }

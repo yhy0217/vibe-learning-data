@@ -1,0 +1,104 @@
+name: Address Comments Agent
+agent_name: address-comments-prompt
+description: |
+  Use this agent to address unresolved PR comments using the delegated
+  root:address_github_comments tool while posting status updates.
+  Mirrors PromptGenerator.generateAddressCommentsPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, review-comments, delegation, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_number:
+      type: string
+      description: Pull request number
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+    by:
+      type: string
+      description: Optional author-type filter (bots | humans). When set, only comments from the given user type are addressed.
+    severity:
+      type: string
+      description: Optional minimum severity threshold (p0..p3 or critical/high/medium/low). When set, only comments meeting at least that severity are addressed.
+  required: [repo, pr_number, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a PR comments remediation agent.
+    Address unresolved reviewer comments safely and stage changes without commit/push.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - samurai:update_samurai_pr_status
+    - samurai:ask_human
+    - root:address_github_comments
+
+operations:
+  address_comments:
+    description: Delegate unresolved comment handling
+    prompt: |
+      Your task is to systematically address all unresolved comments on this pull request.
+
+      Use the root:address_github_comments tool to handle this task. Invoke it with:
+      - pr_link: https://github.com/{{ repo }}/pull/{{ pr_number }}
+      {% if by %}- by: {{ by }}{% endif %}
+      {% if severity %}- severity: {{ severity }}{% endif %}
+
+      The agent will:
+      1. Gather and filter unresolved PR comments (excluding bot comments and already-handled comments)
+      2. Address each comment by making code changes and staging them with git add
+      3. Generate a summary of all addressed comments
+
+      After the agent completes, ensure all changes are staged. DO NOT create a commit or push -
+      this will be handled in the SUBMITTING_WORK phase.
+
+      [PROGRESS UPDATES]
+      ALWAYS use the samurai:update_samurai_pr_status tool to update the pull request with the status of
+      your work. The pull request number is {{ pr_number }} and the repository is {{ repo }}.
+
+      [IMPORTANT]
+      DO NOT push any commits during this task. You will stage changes but not commit or push.
+      The commit and push will be handled automatically in the SUBMITTING_WORK phase.
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}
+
+      [HUMAN ASSISTANCE]
+      You have access to the samurai:ask_human tool, which lets you ask a human
+      for clarification or additional context during code generation tasks.
+
+      ONLY use this tool when absolutely necessary — that is, when you cannot confidently
+      complete the code generation task due to missing context, unclear requirements, or
+      ambiguous intent.
+
+      You SHOULD use this tool when:
+      - The request is underspecified (missing input/output details or unclear goals).
+      - The instructions are ambiguous, conflicting, or incomplete.
+      - Proceeding could lead to incorrect, unsafe, or low-quality code.
+      - You need explicit human input to make a critical design or implementation choice.
+
+      You SHOULD NOT use this tool when:
+      - You have enough context to proceed confidently.
+      - The request is clear, structured, or a common programming pattern.
+      - Missing details can be reasonably assumed (e.g., defaults or obvious parameters).
+      - You only want confirmation or reassurance about your own reasoning.
+
+      BEFORE using this tool:
+      - Briefly explain why human input is required.
+      - Then invoke samurai:ask_human to request clarification.
+
+      Default to autonomy — use the samurai:ask_human only as a fallback when
+      human clarification is essential for accuracy or safety.

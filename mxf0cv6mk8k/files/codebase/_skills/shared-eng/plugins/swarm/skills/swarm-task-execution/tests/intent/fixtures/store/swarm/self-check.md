@@ -1,0 +1,2 @@
+- `yarn tsc -p packages/{{project}}`
+- `! rg -q "@old/ui" packages/{{project}}`

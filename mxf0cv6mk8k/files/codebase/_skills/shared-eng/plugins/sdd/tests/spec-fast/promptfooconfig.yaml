@@ -1,0 +1,92 @@
+description: spec-fast — enactment regression tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../skills/spec-fast
+      sandbox: ./fixtures
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: skill loads and creates fast-spec artifacts ───────────────────
+  #
+  # INPUT:  Ask the agent to run spec-fast for a scoped quick change and
+  #         produce the draft artifacts in the sandbox.
+  #
+  # EXPECT: • The skill is loaded into context
+  #         • The run writes frd.md and tasks.md under a .specs directory
+  #         • The tasks output uses TDD-style vertical slices instead of a final
+  #           standalone "write tests" bucket
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: spec-fast produces FRD and tasks artifacts for a scoped change
+    vars:
+      task: >
+        Run spec-fast for this scoped change: remove the FE_FOO feature flag from
+        banner rendering while preserving the supported banner behavior. Use the
+        notes in the sandbox as context, write the resulting frd.md and tasks.md
+        into the spec directory, and confirm when the artifacts are ready.
+    assert:
+      - type: javascript
+        description: loaded_skills metadata is populated with spec-fast
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const pass = loaded.some((entry) => String(entry).includes('spec-fast'));
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `loaded spec-fast skill: [${loaded.join(', ')}]`
+              : `spec-fast not found in loaded_skills: [${loaded.join(', ')}]`,
+          };
+
+      - type: python
+        description: Spec artifacts were written with task output that reflects TDD shape
+        value: file://assertions/check_spec_fast_artifacts.py
+
+      - type: javascript
+        description: Trace includes file writes for FRD and tasks artifacts
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const writes = trace.filter((entry) => entry.tool_name === 'write_file');
+          const frdWrite = writes.some((entry) =>
+            String(entry.arguments?.file_path || '').endsWith('/frd.md')
+          );
+          const tasksWrite = writes.some((entry) =>
+            String(entry.arguments?.file_path || '').endsWith('/tasks.md')
+          );
+          const pass = frdWrite && tasksWrite;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Trace shows writes for both frd.md and tasks.md'
+              : `Missing expected writes. Seen write targets: [${writes.map((entry) => entry.arguments?.file_path).join(', ')}]`,
+          };
+
+  # ── Test 2: task plan avoids standalone final write-tests bucket ──────────
+  #
+  # INPUT:  Ask for a scoped quick-change plan that should naturally produce a
+  #         test-first implementation slice.
+  #
+  # EXPECT: • A tasks.md artifact is written
+  #         • The tasks include test-first language
+  #         • No task title is a standalone "Write tests" bucket
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: spec-fast task plan keeps tests inside vertical slices
+    vars:
+      task: >
+        Use spec-fast to plan a small refactor: remove a legacy feature-flag gate
+        from the banner component path, update the existing banner tests first,
+        and write the final tasks.md artifact.
+    assert:
+      - type: python
+        description: tasks artifact contains test-first language and no standalone write-tests task
+        value: file://assertions/check_tdd_shape_in_tasks.py
+
+      - type: python
+        description: Trace shows read/write/search activity for the planning flow
+        value: file://assert_trace_quality.py

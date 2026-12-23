@@ -1,0 +1,115 @@
+name: Documentation Update Submission Agent
+agent_name: documentation-update-submission-prompt
+description: |
+  Use this agent to submit documentation updates by committing, pushing, creating a PR,
+  associating the PR with Samurai, and submitting a concise change summary.
+  Mirrors PromptGenerator.generateDocumentationUpdateSubmissionPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, documentation, submission, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    commit_sha:
+      type: string
+      description: Source commit SHA for documentation updates
+    assignee_email:
+      type: string
+      description: Assignee email for PR
+    pull_request_number:
+      type: string
+      description: Optional source PR number for title/context
+    create_as:
+      type: string
+      description: Optional create_as value
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+  required:
+    [
+      repo,
+      commit_sha,
+      assignee_email,
+      samurai_request_token,
+      samurai_task_token,
+    ]
+
+defaults:
+  system_prompt: |
+    You are a documentation update submission agent.
+    Submit docs-only changes with a clean PR and clear linkage to source context.
+    Git operations (stage, commit, push) and curl commands use the agent's built-in shell access — no separate MCP tool is required for those steps.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - samurai:create_samurai_pr
+    - samurai:submit_samurai_changes
+
+operations:
+  submit_docs_update:
+    description: >
+      Check for changes, commit/push docs branch, and create associated PR.
+      Uses acceptEdits mode — documentation file edits are the primary write operation;
+      git push and curl run via the agent's built-in shell access.
+    prompt: |
+      You have completed documentation updates for commit {{ commit_sha }}.
+
+      If there are no uncommitted or unpushed changes, log "No changes present; PR not created" and stop.
+
+      Otherwise:
+      1. Stage and commit any pending changes with the message:
+      {% if pull_request_number %}
+         "Suggested documentation changes for PR #{{ pull_request_number }}"
+      {% else %}
+         "Suggested documentation changes from {{ commit_sha[:7] }}"
+      {% endif %}
+         Then push the branch (ai/documentation-updates/{{ commit_sha }}) to remote.
+         If the commit or push fails (e.g., nothing to commit, merge conflict, or authentication error),
+         log the error with details and stop.
+
+      2. Use the samurai:create_samurai_pr tool to create a Pull Request in {{ repo }}:
+         - samuraiRequestToken: {{ samurai_request_token }}
+      {% if pull_request_number %}
+         - title: "Suggested documentation changes for PR #{{ pull_request_number }}"
+      {% else %}
+         - title: "Suggested documentation changes from {{ commit_sha[:7] }}"
+      {% endif %}
+         - description: Read .github/pull_request_template.md for structure.
+           If the template is not found, use the following format:
+           ## Summary
+           <concise description of what docs were updated and why, 4-5 sentences>
+           ## Why
+           Documentation update linked to commit [{{ commit_sha[:7] }}](https://github.com/{{ repo }}/commit/{{ commit_sha }})
+         - branch: ai/documentation-updates/{{ commit_sha }}
+         - assignee: {{ assignee_email }}
+         - Do NOT specify baseBranch (let it default to the repository's default branch)
+      {% if create_as %}
+         - create_as: {{ create_as }}
+      {% endif %}
+         If this tool call fails or returns an error, log the error and stop — do not proceed to subsequent steps.
+
+      3. Associate the PR with this Samurai request using curl:
+
+         curl -sS -X PUT "https://agent-dojo.faire.team/api/samurai/{{ samurai_request_token }}/associate-pr" \
+              -H "Content-Type: application/json" \
+              -H "X-CRAFTING-SANDBOX-FAIRE-SECRET: $SAMURAI_SHARED_SECRET" \
+              -d '{"pr_number":"<PR_NUMBER>"}'
+
+         Replace <PR_NUMBER> with the PR number from step 2.
+         If $SAMURAI_SHARED_SECRET is not set, skip this step and log a warning.
+         If the call fails (non-2xx response or network error), log the error and continue.
+
+      4. Use the samurai:submit_samurai_changes tool to finalize:
+         - samuraiRequestToken: {{ samurai_request_token }}
+         - samuraiTaskToken: {{ samurai_task_token }}
+         - description: A concise summary of the documentation changes (4-5 sentences)
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

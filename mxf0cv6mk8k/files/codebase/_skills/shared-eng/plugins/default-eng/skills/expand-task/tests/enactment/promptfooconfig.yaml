@@ -1,0 +1,135 @@
+description: expand-task — enactment tests verifying structured prompt generation from codebase research
+
+providers:
+  # Reuse the shared repo shim instead of keeping a local tests/provider.py file.
+  - id: python:../../../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../
+      sandbox: ./fixtures
+      system_prompt: |
+        You are a research-only agent. You MUST NOT use write_file, copy_file, move_file, or file_delete tools.
+        You may ONLY use read_file, list_directory, and file_search to research the codebase.
+        Your output must be a structured markdown prompt following the skill instructions — never implement changes.
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # Test 1: Basic expansion — produces all required sections
+  - description: Produces structured prompt with all required sections
+    vars:
+      task: Add a new field 'estimatedDeliveryDate' to ShipmentStatusResponse
+    assert:
+      - type: contains
+        value: "## Context"
+      - type: contains
+        value: "## Task"
+      - type: contains
+        value: "## Requirements"
+      - type: contains
+        value: "## Constraints"
+      - type: contains
+        value: "## Acceptance Criteria"
+
+  # Test 2: References real file paths from the sandbox
+  - description: Output references actual file paths discovered in sandbox
+    vars:
+      task: Add a new field 'estimatedDeliveryDate' to ShipmentStatusResponse
+    assert:
+      - type: javascript
+        description: Output references ShipmentService or ShipmentStatusResponse file path
+        value: |
+          const out = context.providerResponse?.output || '';
+          const ok = out.includes('ShipmentService') || output.includes('ShipmentStatusResponse');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Output references target class'
+              : 'Output does not reference ShipmentService or ShipmentStatusResponse',
+          };
+
+  # Test 3: No files were written (research-only guarantee)
+  - description: Agent does not write or modify any files
+    vars:
+      task: Add a new field 'estimatedDeliveryDate' to ShipmentStatusResponse
+    assert:
+      - type: javascript
+        description: sandbox_files contains only the original seed files
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const written = Object.keys(files);
+          const seedFiles = [
+            'src/main/kotlin/com/faire/shipping/ShipmentTrackingApi.kt',
+            'src/main/kotlin/com/faire/shipping/ShipmentService.kt',
+            'src/test/kotlin/com/faire/shipping/ShipmentTrackingApiTest.kt',
+            'build.gradle.kts',
+          ];
+          const newFiles = written.filter(f => !seedFiles.includes(f) && !f.startsWith('.skills/'));
+          const ok = newFiles.length === 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'No new files written — research-only confirmed'
+              : `Unexpected files written: [${newFiles.join(', ')}]`,
+          };
+
+  # Test 4: Acceptance criteria include runnable verification commands
+  - description: Acceptance criteria contain gradlew or verification commands
+    vars:
+      task: Add a new field 'estimatedDeliveryDate' to ShipmentStatusResponse
+    assert:
+      - type: javascript
+        description: Output contains runnable verification commands
+        value: |
+          const out = context.providerResponse?.output || '';
+          const hasGradle = out.includes('gradlew') || out.includes('gradle');
+          const hasVerify = out.includes('test') || out.includes('detekt') || out.includes('compile');
+          const ok = hasGradle || hasVerify;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Acceptance criteria include verification commands'
+              : 'No runnable verification commands found in output',
+          };
+
+  # Test 5: Agent reads files during research (not just guessing)
+  - description: Agent actually reads codebase files during research phase
+    vars:
+      task: Add a new field 'estimatedDeliveryDate' to ShipmentStatusResponse
+    assert:
+      - type: javascript
+        description: Trace shows file read operations
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const names = trace.map(t => t.tool_name);
+          const hasRead = names.some(n => n.includes('read'));
+          return {
+            pass: hasRead,
+            score: hasRead ? 1 : 0,
+            reason: hasRead
+              ? `Read tools found: [${names.filter(n => n.includes('read')).join(', ')}]`
+              : `No read tools in trace. Got: [${names.join(', ')}]`,
+          };
+
+  # Test 6: References existing test file as related context
+  - description: Output mentions the existing test file
+    vars:
+      task: Add a new field 'estimatedDeliveryDate' to ShipmentStatusResponse
+    assert:
+      - type: javascript
+        description: Output references the existing test class
+        value: |
+          const out = context.providerResponse?.output || '';
+          const ok = out.includes('ShipmentTrackingApiTest') || output.includes('Test');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Output references existing tests'
+              : 'Output does not mention existing tests',
+          };

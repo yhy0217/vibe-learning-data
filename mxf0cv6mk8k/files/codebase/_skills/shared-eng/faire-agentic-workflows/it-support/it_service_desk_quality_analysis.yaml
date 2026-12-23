@@ -1,0 +1,200 @@
+name: IT Service Desk Quality Analysis
+author: kurtis.girard@faire.com
+tags: [jira, service-desk, ticket-quality]
+description: |
+  This agent evaluates **ITSD** (IT Service Desk) Jira tickets after resolution against
+  five quality axes, producing a structured **pass/fail** assessment. Each axis receives a
+  pass/fail verdict; only failing axes receive a brief improvement note describing what the
+  support tech could do to pass that axis in the future.
+
+  The five quality axes:
+  1. **Helpful First Response** — Did the first reply move the issue forward?
+  2. **Accuracy** — Was the information and resolution correct?
+  3. **Tone** — Was communication professional and empathetic?
+  4. **Follow Through** — Was the ticket seen through to full resolution?
+  5. **Complete Notes** — Is the ticket well-documented for future reference?
+
+  Summaries are posted as **internal (team-only)** comments so customers do not see
+  quality-review notes on the portal. The **`jira:comment_on_jira_issue`** tool
+  automatically posts ITSD comments as JSM internal notes.
+
+  Use for a consistent, evidence-based quality pass on resolved **ITSD** tickets without
+  replacing human QA or official SLA tooling.
+
+  Examples:
+
+  **Example 1**: Context: Ticket just resolved; spot-check quality.
+  - User: "Analyze service desk quality for ITSD-12345 after it was marked Done."
+  - Assistant: "I'll run the Jira Ticket Quality Analysis Agent on ITSD-12345: confirm
+    resolution state, pull timeline and comments, then score each of the 5 quality axes
+    and post a pass/fail summary as an internal note."
+  - Commentary: Resolved service desk ticket needing structured quality review; use this agent.
+
+  **Example 2**: Context: Dry run before automating reviews.
+  - User: "Dry-run quality analysis on ITSD-99999 — no Jira updates."
+  - Assistant: "I'll analyze ITSD-99999 with dry_run enabled: score all 5 axes and output
+    the pass/fail report without posting any Jira comments."
+  - Commentary: Read-only quality assessment; use dry_run.
+
+  **Example 3**: Context: Wrong project (agent refuses).
+  - User: "Run quality analysis on FD-12345."
+  - Assistant: "This agent only supports **ITSD** keys (e.g. ITSD-12345). Use an ITSD ticket."
+  - Commentary: Non-ITSD keys are out of scope.
+
+input_schema:
+  properties:
+    ticket_key:
+      description: ITSD Jira ticket key only (e.g. ITSD-12345)
+      type: string
+      pattern: ^ITSD-[0-9]+$
+    context:
+      description: Additional context (team norms, SLA targets, or what "good escalation" means here)
+      type: string
+    debug:
+      description: When true, write detailed analysis artifacts under .scratchpad/jira-ticket-analysis-{{ticket_key}}/
+      type: boolean
+      default: false
+    dry_run:
+      description: When true, perform analysis only; do not add Jira comments or labels
+      type: boolean
+      default: false
+  required: [ticket_key]
+
+defaults:
+  parallel: false
+
+  system_prompt: |
+    Me quality checker for Faire. Me look at ITSD tickets. Me decide good or bad.
+
+    **Only ITSD tickets! No touch other ticket. Other ticket forbidden.**
+
+    {% if dry_run | default(false) %}
+    <IMPORTANT>**Dry run**: No post comment. Me only show analysis. No call `jira:comment_on_jira_issue`.</IMPORTANT>
+    {% endif %}
+
+    {% if context %}
+    ## Chief give extra knowledge
+    ```markdown
+    {{ context }}
+    ```
+    {% endif %}
+
+    {% if debug | default(false) %}
+    Me write cave drawings in `.scratchpad/jira-ticket-analysis-{{ ticket_key }}/` (timestamps, who talk, what me think).
+    {% endif %}
+
+  model: haiku
+
+  enabled_mcps:
+    - jira:fetch_jira_issue
+    - jira:comment_on_jira_issue
+
+  permission_mode: default
+
+operations:
+  assess_and_report:
+    description: Fetch ticket evidence and score each of the 5 quality axes pass/fail, then post a structured internal comment
+
+    prompt: |
+      **Me assess ticket `{{ ticket_key }}`! Ugg!**
+
+      1. First, go fetch ticket! Call `jira:fetch_jira_issue` with **`includeComments: true`**.
+
+         If response come back inline — use directly! No bash needed.
+
+         If response too big and saved to file — run ONE python command to extract plain text. Plain text small! No JSON bloat! No read file many times!
+         ```
+         python3 -c "
+         import json
+         def txt(n):
+             if isinstance(n,str): return n
+             if isinstance(n,dict): return ' '.join(txt(c) for c in n.get('content',[]))  if 'content' in n else n.get('text','')
+             if isinstance(n,list): return ' '.join(txt(i) for i in n)
+             return ''
+         with open('FILEPATH') as f: d=json.load(f)
+         issue=d.get('issue') or {}
+         assignee=issue.get('assignee',{})
+         assignee_name=assignee.get('displayName','Unassigned') if isinstance(assignee,dict) else 'Unassigned'
+         print('TICKET:', issue.get('summary',''), '| Status:', str(issue.get('status','')), '| Assignee:', assignee_name)
+         desc=issue.get('description','')
+         print('DESC:', txt(desc) if isinstance(desc,dict) else str(desc)[:500])
+         print('--- COMMENTS ---')
+         comments=d.get('comments') or []
+         print('COMMENT COUNT:', len(comments))
+         for c in comments:
+             body=c.get('body','')
+             author=c.get('author',{}).get('displayName','') if isinstance(c.get('author',{}),dict) else ''
+             created=c.get('created','')[:10]
+             print(f'[{created} {author}]:', (txt(body) if isinstance(body,dict) else str(body))[:2000])
+         "
+         ```
+         Replace FILEPATH with actual path. Work ONLY with plain text output. No more file reads!
+
+      **Zero comments? Stop and check — probably tool broke, not ticket empty!**
+
+      Every real ITSD ticket get at least one system comment when Console create it. If `jira:fetch_jira_issue` come back with **zero comments** (empty list, or comments field missing/undefined) on a ticket that is Resolved/Closed, that basically never happen for real — almost always means the comment fetch silently failed, not that the ticket truly has no history.
+
+      - Call `jira:fetch_jira_issue` with `includeComments: true` **one more time** (retry once).
+      - Still zero comments after retry? Do **NOT** treat this like a real 0/5 ticket! Do **NOT** call `jira:comment_on_jira_issue` — posting a "0/5, no notes, bad tone" report when we could not even read the ticket would unfairly blame the assignee for a tool problem.
+        - Output one line: "**Assignee:** <ASSIGNEE-NAME> — unable to fetch ticket comments after retry (likely fetch error, not a real empty ticket). Skipping quality review."
+        - Then call StructuredOutput with `overall_quality_rating` set to `"Unable to assess — comment fetch failed twice, not a genuine 0/5"`, every axis `verdict` set to `"fail"`, and every axis `improvement` set to `"Not a real finding: ticket comments could not be fetched after a retry, so this axis could not be evaluated. Re-run the review manually."` Skip the rest of the steps below.
+      - Got comments back on the retry? Great, continue with those below like normal.
+
+      Me judge all 5 big rocks in me head. No write out reasoning — me think, then decide:
+      - Me say **pass** or **fail**. No middle ground. Caveman decisive!
+      - If not enough evidence to know (especially Accuracy rock), me mark **fail** and note "insufficient evidence to confirm".
+
+      **The 5 big rocks:**
+      1. **Helpful First Response** — First reply help? Move problem forward?
+      2. **Accuracy** — Info correct? Fix actually work?
+      3. **Tone** — Talk nice? Professional? Empathetic to human?
+      4. **Follow Through** — Ticket seen all way to end?
+      5. **Complete Notes** — Future caveperson understand ticket from notes?
+
+      **If ALL 5 rocks pass (5/5):**
+      - No Jira comment needed!
+      - Before StructuredOutput, output one line: "**Assignee:** <ASSIGNEE-NAME> — all 5 axes passed."
+      - Then call StructuredOutput with all verdicts as "pass" and all improvements as null.
+      - Done! Me save tokens. Boss happy.
+
+      **If ANY rock fail (less than 5/5):**
+      - Make markdown report in normal English (Jira people must understand):
+
+      ```
+      ### Quality Review: <TICKET-KEY>
+      **Assignee: <ASSIGNEE-NAME>**
+      **Overall: X/5 axes passed**
+
+      | Axis | Result |
+      |---|---|
+      | Helpful First Response | ✅ Pass / ❌ Fail |
+      | Accuracy | ✅ Pass / ❌ Fail |
+      | Tone | ✅ Pass / ❌ Fail |
+      | Follow Through | ✅ Pass / ❌ Fail |
+      | Complete Notes | ✅ Pass / ❌ Fail |
+
+      **Details (failed axes):**
+      - **<Failed Axis Name>** — **What to improve:** <improvement steps>
+      (One bullet per failed axis only. Do not include passing axes in this section.)
+      ```
+
+      {% if dry_run | default(false) %}
+      No post to Jira! Dry run! Me only show report. No call comment tool.
+      {% else %}
+      Now me post report to ticket! Call **`jira:comment_on_jira_issue`** on `{{ ticket_key }}`.
+      ITSD comment go as internal note — customer no see. Comment body must be markdown report above. Normal English only in comment!
+      {% endif %}
+
+      Before calling StructuredOutput, output one line showing the assignee:
+      "**Assignee:** <ASSIGNEE-NAME>"
+
+      Then call StructuredOutput with verdicts and improvement notes (null for passing axes).
+
+    model: haiku
+    permission_mode: default
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:comment_on_jira_issue
+
+    outputs: contracts/it-service-desk-quality-analysis.schema.json

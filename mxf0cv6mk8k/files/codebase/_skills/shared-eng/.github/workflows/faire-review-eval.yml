@@ -1,0 +1,36 @@
+# Faire Review eval — start Buildkite from a PR comment
+#
+# Comment `/faire-review-eval [<corpus> | corpus=<name>] [shards=<n>]
+# [timeout=<minutes>]` on a PR. A bare corpus must come first; the key=value
+# tokens can be in any order. `shards` sets EVAL_SHARD_COUNT and `timeout` sets
+# the eval-shard step timeout (EVAL_SHARD_TIMEOUT_MINUTES). Unset values keep
+# the pipeline defaults.
+# GitHub Actions checks write access, starts
+# `dev/shared-eng/faire-review-eval` through the Buildkite API, and posts the
+# build URL on the PR.
+#
+# GitHub always runs `issue_comment` from the default branch. This workflow
+# only works after it is merged to main.
+
+name: Faire Review eval
+
+permissions:
+  contents: read
+  issues: write
+  # PR conversation comments use the issues comments API, but GITHUB_TOKEN
+  # treats them as pull-request resources. pull-requests: read yields 403
+  # "Resource not accessible by integration" on the reaction POST.
+  pull-requests: write
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  trigger:
+    uses: ./.github/workflows/faire-review-eval-trigger.yml
+    with:
+      default_corpus: corpus/manifest.golden.backend.v2.slice-40.json
+      pipeline: dev-shared-eng-faire-review-eval
+    secrets:
+      buildkite_api_token: ${{ secrets.BUILDKITE_API_TOKEN }}

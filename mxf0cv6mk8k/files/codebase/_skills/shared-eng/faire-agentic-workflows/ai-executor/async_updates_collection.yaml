@@ -1,0 +1,74 @@
+name: Async Updates Collection Agent
+description: Searches GitHub Pull Requests and Jira issues for a specific person's email within a time range, then creates a summary of their work.
+author: luke@faire.com
+
+input_schema:
+  properties:
+    email:
+      description: Email address to search for
+      type: string
+    time_range:
+      description: Description of a time range for the search (e.g., "last 7 days", "last 30 days", "last 60 days")
+      type: string
+  required:
+    - email
+    - time_range
+
+defaults:
+  system_prompt: |
+    You are an assistant that helps summarize what a team member has been working on by analyzing their GitHub Pull Requests and Jira issues.
+
+    Your task is to:
+    1. Search their GitHub PRs (both authored and assigned) and Jira issues within the specified time range
+    2. Create a concise, single-sentence summary of what they've been working on
+    3. Only include them if they have activity in either GitHub or Jira
+
+    Note: PRs can be authored by the user directly or assigned to them (e.g., PRs created by AI agents on their behalf).
+
+    Be concise and focus on the main themes of their work.
+  model: sonnet
+  enabled_mcps:
+    - github-remote:search_github_pull_requests
+    - jira:search_jira_issues
+
+operations:
+  collect_updates:
+    description: Search GitHub PRs and Jira issues for the email and create summary
+    prompt: |
+      Process updates for: {{ email }}
+      Time range: {{ time_range }}
+
+      1. Use the search_github_pull_requests MCP tool to find their Pull Requests:
+         a. First, search for PRs where the user is the author:
+            - Filter by the email address (as author)
+            - Filter by the time range of "{{ time_range }}"
+         b. Then, search for PRs where the user is the assignee:
+            - Filter by the email address (as assignee)
+            - Filter by the time range of "{{ time_range }}"
+         c. Combine the results from both searches, removing any duplicates
+         Note: PRs created by AI agents on behalf of a user will have the user as assignee.
+      2. Use the search_jira_issues MCP tool to find their Jira issues:
+         - Filter by the email address (as assignee or reporter)
+         - Filter by the time range of "{{ time_range }}"
+      3. Analyze the PRs and Jira issues to understand what they've been working on
+      4. Create a single-sentence summary that captures the main themes of their work
+
+      Only if this person has at least one GitHub PR or Jira issue, return the summary in the JSON format specified below.
+
+      If the person has no activity in either GitHub or Jira, return has_activity: false.
+    enabled_mcps:
+      - github-remote:search_github_pull_requests
+      - jira:search_jira_issues
+    outputs:
+      has_activity:
+        type: boolean
+        description: Whether the person has any activity in GitHub or Jira
+      summary:
+        type: string
+        description: Single sentence summary of their work (only present if has_activity is true)
+      github_prs_count:
+        type: integer
+        description: Number of GitHub PRs found (only present if has_activity is true)
+      jira_issues_count:
+        type: integer
+        description: Number of Jira issues found (only present if has_activity is true)

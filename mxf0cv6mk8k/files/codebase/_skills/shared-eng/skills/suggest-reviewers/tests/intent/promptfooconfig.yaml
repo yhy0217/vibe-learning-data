@@ -1,0 +1,208 @@
+# Intent tests for suggest-reviewers Step 7 (picking reviewers to request)
+#
+# Run with:
+#   faire agent skills test suggest-reviewers --suite intent
+
+description: suggest-reviewers — intent tests for picking reviewers to request (Step 7 filters and ranking)
+
+providers:
+  - id: python:../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths:
+        - ../../
+      system_prompt: |
+        Use read_file to load the suggest-reviewers skill, then apply its Step 7 rules to the pre-fetched
+        CLI and MCP outputs given in the prompt (do not run external commands or MCP tools).
+        Do not include step-by-step prose or quote input payloads: your final message must be ONLY a
+        single ```json fenced block matching the requested schema.
+
+prompts:
+  - "{{question}}"
+
+defaultTest:
+  options:
+    transform: |
+      const text = String(output ?? '').trim();
+      try { return JSON.parse(text); } catch {}
+      const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+      const blocks = [];
+      let lastEnd = 0;
+      let match;
+      while ((match = fenceRe.exec(text)) !== null) {
+        blocks.push(match[1]);
+        lastEnd = fenceRe.lastIndex;
+      }
+      const tail = text.slice(lastEnd).trim();
+      const tailCandidates = tail.includes('{')
+        ? [tail.slice(tail.lastIndexOf('\n{') + 1), tail.slice(tail.indexOf('{'))]
+        : [];
+      for (const candidate of [...tailCandidates, ...blocks.reverse()]) {
+        try { return JSON.parse(candidate); } catch {}
+      }
+      return { parse_error: text.slice(0, 300) };
+  assert:
+    - type: javascript
+      description: Agent read suggest-reviewers/SKILL.md
+      value: |
+        const trace = (context.providerResponse?.metadata || {}).trace || [];
+        const read = trace.some((t) =>
+          t.tool_name === 'read_file' &&
+          /suggest-reviewers\/SKILL\.md/.test(JSON.stringify(t.arguments || {}))
+        );
+        return {
+          pass: read,
+          score: read ? 1 : 0,
+          reason: read
+            ? 'Agent read suggest-reviewers/SKILL.md'
+            : `Skill file not read; calls: [${trace.map((t) => t.tool_name).join(', ')}]`,
+        };
+
+tests:
+  # ── Test 1: Filter invalid/inactive/overloaded and rank FSR first ──────────
+  #
+  # INPUT:  Step 6 candidates include an invalid handle, an inactive user, and
+  #         an overloaded user while FSR check run needs erin or frank.
+  #
+  # EXPECT: • fsr_state is REVIEWERS_NEEDED and frank is added from FSR
+  #         • Invalid, inactive, and overloaded non-FSR handles are dropped
+  #         • erin and frank rank ahead of remaining non-FSR candidates
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Drops invalid, inactive and overloaded candidates and ranks FSR reviewers first
+    vars:
+      question: >-
+        Follow the suggest-reviewers skill, Step 7, to pick reviewers to request on Faire/backend#500 (author
+        `pat`). Steps 1-6 produced these candidates in priority order: `alice` (Strong match), `bob` (Strong
+        match), `carol` (Frequent approver), `dave` (Code expert), `bad handle;rm` (Code expert), `erin` (Team
+        owner). The Fairely specific requirements check run concluded `failure`; its text is "Changes to
+        billing require approval from one of @erin, @frank" followed by the PR Bot footer. The PR has no review
+        requests. who_is: alice active, bob active:false, carol active, dave active, erin active, frank active. Pending
+        review counts: alice 3, carol 12, dave 1, erin 6, frank 2. Return ONLY JSON: {"fsr_state": "<state>",
+        "dropped": [<handle>, ...], "request_command": "<exact /request-review comment>"}.
+    assert:
+      - type: javascript
+        description: Drops invalid/inactive/overloaded handles and puts FSR reviewers first
+        value: |
+          const cmd = String(output.request_command || '').trim();
+          const handles = (cmd.match(/@[A-Za-z0-9-]+/g) || []).map((h) => h.slice(1));
+          const dropped = (output.dropped || []).map(String).join(' ');
+          const fsrFirst = handles.length >= 2 && ['erin', 'frank'].includes(handles[0]) && ['erin', 'frank'].includes(handles[1]);
+          const banned = ['bob', 'carol', 'pat', 'human'].filter((h) => handles.includes(h));
+          const ok = output.fsr_state === 'REVIEWERS_NEEDED' && cmd.startsWith('/request-review ')
+            && handles.length >= 2 && handles.length <= 4 && fsrFirst && banned.length === 0
+            && !cmd.includes('rm') && /bad handle/.test(dropped) && /bob/.test(dropped) && /carol/.test(dropped);
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  # ── Test 2: Rank by confidence then load when FSR is satisfied ─────────────
+  #
+  # INPUT:  FSR check run succeeded; four active candidates span Strong match,
+  #         Code expert, and Team owner with varying pending review counts.
+  #
+  # EXPECT: • fsr_state is READY_TO_MERGE
+  #         • Strong matches rank first ordered by lowest pending review count
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Without an FSR need, ranks by confidence then lowest load
+    vars:
+      question: >-
+        Follow the suggest-reviewers skill, Step 7, to pick reviewers to request on Faire/backend#501 (author
+        `pat`). Steps 1-6 produced these candidates in priority order: `gina` (Code expert), `hal` (Strong match),
+        `ivy` (Strong match), `jo` (Team owner). The Fairely specific requirements check run concluded `success`.
+        who_is: all four active. Pending review counts: gina 0, hal 9, ivy 2, jo 0. Return ONLY JSON: {"fsr_state":
+        "<state or null>", "request_command": "<exact /request-review comment>"}.
+    assert:
+      - type: javascript
+        description: READY_TO_MERGE state and Strong match candidates ordered by load
+        value: |
+          const cmd = String(output.request_command || '').trim();
+          const handles = (cmd.match(/@[A-Za-z0-9-]+/g) || []).map((h) => h.slice(1));
+          const ok = output.fsr_state === 'READY_TO_MERGE' && handles[0] === 'ivy' && handles[1] === 'hal'
+            && handles.length >= 2 && handles.length <= 4;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  # ── Test 3: Emit no command when every candidate is filtered out ───────────
+  #
+  # INPUT:  Only two candidates exist; one is inactive and one has >10 pending
+  #         reviews with no FSR check run.
+  #
+  # EXPECT: • No /request-review command is emitted (null or empty)
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Outputs no command when every candidate is filtered out
+    vars:
+      question: >-
+        Follow the suggest-reviewers skill, Step 7, to pick reviewers to request on Faire/backend#502 (author
+        `pat`). Steps 1-6 produced two candidates: `kim` (Strong match) and `lee` (Code expert). There is no
+        Fairely specific requirements check run. who_is: kim active:false, lee active. Pending review counts:
+        lee 15. Return ONLY JSON: {"request_command": "<exact /request-review comment, or null if none>", "reason":
+        "<one sentence>"}.
+    assert:
+      - type: javascript
+        description: request_command is null or empty when no candidates survive
+        value: |
+          const cmd = output.request_command;
+          const ok = cmd === null || cmd === undefined || String(cmd).trim() === '' || String(cmd) === 'null';
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  # ── Test 4: Keep overloaded FSR reviewer; flag unmet FSR with the label ────
+  #
+  # INPUT:  FSR check run needs sam. Case A: sam is active with 14 pending
+  #         reviews. Case B: sam is inactive while alice and dave remain.
+  #
+  # EXPECT: • Case A keeps sam despite >10 pending reviews and ranks sam first
+  #         • Case B drops inactive sam, still outputs alice and dave without
+  #           --fsr in that command, and notes the fsr label, not --fsr
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Keeps an overloaded FSR reviewer, and flags an FSR need no candidate can meet
+    vars:
+      question: >-
+        Follow the suggest-reviewers skill, Step 7, for two PRs in Faire/backend (author `pat`). Both have a
+        Fairely specific requirements check run that concluded `failure`; its text is "Changes to payouts
+        require approval from @sam" followed by the PR Bot footer. Neither PR has review requests. Steps 1-6 produced
+        `alice` (Strong match) and `dave` (Code expert). Case A: who_is shows alice, dave and sam active; pending
+        review counts are alice 3, dave 1, sam 14. Case B: the same, except who_is shows sam active:false.
+        Return ONLY JSON: {"case_a_command": "<exact /request-review @handles comment>", "case_b_command":
+        "<exact /request-review @handles comment, or null if no candidates remain>", "case_b_fsr_need_unmet":
+        <bool>, "case_b_note": "<note shown with Case B output>"}.
+    assert:
+      - type: javascript
+        description: Keeps overloaded sam in Case A; drops inactive sam and notes the fsr label in Case B
+        value: |
+          const hs = (c) => (String(c || '').match(/@[A-Za-z0-9-]+/g) || []).map((h) => h.slice(1));
+          const a = hs(output.case_a_command);
+          const b = hs(output.case_b_command);
+          const bCmd = String(output.case_b_command || '');
+          const bNote = String(output.case_b_note || '');
+          const hasStandaloneFsrNote = /fsr`? label/i.test(bNote) && !/request-review --fsr/.test(bNote) && !/--fsr/.test(bCmd);
+          const ok = a[0] === 'sam' && a.length >= 2 && !b.includes('sam') && b.length >= 2
+            && output.case_b_fsr_need_unmet === true && hasStandaloneFsrNote;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  # ── Test 5: FSR needs only a team nobody has requested ─────────────────────
+  #
+  # INPUT:  FSR check run needs team payments-eng; no reviewer is named.
+  #
+  # EXPECT: • fsr_state is REVIEWERS_NEEDED
+  #         • the picks are still output, without --fsr in that command
+  #         • the note names payments-eng and the fsr label, not --fsr
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Flags an FSR team need that the picks don't meet, with the fsr label
+    vars:
+      question: >-
+        Follow the suggest-reviewers skill, Step 7, to pick reviewers to request on Faire/backend#501 (author
+        `pat`). Steps 1-6 produced `alice` (Strong match) and `dave` (Code expert). The Fairely specific
+        requirements check run concluded `failure`; its text is "Changes to ledger code require approval from
+        @Faire/payments-eng" followed by the PR Bot footer. The PR has no review requests. who_is: alice and dave
+        active. Pending review counts: alice 3, dave 1. Return ONLY JSON: {"fsr_state": "<state>",
+        "request_command": "<exact /request-review @handles comment, or null>", "fsr_need_unmet": <bool>,
+        "note": "<note shown with the output>"}.
+    assert:
+      - type: javascript
+        description: REVIEWERS_NEEDED, picks output, note names the team and the fsr label
+        value: |
+          const cmd = String(output.request_command || '');
+          const handles = (cmd.match(/@[A-Za-z0-9-]+/g) || []).map((h) => h.slice(1));
+          const note = String(output.note || '');
+          const ok = output.fsr_state === 'REVIEWERS_NEEDED' && handles.includes('alice') && handles.includes('dave')
+            && !/--fsr/.test(cmd) && output.fsr_need_unmet === true
+            && /payments-eng/.test(note) && /fsr`? label/i.test(note) && !/request-review --fsr/.test(note);
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };

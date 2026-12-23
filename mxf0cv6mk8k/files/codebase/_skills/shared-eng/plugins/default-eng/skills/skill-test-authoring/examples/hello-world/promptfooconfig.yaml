@@ -1,0 +1,39 @@
+description: Hello-world example — agent reads a file and writes a summary
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      sandbox: ./fixtures
+
+prompts:
+  - Read greeting.txt and write a one-line summary of its contents to summary.txt.
+
+tests:
+  - description: Agent reads greeting.txt and writes summary.txt
+    assert:
+      - description: summary.txt was written to sandbox
+        type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          return {
+            pass: 'summary.txt' in files,
+            score: 'summary.txt' in files ? 1 : 0,
+            reason: 'summary.txt' in files
+              ? 'summary.txt found in sandbox_files'
+              : 'summary.txt missing — agent may not have written it',
+          };
+      - description: Agent used file tools
+        type: javascript
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const names = trace.map(t => t.tool_name);
+          const hasRead = names.some(n => n.includes('read'));
+          const hasWrite = names.some(n => n.includes('write'));
+          return {
+            pass: hasRead && hasWrite,
+            score: hasRead && hasWrite ? 1 : 0,
+            reason: hasRead && hasWrite
+              ? `Trace has read+write: [${names.join(', ')}]`
+              : `Expected read+write, got: [${names.join(', ')}]`,
+          };

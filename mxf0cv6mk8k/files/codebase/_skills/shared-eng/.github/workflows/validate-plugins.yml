@@ -1,0 +1,148 @@
+# Plugin Manifest Validation
+#
+# Claude Code: validated via `claude plugin validate` (official CLI, installed via npm).
+# Cursor: validated via the official Cursor JSON Schema (cursor-plugin.schema.json).
+
+name: Validate Plugins
+
+permissions:
+  contents: read
+  pull-requests: read
+
+on:
+  pull_request:
+    paths:
+      - plugins/**
+      - plugin-testing/**
+      - .agents/plugins/**
+      - .github/workflows/validate-plugins.yml
+    types: [opened, synchronize, ready_for_review]
+
+  push:
+    branches: [main]
+    paths:
+      - plugins/**
+      - plugin-testing/**
+      - .agents/plugins/**
+      - .github/workflows/validate-plugins.yml
+
+  # Manual trigger
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-plugins:
+    name: Validate Plugin Manifests
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed plugin directories
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          list-files: json
+          filters: |
+            plugins:
+              - 'plugins/**'
+            plugin-testing:
+              - 'plugin-testing/**'
+            codex_plugins:
+              - '.agents/plugins/**'
+
+      - name: Get changed plugin directories
+        id: changed
+        run: |
+          # If plugin-testing framework changed, re-validate all plugins
+          if [ "${{ steps.filter.outputs.plugin-testing }}" == "true" ]; then
+            echo "plugin-testing framework changed, running on all plugins"
+            # Plugins live exactly one level deep under plugins/ (e.g. plugins/sdd/)
+            PLUGINS_LIST=$(find plugins/ -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -u | tr '\n' ' ' | xargs)
+          elif [ "${{ steps.filter.outputs.plugins }}" == "true" ]; then
+            PLUGINS_LIST=$(echo '${{ steps.filter.outputs.plugins_files }}' | \
+              jq -r '.[]' | \
+              sed -E 's|^(plugins/[^/]+)/.*$|\1|' | \
+              sort -u | \
+              tr '\n' ' ' | xargs)
+          else
+            PLUGINS_LIST=""
+          fi
+
+          echo "plugins=$PLUGINS_LIST" >> $GITHUB_OUTPUT
+          echo "Plugin dirs to validate: $PLUGINS_LIST"
+
+      - name: Set up Node.js and cache npm packages
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: plugin-testing/package-lock.json
+
+      - name: Install claude-code CLI
+        run: npm install --prefix plugin-testing/
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        working-directory: plugin-testing
+        run: uv sync
+
+      # Validate marketplace.json files (both Claude and Cursor)
+      - name: Validate marketplace.json files
+        if: |
+          steps.filter.outputs.plugins == 'true' ||
+          steps.filter.outputs.plugin-testing == 'true' ||
+          steps.filter.outputs.codex_plugins == 'true' ||
+          github.event_name == 'push' ||
+          github.event_name == 'workflow_dispatch'
+        run: |
+          REPO_ROOT="$(pwd)"
+          uv run --project plugin-testing python plugin-testing/validate_marketplace.py \
+            --repo-root "${REPO_ROOT}"
+
+      # Claude Code provides an official plugin validate command.
+      - name: Validate Claude plugin manifests
+        if: steps.changed.outputs.plugins != ''
+        run: |
+          set -e
+          for plugin_dir in ${{ steps.changed.outputs.plugins }}; do
+            if [ ! -d "${plugin_dir}" ]; then
+              echo "Skipping ${plugin_dir} (directory deleted)"
+              continue
+            fi
+            echo "Validating Claude plugin: ${plugin_dir}"
+            plugin-testing/node_modules/.bin/claude plugin validate "${plugin_dir}"
+          done
+
+      # Cursor has no official validation CLI — use custom JSON Schema instead.
+      - name: Validate Cursor plugin manifests
+        if: steps.changed.outputs.plugins != ''
+        run: |
+          set -e
+          REPO_ROOT="$(pwd)"
+          for plugin_dir in ${{ steps.changed.outputs.plugins }}; do
+            if [ ! -d "${plugin_dir}" ]; then
+              echo "Skipping ${plugin_dir} (directory deleted)"
+              continue
+            fi
+            echo "Validating Cursor plugin: ${plugin_dir}"
+            uv run --project plugin-testing python plugin-testing/validate_plugin.py \
+              --repo-root "${REPO_ROOT}" \
+              "${plugin_dir}"
+          done
+
+      - name: No plugins to validate
+        if: steps.changed.outputs.plugins == ''
+        run: echo "No plugin files changed, skipping validation"

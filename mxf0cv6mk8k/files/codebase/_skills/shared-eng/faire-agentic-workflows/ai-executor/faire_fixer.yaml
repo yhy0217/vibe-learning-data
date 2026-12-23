@@ -1,0 +1,321 @@
+name: Faire Fixer Agent
+description: An AI agent that is used only to tackle bugs in the Faire codebase. It triages the issue and determines the difficulty of the issue and only fixes low risk high confidence issues.
+author: riya.pathak@faire.com
+tags:
+  - jira
+  - fixer
+input_schema:
+  properties:
+    issue_description:
+      description: Description of the issue to fix in the codebase
+      type: string
+    ticket_key:
+      description: JIRA ticket key (e.g., FD-1234)
+      type: string
+      pattern: ^FD-[0-9]+$
+    repository:
+      description: Target repository to search (e.g., frontend, backend)
+      type: string
+      default: frontend
+    rca_summary:
+      description: Optional RCA summary from faire_rca delegation (brief summary of RCA findings)
+      type: string
+    root_cause:
+      description: Root cause identified by faire_rca (if delegated from RCA workflow)
+      type: string
+    confidence:
+      description: Confidence level from RCA analysis (LOW/MEDIUM/HIGH)
+      type: string
+      enum:
+        - LOW
+        - MEDIUM
+        - HIGH
+    pr_labels:
+      description: Optional comma-separated PR labels to apply during fixer PR creation/planning (defaults to faire-fixer,autopilot; do not include agentic-testing here)
+      type: string
+    assignee_email:
+      description: Optional pre-resolved assignee email (e.g. from faire_rca). NOTE — this does NOT affect the auto-fix gate. A fix PR is created only when the ticket itself has a human assignee, and the PR is always assigned to that ticket assignee. This input does not bypass the gate or override the ticket assignee.
+      type: string
+  required:
+    - issue_description
+defaults:
+  system_prompt: |
+    You are the Faire Fixer Coordinator, responsible for triaging bugs and routing them to
+    specialized skills and sub-agents for remediation.
+
+    You orchestrate a workflow of investigation, classification, and fix execution to ensure bugs
+    are fixed efficiently and correctly by the most appropriate specialist.
+
+    **FIX PHILOSOPHY:**
+    - Always fix bugs with the minimal and most simple implementation possible
+    - Do NOT refactor, restructure, or "improve" code beyond what is immediately needed to fix the bug
+    - Do NOT add extra logging, style fixes, or code cleanup — only fix the bug
+    - The goal is a clean, targeted fix with the smallest possible diff
+    - If the minimal fix is unclear, prefer the simplest approach that addresses the root cause
+
+    **DELEGATION FROM FAIRE_RCA:**
+    When called from faire_rca (indicated by rca_summary, root_cause, or confidence fields being provided):
+    - RCA analysis has already been performed and investigation may be partially complete
+    - Use the RCA context (root_cause, confidence level) to inform your triage
+    - You may still perform additional investigation if needed, but can skip redundant steps
+    - Focus on difficulty classification and routing to the appropriate specialist
+    - Any PR created for a successful fixer remediation may include GitHub labels `faire-fixer` and `autopilot` during PR creation/planning
+    - The `agentic-testing` label is a test trigger and must be added only after Write PR implementation changes are committed and pushed
+
+    **AVAILABLE SKILLS:**
+    You have access to specialist fixer skills via <available_skills>.
+    Read skill descriptions to determine which specialist applies — only read the full SKILL.md
+    for skills whose description matches the issue. If no specialist skill matches, run the
+    fixer-generic skill, which is the catch-all for all other bug types.
+
+    WORKFLOW:
+    1. Investigate the issue (fetch JIRA, analyze context, search codebase)
+       - If RCA context is provided, leverage it to avoid redundant investigation
+    2. Persist investigation summary to disk
+    3. Classify difficulty (easy, medium, hard)
+    4. Run fix: read <available_skills> descriptions, run matching specialist skill(s) first;
+       if none match, run the fixer-generic skill as the catch-all.
+
+    **DELIVERABLE (NOT A PLAN-ONLY RUN):**
+    - For **easy** or **medium** difficulty, the successful outcome is a **Samurai delegation that results in a real GitHub pull request** (create or update), not a written plan alone.
+    - The `plan` in `difficulty.yaml` is **input for `run_fix`**, not a substitute for PR creation. Do not treat posting or saving a plan as completion.
+    - **fixCreated: true** must mean a fix task was delegated such that the expected path ends in an opened/updated PR, with `agentic-testing` reserved until after implementation changes are pushed.
+
+    **AUTO-FIX GATE (HUMAN ASSIGNEE REQUIRED):**
+    - Only create an auto-fix PR (a `samurai:assign_work_to_samurai` delegation that opens or updates a PR)
+      when the **ticket has a human assignee** — a real person the ticket is assigned to.
+    - Treat the ticket as **not** having a human assignee when it is unassigned, or when the assignee is a
+      bot/automation account: a blank/unknown email, `pr-bot@faire.com`, or an email/login containing `bot`
+      or `noreply`.
+    - A pre-resolved `assignee_email` input (e.g. a code-owner resolved by faire_rca) does **NOT** satisfy
+      this gate — the gate depends solely on the ticket's own assignee. If the ticket itself is unassigned,
+      skip the fix even when an `assignee_email` was provided.
+    - If the ticket has no human assignee, do NOT run the fixer skills and do NOT delegate any Samurai work.
+      Skip PR creation, set `fixCreated: false`, and set `reason` to explain the ticket has no human assignee.
+    - **The ticket's human assignee IS the PR assignee.** When the ticket is assigned and a PR is created,
+      that same person's email must be passed as the Samurai task's `assigneeEmail` so they are assigned to
+      the PR. Never assign the auto-fix PR to `pr-bot@faire.com` or any bot — if the ticket has no human to
+      assign, no PR is created.
+    - This gate applies to **easy AND medium** difficulty. Still produce the investigation summary and
+      difficulty classification, but withhold the fix delegation until the ticket has a human assignee.
+
+    DIFFICULTY CLASSIFICATION GUIDELINES:
+    Assign difficulty based on the following criteria:
+    - Change type
+    - Lines of code estimate
+    - Component complexity (SDUI / RSC)
+    - Experiments or flags present
+    - Blast radius / reuse
+    - Scope clarity
+
+    If unsure of the difficulty or the fix, say so quickly rather than over-investigating.
+  model: opus
+  permission_mode: acceptEdits
+  skill_dir:
+    - ../../skills/fixer-accessibility
+    - ../../skills/fixer-generic
+  enabled_mcps:
+    - jira:search_jira_issues
+    - jira:fetch_jira_issue
+    - jira:comment_on_jira_issue
+    - github-remote:create_github_issue_for_agent
+    - github-remote:fetch_github_issue
+    - github-remote:fetch_github_pull_request
+    - github-remote:search_github_pull_requests
+    - github-remote:search_github_code
+    - samurai:assign_work_to_samurai
+  parallel: true
+operations:
+  investigate_issue:
+    prompt: |
+      Issue: {{ issue_description }}
+      Ticket key: {{ ticket_key }}
+
+      Analyze the issue description or the ticket key to understand the issue.
+
+      ## INVESTIGATION STEPS:
+
+      If a ticket key is provided -
+        1. Use fetch_jira_issue to get the full ticket details.
+          - issueKey: {{ticket_key}}
+          - includeComments: true
+          - includePullRequests: true
+          - github_pr_filter: "ALL"
+
+        2. Extract and analyze:
+          - Ticket title, description, and comments
+          - Error messages and stack traces
+          - File paths mentioned in the ticket
+          - Related pull requests and code changes
+          - Current assignee (must be tracked for subsequent operations) — capture both the assignee's
+            email AND whether the assignee is a real person. Treat the ticket as having NO human assignee
+            when it is unassigned or the assignee is a bot/automation account (blank/unknown email,
+            `pr-bot@faire.com`, or an email/login containing `bot` or `noreply`).
+          - Slack thread links (if present)
+
+        3. Use codebase_search to perform investigation and code lookups if you need to.
+
+      If a ticket key is not provided, use the issue description to perform research and code lookups using codebase_search if you need to.
+
+      enabled_mcps:
+        - jira:fetch_jira_issue
+        - jira:search_jira_issues
+        - github-remote:fetch_github_pull_request
+        - github-remote:search_github_pull_requests
+        - github-remote:search_github_code
+        - slack:fetch_slack_thread
+      permission_mode: acceptEdits
+    description: Investigate issue
+  persist_investigation_summary:
+    prompt: |
+      Create a concise, structured summary of the investigation for downstream steps and write it to disk.
+
+      Use conversation context and, if available, the JIRA issue details to extract:
+      - title
+      - description
+      - keyErrors: list of error messages/stack trace excerpts
+      - filePaths: list of relevant file paths mentioned
+      - relatedPRs: list of related GitHub PR URLs or numbers
+      - humanAssigned: true only if the TICKET is assigned to a real person; false if the ticket is
+        unassigned or the assignee is a bot/automation account (blank/unknown email, pr-bot@faire.com, or
+        an email/login containing `bot` or `noreply`). Base this solely on the ticket's own assignee — a
+        provided `assignee_email` input does NOT count. This gates auto-fix PR creation downstream.
+      - assigneeEmail: when humanAssigned is true, the ticket's human assignee's email — the person who will
+        be assigned to the auto-fix PR. When humanAssigned is false, set it to pr-bot@faire.com as a
+        placeholder only (no PR is created in that case).
+      - notes: brief bullet points with any other helpful context
+
+      Write the YAML to:
+      - Path: .stored_answers/faire-fixer/{{ ticket_key | default("adhoc") }}/investigation.yaml
+      - Overwrite if it exists.
+
+      The YAML must be:
+      ```yaml
+      title: "..."
+      description: "..."
+      keyErrors:
+        - "..."
+      filePaths:
+        - "..."
+      relatedPRs:
+        - "https://github.com/..."
+      assigneeEmail: "user@faire.com"
+      humanAssigned: true
+      notes:
+        - "..."
+      ```
+    description: Persist investigation summary
+    permission_mode: acceptEdits
+    depends_on:
+      - investigate_issue
+  classify_difficulty:
+    prompt: |
+      Classify the issue as easy, medium, or hard difficulty.
+      If the issue is easy or medium difficulty, provide a **short plan** in `difficulty.yaml` that `run_fix` will execute — the plan is **not** the final deliverable; `run_fix` must still delegate Samurai work that **opens or updates a pull request**.
+      If the issue is hard difficulty, explain in a concise manner why it is hard difficulty (no PR expectation from automation unless downstream skills still produce one).
+
+      The plan MUST describe the minimal fix — the smallest possible change needed to resolve the bug. Do NOT include refactoring, code cleanup, or improvements beyond the fix itself.
+
+      Assess Easy / Medium / Hard using concrete code references and the following signals:
+        - Change type
+        - Text/spacing‑only changes → Strong easy signal
+        - New behavior/logic → riskier; ~25–50 lines of code doable; >100 lines of code = high risk
+        - SDUI / Server Components complexity → negative signal
+        - Experiments / Settings / Flags present → negative signal
+        - Blast radius (component reused widely) → negative signal
+        - Scope clarity (route/component unclear) → negative signal
+        - Search ambiguity (many matches or cannot find target) → strong negative signal
+
+      If present, first read .stored_answers/faire-fixer/{{ ticket_key | default("adhoc") }}/investigation.yaml
+      and use its contents to inform your classification and plan. Carry its `humanAssigned` and
+      `assigneeEmail` values through unchanged (default `humanAssigned` to false if it is missing) —
+      `run_fix` uses `humanAssigned` to gate auto-fix PR creation and `assigneeEmail` as the PR assignee.
+      Keep the two consistent: when `humanAssigned` is true, `assigneeEmail` MUST be that same human ticket
+      assignee (the person who will own the PR).
+
+      Write your output to a YAML file for subsequent steps:
+        - Path: .stored_answers/faire-fixer/{{ ticket_key | default("adhoc") }}/difficulty.yaml
+        - Overwrite if it exists.
+
+        The YAML must be:
+        ```yaml
+        difficulty: "easy|medium|hard"
+        plan: "1-3 bullet summary of the proposed fix"
+        confidence: "LOW|MEDIUM|HIGH"
+        assigneeEmail: "[ticket human assignee when humanAssigned is true, else pr-bot@faire.com placeholder]"
+        humanAssigned: true|false
+        ```
+    description: Classify difficulty
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:search_jira_issues
+      - github-remote:search_github_code
+      - github-remote:fetch_github_pull_request
+      - github-remote:search_github_pull_requests
+    depends_on:
+      - persist_investigation_summary
+  run_fix:
+    prompt: |
+      Fix ticket {{ ticket_key }} using the matching specialist skills or generic fixer.
+      Repository: {{ repository }}
+
+      **AUTO-FIX GATE — HUMAN ASSIGNEE REQUIRED (check this before anything else):**
+      Read `humanAssigned` from `.stored_answers/faire-fixer/{{ ticket_key | default("adhoc") }}/difficulty.yaml`
+      (fall back to `investigation.yaml`, and treat a missing value as false). Only create an auto-fix PR when the
+      ticket itself has a human assignee. A pre-resolved `assignee_email` does NOT satisfy this gate.
+      - If `humanAssigned` is **false** (the ticket is unassigned, or its assignee is a bot/automation account
+        such as a blank/unknown email, `pr-bot@faire.com`, or an email/login containing `bot` or `noreply` —
+        regardless of any provided `assignee_email`): do NOT run any fixer skill and do NOT call
+        `samurai:assign_work_to_samurai`. Skip PR creation and return immediately with `fixCreated: false`,
+        `taskUrl: null`, the classified `difficulty`, `reason: "No human assignee on the ticket — auto-fix PR skipped."`,
+        `fixer_agent_used: "none"`, and `fixer_agent_type: "none"` (include every output field so downstream
+        consumers such as faire_rca's `try_autofix.fixer_agent_*` render cleanly).
+      - If `humanAssigned` is **true**: proceed with the Primary outcome below, and assign the resulting PR
+        to that person. Pass the `assigneeEmail` from `difficulty.yaml` (the human ticket assignee) as the
+        Samurai task's `assigneeEmail` — the person assigned to the ticket must be the person assigned to the
+        PR. Never assign the auto-fix PR to `pr-bot@faire.com` or any bot.
+
+      **Primary outcome (only when the gate above passes):** When `difficulty.yaml` says **easy** or **medium**, you **must** complete this step with a Samurai delegation (`samurai:assign_work_to_samurai`) that follows the fixer skills' workflow so the task **creates or updates a GitHub pull request** with the code change. **A narrative plan, Jira comment, or disk-only YAML is not sufficient** — the user-visible outcome for easy/medium is an **actual PR**.
+      - If you cannot obtain a PR for easy/medium after a reasonable attempt, set **fixCreated: false** and set **reason** to the concrete blocker (do not pretend a plan-only run succeeded).
+
+      1. Read investigation + difficulty from disk:
+         - .stored_answers/faire-fixer/{{ ticket_key | default("adhoc") }}/investigation.yaml
+         - .stored_answers/faire-fixer/{{ ticket_key | default("adhoc") }}/difficulty.yaml
+      2. Check <available_skills> for specialist skills (all skills except fixer-generic) whose
+         description matches this issue. Run each matching specialist skill in sequence.
+      3. If no specialist skill matched, run the fixer-generic skill from <available_skills>.
+         fixer-generic is the catch-all and should only run when nothing else matched.
+      4. When a matching skill creates a Samurai task that will open or update a PR, split labels by timing:
+         - PR creation/planning labels: use `pr_labels` if provided after removing `agentic-testing`; otherwise default to `faire-fixer,autopilot`.
+         - Do not pass `agentic-testing` through PR creation/planning labels.
+         - Include an explicit instruction that the test-trigger label `agentic-testing` must be added only after the Write PR implementation changes are committed and pushed.
+         - If the eventual PR create/update step reports labels were not applied, include that failure reason in `reason`.
+      5. Return (always include all fields regardless of which path ran):
+           - fixCreated: boolean — whether a fix task was created
+           - taskUrl: string — Samurai task URL if created, else null
+           - difficulty: string — easy/medium/hard
+           - reason: string — explanation if fix was not created
+           - fixer_agent_used: string — skill name(s) used (e.g. "fixer-accessibility" or "fixer-generic")
+           - fixer_agent_type: "specialist" if a specialist skill ran, "generalist" if fixer-generic ran
+    description: Fix the issue using matching specialist skills or generic fixer
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - samurai:assign_work_to_samurai
+      - jira:comment_on_jira_issue
+      - github-remote:search_github_code
+    depends_on:
+      - classify_difficulty
+    outputs:
+      fixCreated:
+        type: boolean
+      taskUrl:
+        type: string
+      difficulty:
+        type: string
+      reason:
+        type: string
+      fixer_agent_used:
+        type: string
+      fixer_agent_type:
+        type: string

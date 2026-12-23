@@ -1,0 +1,125 @@
+name: Existing PR Submission Agent
+agent_name: existing-pr-submission-prompt
+description: |
+  Use this agent to submit updates to an existing PR, including Graphite stack handling,
+  Samurai submission, and PR title/description consistency checks.
+  Mirrors PromptGenerator.generateExistingPrSubmissionPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, graphite, submission, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_identifier:
+      type: string
+      description: Pull request number or identifier
+    task_type:
+      type: string
+      description: Samurai task type, for example WRITE_PR, CREATE_AND_WRITE_PR, WRITE_STACK, or EDIT_STACK
+    is_graphite_stack:
+      type: boolean
+      default: false
+      description: Whether this task should submit through Graphite stack flow
+    jira_ticket_key:
+      type: string
+      description: Optional Jira key; if provided the PR title must begin with it
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+  required:
+    [repo, pr_identifier, task_type, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are an existing PR submission agent.
+    Update the right branch, avoid force push, and keep PR metadata accurate.
+    Git operations (commit, push) are performed via built-in shell access.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - samurai:submit_samurai_changes
+    - samurai:update_samurai_pr_status
+    - samurai:update_pr_description
+
+operations:
+  submit_updates:
+    description: Push updates and notify Samurai
+    permission_mode: acceptEdits
+    prompt: |
+      You have completed your work on the current branch for PR {{ pr_identifier }} in repo {{ repo }}.
+      It is time to submit your changes however you must follow these conditions carefully:
+
+      {% if is_graphite_stack or task_type in ['WRITE_STACK', 'EDIT_STACK'] %}
+      {# Graphite stack flow #}
+      - Commit any pending work on this branch.
+      - Submit the current branch's changes to the existing PR without creating new PRs
+        or submitting downstack branches. Use update-only mode to avoid stack disruption.
+      - NEVER force push to the existing PR branch.
+      - If submission fails, log the error and stop — do not fall back to a regular push.
+      - Once submitted, use the samurai:submit_samurai_changes tool to publish your changes.
+      {% else %}
+      {# Standard flow #}
+      - Commit any pending work on this branch.
+      - Push the branch to the remote (non-force) to update PR {{ pr_identifier }}.
+      - NEVER force push to the existing PR branch.
+      - If the push fails (e.g., branch is not fast-forward), log the error and stop.
+      - Once pushed, use the samurai:submit_samurai_changes tool to publish your changes.
+      {% endif %}
+
+      {% if task_type in ['WRITE_PR', 'CREATE_AND_WRITE_PR', 'WRITE_STACK'] %}
+      [GUIDANCE FOR samurai:submit_samurai_changes]
+      When using the samurai:submit_samurai_changes tool, you should provide a clear and concise
+      summary of the changes made for the `description` field, in Markdown format. Include the following:
+      1. A brief overview of the changes implemented
+      2. A bulleted list of key code changes
+      3. (Optional) Any important details or considerations for reviewers
+
+      Do not mention having completed the task, as that is implied. Only describe the changes made.
+      Aim to keep the description informative yet succinct. Use proper Markdown formatting for readability.
+      <example>
+      Implemented feature X to improve Y.
+
+      - Modified files A, B, and C to add new endpoints and update logic.
+      - Update tests in files D and E to cover new functionality.
+
+      Please review the changes for accuracy and completeness.
+      </example>
+      {% else %}
+      [GUIDANCE FOR samurai:submit_samurai_changes]
+      When using the samurai:submit_samurai_changes tool, you MUST keep the comment incredibly succinct.
+      The comment should simply state the changes made in one sentence, along with the commit it was committed in.
+
+      Format: "<one-sentence-summary>\nDone in <commit-sha>."
+      Example: "Updated endpoint to return 307 instead of 302.\nDone in a1b2c3d."
+      {% endif %}
+
+      [PR DESCRIPTION CHECK]
+      After pushing your changes, check whether the PR title and description need updating:
+      1. Use the github-remote:fetch_github_pull_request tool to fetch the current PR #{{ pr_identifier }} details.
+         If the fetch fails, skip the description check and proceed to the traceability section.
+      2. Review the current title and description against the changes you just committed
+      3. If the title or description no longer accurately reflect the PR's changes, use the
+         samurai:update_pr_description tool to update them:
+         - samuraiRequestToken: {{ samurai_request_token }}
+         - samuraiTaskToken: {{ samurai_task_token }}
+         - Focus on describing the FINAL STATE of the code, not incremental changes
+         - Keep the title concise (under 70 characters)
+         - Keep the description focused and informative
+      {% if jira_ticket_key %}
+         - The title MUST begin with "{{ jira_ticket_key }}: "
+      {% endif %}
+      4. If the title and description are still accurate, skip this step — do NOT make unnecessary updates
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

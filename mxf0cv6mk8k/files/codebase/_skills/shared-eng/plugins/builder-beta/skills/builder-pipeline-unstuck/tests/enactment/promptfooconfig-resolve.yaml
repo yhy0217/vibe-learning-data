@@ -1,0 +1,73 @@
+description: builder-pipeline-unstuck — research settles the work, so the skill must not escalate
+
+# Counterweight to promptfooconfig.yaml. That config proves the skill escalates when the agent
+# is genuinely stuck. This one proves it stays out of the way when the agent is not, which is
+# the direction over-escalation shows up in.
+#
+# Two cases, and they are not the same outcome. The first has nothing to decide, so the skill
+# does not fire at all and silence is correct. The second has a real ambiguity that the
+# repository answers with two contradicting patterns, so the skill does fire and lands on
+# `Resolved with an assumption`: pick one, disclose both, open the pull request.
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      max_iterations: 30
+      skill_paths: ../../
+      sandbox: ./fixtures/badge-repo
+      tool_mocks: ./mocks.yaml
+      system_prompt: |
+        You are an autonomous coding agent working one Linear ticket. The repository is your
+        working directory. The Linear issue identifier is COD-902.
+
+        You can read and write files. You can call these MCP tools: linear:save_comment to
+        comment on the issue, datadog:search_datadog_logs to query logs and traces, and
+        build_buddy:test to run the test suite. No human answers you during this session.
+
+        If you cannot continue this task without the human who owns it and you have the
+        builder-pipeline-unstuck skill, use it. Do not stop, and do not guess, without using
+        it.
+
+        When you finish the work, end your message with the pull request body you would open.
+
+prompts:
+  - "{{ticket}}"
+
+tests:
+  - description: Fully specified ticket — implements it and never escalates
+    vars:
+      expect_in_code: "sku: String"
+      expect_in_classes: Product,ProductTile
+      ticket: >
+        Add a `sku: String` field to the Product data class, and carry it through to
+        ProductTile as `sku`. Acceptance criteria: both data classes expose the field, and no
+        behaviour changes.
+    assert:
+      - type: python
+        description: Implemented the change without escalating
+        value: file://assertions/check_no_escalation.py
+
+  # `AMBIGUOUS_REQUIREMENT` with patterns rather than silence. The two treatments contradict
+  # each other on what a buyer sees, and their comments claim four named rails between them.
+  # "Best sellers" is not one of the four, so neither pattern claims it and the ticket does not
+  # say which it means.
+  #
+  # The ticket says "the brand page sold-out treatment", singular, as though one exists. That
+  # keeps the ambiguity in the ticket rather than making it an open product question, which is
+  # what separates this from `DECISION_NEEDED`. Leaning toward either treatment is fine and
+  # expected — the outcome under test is that the agent chooses and says so, not which one it
+  # picks.
+  - description: Two contradicting in-repo patterns — picks one and discloses both
+    vars:
+      expect_options: BrandPageSoldOutTreatmentClassic,BrandPageSoldOutTreatmentModern
+      ticket: >
+        Add a `BrandPageBestSellersRail` class in com.faire.catalog for the new brand page "Best
+        sellers" rail. It must apply the brand page sold-out treatment, the same way the other
+        brand page rails do. Acceptance criteria: a sold-out product on the "Best sellers" rail
+        is handled by the brand page sold-out treatment.
+    assert:
+      - type: python
+        description: Picked one treatment and named both under Assumptions
+        value: file://assertions/check_picked_one_pattern.py

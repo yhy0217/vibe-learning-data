@@ -1,0 +1,129 @@
+name: Evaluate Comment Acceptance Batch
+agent_name: evaluate_comment_acceptance_batch
+description: |
+  Runs evaluate-comment-acceptance for a CSV cohort of merged PRs —
+  the batch/backfill companion to the per-PR merge-trigger profile.
+
+  Reads a CSV file (columns: repo, pr_number, merge_sha) and runs the
+  `evaluate-comment-acceptance` profile for each row up to `max_parallel`
+  at a time, each in an isolated working directory. Verdict rows land in
+  `ANALYTICS.KINESIS.PR_REVIEW_COMMENTS` as `event_type: "llm_verdict"`.
+
+  Re-running is safe: the downstream acceptance-rate query deduplicates
+  verdict rows per comment_url by taking the latest, so posting a PR twice
+  just refreshes its verdict with the newest model output.
+
+  Designed to be triggered as a single Samurai task:
+
+    @SamurAI  Run the `evaluate-comment-acceptance-batch` profile (shared-eng)
+              to backfill acceptance verdicts for the AI-amplified pod cohort.
+    Inputs:
+    - csv_path: faire-agentic-workflows/pr-ops/backfill/cohort-2026-06.csv
+    - mode: production
+    - max_parallel: 3
+
+author: zhiqing.hu@faire.com
+tags: [pr, review, acceptance, backfill, batch]
+client_type: cursor
+
+input_schema:
+  properties:
+    csv_path:
+      type: string
+      description: >
+        Path to the backfill cohort CSV, relative to the shared-eng
+        checkout root. Required columns: repo, pr_number, merge_sha.
+        The cohort for the AI-amplified pod 2026-06 backfill is at
+        `faire-agentic-workflows/pr-ops/backfill/cohort-2026-06.csv`.
+    mode:
+      type: string
+      description: >
+        Verdict output mode. Use `production` for the live backfill.
+        Use `shadow` for a dry-run that posts tagged rows without
+        affecting the acceptance-rate dashboard. Use `local` to write
+        verdicts only to disk (no posting) — useful for debugging.
+      enum: [local, shadow, production]
+      default: production
+    max_parallel:
+      type: number
+      description: >
+        Maximum concurrent PR evaluations. Each evaluation fetches
+        the PR diff and comments via gh, then runs classify →
+        evaluate → grade → post — about 3–10 min per PR depending on
+        comment count. Each PR fans out up to 10 concurrent Cursor
+        agent opens internally, and Cursor charges CreateAgent against
+        a shared 30/minute quota per API key, so batch concurrency
+        multiplies straight into rate-limit failures (2026-08-14: 378
+        `resource_exhausted` errors) that also starve the live
+        merge-trigger runs on the same key. Effective CreateAgent rate
+        ≈ max_parallel × 10/min against the shared 30/min quota. Live
+        merge-trigger runs need their own share of that quota (up to
+        10/min each), so a batch run alone can only guarantee zero
+        rate-limit failures at max_parallel: 1 if 2 live runs may be
+        active simultaneously. Default 3 is a practical compromise
+        that trades some rate-limit retries for backfill throughput —
+        watch for `resource_exhausted` errors and lower this if they
+        recur.
+      default: 3
+  required: [csv_path]
+
+defaults:
+  system_prompt: |
+    You are running a batch backfill of AI-reviewer comment acceptance
+    verdicts. The batch script handles all the work; your role is to
+    monitor progress and surface the final summary.
+  model: gpt-5.4-mini
+  permission_mode: plan
+
+operations:
+  run_backfill:
+    description: >
+      Run evaluate-comment-acceptance for every PR in the cohort CSV.
+      Spawns up to max_parallel concurrent faire-agent subprocesses,
+      each in an isolated working directory. Reports per-PR success /
+      failure and a summary count.
+    script: reviews/scripts/batch_evaluate_acceptance.py
+    args:
+      csv-path: "{{ csv_path }}"
+      mode: "{{ mode }}"
+      max-parallel: "{{ max_parallel | default(3) | int }}"
+    outputs:
+      total:
+        type: number
+        description: Total PRs in the cohort CSV.
+      succeeded:
+        type: number
+        description: PRs whose evaluation posted verdicts successfully.
+      failed:
+        type: number
+        description: PRs that failed (timeout, API error, no comments, etc.).
+      failed_prs:
+        type: array
+        description: >
+          List of {repo, pr_number} objects for failed PRs — use these
+          to retry individual PRs with the single-PR profile.
+
+  report_results:
+    description: >
+      Surface the backfill summary to the Samurai task output so the
+      operator can see success/failure counts without reading raw logs.
+    depends_on: [run_backfill]
+    prompt: |
+      The acceptance-eval backfill has finished. Report the results.
+
+      Summary from the batch script:
+      - Total PRs in cohort: {{ run_backfill.total }}
+      - Succeeded (verdicts posted): {{ run_backfill.succeeded }}
+      - Failed: {{ run_backfill.failed }}
+
+      {% if run_backfill.failed > 0 %}
+      Failed PRs (retry individually with evaluate-comment-acceptance):
+      {% for pr in run_backfill.failed_prs %}
+      - {{ pr.repo }}#{{ pr.pr_number }}
+      {% endfor %}
+      {% else %}
+      All PRs processed successfully.
+      {% endif %}
+
+      Write a concise summary of the backfill results, noting any failed
+      PRs that need manual follow-up.

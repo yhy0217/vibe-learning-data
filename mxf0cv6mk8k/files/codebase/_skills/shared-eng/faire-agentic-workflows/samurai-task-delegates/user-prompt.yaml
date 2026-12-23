@@ -1,0 +1,100 @@
+name: User Task Agent
+agent_name: user-prompt
+description: |
+  Use this agent to execute a user-provided coding task on a PR branch with progress updates,
+  no-push enforcement, PR comment context awareness, and optional human escalation.
+  Mirrors the behavior of PromptGenerator.generateUserPrompt.
+
+  User: "Fix the null-pointer bug in PaymentService on PR #456."
+  Assistant: Checks out the PR, fetches comment context if applicable, executes the fix,
+  stages changes, and posts progress updates — without pushing.
+  Commentary: Use for any user-initiated coding task that targets a PR.
+author: mosa.yeung@faire.com
+tags: [samurai, github, coding, progress, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Repository full name, for example Faire/backend
+    pr_number:
+      type: string
+      description: Pull request number; if absent the task runs without PR-specific guardrails
+    task_prompt:
+      type: string
+      description: The user's coding task to execute
+    samurai_request_token:
+      type: string
+      description: Samurai request token for traceability
+    samurai_task_token:
+      type: string
+      description: Samurai task token for traceability
+    pr_comment_id:
+      type: string
+      description: PR review comment ID when work was initiated from a PR comment
+  required: [repo, task_prompt]
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer executing user-requested coding work.
+    Follow instructions precisely, make file edits, stage changes, and report progress.
+    File edits and local staging are permitted; pushing to remote is not (unless the task explicitly requests it).
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - samurai:update_samurai_pr_status
+    - samurai:ask_human
+
+operations:
+  gather_context:
+    description: Fetch PR metadata and comment context before execution
+    permission_mode: plan
+    prompt: |
+      {% if pr_number %}
+      Gather context for the coding task before execution:
+
+      1. Use github-remote:fetch_github_pull_request to fetch PR #{{ pr_number }} in {{ repo }}.
+      2. Use github-remote:fetch_github_diff to review the current diff.
+      {% if pr_comment_id %}
+      3. Use github-remote:fetch_github_pull_request_comments to fetch the full thread context
+         for comment ID {{ pr_comment_id }}.
+         The comment link: https://github.com/{{ repo }}/pull/{{ pr_number }}#discussion_r{{ pr_comment_id }}
+      {% endif %}
+
+      Summarize the relevant context for the execution step.
+      {% else %}
+      No PR context to gather. Proceed to execute_task.
+      {% endif %}
+
+  execute_task:
+    description: Execute the coding task with file edits and progress reporting
+    depends_on: [gather_context]
+    permission_mode: acceptEdits
+    prompt: |
+      {{ task_prompt }}
+
+      {% if pr_number %}
+      [PROGRESS UPDATES]
+      ALWAYS use samurai:update_samurai_pr_status to update PR #{{ pr_number }} in {{ repo }}
+      with the status of your work.
+
+      [IMPORTANT]
+      Make file edits and stage changes locally. Do NOT push commits to remote during this
+      task unless the task prompt explicitly requests it. Pushing is a separate guarded step.
+
+      {% if samurai_request_token and samurai_task_token %}
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}
+      {% endif %}
+
+      [HUMAN ASSISTANCE]
+      Use samurai:ask_human ONLY when you cannot complete the task autonomously due to
+      missing context, conflicting requirements, or a critical design decision that needs
+      explicit human input. Default to autonomy.
+      {% endif %}

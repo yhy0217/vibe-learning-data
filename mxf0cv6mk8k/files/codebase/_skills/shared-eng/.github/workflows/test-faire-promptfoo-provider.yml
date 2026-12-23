@@ -1,0 +1,152 @@
+# Tests for the faire-promptfoo-provider Promptfoo provider package.
+#
+# Runs:
+#   1. pytest unit tests (no network required, uses FakeToolCallingModel)
+#   2. promptfoo integration test (reads hello.txt, writes output.txt via a
+#      real Haiku LLM call, then asserts on sandbox_files metadata)
+#   3. Each *promptfoo*.yaml config under examples/ as a separate job
+#      (discovered dynamically — no manual updates needed when examples are added)
+#
+# Note: This workflow only triggers on framework changes, not example changes.
+# When the framework changes, ALL examples are run to ensure compatibility.
+# Example changes are tested by validate-skills workflow to avoid duplication.
+
+name: Test faire-promptfoo-provider
+
+permissions:
+  contents: read
+  pull-requests: read
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - skill-testing/faire-promptfoo-provider/**
+    types: [opened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+    paths:
+      - skill-testing/faire-promptfoo-provider/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test faire-promptfoo-provider
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v6.0.2
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        working-directory: skill-testing/faire-promptfoo-provider
+        run: uv sync --extra anthropic --extra openai
+
+      - name: Run unit tests
+        working-directory: skill-testing/faire-promptfoo-provider
+        run: uv run pytest tests/ -v --tb=short
+
+  discover-promptfoo-configs:
+    name: Discover promptfoo configs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+
+    outputs:
+      configs: ${{ steps.discover.outputs.configs }}
+      library_changed: ${{ steps.filter.outputs.library }}
+
+    steps:
+      - uses: actions/checkout@v6.0.2
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            library:
+              - 'skill-testing/faire-promptfoo-provider/src/**'
+              - 'skill-testing/faire-promptfoo-provider/pyproject.toml'
+              - 'skill-testing/faire-promptfoo-provider/uv.lock'
+
+      # This workflow only triggers on framework changes, so always run all examples.
+      # Logic inlined from .github/actions/discover-promptfoo-configs/action.yml (now deleted).
+      - id: discover
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE:-.}"
+
+          all_configs='[]'
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            config_dir="$(dirname "$file")"
+            rel="${config_dir#"skills/skill-test-authoring/examples"}"
+            rel="${rel#/}"
+            [[ -z "$rel" ]] && rel="."
+            all_configs=$(jq -c \
+              --arg p "$file" --arg d "$config_dir" --arg e "$rel" --arg n "$(basename "$file")" \
+              '. + [{"config_path":$p,"_dir":$d,"example_directory":$e,"config_name":$n}]' \
+              <<< "$all_configs")
+          done < <(find -L "skills/skill-test-authoring/examples" -name '*promptfoo*.yaml' -o -name '*promptfoo*.yml' 2>/dev/null | sort -u)
+          all_configs="$(jq -c 'unique_by(.config_path)' <<< "$all_configs")"
+
+          configs=$(jq -c '[.[] | del(._dir)]' <<< "$all_configs")
+
+          if [[ "$configs" == "[]" ]]; then
+            echo "::error title=discover-promptfoo-configs::No promptfoo configs found in skills/skill-test-authoring/examples"
+            exit 1
+          fi
+
+          echo "configs=${configs}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=discover-promptfoo-configs::Selected $(jq length <<< "$configs") config(s)."
+
+  promptfoo-integration:
+    name: Promptfoo integration test
+    needs: [test]
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v6.0.2
+
+      - name: Run promptfoo integration tests
+        uses: ./.github/actions/run-promptfoo
+        with:
+          config-path: skill-testing/faire-promptfoo-provider/tests/promptfooconfig.yaml
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  run-example:
+    name: Run example - ${{ matrix.config.example_directory }} - ${{ matrix.config.config_name }}
+    needs: [test, discover-promptfoo-configs]
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+      && needs.discover-promptfoo-configs.outputs.configs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config: ${{ fromJSON(needs.discover-promptfoo-configs.outputs.configs) }}
+
+    steps:
+      - uses: actions/checkout@v6.0.2
+
+      - name: Run promptfoo config
+        uses: ./.github/actions/run-promptfoo
+        with:
+          config-path: ${{ matrix.config.config_path }}
+          no-cache: ${{ needs.discover-promptfoo-configs.outputs.library_changed }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

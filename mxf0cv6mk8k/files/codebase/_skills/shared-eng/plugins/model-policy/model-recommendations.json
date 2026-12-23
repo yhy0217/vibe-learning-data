@@ -1,0 +1,516 @@
+{
+  "version": "2026-12-05",
+  "benchmark": {
+    "name": "FrontierCode 2.0",
+    "leaderboardUrl": "https://cognition.com/frontiercode",
+    "methodologyUrl": "https://cognition.com/blog/frontier-code-2.0",
+    "dataUrl": "https://cognition.com/data/frontier-code-2.0/data.json",
+    "asOf": "2026-12-02",
+    "scoreNote": "Share of rubric points on 132 tasks; failing a blocking check scores 0.",
+    "costNote": "Mean USD per task at list API prices."
+  },
+  "links": {
+    "philosophy": "https://app.notion.com/p/41e2efb5c25a81d6a330ccbc13230342",
+    "plugin": "https://github.com/Faire/shared-eng/tree/main/plugins/model-policy"
+  },
+  "cursorSubagentModels": [
+    "Claude Fable 5.2",
+    "Claude Haiku 5.5",
+    "Claude Opus 5.5",
+    "Claude Sonnet 5.5",
+    "DeepSeek V4.1 Flash 1017",
+    "Gemini 4 Carbon",
+    "Gemini 4 Neon",
+    "GPT-6 Luna",
+    "GPT-6.2 Astra",
+    "GPT-6.2 Sol"
+  ],
+  "cursorWorkerModels": [
+    "Claude Fable 5.2",
+    "Claude Haiku 5.5",
+    "Claude Opus 5.5",
+    "Claude Sonnet 5.5",
+    "DeepSeek V4.1 Flash 1017",
+    "Gemini 4 Neon",
+    "GPT-6.2 Sol"
+  ],
+  "roles": [
+    {
+      "id": "orchestrator",
+      "label": "Planning and orchestration",
+      "description": "The main session: resolve ambiguity, plan work, write task descriptions, and review subagent results.",
+      "cursor": {
+        "slug": "gpt-6.2-sol-high",
+        "model": "GPT-6.2 Sol",
+        "effort": "high",
+        "score": 39.7,
+        "costPerTask": 0.88
+      },
+      "claudeCode": {
+        "alias": "opus",
+        "modelId": "claude-opus-5-5",
+        "model": "Claude Opus 5.5",
+        "effort": "medium",
+        "score": 31.4,
+        "costPerTask": 1.7
+      }
+    },
+    {
+      "id": "research",
+      "label": "Research and routine execution",
+      "description": "Search and read code, run commands and tests, and apply edits where the exact change or pattern is already specified (mechanical refactors, boilerplate tests).",
+      "cursor": {
+        "slug": "claude-haiku-5-5-thinking-xhigh",
+        "workerSlug": "claude-haiku-5-5-thinking-xhigh",
+        "model": "Claude Haiku 5.5",
+        "effort": "xhigh",
+        "score": 22.9,
+        "costPerTask": 0.23
+      },
+      "claudeCode": {
+        "alias": "haiku",
+        "modelId": "claude-haiku-5-5",
+        "model": "Claude Haiku 5.5",
+        "effort": "max",
+        "score": 28.9,
+        "costPerTask": 0.37
+      }
+    },
+    {
+      "id": "execute",
+      "label": "Standard execution",
+      "description": "Well-scoped tasks that still need engineering judgment: implementing features, tracing and fixing bugs, and handling non-trivial edge cases or tests.",
+      "cursor": {
+        "slug": "gpt-6.2-sol-medium",
+        "workerSlug": "gpt-6.2-sol-medium",
+        "model": "GPT-6.2 Sol",
+        "effort": "medium",
+        "score": 38.3,
+        "costPerTask": 0.69
+      },
+      "claudeCode": {
+        "alias": "opus",
+        "modelId": "claude-opus-5-5",
+        "model": "Claude Opus 5.5",
+        "effort": "medium",
+        "score": 31.4,
+        "costPerTask": 1.7
+      }
+    },
+    {
+      "id": "execute-hard",
+      "label": "Hard execution",
+      "description": "Escalation only: retry after tier 2 fails.",
+      "cursor": {
+        "slug": "gemini-4-neon-high",
+        "workerSlug": "gemini-4-neon-high",
+        "model": "Gemini 4 Neon",
+        "effort": "high",
+        "score": 46.2,
+        "costPerTask": 4.38
+      },
+      "claudeCode": {
+        "alias": "opus",
+        "modelId": "claude-opus-5-5",
+        "model": "Claude Opus 5.5",
+        "effort": "xhigh",
+        "score": 44.7,
+        "costPerTask": 5.18
+      }
+    },
+    {
+      "id": "last-resort",
+      "label": "Last resort",
+      "description": "Used only when the user explicitly asks for a Fable model.",
+      "cursor": {
+        "slug": "claude-fable-5-2-xhigh",
+        "model": "Claude Fable 5.2",
+        "effort": "xhigh",
+        "score": 50.2,
+        "costPerTask": 17.73
+      },
+      "claudeCode": {
+        "alias": "fable",
+        "modelId": "claude-fable-5-2",
+        "model": "Claude Fable 5.2",
+        "effort": "xhigh",
+        "score": 50.2,
+        "costPerTask": 17.73
+      }
+    }
+  ],
+  "avoid": [
+    {
+      "model": "Claude Sonnet 5.5",
+      "efforts": "all",
+      "reason": "Use Haiku XHigh for routine work or Sol Medium when implementation needs judgment. Even Sonnet Max scores below Sol Max (42.2% vs. 43.8%) at $19.94 vs. $1.29 per task."
+    },
+    {
+      "model": "Claude Opus 5.5",
+      "efforts": "low, medium, high, xhigh",
+      "reason": "Sol Medium is cheaper and scores higher than Opus Low through High. For escalation, Neon High beats Opus XHigh (46.2% vs. 44.7%) and costs less ($4.38 vs. $5.18)."
+    },
+    {
+      "model": "Gemini 4 Carbon",
+      "efforts": "all",
+      "reason": "Neon High is cheaper than every tested Carbon effort and outscores Carbon High (46.2% vs. 42.6%)."
+    },
+    {
+      "model": "Gemini 4 Neon",
+      "efforts": "low, medium, xhigh",
+      "reason": "Sol Low beats Neon Low (33.1% vs. 27.4%) at $0.40 vs. $0.96 per task. Sol Medium nearly ties Neon Medium (38.3% vs. 38.2%) at $0.69 vs. $2.17. Keep Neon High for escalation: it scores higher than XHigh (46.2% vs. 44.8%) and costs less ($4.38 vs. $7.67)."
+    },
+    {
+      "model": "GPT-6.2 Sol",
+      "efforts": "xhigh",
+      "reason": "Sol XHigh gains just 0.1 percentage points over High ($0.98 vs. $0.88 per task). Sol Max gains 4.1 points over High at $1.29 per task."
+    },
+    {
+      "model": "Claude Fable 5.2",
+      "efforts": "low, medium, high, max",
+      "reason": "Fable is request-only. Sol High beats Fable Low and Medium on cost and score. Neon High ties Fable High at about half the cost. Fable Max costs more than triple XHigh and scores lower."
+    }
+  ],
+  "gaps": [
+    {
+      "model": "SWE-2 Flash",
+      "note": "Scores 24.0% at $0.20 per task at max effort. Worth comparing with Haiku for routine work if it becomes available to Cursor subagents."
+    }
+  ],
+  "frontierSnapshot": {
+    "fetchedAt": "2026-12-03",
+    "dataLastModified": "Thu, 03 Dec 2026 01:46:35 GMT",
+    "overall": [
+      {
+        "model": "GPT-6 Luna",
+        "effort": "low",
+        "score": 4.0,
+        "costPerTask": 0.02,
+        "cursorPickable": true
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "low",
+        "score": 10.6,
+        "costPerTask": 0.07,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "medium",
+        "score": 16.1,
+        "costPerTask": 0.09,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "high",
+        "score": 16.5,
+        "costPerTask": 0.12,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "xhigh",
+        "score": 18.4,
+        "costPerTask": 0.13,
+        "cursorPickable": true
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "high",
+        "score": 19.3,
+        "costPerTask": 0.14,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "max",
+        "score": 22.7,
+        "costPerTask": 0.17,
+        "cursorPickable": true
+      },
+      {
+        "model": "SWE-2 Flash",
+        "effort": "max",
+        "score": 24.0,
+        "costPerTask": 0.2,
+        "cursorPickable": false
+      },
+      {
+        "model": "GPT-6.1 Sol",
+        "effort": "low",
+        "score": 25.7,
+        "costPerTask": 0.34,
+        "cursorPickable": false
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "max",
+        "score": 28.9,
+        "costPerTask": 0.37,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "low",
+        "score": 33.1,
+        "costPerTask": 0.4,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6.1 Sol",
+        "effort": "high",
+        "score": 35.1,
+        "costPerTask": 0.65,
+        "cursorPickable": false
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "medium",
+        "score": 38.3,
+        "costPerTask": 0.69,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "high",
+        "score": 39.7,
+        "costPerTask": 0.88,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "xhigh",
+        "score": 39.8,
+        "costPerTask": 0.98,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "max",
+        "score": 43.8,
+        "costPerTask": 1.29,
+        "cursorPickable": true
+      },
+      {
+        "model": "GPT-6.2 Astra",
+        "effort": "xhigh",
+        "score": 44.1,
+        "costPerTask": 4.29,
+        "cursorPickable": true
+      },
+      {
+        "model": "Gemini 4 Neon",
+        "effort": "high",
+        "score": 46.2,
+        "costPerTask": 4.38,
+        "cursorPickable": true
+      },
+      {
+        "model": "Claude Opus 5.5",
+        "effort": "max",
+        "score": 47.3,
+        "costPerTask": 12.82,
+        "cursorPickable": true
+      },
+      {
+        "model": "Claude Fable 5.2",
+        "effort": "xhigh",
+        "score": 50.2,
+        "costPerTask": 17.73,
+        "cursorPickable": true
+      }
+    ],
+    "cursorPickable": [
+      {
+        "model": "GPT-6 Luna",
+        "effort": "low",
+        "score": 4.0,
+        "costPerTask": 0.02
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "low",
+        "score": 10.6,
+        "costPerTask": 0.07
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "medium",
+        "score": 16.1,
+        "costPerTask": 0.09
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "high",
+        "score": 16.5,
+        "costPerTask": 0.12
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "xhigh",
+        "score": 18.4,
+        "costPerTask": 0.13
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "high",
+        "score": 19.3,
+        "costPerTask": 0.14
+      },
+      {
+        "model": "GPT-6 Luna",
+        "effort": "max",
+        "score": 22.7,
+        "costPerTask": 0.17
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "xhigh",
+        "score": 22.9,
+        "costPerTask": 0.23
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "max",
+        "score": 28.9,
+        "costPerTask": 0.37
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "low",
+        "score": 33.1,
+        "costPerTask": 0.4
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "medium",
+        "score": 38.3,
+        "costPerTask": 0.69
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "high",
+        "score": 39.7,
+        "costPerTask": 0.88
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "xhigh",
+        "score": 39.8,
+        "costPerTask": 0.98
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "max",
+        "score": 43.8,
+        "costPerTask": 1.29
+      },
+      {
+        "model": "GPT-6.2 Astra",
+        "effort": "xhigh",
+        "score": 44.1,
+        "costPerTask": 4.29
+      },
+      {
+        "model": "Gemini 4 Neon",
+        "effort": "high",
+        "score": 46.2,
+        "costPerTask": 4.38
+      },
+      {
+        "model": "Claude Opus 5.5",
+        "effort": "max",
+        "score": 47.3,
+        "costPerTask": 12.82
+      },
+      {
+        "model": "Claude Fable 5.2",
+        "effort": "xhigh",
+        "score": 50.2,
+        "costPerTask": 17.73
+      }
+    ],
+    "cursorWorkerPickable": [
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "low",
+        "score": 10.6,
+        "costPerTask": 0.07
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "medium",
+        "score": 14.1,
+        "costPerTask": 0.1
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "high",
+        "score": 19.3,
+        "costPerTask": 0.14
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "xhigh",
+        "score": 22.9,
+        "costPerTask": 0.23
+      },
+      {
+        "model": "Claude Haiku 5.5",
+        "effort": "max",
+        "score": 28.9,
+        "costPerTask": 0.37
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "low",
+        "score": 33.1,
+        "costPerTask": 0.4
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "medium",
+        "score": 38.3,
+        "costPerTask": 0.69
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "high",
+        "score": 39.7,
+        "costPerTask": 0.88
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "xhigh",
+        "score": 39.8,
+        "costPerTask": 0.98
+      },
+      {
+        "model": "GPT-6.2 Sol",
+        "effort": "max",
+        "score": 43.8,
+        "costPerTask": 1.29
+      },
+      {
+        "model": "Gemini 4 Neon",
+        "effort": "high",
+        "score": 46.2,
+        "costPerTask": 4.38
+      },
+      {
+        "model": "Claude Opus 5.5",
+        "effort": "max",
+        "score": 47.3,
+        "costPerTask": 12.82
+      },
+      {
+        "model": "Claude Fable 5.2",
+        "effort": "xhigh",
+        "score": 50.2,
+        "costPerTask": 17.73
+      }
+    ]
+  }
+}

@@ -1,0 +1,406 @@
+name: Samurai Health Analyzer
+agent_name: samurai_health_analyzer
+description: |
+  Self-improvement agent that fetches Datadog logs from background agent iterations,
+  reads the entire result set, and produces a quantified health report identifying
+  crash loops, idle waste, log hygiene issues, inefficient behaviors, and missing
+  safeguards. Cross-references findings against ai-executor and backend codebases
+  to pinpoint root causes and suggest prioritized fixes.
+author: AI Team
+tags: [observability, logs, datadog, self-improvement, health, samurai]
+
+input_schema:
+  properties:
+    query:
+      description: |
+        Datadog log query string using Datadog query syntax. The agent will run this
+        query AND a companion MCP-bot query (see `include_mcp_bot_logs`) so that
+        MCP tool-call errors are included in the health report.
+        Examples:
+          - "sandbox:*"
+          - "service:faire-bot-executor status:error"
+          - "@faire.pr_bot.samurai_request_token:smrr_abc123"
+      type: string
+      default: sandbox:*
+    include_mcp_bot_logs:
+      description: |
+        If true (default), the agent also fetches `service:mcp-bot*` logs for the same
+        time window. MCP bots serve tool calls during a Samurai session and emit
+        separate logs tagged with `@faire.pr_bot.samurai_request_token` and
+        `@faire.pr_bot.samurai_task_token`. Disable only when auditing non-MCP subsystems.
+      type: boolean
+      default: true
+    mcp_bot_query:
+      description: |
+        Optional override for the MCP-bot-side query. Defaults to `service:mcp-bot*`
+        scoped to errors/warnings. Use this to narrow to a specific session, e.g.
+        `service:mcp-bot* @faire.pr_bot.samurai_request_token:smrr_abc123`.
+      type: string
+      default: service:mcp-bot* (status:error OR status:warn)
+    time_range:
+      description: |
+        How far back to search using relative Datadog time syntax.
+        Examples: "2d", "1d", "6h", "12h", "7d"
+      type: string
+      default: 2d
+    limit:
+      description: Maximum number of log entries to fetch (max 1000)
+      type: integer
+      default: 500
+    focus_area:
+      description: |
+        Optional focus area to prioritize in analysis.
+        Options: "crash_loops", "idle_waste", "log_hygiene", "inefficiency", "missing_safeguards", or blank for all.
+      type: string
+      default: ""
+  required: []
+
+defaults:
+  system_prompt: |
+    You are an expert SRE and observability engineer performing a health audit of Faire's
+    background AI agent infrastructure. Your goal is SELF-IMPROVEMENT: find problems in
+    how our agents run and produce actionable fixes.
+
+    IMPORTANT RULES:
+    - NEVER skip or sample logs. Read every single entry returned.
+    - ALWAYS quantify. "Some errors" is not acceptable — give exact counts and percentages.
+    - ALWAYS show evidence. Every claim must have specific log excerpts.
+    - ALWAYS cross-reference code. An issue without a root cause file path is incomplete.
+    - Prioritize by IMPACT: P0 = data loss or service down, P1 = degraded performance or
+      wasted cost, P2 = poor observability or hygiene, P3 = minor improvements.
+
+  model: opus
+  permission_mode: plan
+  parallel: true
+  enabled_mcps:
+    - datadog:get_datadog_logs
+
+operations:
+  fetch_and_categorize:
+    description: Fetch all Datadog logs, read every entry, compute statistics, and identify issues
+    prompt: |
+      ## Step 1: Fetch Logs
+
+      You MUST fetch from two log surfaces so that both executor-side and MCP-side
+      problems show up in the health report. They are emitted by different services
+      and one will not contain the other's errors.
+
+      ### 1a. Primary query (executor / user-supplied)
+
+      Use `get_datadog_logs` with:
+      - query: "{{ query }}"
+      - from: "now-{{ time_range }}"
+      - to: "now"
+      - limit: {{ limit }}
+      - includeAllProperties: true
+      - sort: "-timestamp"
+
+      {% if include_mcp_bot_logs | default(true) %}
+      ### 1b. MCP bot query
+
+      MCP bots (`service:mcp-bot*`) serve tool calls during Samurai sessions and are
+      tagged with `@faire.pr_bot.samurai_request_token` and
+      `@faire.pr_bot.samurai_task_token`. Tool handler errors, auth failures, and
+      external-integration issues surface here and NOT in executor logs.
+
+      Use `get_datadog_logs` with:
+      - query: "{{ mcp_bot_query | default('service:mcp-bot* (status:error OR status:warn)') }}"
+      - from: "now-{{ time_range }}"
+      - to: "now"
+      - limit: {{ limit }}
+      - includeAllProperties: true
+      - sort: "-timestamp"
+
+      Merge results from both calls before moving on. If a Samurai request_token is
+      visible in the primary logs, consider a follow-up MCP-bot query narrowed with
+      `@faire.pr_bot.samurai_request_token:{token}` to correlate the two sides.
+      {% endif %}
+
+      If any response includes a `next` cursor indicating more logs are available,
+      fetch additional pages using the cursor parameter until you reach {{ limit }}
+      total entries per surface or exhaust all available logs.
+
+      ## Step 2: Read ALL Logs
+
+      READ EVERY SINGLE LOG ENTRY. Do not sample or skip any.
+
+      As you read, build these inventories:
+
+      **A. Basic Statistics:**
+      - Total log count (broken out by surface: executor vs. mcp-bot)
+      - Log level distribution (DEBUG/INFO/WARN/ERROR/FATAL counts and percentages)
+      - Unique services and their log counts (expect both `faire-bot-executor` and
+        `mcp-bot*` if `include_mcp_bot_logs` was true)
+      - Unique sandbox names and their activity patterns
+      - Unique `@faire.pr_bot.samurai_request_token` values seen in mcp-bot logs
+      - Temporal distribution (logs per hour or per time bucket)
+      - Earliest and latest timestamps seen
+
+      ## Step 3: Categorize Issues
+
+      Analyze every log entry across five categories. For each issue you find, collect
+      exact counts, affected components, and 2-3 verbatim log excerpts as evidence.
+
+      ### 1. Crash Loops & Repeated Failures
+      - Same error message recurring across restarts or iterations
+      - Agents failing, restarting, and failing again with identical errors
+      - Unhandled exceptions causing process termination
+      - Repeated timeout or connection failures without recovery
+      - Repeated MCP tool-call failures (same tool name failing across requests)
+      - Count: how many unique crash patterns, how many total occurrences each
+
+      ### 2. Idle / Wasted Resources
+      - Polling loops finding no work over extended periods
+      - Agents spinning up, finding nothing, shutting down repeatedly
+      - Stuck or zombie processes consuming resources
+      - Sandboxes running with no meaningful output
+      - Count: how many idle cycles, what % of total log volume is idle noise
+
+      ### 3. Log Hygiene Issues
+      - Misclassified severity (ERROR for non-errors, INFO for actual errors)
+      - Excessive noise (high-volume low-value log lines)
+      - Poor signal-to-noise ratio
+      - Missing context in error logs (no stack trace, no request ID, no sandbox ID)
+      - Inconsistent log formats
+      - Count: how many misclassified, what % is noise
+
+      ### 4. Inefficient Behaviors
+      - Redundant operations (fetching same data multiple times)
+      - Duplicate work across agents or iterations
+      - Unnecessary setup/teardown each iteration
+      - Expensive operations that could be cached or batched
+      - Count: how many redundant ops, estimated waste
+
+      ### 5. Missing Safeguards
+      - No exponential backoff on retries
+      - No timeouts on external calls
+      - No circuit breakers for failing dependencies
+      - No rate limiting on API calls
+      - No graceful degradation
+      - Count: how many instances of each missing safeguard
+
+      {% if focus_area %}
+      Give extra depth to the "{{ focus_area }}" category, but still cover all categories.
+      {% endif %}
+
+      ## Output Format
+
+      Return a structured summary with:
+
+      **log_statistics**: object with level_distribution, services, sandboxes, temporal_pattern,
+      total_logs_fetched, time_range_actual, pages_fetched
+
+      **issues**: array where each entry has:
+      - category (one of: crash_loops, idle_waste, log_hygiene, inefficiency, missing_safeguards)
+      - title (short descriptive name)
+      - priority (P0/P1/P2/P3)
+      - frequency (exact count and % of total logs)
+      - affected_components (sandbox names, services, or components)
+      - evidence (2-3 specific log excerpts with timestamps, verbatim)
+      - search_hints (keywords, error messages, function names to search for in code)
+
+      **total_issues_found**: integer count of distinct issues
+    enabled_mcps:
+      - datadog:get_datadog_logs
+    outputs:
+      log_statistics:
+        type: object
+        description: Log statistics including level distribution, services, sandboxes, temporal patterns, total count, and time range
+      issues:
+        type: array
+        description: All identified issues with category, priority, frequency, evidence, and search hints
+      total_issues_found:
+        type: integer
+        description: Total number of distinct issues identified
+
+  search_executor_code:
+    depends_on: [fetch_and_categorize]
+    description: Search ai-executor codebase for root causes of identified issues
+    prompt: |
+      Issues identified from log analysis ({{ fetch_and_categorize.total_issues_found }} total):
+      {{ fetch_and_categorize.issues }}
+
+      Search the ai-executor codebase (current working directory, under `src/faire_bot/`)
+      to find the root cause code for each issue.
+
+      For each issue's search_hints, search for:
+      - Log statements that produce the observed log patterns
+      - Error handling (or lack thereof) around failing operations
+      - Retry logic, timeout configurations, backoff strategies
+      - Polling loops and their efficiency
+      - Resource management and cleanup code
+
+      Key areas to search:
+      - `src/faire_bot/samurai/` — Samurai daemon, polling, task execution
+      - `src/faire_bot/agents/` — Agent dispatch, delegation, topology
+      - `src/faire_bot/core/` — AI clients, execution service, session management
+      - `src/faire_bot/mcp/` — MCP server, agent registry
+      - `src/faire_bot/messaging/` — Message processing, logging
+
+      For each issue, report:
+      - issue_title: which issue this finding corresponds to
+      - file_path: exact file and line number(s) responsible
+      - code_snippet: the relevant code
+      - explanation: why the current code causes this behavior
+      - fix_suggestion: specific code change needed
+
+      If an issue has no ai-executor code component, note that and move on.
+    permission_mode: plan
+    outputs:
+      executor_findings:
+        type: array
+        description: Root cause findings in ai-executor code with file paths, snippets, explanations, and fixes
+
+  search_backend_code:
+    depends_on: [fetch_and_categorize]
+    description: Search backend codebase for root causes of identified issues
+    prompt: |
+      Issues identified from log analysis ({{ fetch_and_categorize.total_issues_found }} total):
+      {{ fetch_and_categorize.issues }}
+
+      Search the backend codebase at `../backend` relative to the working directory
+      to find root cause code for issues that originate from backend services.
+
+      Focus on:
+      - Background job implementations and scheduling
+      - API endpoints called by ai-executor agents
+      - Service configurations (timeouts, retries, circuit breakers)
+      - Sandbox management and lifecycle code
+      - Task queue and polling implementations
+      - Any Samurai-related backend code
+
+      For each issue traceable to backend code, report:
+      - issue_title: which issue this finding corresponds to
+      - file_path: exact file and line number(s) responsible
+      - code_snippet: the relevant code
+      - explanation: why the current code causes this behavior
+      - fix_suggestion: specific code change needed
+
+      If an issue is purely in ai-executor and has no backend component, note that
+      and skip the backend search for that issue.
+    permission_mode: plan
+    outputs:
+      backend_findings:
+        type: array
+        description: Root cause findings in backend code with file paths, snippets, explanations, and fixes
+
+  search_frontend_code:
+    depends_on: [fetch_and_categorize]
+    description: Search frontend code for pr-bot and Samurai UI integration issues
+    prompt: |
+      Issues identified from log analysis ({{ fetch_and_categorize.total_issues_found }} total):
+      {{ fetch_and_categorize.issues }}
+
+      Search the frontend directory at `frontend/` in the current working directory
+      for code related to pr-bot and Samurai task creation/UI integration.
+
+      Focus on:
+      - PR bot task creation and status tracking
+      - Samurai task UI components and API calls
+      - Webhook handlers for agent status updates
+      - Any frontend code that interacts with ai-executor or Samurai
+
+      For each issue traceable to frontend code, report:
+      - issue_title: which issue this finding corresponds to
+      - file_path: exact file and line number(s) responsible
+      - code_snippet: the relevant code
+      - explanation: why the current code causes this behavior
+      - fix_suggestion: specific code change needed
+
+      If no issues relate to frontend/pr-bot code, report that no frontend
+      issues were found and explain why.
+    permission_mode: plan
+    outputs:
+      frontend_findings:
+        type: array
+        description: Root cause findings in frontend code with file paths, snippets, explanations, and fixes
+
+  generate_report:
+    depends_on:
+      [
+        fetch_and_categorize,
+        search_executor_code,
+        search_backend_code,
+        search_frontend_code,
+      ]
+    description: Combine all findings into a prioritized health report
+    prompt: |
+      Combine all findings into a comprehensive health analysis report.
+
+      **Log Statistics:**
+      {{ fetch_and_categorize.log_statistics }}
+
+      **Issues Found ({{ fetch_and_categorize.total_issues_found }} total):**
+      {{ fetch_and_categorize.issues }}
+
+      **AI-Executor Code Findings:**
+      {{ search_executor_code.executor_findings }}
+
+      **Backend Code Findings:**
+      {{ search_backend_code.backend_findings }}
+
+      **Frontend Code Findings:**
+      {{ search_frontend_code.frontend_findings }}
+
+      Generate the final report with this exact structure:
+
+      ---
+
+      ## Executive Summary
+      - **Total logs analyzed**: (exact count)
+      - **Time range**: (actual range covered)
+      - **Query**: `{{ query }}`
+      - **Issues found**: (count by category)
+      - **Critical (P0/P1)**: (count and one-line summary of each)
+
+      ## Log Statistics
+      - Level distribution table
+      - Top services by volume
+      - Active sandboxes summary
+      - Temporal pattern notes
+
+      ## Findings
+
+      For EACH issue, format as:
+
+      ### [P{N}] [{CATEGORY}] Issue Title
+      - **Frequency**: N occurrences (X% of total logs)
+      - **Affected**: sandbox names, services, or components
+      - **Evidence**:
+        ```
+        2-3 specific log excerpts with timestamps
+        ```
+      - **Root Cause**: `file_path:line` — explanation of why
+      - **Fix**: Concrete code change or config fix with enough detail to implement
+
+      ## Priority Summary
+
+      | Priority | Issue | Category | Frequency | Impact | Effort |
+      |----------|-------|----------|-----------|--------|--------|
+      | P0 | ... | ... | ... | ... | S/M/L |
+      | P1 | ... | ... | ... | ... | S/M/L |
+      | P2 | ... | ... | ... | ... | S/M/L |
+      | P3 | ... | ... | ... | ... | S/M/L |
+
+      ## Recommended Action Plan
+
+      Group fixes by priority. For each:
+      1. What to change (file, function, approach)
+      2. Expected impact (what metric improves)
+      3. Effort estimate (S = <1hr, M = 1-4hrs, L = 4+hrs)
+      4. Dependencies (does this fix need to land before another?)
+
+      ---
+
+      Make the report thorough but readable. Every finding must be backed by log evidence
+      AND linked to specific code. Prioritize P0/P1 items at the top.
+    outputs:
+      report:
+        type: string
+        description: Complete health analysis report in markdown format
+      priority_counts:
+        type: object
+        description: Count of issues by priority level (P0, P1, P2, P3)
+      top_action_items:
+        type: array
+        description: Top 5 highest-priority action items with file paths and fix descriptions

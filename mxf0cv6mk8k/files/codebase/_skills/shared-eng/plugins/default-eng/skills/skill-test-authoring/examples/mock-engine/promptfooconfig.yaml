@@ -1,0 +1,61 @@
+# Example: mock engine usage with faire-promptfoo-provider
+#
+# This config demonstrates the ``tool_mocks`` provider option.  Instead of
+# calling a real MCP server, the provider loads ``mocks.yaml`` and replays
+# the pre-recorded responses — enabling fully offline, deterministic tests.
+#
+# The agent still has access to the standard FileManagementToolkit tools
+# (read_file, write_file, …) alongside the mock tools.
+#
+# Run with:
+#   cd skills/skill-test-authoring/examples/mock-engine
+#   npx promptfoo eval --config promptfooconfig.yaml
+
+description: Mock engine example for faire-promptfoo-provider
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      tool_mocks: ./mocks.yaml
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Agent invokes mocked create_pull_request and reports the PR number
+    vars:
+      task: >
+        Create a pull request in the Faire/shared-eng repo with title
+        "Test PR" and report back the PR number.
+    assert:
+      # Check #1: right tool was called.
+      - type: javascript
+        description: Agent invoked github:create_pull_request via the mock engine
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const mocked = trace.filter(t =>
+            t.tool_name === 'github:create_pull_request' && t.mocked === true,
+          );
+          return {
+            pass: mocked.length > 0,
+            score: mocked.length > 0 ? 1 : 0,
+            reason: mocked.length > 0
+              ? `create_pull_request invoked ${mocked.length} time(s) via mock`
+              : `create_pull_request NOT invoked. Tools used: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };
+
+      # Check #2: agent completed the workflow step of reporting the PR number.
+      # 424242 is chosen so the regex has a unique match in the response.
+      - type: javascript
+        description: Response surfaces the PR number from the fixture
+        value: |
+          const response = String(output ?? '');
+          const hasPrNumber = /424[,]?242/.test(response);
+          return {
+            pass: hasPrNumber,
+            score: hasPrNumber ? 1 : 0,
+            reason: hasPrNumber
+              ? 'PR number 424242 reported in response'
+              : 'PR number missing — agent did not complete the reporting step',
+          };

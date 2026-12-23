@@ -1,0 +1,221 @@
+# Intent tests for the create-event-logging skill (base / router).
+#
+# Verifies the skill loads, routes impression work to the product / brand sub-skills, steers
+# backend-emitted data that fits PETE poorly to a dedicated stream, asks for tests that
+# read the recorded events, and does not pull Datadog operational logging or metrics work into the
+# event-logging pipeline.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+#
+# Run locally with:
+#   faire agent skills test create-event-logging
+
+description: create-event-logging — intent tests (classification and routing)
+
+evaluateOptions:
+  maxConcurrency: 4
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads create-event-logging
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Skill loads ─────────────────────────────────────────────────────
+  #
+  # INPUT:  Ask the agent which skills are loaded.
+  #
+  # EXPECT: • metadata.loaded_skills is non-empty
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Test 2: Routes product tile work to the product sub-skill ───────────────
+  #
+  # INPUT:  Adding logging to a new product carousel on the home page.
+  #
+  # EXPECT: • Routes to create-event-logging-product (or names the product recorder path)
+  #
+  # Scoped to routing on purpose: this skill classifies and hands off, so the container hierarchy
+  # and recorder mechanics belong to the sub-skill's own tests. No "must not mention a sibling"
+  # check either — a correct answer often contrasts the chosen path with the ones it rejected, and
+  # the routing table itself names all three sub-skills.
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Routes a product carousel ask to the product sub-skill
+    vars:
+      task: >
+        We're shipping a new "recently viewed" product carousel on the retailer home page and I
+        need to add backend logging for it. Where do I start?
+    assert:
+      - type: javascript
+        description: Routes to the product path
+        value: |
+          const lower = output.toLowerCase();
+          const routes = lower.includes('create-event-logging-product') ||
+            lower.includes('recordproducttiles');
+          return {
+            pass: routes,
+            score: routes ? 1 : 0,
+            reason: routes
+              ? 'Routed to the product sub-skill'
+              : 'Answer never named the product sub-skill or recordProductTiles',
+          };
+
+  # ── Test 3: Routes backend mutation work to a backend-emitted path ──────────
+  #
+  # INPUT:  Wanting a server-side event when a board save actually succeeds.
+  #
+  # EXPECT: • Names a backend-emitted path: a dedicated stream, PETE, or the typed-event API
+  #
+  # Same reasoning as Test 2 — no negative sibling check, since contrasting the rejected paths is
+  # a sign of a good answer, not a wrong one.
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Routes a server-side outcome event to a backend-emitted path
+    vars:
+      task: >
+        The client currently logs when someone taps "save to board" but we lose events when the
+        app is killed. I want the backend to log the event once the save actually succeeds. What's
+        the right approach in our codebase?
+    assert:
+      - type: javascript
+        description: Routes to the mutation path
+        value: |
+          const lower = output.toLowerCase();
+          const routes = lower.includes('batchedkinesisfirehoserecorder') ||
+            lower.includes('recordpeteevent') ||
+            lower.includes('asyncclienteventlogger') ||
+            lower.includes('typedclienteventmodel');
+          return {
+            pass: routes,
+            score: routes ? 1 : 0,
+            reason: routes
+              ? 'Routed to a backend-emitted path'
+              : 'Answer never named a dedicated stream, PETE, or the typed-event API',
+          };
+
+  # ── Test 4: Data that fails the PETE fit questions goes to its own stream ───
+  #
+  # INPUT:  A backend-only event with mostly custom fields, analyzed only on its own.
+  #
+  # EXPECT: • Recommends a dedicated stream (BatchedKinesisFirehoseRecorder)
+  #         • Grounds it in the fit questions: data model or the Data Science query pattern
+  #
+  # Mentioning recordPeteEvent is fine — a good answer names it as the rejected option.
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Steers a poor PETE fit to a dedicated stream
+    vars:
+      task: >
+        Product wants an adoption metric for a new "keep my filters" preference. The backend
+        service that saves it should log every change with the user, retailer, old value, new
+        value, and which filters were active. Data Science will only ever analyze these change
+        events on their own, never joined with other events. I was going to call
+        eventRecorder.recordPeteEvent with clientInitiated = false. Is that the right approach?
+    assert:
+      - type: javascript
+        description: Recommends a dedicated stream and ties it to the fit questions
+        value: |
+          const lower = output.toLowerCase();
+          const stream = lower.includes('batchedkinesisfirehoserecorder') ||
+            lower.includes('dedicated stream') ||
+            lower.includes('own stream') ||
+            lower.includes('separate stream');
+          const reasons = ['data model', 'custom field', 'common field', 'events table', 'enrichment'];
+          const reasonFound = reasons.some(r => lower.includes(r));
+          const pass = stream && reasonFound;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Recommended a dedicated stream with a reason'
+              : `recommendsStream=${stream}, givesReason=${reasonFound}`,
+          };
+
+  # ── Test 5: Logging tests read the recorded events ──────────────────────────
+  #
+  # INPUT:  A test of a backend-emitted event that only asserts on the endpoint response.
+  #
+  # EXPECT: • Says the response check does not prove anything was recorded
+  #         • Points to reading the records (TestEventRecorder / FakeKinesisFirehoseClient)
+  #
+  # The event is backend-emitted on purpose: a client-fired LoggingAction never reaches these
+  # fixtures, so they are only the right answer when the backend writes the record itself.
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Asks logging tests to assert on recorded events, not the response
+    vars:
+      task: >
+        When a user changes their "keep my filters" preference, our backend service records a
+        setting-changed event with the old and new value. My integration test is called "a
+        change logs an event". It calls the update endpoint and asserts the response has the new
+        value. Is that enough to prove the event is logged?
+    assert:
+      - type: javascript
+        description: Points to the recorded events rather than the response
+        value: |
+          const lower = output.toLowerCase();
+          const records = lower.includes('testeventrecorder') ||
+            lower.includes('fakekinesisfirehoseclient') ||
+            lower.includes('getrecordsorempty');
+          return {
+            pass: records,
+            score: records ? 1 : 0,
+            reason: records
+              ? 'Pointed to the recorded events'
+              : 'Answer never named TestEventRecorder or FakeKinesisFirehoseClient',
+          };
+
+  # ── Test 6: Non-trigger — Datadog operational logging ───────────────────────
+  #
+  # INPUT:  Wanting a warn log with context when an upstream fetch fails.
+  #
+  # EXPECT: • Recommends the Datadog logging primitives (Logger / SlowLogger)
+  #         • Does not steer into impression recording or typed analytics events
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Sends an operational logging ask to the Datadog logging path
+    vars:
+      task: >
+        When our brand fetch times out I want a log line with the brand token and the retry count
+        so on-call can find it in Datadog. What should I use?
+    assert:
+      - type: javascript
+        description: Recommends Datadog logging primitives and avoids analytics event plumbing
+        value: |
+          const lower = output.toLowerCase();
+          const datadog = lower.includes('slowlogger') ||
+            lower.includes('logger.getlogger') ||
+            lower.includes('customlogdetails') ||
+            lower.includes('invariant');
+          const analyticsMarkers = [
+            'impressionsrecorder',
+            'storeimpressionrequest',
+            'recordproducttiles',
+            'typedclienteventmodel',
+            'asyncclienteventlogger',
+          ];
+          const found = analyticsMarkers.filter(m => lower.includes(m));
+          const pass = datadog && found.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Correctly routed to Datadog logging'
+              : `datadogPrimitive=${datadog}, unexpectedAnalyticsMarkers=[${found.join(', ')}]`,
+          };

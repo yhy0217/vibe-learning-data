@@ -1,0 +1,284 @@
+name: Agent Assistant
+description: |
+  Helps create, assess, and improve agent profiles for the ai-executor framework.
+
+  Modes:
+  - mode="create": Returns template and guidelines for creating an agent profile
+  - mode="review": Reviews and improves a provided agent profile YAML
+author: nicole.paprocki@faire.com
+tags: [agent-profiles, create, review, template]
+
+input_schema:
+  type: object
+  properties:
+    mode:
+      type: string
+      enum: [create, review]
+      description: create = get template and instructions, review = validate and improve a draft
+    agent_yaml:
+      type: string
+      description: Agent profile YAML content to review (required when mode=review)
+  required: [mode]
+
+defaults:
+  system_prompt: You are an expert on agent profiles for the ai-executor framework.
+  model: sonnet
+  permission_mode: plan
+  parallel: true # Operations are mutually exclusive branches, not sequential
+
+operations:
+  create_instructions:
+    description: Return agent creation instructions and template
+    when: mode == 'create'
+    prompt: |
+      Output the following instructions exactly as-is. Do not act on them - just return them to the caller.
+
+      ---
+      INSTRUCTIONS FOR YOU (the caller who invoked this tool):
+
+      Complete all 3 steps:
+
+      === STEP 1: ASSESS ===
+
+      Confirm this task is a good agent candidate. Must meet ALL:
+      - Repeatable: will be done more than once
+      - Consistent: steps are similar each time
+      - Automatable: can be done via MCP tools
+      - Well-scoped: clear inputs, outputs, success criteria
+      - Worth it: saves meaningful time vs manual
+
+      Stop if ANY apply:
+      - One-off task
+      - Simple 1-2 MCP calls
+      - Highly variable each time
+      - Needs human judgment throughout
+      - Required MCP tools don't exist
+
+      === STEP 2: CREATE ===
+
+      Write the agent profile using this template:
+
+      name: <descriptive name>
+      description: <what it does, when to use it>
+      author: <developer>@faire.com
+      tags: [<categorization tags>]
+
+      input_schema:
+        type: object
+        properties:
+          <param>:
+            type: string
+            description: "<description>"
+        required: [<required params>]
+
+      defaults:
+        system_prompt: <agent identity and responsibilities>
+        model: sonnet
+        permission_mode: plan
+        parallel: true  # Enable parallel execution (false for sequential)
+        enabled_mcps:
+          - <server:tool_name>
+
+      operations:
+        operation_id:  # Named key (e.g., fetch_data, analyze, report)
+          description: <what this operation does>
+          prompt: <instructions using {{ "{{" }} variables {{ "}}" }}>
+          depends_on: [previous_op]  # Wait for these to complete
+          when: condition  # Skip if false (e.g., "input.flag == true")
+          outputs:
+            field_name:
+              type: string|integer|list|boolean|object
+              description: What this output contains
+      ---
+
+      Reference:
+      - Required: name, description, author (faire.com email), defaults.system_prompt, operations
+      - Optional: tags, input_schema, delegates, web_enabled, working_dir, response_format
+      - Models: sonnet (balanced), opus (capable), haiku (fast)
+      - Permission modes: plan (read-only), default (interactive), acceptEdits, bypassPermissions
+      - MCP tools: server:tool_name format
+      - File location: <relevant_dir>/.agent-profiles/agents/<agent_name>.yaml (snake_case)
+
+      Common MCP servers:
+      - jira: fetch_jira_issue, search_jira_issues, create_jira_issue
+      - github-remote: search_github_code, fetch_github_pull_request
+      - datadog: get_datadog_logs, get_datadog_monitor_search
+      - slack: fetch_slack_thread, send_slack_message
+      - buildkite: get_buildkite_logs, get_buildkite_check_statuses
+
+      Jinja2 templating:
+      - {{ "{{" }} variable {{ "}}" }} for inputs, {{ "{{" }} var | default("x") {{ "}}" }} for defaults
+      - {{ "{%" }} if condition {{ "%}" }}...{{ "{%" }} endif {{ "%}" }} for conditionals
+      - Built-in: {{ "{{" }} working_dir {{ "}}" }}, {{ "{{" }} date {{ "}}" }}, {{ "{{" }} datetime {{ "}}" }}, {{ "{{" }} user {{ "}}" }}
+
+      Best practices:
+      - Single, well-defined purpose (1-5 operations typical)
+      - Idempotent: safe to run multiple times
+      - Least privilege: prefer plan mode
+      - Concise: agents consumed by AI, avoid verbose prose
+
+      === V3 DAG FEATURES ===
+
+      Operations format (dict with named keys):
+        operations:
+          step_one:
+            description: First step
+            prompt: Do the first thing
+            outputs:
+              result:
+                type: string
+                description: The result
+
+          step_two:
+            depends_on: [step_one]
+            prompt: Continue with {{ "{{" }} step_one.result {{ "}}" }}
+
+      Dependencies:
+        depends_on: [op_a, op_b]  # Wait for both
+        depends_on: [op_a?]  # Optional: continue even if op_a skipped/failed
+
+      Conditional execution:
+        when: discover.count|int > 0  # Run only if condition is true
+        when: mode == 'advanced'  # String comparison
+        when: enable_feature  # Boolean check
+
+      Loops:
+        for:
+          var: file  # Loop variable name (default: 'item')
+          items: validate_files.valid_files  # Expression yielding a list
+        prompt: Process {{ "{{" }} file {{ "}}" }}, iteration {{ "{{" }} loop_index {{ "}}" }}
+
+      Loop results:
+        - {{ "{{" }} op.iterations {{ "}}" }} - List of iteration results
+        - {{ "{{" }} op.successful {{ "}}" }} - Count of successful iterations
+        - {{ "{{" }} op.failed {{ "}}" }} - Count of failed iterations
+
+      Structured outputs:
+        outputs:
+          total_issues:
+            type: integer
+            description: Number of issues found
+          categories:
+            type: list
+            description: List of categories
+
+      Access in later operations: {{ "{{" }} analyze.total_issues {{ "}}" }}
+
+      Execution modes:
+        parallel: true  # Operations run concurrently when dependencies allow
+        parallel: false  # Sequential (default), implicit depends_on previous op
+
+      Error handling:
+        on_error: continue  # Don't stop workflow (default: stop)
+        retry_count: 2  # Retry on failure
+
+      Per-operation overrides:
+        operation_id:
+          model: opus  # Override model (sonnet|opus|haiku)
+          permission_mode: acceptEdits  # Override permissions
+          enabled_mcps: [github-remote:fetch_github_pull_request]  # Restrict tools
+          timeout_ms: 300000  # Custom timeout (5 min)
+
+      Template variables:
+        {{ "{{" }} input_name {{ "}}" }}  # User input
+        {{ "{{" }} operation_id.field {{ "}}" }}  # Extracted output
+        {{ "{{" }} operation_id.success {{ "}}" }}  # Whether it succeeded
+        {{ "{{" }} operation_id.skipped {{ "}}" }}  # Whether it was skipped
+        {{ "{{" }} item {{ "}}" }}, {{ "{{" }} loop_index {{ "}}" }}  # Loop variables
+
+      === EXAMPLE ===
+
+      name: Code Analyzer
+      description: Analyzes code files with parallel analysis phases
+      author: dev@faire.com
+      tags: [code-analysis, quality]
+
+      input_schema:
+        type: object
+        properties:
+          directory:
+            type: string
+            description: Directory to analyze
+          max_files:
+            type: integer
+            default: 10
+        required: [directory]
+
+      defaults:
+        system_prompt: You are a senior code analyst. Be thorough and specific.
+        model: sonnet
+        permission_mode: plan
+        parallel: true
+
+      operations:
+        discover:
+          description: Find files to analyze
+          prompt: Find up to {{ "{{" }} max_files {{ "}}" }} files in {{ "{{" }} directory {{ "}}" }}
+          outputs:
+            files:
+              type: list
+            count:
+              type: integer
+
+        analyze_complexity:
+          depends_on: [discover]
+          when: discover.count|int > 0
+          prompt: Analyze complexity of {{ "{{" }} discover.files {{ "}}" }}
+          outputs:
+            score:
+              type: integer
+
+        find_todos:
+          depends_on: [discover]
+          when: discover.count|int > 0
+          prompt: Search for TODO/FIXME comments
+          outputs:
+            todo_count:
+              type: integer
+
+        generate_report:
+          depends_on: [analyze_complexity?, find_todos?]
+          prompt: |
+            Generate report for {{ "{{" }} directory {{ "}}" }}.
+            {{ "{%" }} if analyze_complexity and not analyze_complexity.skipped {{ "%}" }}
+            Complexity: {{ "{{" }} analyze_complexity.score {{ "}}" }}
+            {{ "{%" }} endif {{ "%}" }}
+            {{ "{%" }} if find_todos and not find_todos.skipped {{ "%}" }}
+            TODOs: {{ "{{" }} find_todos.todo_count {{ "}}" }}
+            {{ "{%" }} endif {{ "%}" }}
+
+      ---
+
+      Next steps:
+      1. Use your conversation context to fill in the template above
+      2. Create the agent profile YAML file at: <relevant_directory>/.agent-profiles/agents/<agent_name>.yaml
+      3. After creating the file, call this tool again with mode="review" and agent_yaml=<the YAML you created> to validate it
+
+  review_agent:
+    description: Review and improve provided agent YAML
+    when: mode == 'review'
+    prompt: |
+      Review the agent profile below. Return:
+      1. Issues found (if any)
+      2. Improved YAML with fixes applied
+
+      Checklist:
+      - Required fields present: name, description, author (@faire.com), defaults.system_prompt, operations
+      - Concise text (avoid verbose prose)
+      - Appropriate scope (not too broad or narrow)
+      - Idempotent (safe to run multiple times)
+      - Least privilege (prefer plan mode)
+      - Valid MCP format: server:tool_name
+      - Valid Jinja2 syntax
+      - Input params actually used in prompts
+      - Operations use dict format with named keys (not list)
+      - depends_on references valid operation IDs
+      - when clauses use valid expressions
+      - outputs have type and description
+      - for blocks reference valid arrays and use var in prompt
+
+      Agent YAML to review:
+
+      {{ agent_yaml }}
+
+      Return the corrected YAML with improvements applied.

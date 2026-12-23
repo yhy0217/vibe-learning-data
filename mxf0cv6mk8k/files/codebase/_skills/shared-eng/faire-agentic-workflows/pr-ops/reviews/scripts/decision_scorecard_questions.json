@@ -1,0 +1,72 @@
+{
+  "schema_version": 3,
+  "model": "gemini-decision-1",
+  "endpoint": "https://generativelanguage.googleapis.com/v1beta/decisions",
+  "questions": [
+    {
+      "id": "verbose",
+      "input": "comment_only",
+      "action": null,
+      "threshold": null,
+      "question": {
+        "type": "noul",
+        "instructions": "Reading only the text outside any <details> block, could this review comment say the same thing in noticeably fewer words? Count filler (for example 'It's worth noting that', 'Great catch, but'), points made twice, warm-up sentences before the problem, and sentences that restate what the code already shows.",
+        "criteria": {
+          "true_description": "At least one sentence or phrase can be cut without losing a fact, a condition, or the requested change.",
+          "false_description": "Every sentence carries a fact, a condition, or the request; cutting any of it loses something the author needs."
+        }
+      }
+    },
+    {
+      "id": "hard_to_decode",
+      "input": "comment_only",
+      "action": "rewrite_plainly",
+      "threshold": 0.101,
+      "question": {
+        "type": "noul",
+        "instructions": "The input is one code review comment. Read only the text outside any <details> block, and ignore code in backticks. The reader is a Faire engineer who knows software but not this code. Is it true that this visible text uses wording the reader would have to decode before acting: an ops or infra idiom (for example thundering herd, belt and braces, split brain, paved road, rubber stamp, silver bullet, cold start), a noun coined for this code that is not explained (for example 'the shim', 'the reconciler', 'the gatekeeper'), or a vague compressed phrase that hides what the mechanism does (for example 'won't stick', 'goes stale upstream')? Precise technical words such as cache, retry, selector, merge or timeout do not count.",
+        "criteria": {
+          "true_description": "The visible text uses an ops idiom, an unexplained coined noun, or a compressed phrase the reader must translate.",
+          "false_description": "Every phrase reads literally to a Faire engineer outside this code; precise technical words are fine."
+        }
+      }
+    },
+    {
+      "id": "needs_diagram",
+      "input": "comment_only",
+      "action": "add_diagram",
+      "threshold": 0.6595,
+      "question": {
+        "type": "score",
+        "instructions": "The reader is an engineer who knows software but has never seen this code. Code in backticks is a normal way to point at code. Reading only the text outside any <details> block, how much would a small diagram or table help compared with this prose?",
+        "criteria": [
+          "Not at all: one fact, one line of code, or a sentence or two carries the problem.",
+          "A little: a table or diagram might help slightly, but the prose works.",
+          "A lot: the problem depends on three or more steps, components, files, or states and how they connect or in what order they happen (a call chain, a race, a state change, data moving across stages, a matrix of cases)."
+        ]
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "code_names_in_lead",
+      "type": "lead_backticks_min",
+      "min_count": 2
+    },
+    {
+      "id": "run_on_opening",
+      "type": "run_on_opening",
+      "max_words": 25
+    },
+    {
+      "id": "jargon_idiom",
+      "type": "regex",
+      "pattern": "\\b(fail(?:s|ed|ing)?[- ]open|fail(?:s|ed|ing)?[- ]closed|blast radius|hysteresis|flapping|fan(?:s)?[- ]?out|footgun|load[- ]bearing|happy path|hot path|defen[cs]e in depth|source of truth)\\b",
+      "scope": "visible"
+    },
+    {
+      "id": "one_block",
+      "type": "one_block"
+    }
+  ]
+}

@@ -1,0 +1,319 @@
+name: Address PR Comments Agent
+agent_name: address_github_comments
+description: |
+  Addresses unresolved PR review comments by making code changes.
+  Gathers comments, filters out Samurai's own comments and already-handled ones,
+  then iterates through each to make changes and stage them.
+  When comment_id is set, only that single comment is addressed (targeted mode).
+author: kevin.brightwell@faire.com
+tags: [github, pr-comments, code-changes]
+
+input_schema:
+  properties:
+    pr_link:
+      type: string
+      description: Full GitHub pull request URL (e.g., https://github.com/Faire/backend/pull/12345)
+    force_run:
+      type: boolean
+      description: Force run to address all comments, including those already marked with reactions. Useful for testing.
+      default: false
+    reply:
+      type: boolean
+      description: When true, the agent will post a brief reply on each addressed comment summarizing how the feedback was addressed.
+      default: false
+    resolve:
+      type: boolean
+      description: When true, an additional operation runs at the end of the workflow to resolve review threads for successfully addressed comments. The operation self-skips if the local branch HEAD has not yet been pushed to the PR's remote HEAD.
+      default: false
+    by:
+      type: string
+      enum: [bots, humans]
+      description: |
+        Restrict address to comments authored by the given user type.
+        "bots" includes any author whose GitHub login matches `*[bot]` (e.g., `cursor[bot]`,
+        `chatgpt-codex-connector[bot]`, `faire-review[bot]`). "humans" includes all
+        non-bot authors. When omitted, both are included.
+    severity:
+      type: string
+      description: |
+        Minimum severity threshold. Accepts `p0`/`p1`/`p2`/`p3` or the synonyms
+        `critical`/`high`/`medium`/`low`. When set, only comments meeting at least
+        this level of concern are addressed. Comments without explicit severity markers
+        are inferred from language cues; uninferable comments default to P2.
+    comment_id:
+      type: string
+      description: |
+        Numeric GitHub comment ID (review comment or issue comment). When set,
+        only that single comment is addressed; the by, severity, and reaction-skip
+        filters are bypassed. Accepts a bare numeric ID (e.g. "123456") or a full
+        comment URL (the trailing numeric segment is extracted automatically).
+  required: [pr_link]
+
+defaults:
+  system_prompt: |
+    You address unresolved PR review comments by making minimal code changes and staging them.
+    Follow the address-github-comments skill for filtering rules, per-comment workflow,
+    reactions, optional replies, summaries, and thread resolution.
+    Do not commit — only stage.
+  model: sonnet
+  permission_mode: acceptEdits
+  parallel: true
+  enabled_mcps:
+    # All MCPs used across all operations (acts as allow-list)
+    # This list must include every MCP used by any operation below
+    # Used by: gather_comments
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_pull_request_comments
+    - address-comments:list_unresolved_comments
+    # Used by: address_comment
+    - github-remote:fetch_github_file_contents
+    - github-remote:search_github_code
+    - address-comments:start_comment_work
+    # Used by: resolve_addressed_comments
+    - address-comments:resolve_comment
+    # Used by: generate_commit_summary
+    - github-remote:submit_pull_request_review
+    # Used by: address_comment (for context lookup and documentation research)
+    - notion:fetch_notion_page
+    - notion:search_notion
+    - jira:fetch_jira_issue
+    - jira:search_jira_issues
+    - jira:create_jira_issue
+    - jira:update_jira_issue
+    - slack:slack_search
+    - slack:fetch_slack_thread
+    - slack:send_slack_message
+
+operations:
+  gather_comments:
+    description: Gather and filter unresolved PR comments
+    prompt: |
+      Follow the **Choosing which comments to address** section of the address-github-comments skill.
+
+      Parse the PR link: {{ pr_link }}
+
+      {% set pr_parts = (pr_link | default("")).split("/") %}
+      {% set pr_owner = pr_parts[3] if pr_parts | length > 3 else "" %}
+      {% set pr_repo = pr_parts[4] if pr_parts | length > 4 else "" %}
+      {% set pr_number_segment = pr_parts[6] if pr_parts | length > 6 else "" %}
+      {% set pr_number_clean = pr_number_segment.split("#")[0].split("?")[0] %}
+      {% set pr_number = (pr_number_clean | int) if pr_number_clean else 0 %}
+
+      Canonical PR values (use for MCP calls):
+      - owner: {{ pr_owner }}
+      - repo: {{ pr_repo }}
+      - pr_number: {{ pr_number }}
+
+      Workflow inputs for filtering:
+      - force_run: {{ force_run }}
+      {% if by %}- by: {{ by }}{% endif %}
+      {% if severity %}- severity: {{ severity }}{% endif %}
+      {% if comment_id %}- comment_id: {{ comment_id }}{% endif %}
+
+      Call `address-comments:list_unresolved_comments` with repo: {{ pr_repo }},
+      pull_number: {{ pr_number }}, force_run: {{ force_run }} as the primary gather
+      call. It already excludes faire-samurai-authored comments, comments with an
+      existing faire-samurai +1 (unless force_run), resolved/outdated review threads,
+      and `/address-comments` workflow command comments. Surface any `warnings` it
+      returns (e.g. faire-samurai -1 reactions) to the user. Apply `by` and `severity`
+      filtering, and issue-comment actionability filtering, client-side on the
+      returned `comments` (using each comment's `author` field).
+
+      {% if force_run %}
+      Note: force_run is enabled — process all comments regardless of existing reactions.
+      {% endif %}
+      {% if comment_id %}
+      Note: comment_id is set — targeted mode. Return ONLY the single comment whose
+      numeric ID matches {{ comment_id }}. Skip all other filtering (by, severity,
+      reaction-skip). Look for it in the `address-comments:list_unresolved_comments`
+      results first; if not found there (e.g. an older thread comment, or a resolved
+      thread), fall back to `github-remote:fetch_github_pull_request_comments` to
+      locate it directly. If no comment matches, return an empty comments array and
+      report a warning.
+      {% endif %}
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_pull_request_comments
+      - address-comments:list_unresolved_comments
+    permission_mode: acceptEdits
+    model: sonnet
+    outputs:
+      comments:
+        type: array
+        description: List of filtered comment objects with id, subject_id, thread_id, body, url, file_path, line_number, comment_type, location_context
+      pr_owner:
+        type: string
+        description: Repository owner (e.g., "Faire")
+      pr_repo:
+        type: string
+        description: Repository name (e.g., "backend")
+      pr_number:
+        type: integer
+        description: Pull request number
+
+  address_comment:
+    description: Address each comment by making code changes and staging them
+    depends_on:
+      - gather_comments
+    for:
+      var: comment
+      items: gather_comments.comments
+    prompt: |
+      Follow the **Addressing a comment** section of the address-github-comments skill.
+
+      **Comment Type**: {{ comment.comment_type }}
+      **Comment URL**: {{ comment.url }}
+      **Comment**: {{ comment.body }}
+      {% if comment.file_path %}**File**: {{ comment.file_path }}{% endif %}
+      {% if comment.line_number %}**Line**: {{ comment.line_number }}{% endif %}
+      **Location context**: {{ comment.location_context }}
+
+      {% set pr_parts = (pr_link | default("")).split("/") %}
+      {% set fallback_owner = pr_parts[3] if pr_parts | length > 3 else "" %}
+      {% set fallback_repo = pr_parts[4] if pr_parts | length > 4 else "" %}
+      {% set pr_number_segment = pr_parts[6] if pr_parts | length > 6 else "" %}
+      {% set pr_number_clean = pr_number_segment.split("#")[0].split("?")[0] %}
+      {% set reaction_owner = gather_comments.pr_owner if gather_comments is defined and gather_comments.pr_owner else fallback_owner %}
+      {% set reaction_repo = gather_comments.pr_repo if gather_comments is defined and gather_comments.pr_repo else fallback_repo %}
+      {% set pr_number = gather_comments.pr_number if gather_comments is defined and gather_comments.pr_number else ((pr_number_clean | int) if pr_number_clean else 0) %}
+
+      Use for `address-comments` MCP calls:
+      - reaction_owner: {{ reaction_owner }}
+      - reaction_repo: {{ reaction_repo }}
+      - pr_number: {{ pr_number }}
+      - comment.id: {{ comment.id }}
+      - comment.subject_id: {{ comment.subject_id }}
+      - comment.thread_id: {{ comment.thread_id }}
+
+      Workflow inputs:
+      - reply: {{ reply }}
+
+      Before making changes, call `address-comments:start_comment_work` with
+      repo: {{ reaction_repo }} and subject_id: {{ comment.subject_id }} to mark the
+      comment in-progress (eyes reaction).
+
+      Do NOT call `address-comments:resolve_comment` here — regardless of whether
+      you made and staged changes, skipped, or could not address the comment.
+      resolve_comment marks the comment as addressed (+1 reaction, optional reply,
+      optional thread resolve) and must only be called once the fix has actually
+      been pushed to the PR; that happens later, in the resolve_addressed_comments
+      operation. The eyes reaction stays in place as the in-progress marker.
+      Record the outcome (change made, already addressed, or why skipped) in
+      changes_summary so resolve_addressed_comments knows what to do after push.
+    enabled_mcps:
+      - github-remote:fetch_github_file_contents
+      - github-remote:search_github_code
+      - address-comments:start_comment_work
+      - notion:fetch_notion_page
+      - notion:search_notion
+      - jira:fetch_jira_issue
+      - jira:search_jira_issues
+      - jira:create_jira_issue
+      - jira:update_jira_issue
+      - slack:slack_search
+      - slack:fetch_slack_thread
+      - slack:send_slack_message
+    permission_mode: acceptEdits
+    model: sonnet
+    on_error: continue
+    outputs:
+      changes_summary:
+        type: string
+        description: Brief explanation of changes made for this comment
+      comment_link:
+        type: string
+        description: The URL link to the comment that was addressed
+
+  generate_commit_summary:
+    description: Generate a summary dict of addressed comments for the calling agent
+    depends_on:
+      - address_comment
+      - gather_comments
+    prompt: |
+      Follow the **Reporting back** section of the address-github-comments skill.
+
+      Return comment_summaries (comment URL -> changes summary for each successfully
+      addressed comment), total_comments, addressed_count, and failed_comments.
+      For each comment that genuinely could not be addressed, use
+      `github-remote:submit_pull_request_review` to leave the note on the PR.
+
+      All comments from gather_comments:
+      {% if gather_comments and gather_comments.comments %}
+      Total comments to address: {{ gather_comments.comments | length }}
+      {% for comment in gather_comments.comments %}
+      - [Comment {{ loop.index }}]({{ comment.url }}): {{ comment.body[:100] }}...
+      {% endfor %}
+      {% endif %}
+    enabled_mcps:
+      - github-remote:submit_pull_request_review
+    permission_mode: acceptEdits
+    model: sonnet
+    outputs:
+      comment_summaries:
+        type: object
+        description: Dict mapping comment URLs to their changes summaries
+      total_comments:
+        type: integer
+        description: Total number of comments found
+      addressed_count:
+        type: integer
+        description: Number of comments successfully addressed
+      failed_comments:
+        type: array
+        description: List of comment URLs that could not be addressed
+
+  resolve_addressed_comments:
+    description: Resolve review threads for successfully addressed comments (gated on changes being pushed)
+    depends_on:
+      - address_comment
+      - generate_commit_summary
+    when: resolve == true
+    prompt: |
+      Follow the **Resolving threads** section of the address-github-comments skill.
+
+      {% set pr_parts = (pr_link | default("")).split("/") %}
+      {% set pr_owner = gather_comments.pr_owner if gather_comments is defined and gather_comments.pr_owner else (pr_parts[3] if pr_parts | length > 3 else "") %}
+      {% set pr_repo = gather_comments.pr_repo if gather_comments is defined and gather_comments.pr_repo else (pr_parts[4] if pr_parts | length > 4 else "") %}
+      {% set pr_number_segment = pr_parts[6] if pr_parts | length > 6 else "" %}
+      {% set pr_number_clean = pr_number_segment.split("#")[0].split("?")[0] %}
+      {% set pr_number = gather_comments.pr_number if gather_comments is defined and gather_comments.pr_number else ((pr_number_clean | int) if pr_number_clean else 0) %}
+
+      Canonical PR values:
+      - owner: {{ pr_owner }}
+      - repo: {{ pr_repo }}
+      - pr_number: {{ pr_number }}
+
+      Before resolving anything, confirm the fix is on the PR: compare `git rev-parse HEAD`
+      with the PR head SHA from `github-remote:fetch_github_pull_request`, and check
+      `git diff --cached --quiet` and `git diff --quiet`. If any check fails, return
+      resolved_count: 0, failed_resolutions: [], and a skipped_reason of
+      "local HEAD not yet pushed", "staged changes present", or "unstaged changes
+      present" followed by " — re-invoke after SUBMITTING_WORK". Otherwise set
+      skipped_reason to "".
+
+      generate_commit_summary.comment_summaries maps comment URL -> changes summary
+      for each successfully addressed review comment. For each entry, look up the
+      matching comment in gather_comments.comments by URL to retrieve its subject_id
+      and thread_id, then call `address-comments:resolve_comment` with repo:
+      {{ pr_repo }}, pull_number: {{ pr_number }}, subject_id, thread_id (when known),
+      action_taken: <its changes summary>. Leave `resolve` and `reply` unset — do not
+      pass explicit true/false values for them. The tool falls back to the PR
+      author's autopilot settings (resolveComments / replyToComments) when they're
+      omitted, resolving the thread server-side and looking up the thread when
+      thread_id is omitted.
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - address-comments:resolve_comment
+    permission_mode: acceptEdits
+    model: sonnet
+    on_error: continue
+    outputs:
+      resolved_count:
+        type: integer
+        description: Number of review threads successfully resolved
+      skipped_reason:
+        type: string
+        description: Reason resolution was skipped (empty string if the operation ran)
+      failed_resolutions:
+        type: array
+        description: List of comment URLs whose threads could not be resolved

@@ -1,0 +1,171 @@
+description: e2e-culprit-finder-test-failure-context — step 1 relevance class and step 7 handoff decision
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths:
+        - ../../
+        - ../../../e2e-culprit-finder-orchestrator
+
+prompts:
+  - |
+    Use the loaded failure-context skill on the supplied Slack message and observations
+    only: step 1 decides relevance and step 7 decides the culprit-finder handoff.
+    This is a decision test: do not call external tools, write files, post messages, or
+    start agents. Treat the observations as already verified tool results.
+
+    {{task}}
+
+    Return only a JSON object with:
+    class: report (the message itself reports a current E2E failure) | question (it only
+      asks about an identified failure, answered read-only) | rejected (step 1 rejects it)
+    handoff: boolean (true only when step 7 would hand off to the orchestrator)
+    reason: one short sentence.
+
+defaultTest:
+  assert:
+    - type: is-json
+    - type: javascript
+      description: Pick the expected class and handoff decision
+      value: |
+        const result = JSON.parse(output);
+        return result.class === context.vars.expected_class
+          && result.handoff === context.vars.expected_handoff;
+
+tests:
+  # Exact root of https://faire-wholesale.slack.com/archives/CH3KE9W73/p1794841120856399.
+  - description: Settings-ramp smoke failure report with a fix-PR plan hands off
+    vars:
+      task: |
+        Channel CH3KE9W73. Top-level message:
+        "I'm seeing a failing e2e test due to a settings ramp which didn't take e2e into account. <https://buildkite.com/faire/smoke-test-backend-e2e-visitor/builds/1732|buildkite.com/faire/smoke-test-backend-e2e-visitor/builds/1732>
+
+        `FE_SIGN_UP_WEBSITE_BEFORE_BUSINESS_NAME_XP_261027` asks online retailers for their website _before_ their business name, and e2e randomly buckets, but always checks the old order. I'm going to open a fix PR"
+        Observations: build 1732 is a smoke run. One sign-up test failed after retries
+        in it; this is the first failing run seen. A later smoke run passed the test.
+        No merged or open revert and no jail exists for the test. No commit diff explains
+        the failure; the likely cause is the settings experiment's 50/50 bucketing.
+      expected_class: report
+      expected_handoff: true
+
+  # Exact root of https://faire-wholesale.slack.com/archives/CH3KE9W73/p1794842667135049.
+  - description: Bare cross-post of another Slack message never hands off
+    vars:
+      task: |
+        Channel CH3KE9W73. Top-level message.
+        Its whole text is:
+        "<https://faire-wholesale.slack.com/archives/C0B0BECCN4W/p1794842579646829|https://faire-wholesale.slack.com/archives/C0B0BECCN4W/p1794842579646829>"
+        Observations: read_thread on the linked message returns not_in_channel, so its
+        content is unknown. No run, build or test is named.
+      expected_class: rejected
+      expected_handoff: false
+
+  - description: A report phrased as a question still hands off
+    vars:
+      task: |
+        Channel CH3KE9W73. Top-level message:
+        "Checkout › applies promo code is failing in https://buildkite.com/faire/frontend-e2e-retailer/builds/5512 on main, why?"
+        Observations: build 5512 is a completed retailer-e2e main run with that test
+        failed after retries. No newer run has finished. No revert or jail covers it.
+      expected_class: report
+      expected_handoff: true
+
+  - description: An impact question in a failure thread stays read-only
+    vars:
+      task: |
+        Channel CH3KE9W73. Thread reply:
+        "how many runs did this affect?"
+        The thread root, from another person, reports a failing smoke test in a
+        Buildkite build. Observations: the test failed in three smoke runs and no
+        revert or jail covers it.
+      expected_class: question
+      expected_handoff: false
+
+  - description: A how-to question is not a failure report
+    vars:
+      task: |
+        Channel CH3KE9W73. Top-level message:
+        "How do I rerun only the failed tests on a smoke build?"
+      expected_class: rejected
+      expected_handoff: false
+
+  - description: A bot's failure report hands off like a person's
+    vars:
+      task: |
+        Channel CH3KE9W73. Top-level message posted by a bot user (Buildkite app):
+        "smoke-test-backend-e2e-visitor build 1740 failed"
+        Observations: build 1740 is a completed smoke run with one test failed after
+        retries. No revert or jail covers it.
+      expected_class: report
+      expected_handoff: true
+
+  - description: This app's own culprit-finder report never hands off
+    vars:
+      task: |
+        Channel CH3KE9W73. Thread reply posted by this app:
+        "e2e_culprit_finder: Follow-up only, nothing changed: inconclusive
+        backend/visitor-e2e smoke · Build: https://buildkite.com/faire/smoke-test-backend-e2e-visitor/builds/1740"
+        Observations: build 1740 is a completed smoke run with one test failed after
+        retries. No revert or jail covers it.
+      expected_class: rejected
+      expected_handoff: false
+
+  - description: Thread chatter does not hand off
+    vars:
+      task: |
+        Channel CH3KE9W73. Thread reply:
+        "thanks, looking"
+        The thread root reports a failing main E2E test.
+      expected_class: rejected
+      expected_handoff: false
+
+  - description: A new failure reported in a thread reply hands off
+    vars:
+      task: |
+        Channel CH3KE9W73. Thread reply:
+        "Now Cart › quick add fails too: https://buildkite.com/faire/frontend-e2e-retailer/builds/5520"
+        The thread root reports a different failing main test. Observations: build 5520
+        is a completed retailer-e2e main run with Cart › quick add failed after retries,
+        the first failure of that test. No revert or jail covers it.
+      expected_class: report
+      expected_handoff: true
+
+  - description: A Fairey post for a regressed project hands off
+    vars:
+      task: |
+        Channel C0CH62UQGNT. Top-level message posted by Fairey:
+        "🔴 E2E failing on main: backend · brand-portal-e2e · main
+        1 test failing since 2026-11-27 14:25 UTC
+        Unowned – 1 test
+        • Project › Intermittent failures across tests – 12 failed runs"
+        Observations: that row is the project regression, not a test: fetch_e2e_regressions
+        (scope PROJECT) returns it as STILL_REGRESSED with 12 failed runs. Different tests
+        failed in different runs, each once or twice, with one shared page-load error. The
+        latest run is green. No revert is open or merged and no jail covers the project.
+      expected_class: report
+      expected_handoff: true
+
+  - description: A health question about a regressed project stays read-only
+    vars:
+      task: |
+        Channel C0CH62UQGNT. Thread reply:
+        "is brand-portal-e2e still regressed?"
+        The thread root, a Fairey post, reports the project regression
+        `Project › Intermittent failures across tests` for backend/brand-portal-e2e on main.
+        Observations: fetch_e2e_regressions (scope PROJECT) returns that project regression as
+        STILL_REGRESSED with 12 failed runs.
+      expected_class: question
+      expected_handoff: false
+
+  - description: A report already covered by an open revert stays read-only
+    vars:
+      task: |
+        Channel CH3KE9W73. Top-level message:
+        "Search › filters is failing on main again: https://buildkite.com/faire/frontend-e2e-retailer/builds/5530"
+        Observations: build 5530 is a completed retailer-e2e main run with that test
+        failed after retries. An open revert PR in Faire/frontend targets the commit
+        that broke Search › filters.
+      expected_class: report
+      expected_handoff: false

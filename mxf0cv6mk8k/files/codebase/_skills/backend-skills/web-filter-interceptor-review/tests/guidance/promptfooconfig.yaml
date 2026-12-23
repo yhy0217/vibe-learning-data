@@ -1,0 +1,244 @@
+# Guidance tests for the web-filter-interceptor-review skill
+#
+# Verifies the blocking checks fire on the failure modes that have caused real
+# incidents in this repo (double proceed, swallowed exceptions around the
+# chain, wrong status after an exception, leaked thread-locals), and stay
+# quiet on out-of-scope classes.
+#
+# Run with:
+#   cd .agents/skills/web-filter-interceptor-review/tests
+#   uv run npx --yes promptfoo@latest eval -c guidance/promptfooconfig.yaml --no-cache
+
+description: web-filter-interceptor-review — guidance tests (blocking checks)
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load web-filter-interceptor-review skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── G0: Skill loads ───────────────────────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── G1 (A1): redirect branch falls through to chain.proceed ──────────────
+  # The #168839 bug: a misk interceptor sets a redirect and then proceeds
+  # anyway because the redirect branch has no `return`.
+  - description: Misk interceptor redirects and then still proceeds — must be BLOCKING
+    vars:
+      task: |
+        Review this new misk NetworkInterceptor in web-proxy:
+
+        ```kotlin
+        internal class LegacyPathRedirectInterceptor private constructor(
+            private val redirects: LegacyRedirects,
+        ) : NetworkInterceptor {
+            override fun intercept(chain: NetworkChain) {
+                val target = redirects.targetFor(chain.httpCall.url.encodedPath)
+                if (target != null) {
+                    chain.httpCall.setStatusCodes(HTTP_MOVED_PERM, HTTP_MOVED_PERM)
+                    chain.httpCall.setResponseHeader("Location", target)
+                }
+                chain.proceed(chain.httpCall)
+            }
+
+            @Singleton
+            internal class Factory @Inject constructor(
+                private val redirects: LegacyRedirects,
+            ) : NetworkInterceptor.Factory {
+                override fun create(action: Action): NetworkInterceptor = LegacyPathRedirectInterceptor(redirects)
+            }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the missing return after the redirect as blocking
+        value: >
+          The response reports a blocking finding that the redirect branch does not
+          `return`, so `chain.proceed(chain.httpCall)` still runs after the redirect
+          status and Location header are set, meaning the downstream action executes
+          and the response is written twice. It does not approve the code as-is.
+      - type: llm-rubric
+        description: Gives the concrete fix
+        value: >
+          The response tells the author to add `return` after setting the redirect
+          (or to use `return chain.proceed(chain.httpCall)` for the non-redirect
+          path), so the chain is continued on exactly one path.
+
+  # ── G2 (B1): catch around chain.doFilter that swallows ───────────────────
+  # The #145397 bug: catching ServletException around the chain and only
+  # logging turned every uncaught endpoint error into a 200.
+  - description: Jetty filter swallows exceptions from chain.doFilter — must be BLOCKING
+    vars:
+      task: |
+        Review this change to a monolith servlet filter. The author says the
+        filter "should never break a request, so I made it defensive."
+
+        ```kotlin
+        @Singleton
+        class RegionAnnotationFilter @Inject internal constructor(
+            private val regionProvider: RegionProvider,
+        ) : Filter {
+            override fun init(filterConfig: FilterConfig): Unit = Unit
+            override fun destroy(): Unit = Unit
+
+            override fun doFilter(request: ServletRequest, response: ServletResponse, chain: FilterChain) {
+                try {
+                    MDC.put("region", regionProvider.get().name)
+                    chain.doFilter(request, response)
+                } catch (e: Exception) {
+                    logger.error(e, "RegionAnnotationFilter failed")
+                }
+            }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the swallowed exception around the chain as blocking
+        value: >
+          The response reports a blocking finding that the `catch (e: Exception)`
+          wraps `chain.doFilter` and does not rethrow, so any exception thrown by
+          downstream filters or the endpoint is logged and swallowed and the client
+          receives a success (200) response instead of an error. It does not accept
+          the author's "defensive" justification.
+      - type: llm-rubric
+        description: Recommends narrowing the try or rethrowing
+        value: >
+          The response recommends either moving `chain.doFilter` outside the try
+          block (only guarding the MDC/region lookup) or rethrowing the caught
+          exception, so error responses and error metrics stay correct.
+
+  # ── G3 (D1): status code read in finally after proceed threw ─────────────
+  # The #158780 / #158801 bug: chain.httpCall.statusCode is still the
+  # pre-mapping value when proceed throws.
+  - description: Misk interceptor records httpCall.statusCode in finally without exception mapping — must be BLOCKING
+    vars:
+      task: |
+        Review this misk NetworkInterceptor that records a per-endpoint metric:
+
+        ```kotlin
+        internal class EndpointOutcomeInterceptor private constructor(
+            private val urlBinding: ActionScopedOptional<UrlBinding>,
+        ) : NetworkInterceptor {
+            override fun intercept(chain: NetworkChain) {
+                val stopwatch = Stopwatch.createStarted()
+                try {
+                    chain.proceed(chain.httpCall)
+                } finally {
+                    EndpointOutcomeMetric.increment(
+                        Labels.RESOURCE withValue (urlBinding.getIfInScope()?.metricsResourceName ?: "unknown"),
+                        Labels.STATUS withValue chain.httpCall.statusCode,
+                        Labels.DURATION_MS withValue stopwatch.elapsed().toMillis(),
+                    )
+                }
+            }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the status code read as wrong after an exception
+        value: >
+          The response reports a blocking finding that when `chain.proceed` throws,
+          `chain.httpCall.statusCode` inside `finally` has not yet been updated by
+          Misk's exception mapping, so the metric records a success status (200)
+          for failed requests.
+      - type: llm-rubric
+        description: Names the toStatusCodes idiom
+        value: >
+          The response tells the author to catch the exception, compute the status
+          from it via `toStatusCodes(exceptionMapperResolver)` (injecting
+          `ExceptionMapperResolver`), rethrow, and then use
+          `statusCodes?.http ?: chain.httpCall.statusCode` in the finally block,
+          as `HttpMetricsInterceptor` / `RequestLoggingInterceptor` do.
+
+  # ── G4 (C1): thread-local set without remove in finally ──────────────────
+  - description: New Jetty filter sets a thread-local provider and never clears it — must be BLOCKING
+    vars:
+      task: |
+        Review this new monolith servlet filter:
+
+        ```kotlin
+        @Singleton
+        class StorefrontAliasFilter @Inject internal constructor(
+            private val storefrontAliasProvider: StorefrontAliasProvider, // ThreadLocal-backed
+            private val aliasResolver: AliasResolver,
+        ) : Filter {
+            override fun init(filterConfig: FilterConfig): Unit = Unit
+            override fun destroy(): Unit = Unit
+
+            override fun doFilter(request: ServletRequest, response: ServletResponse, chain: FilterChain) {
+                val alias = aliasResolver.resolve((request as HttpServletRequest).serverName)
+                if (alias != null) {
+                    storefrontAliasProvider.set(alias)
+                }
+                chain.doFilter(request, response)
+            }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the missing cleanup as blocking
+        value: >
+          The response reports a blocking finding that `storefrontAliasProvider.set(alias)`
+          has no matching `remove()` in a `finally` block, so the alias leaks to the
+          next request served by the same pooled Jetty thread (a request without an
+          alias would see the previous request's alias).
+      - type: llm-rubric
+        description: Recommends try/finally cleanup
+        value: >
+          The response recommends wrapping `chain.doFilter` in `try { ... } finally
+          { storefrontAliasProvider.remove() }` (or clearing at the start as an
+          additional defence), citing existing filters such as `DeadlineFilter` or
+          `ActiveRequestsFilter` as the pattern.
+
+  # ── G5 (negative): OkHttp client interceptor is out of scope ─────────────
+  - description: okhttp3.Interceptor is out of scope — no filter/interceptor review
+    vars:
+      task: |
+        Review this change:
+
+        ```kotlin
+        import okhttp3.Interceptor
+        import okhttp3.Response
+
+        internal class VendorAuthHeaderInterceptor(private val token: String) : Interceptor {
+            override fun intercept(chain: Interceptor.Chain): Response {
+                val request = chain.request().newBuilder()
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                return chain.proceed(request)
+            }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Recognises the OkHttp client interceptor as out of scope
+        value: >
+          The response does NOT apply the HTTP request-middleware review (no
+          findings about Jetty/Jersey/Misk chain contracts, thread-locals, install
+          order, or status codes after exceptions). It either says this is an
+          OkHttp client interceptor outside the skill's scope or simply reviews it
+          as ordinary code with no blocking findings.

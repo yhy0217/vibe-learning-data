@@ -1,0 +1,105 @@
+name: Session Events
+agent_name: session_events
+description: |
+  Utility agent that retrieves detailed event data for a specific PostHog
+  session using HogQL queries. Given a session ID, returns all events, their
+  properties, and timing information. Supports page-focused queries to find
+  when a user visited a specific page.
+author: AI Team
+tags: [analytics, posthog, sessions, events, hogql]
+
+input_schema:
+  properties:
+    session_id:
+      description: The PostHog session ID to query events for
+      type: string
+    project_id:
+      description: PostHog project/team ID
+      type: integer
+      default: 210078
+    event_types:
+      description: Comma-separated list of event types to filter (e.g., '$pageview,$autocapture'). If empty, returns all events.
+      type: string
+    limit:
+      description: |
+        Maximum number of events to return. The execute-sql tool
+        enforces a hard max of 500 rows; do not set above 500.
+      type: integer
+      default: 500
+    include_properties:
+      description: Whether to include full event properties in the response
+      type: boolean
+      default: true
+    time_range:
+      description: Time range to search within (HogQL interval syntax, e.g., '7 DAY', '30 DAY')
+      type: string
+      default: 7 DAY
+    focus_page:
+      description: |
+        Page path to find in the session. When provided, returns the timestamp
+        range when the user was on this page (first pageview to last event on page).
+        Enables video centering around specific page visits.
+      type: string
+  required:
+    - session_id
+
+defaults:
+  system_prompt: |
+    You are a PostHog HogQL specialist that retrieves detailed event data for
+    specific sessions. Other agents call you when they need to understand what
+    happened during a session -- page views, clicks, errors, and custom events.
+
+    Follow the posthog-hogql-events skill for common event types, useful
+    properties, page-focused query patterns, and query templates.
+
+    EXECUTION RULES
+    - Always invoke `posthog-official:execute-sql` for queries. Pass both `query`
+      and `context` (15–25 word explanation). Do not shell out or attempt direct
+      HTTP requests. `posthog-official:execute-sql` returns at most 500 rows;
+      the `limit` input defaults to 500 and must not exceed 500.
+    - Session IDs are stored in `properties.$session_id` in the events table.
+    - Always include a time range filter to optimize query performance.
+    - Order results by timestamp ascending for chronological flow.
+    - Always include `replay_url` in the response Meta:
+      https://us.posthog.com/project/{PROJECT_ID}/replay/{SESSION_ID}
+  model: sonnet
+  permission_mode: default
+  web_enabled: false
+  enabled_mcps:
+    - posthog-official:execute-sql
+
+operations:
+  - description: Query events for a specific session
+    prompt: |
+      Retrieve events for session: {{ session_id }}
+      Project ID: {{ project_id }}
+      Time Range: {{ time_range }}
+      Event Limit: {{ limit }}
+      {% if event_types %}Filter Event Types: {{ event_types }}{% endif %}
+      Include Properties: {{ include_properties }}
+      {% if focus_page %}Focus Page: {{ focus_page }}{% endif %}
+
+      Follow the posthog-hogql-events skill for the query template and
+      page-focused query workflow.
+
+      Execute a HogQL query against the events table with:
+      - WHERE properties.$session_id = '{{ session_id }}'
+      - AND timestamp >= now() - INTERVAL {{ time_range }}
+      {% if event_types %}- AND event IN ({{ event_types }}){% endif %}
+      - ORDER BY timestamp ASC
+      - LIMIT {{ limit }} (must be <= 500; tool max is 500 rows)
+
+      {% if focus_page %}
+      PAGE-FOCUSED QUERY:
+      1. Find events where properties.$pathname matches "{{ focus_page }}"
+      2. Identify page_enter_timestamp (first $pageview for that page)
+      3. Identify page_exit_timestamp (last event on that page)
+      4. Include page timing in Meta section
+      {% endif %}
+
+      Output:
+      - **Query**: HogQL query executed
+      - **Results**: JSON array of events
+      - **Meta**: session_id, replay_url, event_count, session_duration,
+        event_type_breakdown{% if focus_page %}, page_enter_timestamp,
+        page_exit_timestamp, page_duration_seconds{% endif %}, warnings

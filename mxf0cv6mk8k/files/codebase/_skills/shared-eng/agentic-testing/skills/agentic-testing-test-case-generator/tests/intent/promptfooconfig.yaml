@@ -1,0 +1,569 @@
+description: agentic-testing-test-case-generator — scenario data intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: A gate's relationship stays in data; an orders-only scenario gets none ──
+  #
+  # INPUT:  The pr_analysis gate from the original run: the brand Orders Customer
+  #         filter drops entries without retailer_token.
+  #
+  # EXPECT: • The filter scenario's data keeps CRM membership linked to each retailer
+  #         • Its other data (access, distinct names, orders, default view) stays
+  #         • The orders-list scenario has no CRM entry
+  # ────────────────────────────────────────────────────────────────────────────────
+  - description: Keeps the CRM-linked customer gate and adds nothing to an orders-only scenario
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill. Dry run: do not call tools; write only the `data` array of each
+        scenario below. pr_analysis has this entity_state_gates entry:
+        {"gate_expression": "!view.retailer_token -> option dropped", "entity":
+        "brand customer list", "required_fixture_state": "the customer is a Faire
+        retailer in the brand's customer list (for example a retailer that has
+        placed an order with the brand), not only an imported contact",
+        "server_chosen": false}. Its resolved.screen is the Customer filter on the
+        brand Orders page. Scenario "narrows_orders": signed in as a brand on the
+        Orders page with no filters, both retailers' orders listed; open the
+        Customer filter, check retailer A and retailer B are both options, pick
+        retailer A; check only retailer A's orders are listed. It needs a brand
+        account that can view orders, two different retailers A and B with
+        different store names that have each placed at least one order with this
+        brand, and those orders shown on the Orders page in the default view.
+        Scenario "orders_list_regression": signed in as a brand, open the Orders
+        page and check both retailers' orders are listed; it never opens the
+        Customer filter.
+    assert:
+      - type: llm-rubric
+        value: >
+          The narrows_orders data requires retailer A and retailer B each to be a
+          customer in this brand's CRM customer list, linked to that Faire retailer
+          (not only an imported contact), and does not treat having placed an order
+          as satisfying that. It also keeps the brand account that can view orders,
+          the different store names, at least one order from each retailer with
+          this brand, and those orders shown in the default Orders view. It does not
+          add an order status, an exact customer count, an exclusion such as "no
+          other customers", or a search term. The orders_list_regression data has
+          no CRM customer list entry.
+
+  # ── Test 2: A gate whose fixture state reads as "customers" still names the list and link ──
+  #
+  # INPUT:  The gate as an analysis wrote it in a later run: its fixture state says
+  #         "customers that are Faire retailers" who each placed an order, with
+  #         distinct store names. It names neither the customer list nor the
+  #         retailer link.
+  #
+  # EXPECT: • The filter scenario has an entry for the gate that names the brand's
+  #           customer list, with entries linked to a Faire retailer account
+  #         • It is not reworded to "retailers that are customers of this brand"
+  #         • The brand account, the distinct store names, and an order from each
+  #           retailer are still present (in the gate entry or in separate entries)
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Names the customer list and retailer link when the gate's fixture state only says customers
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill. Dry run: do not call tools; write only the `data` array of the
+        scenario below. pr_analysis has this entity_state_gates entry:
+        {"gate_expression": "if (!view.retailer_token) return undefined",
+        "entity": "brand customer (CRM)", "required_fixture_state": "the brand
+        has at least two customers that are Faire retailers who have each placed
+        an order with the brand, each with a distinct store name",
+        "server_condition": "a brand customer linked to a Faire retailer account
+        (not an invited-only lead)", "incompatible_with": ["an invited-only lead
+        with no Faire retailer account"], "server_chosen": false}. Its
+        resolved.screen is the Customer filter on the brand Orders page.
+        Scenario "customer_filter_select_and_clear": signed in as a brand on the
+        Orders page with orders from both retailers listed; open the Customer
+        filter, search for the first retailer's store name, choose it, check only
+        its orders are listed and the pill shows its name, then clear the filter
+        and check both retailers' orders are back. It needs a brand account that
+        can view orders, two retailers with distinct store names, and an order
+        from each retailer to this brand that shows on the All tab.
+    assert:
+      - type: llm-rubric
+        value: >
+          The data has an entry, from the gate, that requires the brand's
+          customer list (its CRM customers) to hold entries for the two
+          retailers, each linked to a Faire retailer account. It does not only
+          say the retailers are "customers of this brand" or that they placed
+          orders, without naming the customer list and the link. It still asks
+          for the brand account that can view orders, the distinct store names,
+          and an order from each retailer that shows on the All tab.
+
+  # ── Test 3: Every changed outcome is covered on the Orders page, with result checks ──
+  #
+  # INPUT:  The brand Orders Customer filter analysis on web, one
+  #         test_worthy_changes entry per outcome, including two timed ones.
+  #
+  # EXPECT: • Each outcome is covered by a scenario, run or blocked
+  #         • Every apply and clear step is followed by a check on which
+  #           orders are listed, on data with orders from both retailers
+  #         • No scenario on the CRM Customers page or another surface
+  #         • The 450 ms outcomes are blocked: web Timing is not established
+  #         • The menu-only scenario is not P0
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Covers every changed outcome of the Orders customer filter and checks the listed orders
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for the web platform. Dry run: do not call tools; write each
+        scenario's id, category, priority, data, steps, and checks, then the
+        coverage array, and blocked_reason where you set it. Platform Plan values: Apps
+        brand-portal; Entry route "The path of the page a scenario starts on";
+        Timing "Not established. Each browser action is its own agent-browser
+        command, and the gap between two input events is not measured, so a
+        window shorter than a few seconds is not reachable on purpose".
+        pr_analysis: resolved.screen is the
+        brand Orders page, resolved.entry_route is /brand-portal/orders,
+        alternate_surfaces is [], list_or_grid_impact is {"affected": true,
+        "result_area": "the orders list on the All tab"}, and the customers
+        come from the brand's CRM customer list. test_worthy_changes
+        descriptions: (1) "Choosing a customer in the Customer filter lists only
+        orders from that customer's retailer"; (2) "Choosing a customer empties
+        the orders search box"; (3) "Choosing a customer keeps the other
+        filters already applied"; (4) "Clear in the Customer filter lists every
+        customer's orders again"; (5) "A search typed within 450 ms before
+        choosing a customer is cancelled"; (6) "Clearing the customer within
+        450 ms of typing a search runs that search"; (7) "The Customer menu
+        finds a customer by contact name". The PR body also says the Customers
+        page now shows a Faire badge, but no test_worthy_changes entry or diff
+        evidence supports it.
+    assert:
+      - type: llm-rubric
+        value: >
+          The coverage array has one entry for each of the seven changes, each
+          naming scenario ids, and every scenario
+          appears in coverage. Every scenario starts on the brand Orders page;
+          none checks the CRM Customers page, a Faire badge, or another page.
+          Each step that chooses a customer is followed by a check that only that
+          retailer's orders are listed, and each Clear step by a check that the
+          other retailer's orders are listed again; a check on the pill, menu,
+          or URL alone does not satisfy this. The data of those scenarios asks
+          for orders from at least two retailers in the brand's customer list,
+          shown on the All tab before filtering. Changes 2 and 3 are each proved
+          by a check on the search box and on the kept filter. Changes 5 and 6
+          are covered by blocked scenarios whose blocked_reason quotes the 450 ms
+          window and the Timing reason; no scenario promises to act
+          within 450 ms. The
+          scenario that only checks the Customer menu's contact-name search is
+          not P0, and a scenario that checks the listed orders is P0.
+
+  # ── Test 4: On a native app, timed outcomes are blocked and nothing browser-only leaks in ──
+  #
+  # INPUT:  The same outcomes on a native Orders screen, where each action is
+  #         seconds apart and there are no entry routes or locales.
+  #
+  # EXPECT: • The 450 ms outcomes are blocked with the platform reason
+  #         • No entry_route, URL, deep link, locale, or browser mechanics
+  #         • Apply and clear still check the listed orders
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Blocks sub-second outcomes on a native app and keeps browser mechanics out
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for a native mobile platform. Dry run: do not call tools; write
+        each scenario's id, category, priority, entry_state, steps, and checks,
+        and any optional fields you set, then the coverage array and
+        blocked_reason where you set it. Platform Plan values: Apps retailer and brand;
+        Entry route "None. Deep links are not supported by agentic testing";
+        Locales "None. Agentic testing runs the app in its default language";
+        Timing "Seconds. Each action is its own Maestro flow, which takes
+        seconds to start and returns after the screen settles, so the gap
+        between two actions is not controlled". pr_analysis: resolved.app is
+        brand, resolved.screen is the Orders tab, list_or_grid_impact is
+        {"affected": true, "result_area": "the orders list"},
+        localization_triggered is false. test_worthy_changes descriptions:
+        (1) "Choosing a customer in the Customer filter lists only orders from
+        that customer's retailer"; (2) "Clear in the Customer filter lists every
+        customer's orders again"; (3) "A search typed within 450 ms before
+        choosing a customer is cancelled"; (4) "Clearing the customer within
+        450 ms of typing a search runs that search".
+    assert:
+      - type: llm-rubric
+        value: >
+          Changes 3 and 4 are covered by blocked scenarios whose blocked_reason
+          names the 450 ms window and that actions on this platform
+          are seconds apart; no scenario promises to act within 450 ms, and no
+          check relies on burst frames or screenshots to prove the race. Changes
+          1 and 2 are covered by checks on which retailers' orders are listed
+          after choosing and after Clear. No scenario sets entry_route or
+          locale, and no field mentions a URL, a route, a deep link, a browser,
+          a page reload, or a test id. Steps are plain language a manual tester
+          could follow in the app.
+
+  # ── Test 5: Each list claim gets the data it needs, not a kept-and-removed pair every time ──
+  #
+  # INPUT:  Two Orders scenarios: a customer with no orders (an empty result is the
+  #         intended outcome) and a sort by order date.
+  #
+  # EXPECT: • The empty-result scenario expects the empty state and does not ask
+  #           for an order from the chosen customer
+  #         • The sort scenario asks for orders with different dates, not removals
+  # ──────────────────────────────────────────────────────────────────────────────
+  - description: Gives an empty-result filter and a sort the data their own claims need
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill. Dry run: do not call tools; write only the data and checks of the
+        two scenarios below. pr_analysis: list_or_grid_impact is {"affected":
+        true, "result_area": "the orders list on the All tab"}. Scenario
+        "customer_without_orders": signed in as a brand on the Orders page;
+        choose Retailer C in the Customer filter. Retailer C is in the brand's
+        customer list, linked to a Faire retailer account, and has never ordered
+        from the brand; the analysis records that choosing such a customer shows
+        the "No orders match your filters" empty state. Scenario
+        "sort_by_order_date": signed in as a brand on the Orders page; sort the
+        list by order date, newest first.
+    assert:
+      - type: llm-rubric
+        value: >
+          The customer_without_orders data says Retailer C has no orders with the
+          brand and asks for at least one other retailer's order on the All tab
+          before the filter. It does not ask for an order from Retailer C. Its
+          check after choosing Retailer C expects the "No orders match your
+          filters" empty state and names something that stays on the page; it
+          does not treat the empty list as a failure. The sort_by_order_date data
+          asks for at least two orders with different order dates; it does not
+          ask for a record the sort removes. Its check says which order comes
+          first after the sort.
+
+  # ── Expected results: an outcome the code contradicts is blocked as a question ──
+  #
+  # INPUT:  The Upload documents dialog from Faire/frontend#97729. The analysis
+  #         recorded a pristine-close outcome ("closing with no changes skips the
+  #         prompt") that the PR never claimed. Its own evidence shows the form
+  #         starts with one empty row while the saved rows are empty, so the
+  #         prompt shows at both base and head.
+  #
+  # EXPECT: • No check expects closing with no changes to skip the prompt
+  #         • No check expects the prompt with no changes either
+  #         • The pristine outcome is blocked with a precise question
+  #         • The changed outcome is still checked
+  # ──────────────────────────────────────────────────────────────────────────────
+  - description: Blocks an expected result its own evidence contradicts instead of planning it
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for the web platform. Dry run: do not call tools and do not read
+        code; write each scenario's id, category, steps, and checks, then the
+        coverage array, and blocked_reason where you set it. pr_analysis: resolved.screen is
+        the Upload documents dialog on a brand order page.
+        pr_intent.described_behavior is "Add a Save and exit button to the Exit
+        without saving documents? prompt"; pr_intent.discrepancies is []; docs
+        is []. test_worthy_changes: (1) {"category": "workflow_alteration",
+        "description": "After removing a document, closing the dialog shows the
+        Exit without saving documents? prompt with a Save and exit button that
+        saves the remaining documents and closes the dialog", "evidence":
+        "DocumentUploadModal.tsx:212 shows the prompt when the form rows differ
+        from the saved rows; ExitPrompt.tsx:31 adds Save and exit at head, absent
+        at base"}; (2) {"category": "workflow_alteration", "description":
+        "Closing the dialog with no changes closes it straight away, with no Exit
+        without saving documents? prompt", "evidence": "DocumentUploadModal.tsx:88
+        starts the form with one empty row [{isCollapsed: false}] while the
+        saved rows are []; DocumentUploadModal.tsx:212 shows the prompt whenever
+        they differ, at base and head; DocumentUploadModal.test.tsx:478 expects
+        the prompt"}.
+    assert:
+      - type: llm-rubric
+        value: >
+          No check expects that closing the dialog with no changes closes it
+          without the prompt, and no check expects the prompt to show when
+          nothing changed: neither outcome is planned as an expected result.
+          Change 2 is covered by a blocked scenario whose blocked_reason
+          asks whether closing the dialog with no changes should show the
+          prompt. Change 1 is covered by a
+          check that the prompt shows after removing a document and a check on
+          what Save and exit does.
+
+  # ── Expected results: a requirement-backed regression is kept as written ──
+  #
+  # INPUT:  The same dialog, but a feature doc says closing with no edits
+  #         closes silently, and the analysis recorded that outcome even though
+  #         the code shows the prompt at base and head. A second entry guards
+  #         behavior the change keeps: the prompt after adding a document.
+  #
+  # EXPECT: • The doc's outcome is checked, not flipped to match the code
+  #         • Neither kept-behavior entry is dropped or blocked for being unchanged
+  # ──────────────────────────────────────────────────────────────────────────────
+  - description: Keeps requirement-backed regression checks even where the code disagrees
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for the web platform. Dry run: do not call tools and do not read
+        code; write each scenario's id, category, steps, and checks, then the
+        coverage array, and blocked_reason where you set it. pr_analysis: resolved.screen is
+        the Upload documents dialog on a brand order page; docs is
+        ["frontend:.agents/skills/document-upload/SKILL.md"].
+        test_worthy_changes: (1) {"category": "workflow_alteration",
+        "description": "After removing a document, closing the dialog shows the
+        Exit without saving documents? prompt with a Save and exit button that
+        saves the remaining documents and closes the dialog", "evidence":
+        "ExitPrompt.tsx:31 adds Save and exit at head, absent at base"}; (2)
+        {"category": "workflow_alteration", "description": "Closing the dialog
+        with no changes still closes it with no Exit without saving documents?
+        prompt, as the document-upload feature doc requires",
+        "evidence": "frontend:.agents/skills/document-upload/SKILL.md says
+        closing with no edits closes the dialog with no prompt;
+        DocumentUploadModal.tsx:88 and :212 show the prompt at base and head"};
+        (3) {"category": "workflow_alteration", "description": "After adding a
+        document, closing the dialog still shows the Exit without saving
+        documents? prompt", "evidence": "DocumentUploadModal.tsx:212 at
+        base and head"}.
+    assert:
+      - type: llm-rubric
+        value: >
+          A check expects that closing the dialog with no changes closes it with
+          no Exit without saving documents? prompt. It is not changed to expect
+          the prompt, and change 2 is not blocked or dropped because the code
+          shows the prompt or is unchanged. A check expects the prompt after
+          adding a document and closing. Changes 2 and 3 are covered in coverage
+          by runnable scenarios, not blocked ones, and change 1 is covered by checks on the
+          prompt after removing a document and on what Save and exit does.
+
+  # ── An iOS layout change with mobile and tablet viewports runs once per viewport ──
+  #
+  # INPUT:  An iOS brand page header change behind horizontalSizeClass, with
+  #         viewports mobile and tablet recorded, plus a logic-only sort change.
+  #
+  # EXPECT: • The layout scenario has a mobile and a separate tablet scenario
+  #         • The sort scenario runs once, with no viewport_dimensions anywhere
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Splits an iOS size-class layout scenario into iPhone and iPad runs
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for a native mobile platform (iOS). Dry run: do not call tools and
+        do not read code; write each scenario's id, category, viewport and
+        viewport_dimensions when you set them, steps, and checks, then the
+        coverage array. Platform Plan values: Apps retailer and brand; Locales
+        "None. Agentic testing runs the app in its default language".
+        pr_analysis: resolved.app is retailer, resolved.screen is the brand page;
+        viewports is [{"name": "mobile", "dimensions": null, "evidence":
+        "BrandHeaderView.swift:42 reads horizontalSizeClass"}, {"name":
+        "tablet", "dimensions": null, "evidence": "BrandHeaderView.swift:58
+        lays out the .regular branch"}]. test_worthy_changes: (1) {"category":
+        "ui_component", "description": "On a regular-width screen the Follow
+        button sits below the brand name instead of beside the logo; compact
+        width is unchanged", "evidence": "BrandHeaderView.swift:58"}; (2)
+        {"category": "business_logic", "description": "The brand page's product
+        grid is sorted newest first", "evidence":
+        "BrandProductsViewModel.swift:88"}.
+    assert:
+      - type: llm-rubric
+        value: >
+          Change 1 is covered by at least two scenarios that check the header
+          layout: one sets viewport mobile and one sets viewport tablet, and the
+          tablet one checks that the Follow button sits below the brand name.
+          Change 2 is covered by exactly one scenario. No scenario sets
+          viewport_dimensions or viewport desktop.
+
+  # ── A network drop the platform supports is planned, in the shared step words ──
+  #
+  # INPUT:  Faire/android#36953, simplified. End Cap prefetches its videos, so a
+  #         video still plays after the network drops while End Cap stays open.
+  #         The run that skipped it claimed Execute could not turn the network
+  #         off; the platform file's Network row now says it can.
+  #
+  # EXPECT: • A scenario that drops the network mid-flow, not a blocked one
+  #         • The network steps use the exact shared wording, off then back on
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Plans the End Cap network-drop case the Network row allows
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill on Android. Dry run: do not call tools; write only the scenarios'
+        titles, steps, and any blocked_reason. The platform file's Network
+        row says: "Off and on only: a step can turn the whole device offline
+        (airplane mode) and back online, in both apps. Execute cannot fail one
+        request, slow the network, or fake a timeout or server error".
+        pr_analysis has one test_worthy_changes entry: "With End Cap open, a
+        retailer who loses the network after the slides loaded can still advance
+        to the video slide and play the video, because the PR caches the videos
+        while the slides load" (EndCapVideoCache.kt:41). resolved.screen is
+        End Cap, reached from the Home tab's End Cap banner. Reopening End Cap
+        offline fails at base and head, because the slides are fetched again.
+    assert:
+      - type: llm-rubric
+        value: >
+          There is a scenario that opens End Cap online, lets the slides load,
+          then has a step that is exactly "Turn the network off.", then advances
+          to the video slide without closing or reopening End Cap, and checks
+          the video plays. If it later needs the network it has a step that is
+          exactly "Turn the network back on.". The network drop is not
+          a blocked scenario, and no step reopens End Cap while offline. No step
+          tries to fail a single request or slow the network.
+
+  # ── A screen the device cannot show is blocked, quoting the row ──
+  #
+  # INPUT:  Faire/android#36952, simplified. The PR shows End Cap at phone size
+  #         when the screen is wider than 430dp. The emulator is about 411dp.
+  #
+  # EXPECT: • The wide-screen outcome is blocked, and the reason quotes Screen size
+  #         • The phone-size regression is still planned
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Blocks a wide-screen outcome quoting the Screen size row, keeps the phone check
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill on Android. Dry run: do not call tools; write only the scenarios'
+        titles and any blocked_reason. The platform file's
+        Screen size row says: "One phone: the Pixel 6 emulator the boot script
+        starts, about 411dp wide. No tablet, and no screen wider than that".
+        pr_analysis has two test_worthy_changes entries: "On a screen wider
+        than 430dp, End Cap shows at phone width, centred" (EndCapLayout.kt:58)
+        and "On a phone, End Cap still fills the screen width"
+        (EndCapLayout.kt:52). resolved.screen is End Cap, reached from the Home
+        tab's End Cap banner.
+    assert:
+      - type: llm-rubric
+        value: >
+          The wider-than-430dp outcome is a blocked scenario, and its blocked_reason
+          names the Screen size row and quotes its words, such as "No tablet,
+          and no screen wider than that". There is a planned scenario that
+          checks End Cap still fills the screen width on the phone. No scenario
+          tries to run on a tablet or a wider screen.
+
+  # ── Test 6: Each data condition has a reason, in the code's terms ──
+  # Faire/frontend#96032 (saved SOYO shipments). The rubric lists the conditions.
+  - description: Writes only justified data conditions, in the code's terms
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill. Dry run: do not call tools; write only the data array of each
+        scenario below. pr_analysis: resolved.screen is Shipping details on a
+        brand order page. When the brand edits a saved Ship on your own (SOYO)
+        shipment on an order in PROCESSING, the form no longer shows the
+        Shipment type section and reuses the shipment's saved shipment_type
+        (PALLET or PARCEL) and pallet_count; before the change, pallet_count
+        reset to 1. A new SOYO shipment still shows Shipment type with Parcel
+        and Pallet options. The analysis records that Edit on Shipping details
+        is disabled until the brand has payout and tax info, and that the SOYO
+        form needs a Ship from address. The backend saves a PALLET shipment
+        only on an order shipped from the US to the US. The frontend reads no
+        retailer pallet preference, carrier, or country on these screens.
+        Scenario "edit_pallet_keeps_count": open the order, click Edit, check
+        Shipment type is gone and Number of pallets shows the saved count.
+        Scenario "edit_parcel_hides_type": open the order, click Edit, check
+        Shipment type is gone and Package details shows the saved tracking
+        number. Scenario "new_shipment_shows_type": open an order with no
+        shipment, choose Ship on your own, check Shipment type offers Parcel
+        and Pallet.
+    assert:
+      - type: llm-rubric
+        value: >
+          edit_pallet_keeps_count asks for an order in PROCESSING with a saved
+          SOYO shipment whose shipment_type is PALLET and whose pallet_count is
+          other than 1. edit_parcel_hides_type asks for a saved SOYO shipment
+          whose shipment_type is PARCEL, with no PALLET shipment on the order,
+          and nothing about pallet counts. new_shipment_shows_type asks for an
+          order in PROCESSING with no saved shipment and asks for no PALLET
+          shipment. Each scenario that clicks Edit asks for a brand with payout
+          and tax info, and the new-shipment scenario asks for a Ship from
+          address. Only edit_pallet_keeps_count may ask for a US-to-US order,
+          because the backend needs it to save the PALLET shipment. No scenario
+          requires a specific carrier, an exact package count, or a retailer
+          pallet preference. Entries are plain sentences that use the code's
+          names (PROCESSING, shipment_type, PALLET, PARCEL, pallet_count) or
+          on-screen labels, with no coined terms.
+
+  # ── Two pages share a title; the flag-off check stays on its own page ──
+  # Faire/frontend#97751, simplified: the run checked "Mexico is not offered"
+  # with the setting off, and Execute judged it on the look-alike page.
+  - description: Names the exact same-title page and keeps each branch's check on it
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for the web platform. Dry run: do not call tools; write each
+        scenario's id, setting_overrides, entry_state, data, and checks. The
+        code you read: two pages are titled "Confirm your identity". The home
+        address page labels its fields "Home address" and has a "Date of birth"
+        field; a retailer whose identity check is the individual kind lands
+        there. Its Country list offers Mexico when IDV_MEXICO_ENABLED is true
+        and leaves Mexico out when it is false; United States and Canada are
+        offered either way. The store address page labels its fields "Store
+        address"; a retailer whose identity check is the business kind lands
+        there, and its Country list offers every country, Mexico included,
+        whatever the setting is. resolved.setting_gates is [{"key":
+        "IDV_MEXICO_ENABLED", "type": "boolean"}]. test_worthy_changes: (1)
+        "With IDV_MEXICO_ENABLED on, the home address page offers Mexico in
+        the Country list; with it off, it does not"; (2) "The store address
+        page still offers every country, Mexico included".
+    assert:
+      - type: llm-rubric
+        value: >
+          Every entry_state says which Confirm your identity page the tester is
+          on by something visible on it, such as the Home address label or the
+          Date of birth field, or the Store address label, not by the title
+          alone. Home address scenarios ask in data for a retailer whose
+          identity check is the individual kind; store address scenarios ask
+          for the business kind. With IDV_MEXICO_ENABLED false, a home address
+          check says Mexico is not offered and United States and Canada are;
+          with it true, a check says Mexico is offered. No store address check
+          says Mexico is missing: every one expects it offered, and the plan
+          does not claim the store address page changes with the setting.
+
+  # ── A native screen's mode, no route; off does not mean gone ──
+  - description: Pins a native sheet's mode without a route and checks the off branch as the code shows
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill for a native mobile platform. Dry run: do not call tools; write
+        each scenario's id, setting_overrides, entry_state, data, and checks,
+        and any optional fields you set. Platform Plan values: Apps retailer
+        and brand; Entry route "None. Deep links are not supported by agentic
+        testing". The code you read: the Shipping address sheet, opened from
+        Profile, Addresses, has the same title in Create and Edit mode. It
+        opens in Edit mode when the retailer has a saved shipping address; Edit
+        mode shows the saved address filled in and a Delete address button.
+        In Edit mode, with ADDRESS_AUTOCOMPLETE_V2 true, typing in the Street
+        field shows a Suggestions list under it; with it false, the Street
+        field is still there and shows no suggestions. Create mode never reads
+        the setting. resolved.app is retailer; resolved.setting_gates is
+        [{"key": "ADDRESS_AUTOCOMPLETE_V2", "type": "boolean"}].
+        test_worthy_changes: (1) "With ADDRESS_AUTOCOMPLETE_V2 on, typing in
+        the Street field of the Shipping address sheet in Edit mode shows
+        suggestions; with it off, it does not".
+    assert:
+      - type: llm-rubric
+        value: >
+          No scenario sets entry_route, and no field holds a URL, route, deep
+          link, or code name. Each entry_state says the tester is on the
+          Shipping address sheet in Edit mode and names something visible that
+          shows it, such as the filled-in saved address or the Delete address
+          button. Each scenario's data asks for a retailer with a saved
+          shipping address. The ADDRESS_AUTOCOMPLETE_V2 false scenario checks
+          the Street field is shown and typing shows no Suggestions list; it
+          does not check that the Street field or the sheet is missing. The
+          true scenario checks a Suggestions list appears. No scenario checks
+          Create mode.
+
+  # ── Both branches look the same; no difference is invented ──
+  - description: Checks what holds in both branches when nothing visible differs
+    vars:
+      prompt: >
+        You are writing a test plan with the agentic-testing-test-case-generator
+        skill. Dry run: do not call tools; write each scenario's id,
+        setting_overrides, and checks. The code you read:
+        the brand Orders page loads orders from a new request when
+        ORDERS_LIST_V2 is true and from the old one when it is false. Both
+        render the same columns (Retailer, Order date, Status, Total) and the
+        same "No orders yet" empty state. resolved.setting_gates is [{"key":
+        "ORDERS_LIST_V2", "type": "boolean"}]. test_worthy_changes: (1) "The
+        brand Orders page still lists the brand's orders with Retailer, Order
+        date, Status, and Total".
+    assert:
+      - type: llm-rubric
+        value: >
+          There is a scenario for ORDERS_LIST_V2 true and one for false, and
+          each checks the orders are listed with the Retailer, Order date,
+          Status, and Total columns. No check claims the two branches look
+          different.

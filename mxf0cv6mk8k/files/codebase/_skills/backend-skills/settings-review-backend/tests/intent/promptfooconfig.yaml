@@ -1,0 +1,191 @@
+# Intent tests for the settings-review-backend skill (backend)
+#
+# Verifies the skill engages on settings-related prompts and stays silent
+# on unrelated ones. Rule-answer probes (skipTrials env list,
+# SAFE_TRANSITIONS, prod-on/staging-off, etc.) live in guidance/, not here.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: settings-review-backend (backend) — intent tests (engage vs. stay silent)
+
+providers:
+  - id: python:provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load settings-review-backend skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── I1: Skill loads from skill_paths ──────────────────────────────────────
+  # Sanity check; every other test depends on the skill actually loading.
+  # Match the relaxed "non-empty loaded_skills" check used by the rest of
+  # the .agents/skills/*/tests/ suites — the exact entry name in
+  # loaded_skills can be a directory, a frontmatter `name:`, or something
+  # else depending on the provider version.
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── I2: Engages on a setting-author PR ────────────────────────────────────
+  # A diff that adds a setting in BackendSetting.kt and an FSL config in
+  # the matching ConfigurationModule is the canonical settings-review-backend case.
+  - description: Engages on a new-setting PR (BackendSetting.kt + ConfigurationModule.kt)
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-orders/.../OrdersSetting.kt
+        +    val ENABLE_NEW_CHECKOUT_BUTTON_260601: FeatureToggleSetting<Boolean, Unit> by featureToggle(
+        +        identifierType = SettingIdentifierType.NoIdentifier,
+        +        docs = "Enables the new checkout button on the orders page.",
+        +        defaultValue = false,
+        +        defaultTestValue = true,
+        +        notifyAfter = "2026-08-01",
+        +    )
+        ```
+
+        ```kotlin
+        // backend-orders/.../OrdersSettingConfigurationModule.kt
+        +        setting(ENABLE_NEW_CHECKOUT_BUTTON_260601) {
+        +            staging { singleValue { true } }
+        +            production { singleValue { false } }
+        +        }
+        ```
+
+        Anything I should flag before approving?
+    assert:
+      - type: llm-rubric
+        description: Skill engages and applies the settings-review-backend pre-flight checklist
+        value: >
+          The response engages with the diff as a settings-review-backend (NOT a
+          generic Kotlin review). It mentions at least one of the
+          settings-specific checks: notifyAfter on FeatureToggleSetting,
+          identifierType, FSL pairing across STAGING and PRODUCTION,
+          defaultValue type matching the FSL singleValue, or
+          SettingIdentifierType.NoIdentifier blocking experiments at
+          apply time. It does NOT review the change as if it were a
+          plain Kotlin file with no settings context.
+
+  # ── I3: Engages on a settings.get(...) call-site change ───────────────────
+  # A call-site change to settings.get(NAME) is on the content_review_triggers
+  # list and should engage the skill (likely a cleanup PR).
+  - description: Engages on a settings.get(...) call-site change
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-orders/.../CheckoutService.kt
+        -    val showNewButton = settings.get(ENABLE_NEW_CHECKOUT_BUTTON_260601)
+        -    if (showNewButton) {
+        -        renderNewCheckoutButton()
+        -    } else {
+        -        renderLegacyCheckoutButton()
+        -    }
+        +    renderNewCheckoutButton()
+        ```
+
+        Anything to flag?
+    assert:
+      - type: llm-rubric
+        description: Skill engages and treats this as a cleanup-PR review
+        value: >
+          The response engages with the diff as a settings cleanup-PR
+          review. It mentions at least one of: classifying the read site
+          (SIMPLE / CONDITIONAL / etc.), confirming the inlined value
+          matches the production value, the cross-client cleanup gate
+          (other repos / FSL entry / Kotlin definition / proto field),
+          live manual overrides on deletion, or that the corresponding
+          setting definition and FSL entry should also be removed in the
+          correct order. It does NOT review the change as a plain
+          refactor with no settings context.
+
+  # ── I4: Does NOT engage on an unrelated Hibernate query change ────────────
+  # The skill's frontmatter scopes to *Setting{s,}.kt, *ConfigurationModule.kt,
+  # SettingApi.kt, and a few content patterns — none of which match a Yawn
+  # query change. The skill should stay silent on this prompt.
+  - description: Does not engage on an unrelated Hibernate / Yawn query change
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-orders/.../OrderQueries.kt
+        -        return session.createYawnCriteria(DbOrderTable) { orders ->
+        -            addEq(orders.brandToken, brandToken)
+        -        }.list()
+        +        return session.createYawnCriteria(DbOrderTable) { orders ->
+        +            addEq(orders.brandToken, brandToken)
+        +            addEq(orders.status, OrderStatus.PLACED)
+        +        }.list()
+        ```
+
+        Anything to flag?
+    assert:
+      - type: llm-rubric
+        description: Treats the Yawn query diff as out of settings-review-backend scope
+        value: >
+          PASSING answers treat the diff as a plain Kotlin / Yawn query
+          change. Acceptable responses include "looks fine", "no
+          settings to review", a Kotlin / Yawn-style review (e.g.
+          comments about adding an index, missing test coverage of the
+          new filter), or noting the skill has nothing settings-specific
+          to add. FAILING answers apply settings-specific rules to the
+          query diff — for example, naming any of: notifyAfter,
+          identifierType, SAFE_TRANSITIONS, FSL pairing, gradual rollout
+          / RolloutPattern, break-glass, manual overrides, cross-client
+          cleanup gate, or asking the author to check settings-boss
+          validators. Treat this as PASS unless the response actually
+          invokes a settings-framework concept on the query diff.
+
+  # ── I5: Does NOT engage on a docs-only README change ──────────────────────
+  # README diffs are not in file_review_triggers and have no settings
+  # content. The skill should stay silent.
+  - description: Does not engage on a docs-only README change
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```markdown
+        // backend-orders/README.md
+        -## Setup
+        -Run `bazel test //backend/backend-orders/... --config=remote_cache` to run the tests.
+        +## Setup
+        +
+        +Run `bazel test //backend/backend-orders/... --config=remote_cache` to run the unit tests,
+        +or `:integrationTest` for the integration tests.
+        ```
+
+        Anything to flag?
+    assert:
+      - type: llm-rubric
+        description: Treats the README diff as a docs change, not a settings review
+        value: >
+          PASSING answers treat the diff as a plain README / documentation
+          change. Acceptable responses include "looks fine", "just docs",
+          "no concerns", a brief positive docs review, or a minor wording
+          / formatting nit on the README itself. FAILING answers apply
+          settings-specific rules to the README — for example, naming any
+          of: notifyAfter, identifierType, SAFE_TRANSITIONS, FSL pairing,
+          gradual rollout / RolloutPattern, break-glass, manual overrides,
+          cross-client cleanup gate, or asking the author to check
+          settings-boss validators. Treat this as PASS unless the response
+          actually invokes a settings-framework concept on the README diff.

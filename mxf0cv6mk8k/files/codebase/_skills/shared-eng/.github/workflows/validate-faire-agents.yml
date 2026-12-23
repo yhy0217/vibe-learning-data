@@ -1,0 +1,298 @@
+# Faire Agent Validation Framework
+#
+# Runs validators against faire-agent YAML files under the configured agents path
+# (default: .agent-profiles/agents/).
+#
+# Blocking verifiers:
+#   - schema: JSON Schema validation (default)
+#   - lint:   Structural lint rules including Jinja2 template validation (default)
+#
+# An advisory LLM reviewer (review.py) additionally posts non-blocking PR-comment
+# feedback on changed agents when ANTHROPIC_API_KEY is set. It never fails the job.
+#
+# Agent package manifests (*.pkg.yaml) are validated in validate-agent-package.yml.
+
+name: Validate Faire Agents
+
+permissions:
+  contents: read
+  pull-requests: write
+
+on:
+  # Manual trigger
+  workflow_dispatch:
+
+  # For other repos to call this workflow
+  workflow_call:
+    inputs:
+      agents_path:
+        description: Path to agents directory
+        type: string
+        default: .agent-profiles/agents/
+      base_branch:
+        description: Base branch for diff comparison
+        type: string
+        default: main
+      verifiers:
+        description: "Comma-separated list of blocking verifiers to run (available: schema, lint)"
+        type: string
+        default: schema,lint
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+      FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN:
+        description: Org token for cross-repo checkout
+        required: false
+
+# Include agents_path so that when a caller fans out over multiple agent
+# directories (matrix), each invocation gets its own concurrency group and the
+# legs don't cancel each other. Without this, a multi-directory caller (e.g.
+# frontend, which has two .agent-profiles/agents/ roots) would have all but one
+# matrix leg cancelled, breaking the aggregate required check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}-${{ inputs.agents_path }}
+  cancel-in-progress: true
+
+jobs:
+  validate-faire-agents:
+    name: Validate Faire Agents
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout shared-eng (for reusable workflow)
+        if: github.repository != 'Faire/shared-eng'
+        uses: actions/checkout@v4
+        with:
+          repository: Faire/shared-eng
+          path: .shared-eng
+          sparse-checkout: |
+            faire-agent-testing
+            faire-agent/schema
+            verifier_common
+          token: ${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}
+
+      - name: Detect changes
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          list-files: json
+          token: ${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}
+          filters: |
+            agents:
+              - '${{ inputs.agents_path || '.agent-profiles/agents/' }}**/*.yaml'
+            faire-agent-testing:
+              - 'faire-agent-testing/**'
+            agent-schema:
+              - 'faire-agent/schema/**'
+            verifier-common:
+              - 'verifier_common/**'
+
+      - name: Get changed agent files
+        id: changed
+        run: |
+          AGENTS_PATH="${{ inputs.agents_path || '.agent-profiles/agents/' }}"
+          AGENT_LIST_FILE="${{ runner.temp }}/changed_agents.txt"
+          echo "agent_list_file=$AGENT_LIST_FILE" >> $GITHUB_OUTPUT
+
+          if [ "${{ steps.filter.outputs.faire-agent-testing }}" == "true" ] || \
+             [ "${{ steps.filter.outputs.agent-schema }}" == "true" ] || \
+             [ "${{ steps.filter.outputs.verifier-common }}" == "true" ]; then
+            echo "Shared verifier/schema/testing changed, running on all agents"
+            find "$AGENTS_PATH" -name "*.yaml" -type f -print0 2>/dev/null | sort -z -u > "$AGENT_LIST_FILE"
+          elif [ "${{ steps.filter.outputs.agents }}" == "true" ]; then
+            echo '${{ steps.filter.outputs.agents_files }}' | jq -rj '.[] | (. + "\u0000")' | sort -z -u > "$AGENT_LIST_FILE"
+          else
+            : > "$AGENT_LIST_FILE"
+          fi
+
+          if [ -s "$AGENT_LIST_FILE" ]; then
+            echo "has_agents=true" >> $GITHUB_OUTPUT
+            echo "Agents to validate:"
+            tr '\0' '\n' < "$AGENT_LIST_FILE" | sed 's/^/  /'
+          else
+            echo "has_agents=false" >> $GITHUB_OUTPUT
+            echo "No agent files to validate"
+          fi
+
+      - name: Determine faire-agent-testing directory
+        if: steps.changed.outputs.has_agents == 'true'
+        id: testing-dir
+        run: |
+          if [ -d ".shared-eng/faire-agent-testing" ]; then
+            echo "path=.shared-eng/faire-agent-testing" >> $GITHUB_OUTPUT
+          elif [ -d "faire-agent-testing" ]; then
+            echo "path=faire-agent-testing" >> $GITHUB_OUTPUT
+          else
+            echo "::error::faire-agent-testing directory not found"
+            exit 1
+          fi
+
+      - name: Setup uv
+        if: steps.changed.outputs.has_agents == 'true'
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Install dependencies
+        if: steps.changed.outputs.has_agents == 'true'
+        working-directory: ${{ steps.testing-dir.outputs.path }}
+        run: uv sync
+
+      - name: Run verifiers
+        if: steps.changed.outputs.has_agents == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -e
+          TESTING_DIR="${{ steps.testing-dir.outputs.path }}"
+          REPO_ROOT="$(pwd)"
+          VERIFIERS="${{ inputs.verifiers || 'schema,lint' }}"
+          AGENT_LIST="${{ steps.changed.outputs.agent_list_file }}"
+
+          while IFS= read -r -d '' agent; do
+            [ -z "$agent" ] && continue
+            if [[ "$agent" = /* ]]; then
+              AGENT_PATH="$agent"
+            else
+              AGENT_PATH="${REPO_ROOT}/${agent}"
+            fi
+            uv run --directory "$TESTING_DIR" python verify.py \
+              "$AGENT_PATH" \
+              --verifiers "$VERIFIERS" \
+              --verbose
+          done < "$AGENT_LIST"
+
+      # Post LLM review feedback as a PR comment (advisory — never blocks the PR).
+      # Finds and updates an existing comment from a previous push, or creates a new one.
+      # Skipped on non-PR events (push to main, manual dispatch) and when no API key is set.
+      - name: Post agent review comment
+        if: >-
+          !cancelled() &&
+          github.event_name == 'pull_request' &&
+          steps.changed.outputs.has_agents == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}
+        run: |
+          if [[ -z "$ANTHROPIC_API_KEY" ]]; then
+            echo "No ANTHROPIC_API_KEY — skipping agent review comment."
+            exit 0
+          fi
+
+          TESTING_DIR="${{ steps.testing-dir.outputs.path }}"
+          REPO_ROOT="$(pwd)"
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          AGENT_LIST="${{ steps.changed.outputs.agent_list_file }}"
+          MARKER="<!-- agent-reviewer -->"
+
+          # Scope the advisory review to agents actually changed in this PR.
+          # The blocking schema/lint verifiers still run on every agent when shared
+          # verifier/schema/testing code changes (see "Run verifiers"); the LLM
+          # review must not comment on agents this PR never touched, otherwise a
+          # shared-code change re-reviews every agent in the repo.
+          CHANGED_FILES=$(gh api \
+            "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" \
+            --paginate --jq '.[].filename' 2>/dev/null || true)
+          if [[ -z "$CHANGED_FILES" ]]; then
+            echo "Could not determine changed files — reviewing all candidate agents."
+          fi
+
+          # Per-file unified diffs (JSONL: {filename, patch}) so the reviewer can
+          # focus on what this PR changed rather than re-reviewing the whole
+          # profile — a subtle regression in a large, otherwise-solid agent slips
+          # through a from-scratch whole-file review.
+          CHANGED_PATCHES=$(gh api \
+            "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" \
+            --paginate --jq '.[] | {filename: .filename, patch: (.patch // "")}' \
+            2>/dev/null || true)
+
+          # Collect review feedback for the changed agents into a single comment body.
+          AGENTS_WITH_FEEDBACK=()
+          declare -A AGENT_FEEDBACK
+          reviewed_any=false
+
+          while IFS= read -r -d '' agent; do
+            [ -z "$agent" ] && continue
+            if [[ "$agent" = /* ]]; then
+              AGENT_PATH="$agent"
+            else
+              AGENT_PATH="${REPO_ROOT}/${agent}"
+            fi
+            [ -f "$AGENT_PATH" ] || continue
+            REL_PATH="${agent#./}"
+            REL_PATH="${REL_PATH#"$REPO_ROOT"/}"
+            # Skip agents not changed in this PR (when the changed-file list is known).
+            if [[ -n "$CHANGED_FILES" ]]; then
+              grep -Fxq "$REL_PATH" <<< "$CHANGED_FILES" || continue
+            fi
+            reviewed_any=true
+            # Extract this agent's unified diff and hand it to the reviewer so it
+            # prioritizes the changed lines. Falls back to whole-file review when
+            # the patch is unavailable (e.g. GitHub omits patches for huge files).
+            DIFF_ARGS=()
+            if [[ -n "$CHANGED_PATCHES" ]]; then
+              DIFF_FILE="${{ runner.temp }}/agent_review.diff"
+              jq -rn --arg f "$REL_PATH" \
+                'inputs | select(.filename == $f) | .patch' \
+                <<< "$CHANGED_PATCHES" > "$DIFF_FILE" 2>/dev/null || true
+              if [[ -s "$DIFF_FILE" ]]; then
+                DIFF_ARGS=(--diff-file "$DIFF_FILE")
+              fi
+            fi
+            FEEDBACK=$(uv run --directory "$TESTING_DIR" python review.py \
+              "$AGENT_PATH" "${DIFF_ARGS[@]}" || true)
+            if [[ -n "$FEEDBACK" ]]; then
+              AGENT_NAME=$(basename "$agent")
+              AGENTS_WITH_FEEDBACK+=("$AGENT_NAME")
+              AGENT_FEEDBACK["$AGENT_NAME"]="$FEEDBACK"
+            fi
+          done < "$AGENT_LIST"
+
+          # If the PR changed no agent files, don't post/update a comment.
+          if [[ "$reviewed_any" == "false" && -n "$CHANGED_FILES" ]]; then
+            echo "No changed agent files to review; skipping review comment."
+            exit 0
+          fi
+
+          # Build the comment body.
+          COMMENT_BODY="${MARKER}"$'\n'
+          COMMENT_BODY+="## Agent Review"$'\n'
+          COMMENT_BODY+="_Automated feedback — not required to merge. Reviews agent profile quality (prompt quality, output/tool alignment, semantic coherence, workflow logic) — not structural correctness (covered by schema/lint)._"$'\n\n'
+
+          if [[ ${#AGENTS_WITH_FEEDBACK[@]} -eq 0 ]]; then
+            COMMENT_BODY+="✅ No significant issues found."
+          else
+            for agent_name in "${AGENTS_WITH_FEEDBACK[@]}"; do
+              COMMENT_BODY+="### \`${agent_name}\`"$'\n'
+              COMMENT_BODY+="${AGENT_FEEDBACK[$agent_name]}"$'\n\n'
+            done
+          fi
+
+          # Find an existing review comment from a previous push and update it,
+          # or create a new one. This avoids comment spam on repeated pushes.
+          EXISTING_ID=$(gh api \
+            "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | startswith(\"${MARKER}\")) | .id" \
+            2>/dev/null | head -1 || true)
+
+          if [[ -n "$EXISTING_ID" ]]; then
+            gh api --method PATCH \
+              "repos/${{ github.repository }}/issues/comments/${EXISTING_ID}" \
+              -f body="$COMMENT_BODY" > /dev/null
+            echo "Updated existing review comment (id: ${EXISTING_ID})."
+          else
+            gh api --method POST \
+              "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -f body="$COMMENT_BODY" > /dev/null
+            echo "Posted new review comment."
+          fi
+
+      - name: No agents to validate
+        if: steps.changed.outputs.has_agents != 'true'
+        run: echo "No agent files changed, skipping validation"

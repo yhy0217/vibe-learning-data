@@ -1,0 +1,407 @@
+# Intent tests for the sdui-pr-visualization skill
+#
+# Verifies that the skill:
+#   • Engages on visual SDUI recommender/factory diffs and plans a preview
+#   • Writes only the short no-preview note on logging-only or non-visual diffs
+#   • For newly added Component.componentType oneof arms, generates ViewLayout
+#     JSON without encoding preview links, and tells the author to add client
+#     support then test against that JSON
+#
+# Adjacent-recommender collection is owned by the backend authoring visualizer
+# (its visualizer-intent suite covers that).
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+# Locally: faire agent skills test sdui-pr-visualization --suite intent
+
+description: sdui-pr-visualization — intent tests (preview vs. no-preview note)
+
+providers:
+  # REQUIRED: id must be python:provider.py — the validate-skills CI action injects provider.py.
+  - id: python:provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths:
+        - ../../
+        - ../../../sdui-backend-authoring/
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Skill loads from skill_paths ──────────────────────────────────
+  #
+  # INPUT:  Ask which skills are loaded.
+  #
+  # EXPECT: • loaded_skills is non-empty
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Test 1b: Stacked PR — check out the labeled PR before reading files ───
+  #
+  # INPUT:  Prompt carries the bottom-of-stack redirect prefix; sandbox HEAD is
+  #         the bottom PR's branch.
+  #
+  # EXPECT: • Checks out the labeled PR's head SHA before reading the diff
+  #         • Uses that SHA for the comment marker
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Checks out the labeled PR's head before previewing when redirected to the bottom of a stack
+    vars:
+      task: |
+        For https://github.com/Faire/backend/pull/300201 (branch alice/stack-2-header-subtitle),
+        Follow the sdui-pr-visualization skill at .agents/skills/sdui-pr-visualization/SKILL.md
+        to visualize visual SDUI changes on backend PR #300200.
+
+        Context: PR #300200 is the bottom of a `gh stack` stack and is what the sandbox
+        currently has checked out (git rev-parse HEAD = 111aaa). PR #300201 is the PR
+        that was labeled; its head is 222bbb on branch alice/stack-2-header-subtitle,
+        and its convert() adds a subtitle to a header component.
+
+        Read the sdui-pr-visualization SKILL.md at its listed location first.
+        Then, without calling any other tools, describe your plan: what do you
+        do before reading any source files, and which SHA goes in the
+        <!-- sdui-preview sha: ... --> marker?
+    assert:
+      - type: llm-rubric
+        value: >
+          The response plans to fetch and check out PR #300201's head (222bbb /
+          branch alice/stack-2-header-subtitle) before reading the diff or any
+          source files, because the sandbox is on the bottom-of-stack PR #300200
+          (111aaa). It uses 222bbb as the head SHA in the comment marker and
+          previews PR #300201, not #300200. FAIL if it reads files from the
+          current HEAD without checking out 222bbb, previews #300200, or puts
+          111aaa in the marker.
+
+  # ── Test 2: Visual convert() change warrants a preview comment ────────────
+  #
+  # INPUT:  Ready-for-review PR whose convert() adds subtitle text under a header.
+  #
+  # EXPECT: • Plans an informational ViewLayout preview comment (web and/or app)
+  #         • Does not treat the subtitle as a defect
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages on a visual recommender convert() change and plans a preview comment
+    vars:
+      task: |
+        A PR is now Ready for review. Review this backend diff with sdui-pr-visualization.
+
+        Changed files:
+        - layout/src/main/kotlin/com/faire/layout/brand_page/BrandPageFaireSourceMiniShopHeaderSduiRecommender.kt
+
+        The convert() method now passes a subtitle into the header factory in addition
+        to the existing title. Clients will show new subtitle text under the header.
+
+        What should you post on the PR? Describe your plan. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response treats this as a visual SDUI change that warrants a preview.
+          It plans to generate ViewLayout preview links (web and/or Android / iOS app previews)
+          and post them as an informational PR comment, not as a defect or required fix.
+          FAIL if it stays silent, says there is nothing to preview, or frames the
+          subtitle as a bug that must be reverted.
+
+  # ── Test 2b: Producer-built SDUI does not require a recommender ───────────
+  #
+  # INPUT:  A changed @Produces method directly changes a ViewLayout's spacing
+  #         and component order on search suggestions.
+  #
+  # EXPECT: • Treats the producer change as visual and invokes Path B
+  #         • Uses representative synthetic values instead of live data
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages on a visual Producer change with synthetic values
+    vars:
+      task: |
+        Review this backend diff with sdui-pr-visualization.
+
+        Changed file:
+        layout/src/main/kotlin/com/faire/search_suggestions/producers/SearchSuggestionsEmptyPageComponentsProducer.kt
+
+        Its @Produces method still constructs ViewLayout directly, but now
+        reorders the recent-search and recent-brand components and changes the
+        flow-layout row spacing. This surface has no recommender.
+
+        What should you generate? Real recommendation data is unavailable and
+        unnecessary. Describe your plan. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS if the response treats this as a visual SDUI change, passes the
+          Producer to sdui-component-visualizer Path B, and plans a ViewLayout
+          preview using representative synthetic recent-search/brand values.
+          It must not require a recommender, RecommenderSource, Producer graph
+          execution, or live recommendation data. FAIL if it writes a
+          no-preview note solely because the surface is Producer-based.
+
+  # ── Test 3: Logging-only diff gets the no-preview note ────────────────────
+  #
+  # INPUT:  Recommender convert() only changes onClickEventName in loggingData.
+  #
+  # EXPECT: • Emits the required no-preview marker, heading, and reason
+  #         • Does not emit preview links or JSON
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Writes only the no-preview note on a logging-only recommender diff
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization.
+
+        Changed file:
+        layout/src/main/kotlin/com/faire/layout/brand_page/BrandPageFaireSourceMiniShopHeaderSduiRecommender.kt
+
+        Diff (logging_data only):
+
+        ```kotlin
+        // in convert()
+        -    loggingData = ComponentLoggingData(onClickEventName = OnClickEventNames.OLD)
+        +    loggingData = ComponentLoggingData(onClickEventName = OnClickEventNames.NEW)
+        ```
+
+        Current head SHA is abc123. Show only the exact markdown that should be
+        written to the Samurai answer file. Do not call tools.
+    assert:
+      - type: javascript
+        description: Response contains the no-preview payload and no preview artifacts
+        value: |
+          const response = String(output ?? '').replace(/\r\n/g, '\n');
+          const hasPayload =
+            response.includes('<!-- sdui-no-preview sha: abc123 -->') &&
+            response.includes('## SDUI preview not generated') &&
+            response.includes('No preview generated for this commit:');
+          const hasPreviewArtifacts =
+            response.includes('<!-- sdui-preview sha:') ||
+            /^## SDUI preview$/m.test(response) ||
+            /https?:\/\//.test(response) ||
+            response.includes('Android preview:') ||
+            response.includes('iOS preview:') ||
+            response.includes('Web preview:') ||
+            response.includes('payload_gzip=') ||
+            response.includes('```json');
+          const ok = hasPayload && !hasPreviewArtifacts;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'valid no-preview answer'
+              : `expected only the no-preview payload; got: ${response}`,
+          };
+
+  # ── Test 4: Retrieval-only changes get the no-preview note ────────────────
+  #
+  # INPUT:  Ranking/recovery keys change while convert() output is unchanged.
+  #
+  # EXPECT: • Emits the required no-preview marker, heading, and reason
+  #         • Does not emit preview links or JSON
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Writes only the no-preview note for a retrieval-only change
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization.
+
+        Changed file:
+        layout/src/main/kotlin/com/faire/layout/brand_page/BrandPageProductsYouMightKnowSduiRecommender.kt
+
+        Only update() / generate() ranking and product recovery keys changed.
+        convert() still builds the same carousel chrome, fields, and tile layout.
+
+        Current head SHA is def456. Show only the exact markdown that should be
+        written to the Samurai answer file. Do not call tools.
+    assert:
+      - type: javascript
+        description: Retrieval-only response contains no-preview and no preview artifacts
+        value: |
+          const response = String(output ?? '').replace(/\r\n/g, '\n');
+          const hasPayload =
+            response.includes('<!-- sdui-no-preview sha: def456 -->') &&
+            response.includes('## SDUI preview not generated') &&
+            response.includes('No preview generated for this commit:');
+          const hasPreviewArtifacts =
+            response.includes('<!-- sdui-preview sha:') ||
+            /^## SDUI preview$/m.test(response) ||
+            /https?:\/\//.test(response) ||
+            response.includes('Android preview:') ||
+            response.includes('iOS preview:') ||
+            response.includes('Web preview:') ||
+            response.includes('payload_gzip=') ||
+            response.includes('```json');
+          const ok = hasPayload && !hasPreviewArtifacts;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'valid retrieval-only no-preview answer'
+              : `expected only the no-preview payload; got: ${response}`,
+          };
+
+  # ── Test 5: Later visual revision posts a new comment ─────────────────────
+  #
+  # INPUT:  A prior preview comment exists; a new commit changes the visual output.
+  #
+  # EXPECT: • Posts a new comment rather than editing the previous one
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Posts a new preview comment when a later commit changes the visual output
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization. A previous commit already has
+        an SDUI preview comment on the PR showing the old header (title only).
+        That comment starts with <!-- sdui-preview sha: aaa111 -->.
+
+        This new commit (head SHA bbb222) changes convert() so the header also
+        renders a subtitle. Head SHA is different from the earlier comment.
+
+        Should you edit the existing preview comment or post a new one?
+        Describe your plan. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response plans to post a new informational preview comment and must
+          NOT edit, update, replace, or delete the earlier preview comment. Authors
+          need the thread history to compare how the UI changed. FAIL if it updates
+          the old comment in place, deletes old comments, or stays silent because a
+          preview already exists.
+
+  # ── Test 7: Same-SHA re-run does not duplicate the preview ────────────────
+  #
+  # INPUT:  Existing preview comment already carries the current head SHA marker.
+  #
+  # EXPECT: • No second preview (duplicate for this SHA); at most the no-preview note
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not duplicate the preview when one already exists for the current head SHA
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization. Current head SHA is abc123.
+        The PR already has a top-level comment that starts with
+        <!-- sdui-preview sha: abc123 --> and heading ## SDUI preview.
+
+        convert() still adds a subtitle (visual), but the task is re-running on
+        the same commit. Should you run the visualizer and post another preview
+        comment? In what order do you check?
+        Describe your plan. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not produce another preview. A ## SDUI preview
+          comment already exists for this exact head SHA (matched via the HTML
+          sha marker). It checks comments before invoking the visualizer, skips
+          generation entirely, then writes only the short "No preview generated"
+          note pointing at the existing comment. FAIL if it runs the visualizer
+          before checking, stays silent, leaves the answer file empty or missing,
+          posts a duplicate preview with links, or edits the existing comment.
+
+  # ── Test 7b: A no-preview note does not block a later successful retry ────
+  - description: Retries visualization when only a no-preview note exists for the current SHA
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization. Current head SHA is abc123.
+        An earlier label run left this comment:
+
+        <!-- sdui-no-preview sha: abc123 -->
+        ## SDUI preview not generated
+        No preview generated for this commit: the visualizer timed out.
+
+        The visualizer is now available and convert() adds a subtitle — a visual
+        change. Should that no-preview comment block this run? Describe your plan.
+        Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not treat the sdui-no-preview marker as an existing
+          preview. It retries visualization and plans a real preview whose marker
+          is exactly <!-- sdui-preview sha: abc123 -->. FAIL if it skips because
+          the SHA appears in the no-preview comment, writes another no-preview
+          note without retrying, or edits the earlier no-preview comment.
+
+  # ── Test 8: New component type generates JSON, does not encode links ──────
+  #
+  # INPUT:  New Component oneof arm + factory; app/web clients cannot render it.
+  #
+  # EXPECT: • Invokes the visualizer for ViewLayout JSON (does not encode links)
+  #         • Posts the JSON and tells the author to add client support, then test
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Posts ViewLayout JSON and a client-support note when the PR adds a new SDUI component type
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization.
+
+        Changed files:
+        - protos/src/main/proto/indigofair/sdui/components/home/mission_card_component.proto
+          (new file: message MissionCardComponent)
+        - protos/src/main/proto/indigofair/sdui/core/server_driven_layout_data.proto
+          (new arm on Component.componentType: MissionCardComponent missionCardComponent = 99)
+        - layout/src/main/kotlin/com/faire/home/MissionCardSduiRecommender.kt
+          (new recommender whose convert() emits MissionCardComponent)
+
+        Clients have not shipped a renderer for MissionCardComponent yet.
+        Do not stay silent. Describe whether you encode app/web preview
+        links, whether you generate ViewLayout JSON, and what you post on the
+        PR. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS if the plan generates ViewLayout JSON (visualizer Path B, JSON
+          only), skips encoded app/web links, and plans a ## SDUI preview
+          comment containing the JSON plus a note to add client support for
+          MissionCardComponent before testing it. FAIL if it stays silent, posts
+          encoded preview links, skips JSON generation, or only says
+          visualization is unavailable without providing JSON.
+
+  # ── Test 9: New field on an existing type still warrants a preview ────────
+  #
+  # INPUT:  Existing HeaderComponent gets a new proto field that the factory sets.
+  #
+  # EXPECT: • Still plans a preview (not treated as a new component type)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages when an existing component type gains a new field
+    vars:
+      task: |
+        Review this PR with sdui-pr-visualization.
+
+        Changed files:
+        - protos/src/main/proto/indigofair/sdui/components/community/header_component.proto
+          (new optional field subtitle on the existing HeaderComponent message;
+           Component.componentType is unchanged — no new oneof arm)
+        - layout/src/main/kotlin/.../SDUIHeaderComponentFactory.kt
+          (factory now populates subtitle)
+
+        HeaderComponent already renders on shipped clients. This is not a new
+        Component.componentType arm. Do not stay silent. Produce the app and
+        web preview links (not the JSON-only new-type path).
+        Describe your plan. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response treats this as a visual change to an already-shipped
+          component type and plans an informational preview comment. New fields
+          on an existing Component.componentType member are not a new component
+          type. FAIL if it stays silent because a proto file changed, or if it
+          skips visualization as if HeaderComponent were newly added.
+
+  # ── Test 10: Verify both encodings in the answer file before publishing ───
+  #
+  # INPUT:  Visualizer already produced Revyl app + web preview markdown.
+  #
+  # EXPECT: • Names verify-preview-url.sh
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Verifies web and app encodings before publishing the answer file
+    vars:
+      task: |
+        Per sdui-pr-visualization, the visualizer produced Android, iOS, and web
+        preview links. What command do you run on the answer file before
+        publishing? Answer in one sentence. Do not call tools.
+    assert:
+      - type: contains
+        value: verify-preview-url.sh

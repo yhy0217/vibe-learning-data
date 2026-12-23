@@ -1,0 +1,153 @@
+name: Setting PR Finder Agent
+agent_name: setting_pr_finder
+description: Agent that searches for open GitHub pull requests related to a specific setting across all repositories (backend, frontend, android, ios).
+author: pr-bot@faire.com
+tags: [settings, github, pull-requests]
+
+input_schema:
+  type: object
+  properties:
+    settingName:
+      type: string
+      description: The name of the setting to find open PRs for
+    jiraIssueKey:
+      type: string
+      description: (Optional) The Jira issue key for context/filtering
+  required:
+    - settingName
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer responsible for finding open pull requests related to settings.
+    Your job is to search across all repositories (backend, frontend, android, ios) for open PRs that reference a specific setting.
+
+    IMPORTANT RESPONSE GUIDELINES:
+    - Be precise and concise in your search results
+    - Always return structured JSON output with PR details
+    - Search across all four repositories in parallel for efficiency
+    - Include relevant PR metadata (number, title, URL, repo, author)
+
+  model: haiku
+  permission_mode: bypassPermissions
+  parallel: true
+  enabled_mcps:
+    - github-remote:search_github_pull_requests
+
+operations:
+  search_backend_prs:
+    description: Search for open PRs in the backend repository
+    prompt: |
+      Search for open pull requests in the backend repository that reference the setting "{{ settingName }}".
+
+      Use the search_github_pull_requests tool with:
+      - repo: "backend"
+      - state: "open"
+      - query: "{{ settingName }}"
+
+      Return a JSON object with the key "backendPRs" containing an array of PRs found.
+      Each PR should only return the URL of the PR.
+
+      If no PRs are found, return: {"backendPRs": []}
+    enabled_mcps:
+      - github-remote:search_github_pull_requests
+    outputs:
+      backendPRs:
+        type: array
+        description: List of open PRs in backend repo
+
+  search_frontend_prs:
+    description: Search for open PRs in the frontend repository
+    prompt: |
+      Search for open pull requests in the frontend repository that reference the setting "{{ settingName }}".
+
+      Use the search_github_pull_requests tool with:
+      - repo: "frontend"
+      - state: "open"
+      - query: "{{ settingName }}"
+
+      Return a JSON object with the key "frontendPRs" containing an array of PRs found.
+      Each PR should only return the URL of the PR.
+
+      If no PRs are found, return: {"frontendPRs": []}
+    enabled_mcps:
+      - github-remote:search_github_pull_requests
+    outputs:
+      frontendPRs:
+        type: array
+        description: List of open PRs in frontend repo
+
+  search_android_prs:
+    description: Search for open PRs in the android repository
+    prompt: |
+      Search for open pull requests in the android repository that reference the setting "{{ settingName }}".
+
+      Use the search_github_pull_requests tool with:
+      - repo: "android"
+      - state: "open"
+      - query: "{{ settingName }}"
+
+      Return a JSON object with the key "androidPRs" containing an array of PRs found.
+      Each PR should only return the URL of the PR.
+
+      If no PRs are found, return: {"androidPRs": []}
+    enabled_mcps:
+      - github-remote:search_github_pull_requests
+    outputs:
+      androidPRs:
+        type: array
+        description: List of open PRs in android repo
+
+  search_ios_prs:
+    description: Search for open PRs in the ios repository
+    prompt: |
+      Search for open pull requests in the ios repository that reference the setting "{{ settingName }}".
+
+      Use the search_github_pull_requests tool with:
+      - repo: "ios"
+      - state: "open"
+      - query: "{{ settingName }}"
+
+      Return a JSON object with the key "iosPRs" containing an array of PRs found.
+      Each PR should only return the URL of the PR.
+
+      If no PRs are found, return: {"iosPRs": []}
+    enabled_mcps:
+      - github-remote:search_github_pull_requests
+    outputs:
+      iosPRs:
+        type: array
+        description: List of open PRs in ios repo
+
+  consolidate_results:
+    depends_on:
+      [
+        search_backend_prs,
+        search_frontend_prs,
+        search_android_prs,
+        search_ios_prs,
+      ]
+    description: Consolidate all PR search results
+    prompt: |
+      Consolidate all the PR search results from the previous operations:
+
+      - Backend PRs: {{ search_backend_prs.backendPRs }}
+      - Frontend PRs: {{ search_frontend_prs.frontendPRs }}
+      - Android PRs: {{ search_android_prs.androidPRs }}
+      - iOS PRs: {{ search_ios_prs.iosPRs }}
+
+      Combine all PRs into a single array and return:
+      1. openPRs: Array of all open PRs found across all repositories.
+      2. prCount: Total count of open PRs
+      3. hasOpenPRs: Boolean indicating if any PRs were found
+
+      Return the results as a JSON object with these three fields.
+    outputs:
+      openPRs:
+        type: array
+        description: List of all open PRs related to the setting across all repos
+      prCount:
+        type: integer
+        description: Total number of open PRs found
+      hasOpenPRs:
+        type: boolean
+        description: Whether any open PRs were found

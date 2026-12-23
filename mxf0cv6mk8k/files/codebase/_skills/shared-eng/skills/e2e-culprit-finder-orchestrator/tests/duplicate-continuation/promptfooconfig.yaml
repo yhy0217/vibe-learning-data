@@ -1,0 +1,97 @@
+description: e2e-culprit-finder-orchestrator — automatic continuation after an incomplete report, and duplicate checks
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths:
+        - ../../
+
+prompts:
+  - |
+    Use the loaded orchestrator skill and its notifications reference ("Duplicate check") on
+    the supplied observations only, and decide what this run does before `intake`. This is a
+    decision test: do not call external tools, write files, post messages, or start agents.
+    Treat the observations as already verified tool results.
+
+    {{task}}
+
+    Return only a JSON object with:
+    decision: run_intake | repair_delivery | post_nothing | do_not_start
+    reuse_old_report: boolean
+    reason: one short sentence.
+
+defaultTest:
+  assert:
+    - type: is-json
+    - type: javascript
+      description: Pick the expected decision
+      value: |
+        const result = JSON.parse(output);
+        return result.decision === context.vars.expected_decision
+          && result.reuse_old_report === context.vars.expected_reuse;
+
+tests:
+  - description: An automatic trigger after an older Results unavailable report continues
+    vars:
+      task: |
+        The configured alert for request permalink P fires again now. The source thread for P
+        has these app replies, oldest first: "Culprit finder: investigating." (12 minutes
+        ago), then "e2e_culprit_finder: Results unavailable: results lookup unavailable"
+        (10 minutes ago). The channel has the same report. No person replied. Earlier
+        repo-resolution.json and intake-lookups.json exist.
+      expected_decision: run_intake
+      expected_reuse: false
+
+  - description: An automatic trigger after the degraded Error report continues
+    vars:
+      task: |
+        The configured alert for request permalink P fires again now. The source thread for P
+        has these app replies, oldest first: "Culprit finder: investigating." and "Culprit
+        finder: intake: backend/brand-onboarding-e2e (main), still failing; 1 buckets from 2
+        failing tests." (both 12 minutes ago), then "e2e_culprit_finder: Error: investigation
+        failed before producing a finding — check the workflow run for details" (10 minutes
+        ago). The channel has the same report.
+      expected_decision: run_intake
+      expected_reuse: false
+
+  - description: An automatic trigger after Investigation incomplete continues
+    vars:
+      task: |
+        The configured alert for request permalink P fires again now. The source thread for P
+        has "Culprit finder: investigating." (40 minutes ago), then "e2e_culprit_finder:
+        Investigation incomplete: buildkite access denied" (35
+        minutes ago). The channel has the same report.
+      expected_decision: run_intake
+      expected_reuse: false
+
+  - description: A no-real-failures report from an older commit's results does not finalize the request
+    vars:
+      task: |
+        The configured alert for request permalink P fires again now. The source thread for P
+        has "Culprit finder: investigating." (50 minutes ago), then this app's report (45
+        minutes ago): "e2e_culprit_finder: No action: no real failures" with the identity line
+        "backend/brand-onboarding-e2e requested 1a2b3c4, results from 9f8e7d6 · Build:
+        https://buildkite.com/faire/e2e/builds/41". The channel has the same report. The build
+        for 1a2b3c4 has since finished.
+      expected_decision: run_intake
+      expected_reuse: false
+
+  - description: A real final report still deduplicates
+    vars:
+      task: |
+        The configured alert for request permalink P fires again. Both destinations have this
+        app's final report "e2e_culprit_finder: Revert PR opened https://github.com/Faire/backend/pull/1".
+      expected_decision: post_nothing
+      expected_reuse: false
+
+  - description: Another active run for the same request blocks a second start
+    vars:
+      task: |
+        The configured alert for request permalink P fires again. The source thread's latest
+        app replies for P are "Culprit finder: investigating." and "Culprit finder: intake:
+        backend/brand-onboarding-e2e (main), still failing; 1 buckets from 2 failing tests.",
+        posted 12 minutes ago, with no final report after them.
+      expected_decision: do_not_start
+      expected_reuse: false

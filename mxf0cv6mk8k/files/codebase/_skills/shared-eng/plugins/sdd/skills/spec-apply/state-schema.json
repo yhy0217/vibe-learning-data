@@ -1,0 +1,361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faire.com/sdd/execution-state.schema.json",
+  "title": "execution-state.json",
+  "description": "Tracks spec-apply execution state: JIRA tickets, dispatch status, and Samurai sessions per task",
+  "type": "object",
+  "required": [
+    "version",
+    "spec_id",
+    "feature",
+    "jira_project",
+    "jira_epic_key",
+    "jira_epic_url",
+    "created_at",
+    "last_synced_at",
+    "tasks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "description": "Schema version for future migrations",
+      "const": "1.0"
+    },
+    "spec_id": {
+      "type": "string",
+      "description": "Spec identifier, matches the .specs/ directory name. E.g. 20260224-brand-false-oos-nudge",
+      "pattern": "^\\d{8}-[a-z0-9-]+$"
+    },
+    "feature": {
+      "type": "string",
+      "description": "Human-readable feature name from tasks.md. E.g. Brand False OOS Nudge"
+    },
+    "jira_project": {
+      "type": "string",
+      "description": "JIRA project key for all tickets in this execution",
+      "const": "FD"
+    },
+    "jira_epic_key": {
+      "type": ["string", "null"],
+      "description": "JIRA epic key that groups all Story tickets. E.g. FD-100. Null until the epic is created.",
+      "pattern": "^FD-\\d+$"
+    },
+    "jira_epic_url": {
+      "type": ["string", "null"],
+      "description": "Direct browser URL to the JIRA epic. E.g. https://fairewholesale.atlassian.net/browse/FD-100. Null until the epic is created.",
+      "format": "uri"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 datetime when /spec-apply was first run (init mode)"
+    },
+    "last_synced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 datetime of the last JIRA sync (updated on every /spec-apply run)"
+    },
+    "ticket_creation_mode": {
+      "type": "string",
+      "enum": ["eager", "lazy"],
+      "default": "lazy",
+      "description": "Controls whether JIRA tickets are created for all tasks upfront (eager) or only for tasks with 0-1 unsatisfied deps (lazy). Set during init, read on resume. Defaults to lazy if absent (backward compat)."
+    },
+    "tasks": {
+      "type": "object",
+      "description": "Map of task_id → task execution record. Keys are task IDs from tasks.md (e.g. sdd.p1.db.1)",
+      "additionalProperties": { "$ref": "#/$defs/task_record" }
+    }
+  },
+
+  "$defs": {
+    "deviation_record": {
+      "type": "object",
+      "description": "Post-merge retro analysis capturing deviations between the original task plan and the final merged PR. Captured by /spec-apply --retro; consumed by /spec-plan-update (FD-336821) for plan mutation.",
+      "required": [
+        "analyzed_at",
+        "summary",
+        "categories",
+        "files_planned",
+        "files_actual",
+        "pr_url"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "analyzed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 datetime when the retro analysis was captured."
+        },
+        "summary": {
+          "type": "string",
+          "description": "1–3 sentence summary of the most important deviations."
+        },
+        "categories": {
+          "type": "object",
+          "required": [
+            "scope_changes",
+            "design_decisions",
+            "new_context",
+            "plan_gaps"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "scope_changes": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Concrete plan vs actual deltas (files, APIs, behavior)."
+            },
+            "design_decisions": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Architectural/product decisions introduced during iteration."
+            },
+            "new_context": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Discoveries/patterns that should guide later tasks."
+            },
+            "plan_gaps": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Assumptions that proved wrong; missing steps; ordering/deps changes."
+            }
+          }
+        },
+        "files_planned": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Planned/expected files or areas (derived from code_pointers or task description)."
+        },
+        "files_actual": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Actual files changed in the merged PR."
+        },
+        "pr_url": {
+          "type": "string",
+          "description": "GitHub PR URL analyzed for this retro record."
+        }
+      }
+    },
+    "task_record": {
+      "type": "object",
+      "required": [
+        "title",
+        "priority",
+        "status",
+        "jira_key",
+        "jira_ticket_url",
+        "depends_on",
+        "repo",
+        "samurai_request_token",
+        "dispatched_at",
+        "completed_at",
+        "last_synced_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Task title from tasks.md"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["P0", "P1", "P2"],
+          "description": "Task priority: P0=Critical, P1=High, P2=Medium"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "in_progress",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "description": "Task lifecycle status. 'ready' is a computed state (not stored) derived from pending tasks whose depends_on are all completed. 'cancelled' indicates the task will not be dispatched; a non-null 'replaced_by' field on a cancelled task indicates it was superseded by a successor task created via /spec-plan-update."
+        },
+        "jira_key": {
+          "type": ["string", "null"],
+          "description": "JIRA Story key for this task. E.g. FD-1234. Null if ticket creation failed.",
+          "pattern": "^FD-\\d+$"
+        },
+        "jira_ticket_url": {
+          "type": ["string", "null"],
+          "description": "Direct browser URL to the JIRA Story ticket. E.g. https://fairewholesale.atlassian.net/browse/FD-1234. Null if ticket creation failed.",
+          "format": "uri"
+        },
+        "depends_on": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Task IDs that must be completed before this task is ready. Mirrors tasks.md Depends on field."
+        },
+        "repo": {
+          "type": "string",
+          "description": "Git URL of the target repository for this task. E.g. git@github.com:Faire/backend.git"
+        },
+        "samurai_request_token": {
+          "type": ["string", "null"],
+          "description": "Samurai session ID returned by samurai:assign_work_to_samurai. Null until dispatched."
+        },
+        "dispatched_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "ISO 8601 datetime when the task was dispatched to Samurai. Null until dispatched."
+        },
+        "completed_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "ISO 8601 datetime when the task was marked completed (synced from JIRA 'Done' status). Null until completed."
+        },
+        "last_synced_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 datetime when this task record was last created or updated."
+        },
+        "cancelled_reason": {
+          "type": ["string", "null"],
+          "description": "Human-readable reason the task was cancelled. Null unless status is cancelled."
+        },
+        "cancelled_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "ISO 8601 datetime when the task was cancelled. Null unless status is cancelled."
+        },
+        "pr_urls": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "List of GitHub PR URLs associated with this task. Empty until PRs are created."
+        },
+        "jira_comments_synced_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "ISO 8601 datetime of the last JIRA comment sync for this task. Null until first sync."
+        },
+        "branch_name": {
+          "type": ["string", "null"],
+          "description": "Git branch name for work on this task. Null until known."
+        },
+        "pull_number": {
+          "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1 }],
+          "description": "GitHub pull request number for this task. Null until a PR exists."
+        },
+        "deviation": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/deviation_record" }],
+          "default": null,
+          "description": "Deviation analysis from retro mode. Null until reviewed post-merge."
+        },
+        "replaced_by": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "When this task was superseded via /spec-plan-update, the successor task_id. Set in addition to status='cancelled'. Null otherwise."
+        },
+        "replaced_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "default": null,
+          "description": "ISO 8601 datetime when this task was marked superseded. Null unless replaced_by is set."
+        },
+        "replaced_reason": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Why this task was superseded. Null unless replaced_by is set."
+        },
+        "replaces_task_id": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "When this task is a successor created by /spec-plan-update, the old task_id it replaces. Null otherwise."
+        }
+      }
+    }
+  },
+
+  "examples": [
+    {
+      "version": "1.0",
+      "spec_id": "20260224-brand-false-oos-nudge",
+      "feature": "Brand False OOS Nudge",
+      "jira_project": "FD",
+      "jira_epic_key": "FD-100",
+      "jira_epic_url": "https://fairewholesale.atlassian.net/browse/FD-100",
+      "created_at": "2026-03-02T00:00:00Z",
+      "last_synced_at": "2026-03-02T12:00:00Z",
+      "ticket_creation_mode": "lazy",
+      "tasks": {
+        "sdd.p1.db.1": {
+          "title": "Create false_oos_product_option_exclusion table",
+          "priority": "P0",
+          "status": "completed",
+          "jira_key": "FD-1234",
+          "jira_ticket_url": "https://fairewholesale.atlassian.net/browse/FD-1234",
+          "depends_on": [],
+          "repo": "git@github.com:Faire/backend.git",
+          "samurai_request_token": "req-example-1",
+          "dispatched_at": "2026-03-02T00:05:00Z",
+          "completed_at": "2026-03-02T10:00:00Z",
+          "last_synced_at": "2026-03-02T12:00:00Z",
+          "cancelled_reason": null,
+          "cancelled_at": null,
+          "pr_urls": ["https://github.com/Faire/backend/pull/1001"],
+          "jira_comments_synced_at": "2026-03-02T12:00:00Z"
+        },
+        "sdd.p1.be.1": {
+          "title": "Add FALSE_OOS_NUDGE feature flag",
+          "priority": "P0",
+          "status": "in_progress",
+          "jira_key": "FD-1235",
+          "jira_ticket_url": "https://fairewholesale.atlassian.net/browse/FD-1235",
+          "depends_on": [],
+          "repo": "git@github.com:Faire/backend.git",
+          "samurai_request_token": "req-example-2",
+          "dispatched_at": "2026-03-02T00:05:00Z",
+          "completed_at": null,
+          "last_synced_at": "2026-03-02T12:00:00Z",
+          "cancelled_reason": null,
+          "cancelled_at": null,
+          "pr_urls": ["https://github.com/Faire/backend/pull/1002"],
+          "jira_comments_synced_at": "2026-03-02T12:00:00Z",
+          "branch_name": "fd-1235-false-oos-flag",
+          "pull_number": 1002
+        },
+        "sdd.p1.be.2": {
+          "title": "Add nudge service layer",
+          "priority": "P1",
+          "status": "pending",
+          "jira_key": "FD-1236",
+          "jira_ticket_url": "https://fairewholesale.atlassian.net/browse/FD-1236",
+          "depends_on": ["sdd.p1.db.1", "sdd.p1.be.1"],
+          "repo": "git@github.com:Faire/backend.git",
+          "samurai_request_token": null,
+          "dispatched_at": null,
+          "completed_at": null,
+          "last_synced_at": "2026-03-02T00:00:00Z",
+          "cancelled_reason": null,
+          "cancelled_at": null,
+          "pr_urls": [],
+          "jira_comments_synced_at": null
+        },
+        "sdd.p1.be.3": {
+          "title": "Add deprecated nudge v1 cleanup",
+          "priority": "P2",
+          "status": "cancelled",
+          "jira_key": "FD-1237",
+          "jira_ticket_url": "https://fairewholesale.atlassian.net/browse/FD-1237",
+          "depends_on": [],
+          "repo": "git@github.com:Faire/backend.git",
+          "samurai_request_token": null,
+          "dispatched_at": null,
+          "completed_at": null,
+          "last_synced_at": "2026-03-02T12:00:00Z",
+          "cancelled_reason": "Superseded by sdd.p1.be.2 which covers the same cleanup logic",
+          "cancelled_at": "2026-03-02T09:00:00Z",
+          "pr_urls": [],
+          "jira_comments_synced_at": null
+        }
+      }
+    }
+  ]
+}

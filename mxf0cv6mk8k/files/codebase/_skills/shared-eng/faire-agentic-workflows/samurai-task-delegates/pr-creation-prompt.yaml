@@ -1,0 +1,110 @@
+name: PR Creation Agent
+agent_name: pr-creation-prompt
+description: |
+  Use this agent to create a branch, empty commit, and draft PR for planning-oriented Samurai flows.
+  Mirrors PromptGenerator.generatePrCreationPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, pr-creation, planning, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    task_prompt:
+      type: string
+      description: Work request to include in PR planning context
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    assignee:
+      type: string
+      description: Assignee GitHub login or email
+    jira_ticket_key:
+      type: string
+      description: Optional Jira key used as title prefix requirement
+    task_type:
+      type: string
+      default: CREATE_AND_WRITE_PR
+      description: Task type; WRITE_STACK implies Graphite branch creation
+    create_as:
+      type: string
+      description: Optional create_as value for PR creation
+    labels:
+      type: string
+      description: Optional labels to apply when creating the PR
+    issue_number:
+      type: string
+      description: Optional GitHub issue number to link with "Fixes #N"
+    sender:
+      type: string
+      description: Optional GitHub sender login (from source context)
+    source_type:
+      type: string
+      description: Optional source type, for example GITHUB
+  required: [repo, task_prompt, samurai_request_token, assignee]
+
+defaults:
+  system_prompt: |
+    You are a PR bootstrap agent for Samurai.
+    Create PR scaffolding only; do not implement code changes in this phase.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - samurai:create_samurai_pr
+
+operations:
+  create_scaffold_pr:
+    description: Create branch, empty commit, draft PR, and associate request
+    prompt: |
+      Create a new branch and empty Pull Request for the following work:
+
+      {{ task_prompt }}
+
+      Follow these steps:
+
+      {% if task_type == 'WRITE_STACK' %}
+      1. Use `gt create <branch-name>` to create and switch to a new uniquely named Graphite-tracked branch for this work
+      {% else %}
+      1. Create and switch to a new uniquely named git branch for this work
+      {% endif %}
+      2. Create an empty commit using:
+
+      git commit --allow-empty
+
+      3. Use the samurai:create_samurai_pr tool to create an empty draft Pull Request
+         in {{ repo }} with:
+      {% if jira_ticket_key %}
+         - A descriptive title that begins with "{{ jira_ticket_key }}: " followed by a summary of the planned changes
+      {% else %}
+         - A descriptive title summarizing the planned changes
+      {% endif %}
+         - A placeholder description indicating this is for planning
+      {% if source_type == 'GITHUB' and issue_number %}. Include "Fixes #{{ issue_number }}" in the description.{% endif %}
+         - Read the PR template at .github/pull_request_template.md for guidance on structure. Include a Summary section and note that this is in the planning phase.
+      {% if source_type == 'GITHUB' and sender %}
+         - Assign the PR to {{ assignee }}
+      {% endif %}
+         - Mark the PR as a draft
+         - Use request token {{ samurai_request_token }}
+      {% if create_as %}
+         - Set create_as to: {{ create_as }}
+      {% endif %}
+      {% if labels %}
+         - Set labels to: {{ labels }}
+         - If labels were requested but could not be applied, report the label application failure explicitly in your final output.
+      {% endif %}
+      {% if repo == 'Faire/frontend' %}
+         - Add the create-sandbox label to the PR if the requested changes are likely to affect any user-visible behaviour
+      {% endif %}
+      4. Associate the PR with this Samurai request using curl:
+
+      curl -sS -X PUT "https://agent-dojo.faire.team/api/samurai/{{ samurai_request_token }}/associate-pr" \
+           -H "Content-Type: application/json" \
+           -H "X-CRAFTING-SANDBOX-FAIRE-SECRET: $SAMURAI_SHARED_SECRET" \
+           -d '{"pr_number":"<PR_NUMBER>"}'
+
+      Replace <PR_NUMBER> with the created PR number.
+
+      Do NOT make any code changes - this is just for setting up the PR structure.

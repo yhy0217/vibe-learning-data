@@ -1,0 +1,66 @@
+# Example: verifying skill loading with faire-promptfoo-provider
+#
+# This config demonstrates the ``skill_paths`` provider option.  The provider
+# loads the SKILL.md found in the given directory via
+# ``skills_ref.to_prompt``, prepends the resulting <available_skills> XML to
+# the agent's system prompt, and records the resolved paths in
+# ``metadata.loaded_skills``.
+#
+# Two Python assertion styles are demonstrated side-by-side:
+#
+#   assert_skill_loaded.py  — verbose style: returns a GradingResult dict with
+#                             a numeric score and detailed reason string.
+#   assert_skill_simple.py  — simple style: plain ``assert`` statements that
+#                             raise AssertionError on failure (like pytest).
+#
+# Both check the same two invariants:
+#   1. ``metadata.loaded_skills`` is non-empty (skill_paths was processed).
+#   2. The agent output contains "Greeted by skill." (skill reached the prompt).
+#
+# Run with:
+#   cd skills/skill-test-authoring/examples/skill-loading
+#   npx promptfoo eval --config promptfooconfig.yaml
+
+description: Skill loading example for faire-promptfoo-provider
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      # Point skill_paths at this directory — it contains a SKILL.md that
+      # instructs the agent to end every response with "Greeted by skill."
+      skill_paths: .
+
+tests:
+  # Test 1: simple assert style — minimal boilerplate, pytest-like
+  - description: Skill phrase present even for an indirect greeting prompt
+    vars:
+      prompt: Introduce yourself to a new user.
+    assert:
+      - type: python
+        description: Skill was loaded and influenced the output (simple assert style)
+        value: file://assert_skill_simple.py
+
+  # Test 2: single-skill loaded, phrase present in output (verbose GradingResult style)
+  - description: Greeter skill is loaded and influences the agent response
+    vars:
+      prompt: Say hello to the user.
+    assert:
+      # Built-in assertion: metadata.loaded_skills must be non-empty.
+      - type: javascript
+        description: loaded_skills metadata is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills is populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check that skill_paths is set in the provider config',
+          };
+
+      # Python assertion: verifies loaded_skills AND that the skill phrase
+      # appears in the agent output, end-to-end.
+      - type: python
+        description: Skill was loaded and influenced the output
+        value: file://assert_skill_loaded.py

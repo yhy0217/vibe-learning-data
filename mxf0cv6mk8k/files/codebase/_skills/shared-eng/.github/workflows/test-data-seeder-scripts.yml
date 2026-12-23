@@ -1,0 +1,45 @@
+# Data Seeder Script Tests
+#
+# Checks that the data-seeder plugin's script and policy references resolve
+# inside the plugin. Standard library only; no network, credentials, or model.
+
+name: Test Data Seeder Scripts
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - plugins/data-seeder/**
+      - .github/workflows/test-data-seeder-scripts.yml
+    types: [opened, synchronize, ready_for_review]
+
+  push:
+    branches: [main]
+    paths:
+      - plugins/data-seeder/**
+      - .github/workflows/test-data-seeder-scripts.yml
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test Data Seeder Scripts
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run tests
+        run: python -m unittest discover -s plugins/data-seeder/skills/run-command/tests -v

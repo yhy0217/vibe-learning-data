@@ -1,0 +1,223 @@
+name: Faire Review eval trigger
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+on:
+  workflow_call:
+    inputs:
+      default_corpus:
+        description: Corpus filename when the comment has no corpus argument
+        required: true
+        type: string
+      pipeline:
+        description: Buildkite pipeline slug
+        required: true
+        type: string
+    secrets:
+      buildkite_api_token:
+        required: true
+
+jobs:
+  trigger:
+    if: |
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/faire-review-eval') &&
+      github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Require write access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: ${{ github.repository }}
+          USERNAME: ${{ github.event.comment.user.login }}
+        run: |
+          set -euo pipefail
+          # Reject unless the commenter has write, maintain, or admin on this
+          # repo. author_association is not enough: MEMBER and COLLABORATOR can
+          # be read-only.
+          perm="$(gh api "repos/${SOURCE_REPO}/collaborators/${USERNAME}/permission" --jq .permission)"
+          case "$perm" in
+            admin|maintain|write) exit 0 ;;
+            *)
+              echo "permission=$perm does not have write access"
+              exit 1
+              ;;
+          esac
+
+      - name: Read PR head and corpus, then start Buildkite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDKITE_API_TOKEN: ${{ secrets.buildkite_api_token }}
+          SOURCE_REPO: ${{ github.repository }}
+          SOURCE_PR: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          DEFAULT_CORPUS: ${{ inputs.default_corpus }}
+          PIPELINE_SLUG: ${{ inputs.pipeline }}
+          # MAX_SHARD_TIMEOUT_MINUTES matches maximum_timeout_in_minutes on the
+          # Buildkite pipeline (Faire/platform-configs). Buildkite caps longer values.
+          MAX_SHARD_COUNT: 64
+          MAX_SHARD_TIMEOUT_MINUTES: 240
+        run: |
+          set -euo pipefail
+
+          react() {
+            gh api -X POST \
+              "repos/${SOURCE_REPO}/issues/comments/${COMMENT_ID}/reactions" \
+              -f content="$1" \
+              || echo "Could not react to the comment" >&2
+          }
+
+          reject() {
+            echo "$1" >&2
+            gh pr comment "$SOURCE_PR" --repo "$SOURCE_REPO" --body \
+              "Faire Review eval not started: $1. Usage: \`/faire-review-eval [<corpus> | corpus=<name>] [shards=<1-${MAX_SHARD_COUNT}>] [timeout=<1-${MAX_SHARD_TIMEOUT_MINUTES} minutes>]\`" \
+              || echo "Could not post the usage comment" >&2
+            react '-1'
+            exit 1
+          }
+
+          require_int() {
+            if ! [[ "$2" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$2" -gt "$3" ]; then
+              reject "$1 must be an integer from 1 to $3"
+            fi
+          }
+
+          # Read the PR head SHA and branch from the GitHub API.
+          pr_json="$(gh api "repos/${SOURCE_REPO}/pulls/${SOURCE_PR}")"
+          SOURCE_REF="$(printf '%s' "$pr_json" | jq -r .head.sha)"
+          SOURCE_BRANCH="$(printf '%s' "$pr_json" | jq -r .head.ref)"
+          if [ -z "$SOURCE_REF" ] || [ "$SOURCE_REF" = "null" ]; then
+            echo "Could not read PR head SHA"
+            exit 1
+          fi
+
+          # The corpus is corpus=<name> anywhere on the first line, or the
+          # second word when it has no `=`. shards=<n> / timeout=<minutes> can
+          # also be anywhere on that line. Other words are ignored, so trailing
+          # prose still works, but a `.json` word anywhere else is a misplaced
+          # corpus and is rejected.
+          first_line="$(printf '%s\n' "$COMMENT_BODY" | head -n 1 | tr -d '\r')"
+          read -r -a words <<<"$first_line"
+          CORPUS=""
+          CORPUS_OPTION=""
+          EVAL_SHARD_COUNT=""
+          EVAL_SHARD_TIMEOUT_MINUTES=""
+          if [ "${#words[@]}" -gt 1 ] && [[ "${words[1]}" != *=* ]]; then
+            CORPUS="${words[1]}"
+          fi
+          for i in "${!words[@]}"; do
+            [ "$i" -eq 0 ] && continue
+            word="${words[$i]}"
+            case "$word" in
+              corpus=*)
+                value="${word#corpus=}"
+                if [ -z "$value" ]; then
+                  reject "corpus must not be empty"
+                fi
+                if [ -n "$CORPUS_OPTION" ] && [ "$CORPUS_OPTION" != "$value" ]; then
+                  reject "more than one corpus (\`${CORPUS_OPTION}\`, \`${value}\`)"
+                fi
+                CORPUS_OPTION="$value"
+                ;;
+              shards=*)
+                EVAL_SHARD_COUNT="${word#shards=}"
+                require_int shards "$EVAL_SHARD_COUNT" "$MAX_SHARD_COUNT"
+                ;;
+              timeout=*)
+                EVAL_SHARD_TIMEOUT_MINUTES="${word#timeout=}"
+                require_int timeout "$EVAL_SHARD_TIMEOUT_MINUTES" "$MAX_SHARD_TIMEOUT_MINUTES"
+                ;;
+              *=*) reject "unknown option \`${word%%=*}\`" ;;
+              *.json)
+                if [ "$i" -ne 1 ]; then
+                  reject "the corpus \`${word}\` must come right after \`/faire-review-eval\`, or use \`corpus=${word}\`"
+                fi
+                ;;
+            esac
+          done
+          if [ -n "$CORPUS_OPTION" ]; then
+            if [ -n "$CORPUS" ] && [ "$CORPUS" != "$CORPUS_OPTION" ]; then
+              reject "more than one corpus (\`${CORPUS}\`, \`${CORPUS_OPTION}\`)"
+            fi
+            CORPUS="$CORPUS_OPTION"
+          fi
+          if [ -z "$CORPUS" ]; then
+            CORPUS="$DEFAULT_CORPUS"
+          fi
+
+          # POST to Buildkite with {commit, branch, env}. The EVAL_SHARD_* keys
+          # are sent only when the comment sets them, so the pipeline defaults
+          # apply otherwise.
+          payload="$(jq -n \
+            --arg commit "$SOURCE_REF" \
+            --arg branch "$SOURCE_BRANCH" \
+            --arg message "faire-review-eval for ${SOURCE_REPO}#${SOURCE_PR}" \
+            --arg SOURCE_REPO "$SOURCE_REPO" \
+            --arg SOURCE_PR "$SOURCE_PR" \
+            --arg SOURCE_REF "$SOURCE_REF" \
+            --arg CORPUS "$CORPUS" \
+            --arg EVAL_SHARD_COUNT "$EVAL_SHARD_COUNT" \
+            --arg EVAL_SHARD_TIMEOUT_MINUTES "$EVAL_SHARD_TIMEOUT_MINUTES" \
+            '{
+              commit: $commit,
+              branch: $branch,
+              message: $message,
+              env: (
+                {
+                  SOURCE_REPO: $SOURCE_REPO,
+                  SOURCE_PR: $SOURCE_PR,
+                  SOURCE_REF: $SOURCE_REF,
+                  CORPUS: $CORPUS
+                }
+                + (if $EVAL_SHARD_COUNT == "" then {}
+                   else {EVAL_SHARD_COUNT: $EVAL_SHARD_COUNT} end)
+                + (if $EVAL_SHARD_TIMEOUT_MINUTES == "" then {}
+                   else {EVAL_SHARD_TIMEOUT_MINUTES: $EVAL_SHARD_TIMEOUT_MINUTES} end)
+              )
+            }')"
+
+          set +e
+          http_code="$(curl -sS -o body.json -w '%{http_code}' -X POST \
+            "https://api.buildkite.com/v2/organizations/faire/pipelines/${PIPELINE_SLUG}/builds" \
+            -H "Authorization: Bearer ${BUILDKITE_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data "$payload")"
+          curl_status=$?
+          set -e
+
+          # Print the body.
+          echo "Buildkite HTTP ${http_code:-?} (curl exit ${curl_status})"
+          jq . body.json 2>/dev/null || cat body.json 2>/dev/null || true
+
+          if [ "$curl_status" -eq 0 ] && [ -n "${http_code}" ] &&
+            [ "$http_code" -ge 200 ] && [ "$http_code" -lt 300 ]; then
+            reaction='+1'
+          else
+            reaction='-1'
+          fi
+
+          # Post a PR comment with the Buildkite build URL.
+          if [ "$reaction" = '+1' ]; then
+            web_url="$(jq -r '.web_url // empty' body.json)"
+            if [ -n "$web_url" ]; then
+              gh pr comment "$SOURCE_PR" --repo "$SOURCE_REPO" \
+                --body "Faire Review eval started: ${web_url}" \
+                || echo "Could not post the Buildkite link comment" >&2
+            fi
+          fi
+
+          # React on the outcome.
+          react "$reaction"
+
+          if [ "$reaction" = '-1' ]; then
+            echo "Buildkite trigger failed" >&2
+            exit 1
+          fi

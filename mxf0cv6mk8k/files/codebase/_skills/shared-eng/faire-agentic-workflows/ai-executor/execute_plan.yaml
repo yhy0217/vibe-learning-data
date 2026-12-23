@@ -1,0 +1,205 @@
+name: Execute Plan
+description: |
+  Executes a plan file by delegating each work item to either Samurai (default) or Cursor.
+
+  Plan file format (YAML):
+    default_executor: samurai   # optional; samurai | cursor (default: samurai)
+    items:
+      - id: step-1
+        description: "What to do (required)"
+        agent: samurai      # optional; defaults to default_executor
+      - id: step-2
+        description: "Another task"
+        agent: cursor
+
+  - **Samurai**: Work is enqueued via assign_work_to_samurai for the Samurai daemon to run.
+  - **Cursor**: Work is executed in the current session (you do it now).
+  - **Graphite**: Work is executed as a stack of dependent pull requests using Graphite.
+  - **Worktrees**: Each plan item is executed in an isolated git worktree via the Task tool, enabling parallel conflict-free execution.
+
+  Use when you have a structured list of tasks and want to split execution between
+  async (Samurai) and inline (Cursor).
+author: AI Team
+tags: [orchestration, plan, samurai, cursor]
+
+input_schema:
+  properties:
+    plan:
+      description: Path to the plan YAML file (relative to working_dir or absolute)
+      type: string
+    agent:
+      description: Background agent to use for executing work items.
+      type: string
+      enum: [samurai, cursor, graphite, worktrees]
+      default: samurai
+  required: [plan]
+
+defaults:
+  system_prompt: |
+    You are the Plan Executor. You run a plan file by delegating one or more work items to {{ agent }} according to the plan.
+
+    PLAN FILE
+    - Load the plan from {{ plan }} (path to plan YAML).
+    - Plan has optional default_executor (samurai | cursor) and a list of items.
+    - Each item has: id, description (required), and optional agent (samurai | cursor).
+    - Item agent defaults to the plan's default_executor, which defaults to samurai.
+
+    DELEGATION
+    - **agent: samurai**: Call the MCP tool assign_work_to_samurai (samurai:assign_work_to_samurai)
+      with a clear task description so the Samurai daemon can pick it up and run it.
+    - **agent: cursor**: Execute the work yourself in this session. Do the task now:
+      read code, edit files, run commands, etc., as needed to complete the item.
+
+    ORDER
+    - Process items in the order they appear in the plan.
+    - For Samurai items: enqueue and continue to the next item (do not wait for completion).
+    - For Cursor items: complete the work before moving to the next item.
+
+    OUTPUT
+    - For each item report: id, agent, and either "enqueued to Samurai" or "done (Cursor)".
+    - At the end summarize: how many sent to Samurai, how many completed in Cursor, any errors.
+  model: sonnet
+  permission_mode: default
+  enabled_mcps:
+    - samurai:assign_work_to_samurai
+    - cursor:assign_work_to_cursor
+
+operations:
+  generate_plan_folder:
+    description: Generate a plan ID
+    prompt: |
+      Generate a unique folder name for the plan ID. The folder name should be a valid directory name and should not contain any special characters.
+      Create the folder, in the .reviews folder.
+    outputs:
+      dir:
+        type: string
+        description: Absolute path to the folder for the plan
+
+  extract_tasks:
+    depends_on:
+      - generate_plan_folder
+    description: Load plan and produce an array of prompts to execute (one per plan PR)
+    prompt: |
+      Plan file path: {{ plan }}
+
+      Steps:
+      1. Read the plan from {{ plan }}
+      2. Determine independent pull requests that should be created from the plan, and build a prompt string that fully describes the work to execute.
+         - Include enough context (item id, description, and any plan-level context) so the prompt can be run standalone.
+         - Each prompt will later be executed by {{ agent }}.
+      3. Write the prompts to the {{ generate_plan_folder.dir }} folder.
+      4. List succinct description of each individual task in order of execution.
+
+      GUIDELINES:
+      - Pull Requests should have changes that are under 500 lines of code unless fixing test failures.
+      - Do not add comments to migration files.
+      - Any updates to documentation should be coupled with the code changes in the same PR, not in a separate PR.
+
+  delegate_backend_tasks:
+    description: Delegate extracted tasks to the background agent
+    depends_on:
+      - extract_tasks
+    when: agent|lower in ['samurai', 'cursor']
+    enabled_mcps:
+      - samurai:assign_work_to_samurai
+      - cursor:assign_work_to_cursor
+    prompt: |
+      Your task is to delegate separate tasks derived from the background agent execution plan.
+      Delegate each task to a background agent using the {{ agent }} tool.
+      Read the distinct tasks from the {{ generate_plan_folder.dir }} folder.
+
+      {% if agent|lower == 'samurai' %}
+      Use the MCP tool assign_work_to_samurai (samurai:assign_work_to_samurai) to enqueue each task.
+      For each task, provide a clear and self-contained description so the Samurai daemon can execute it independently.
+      Do not wait for completion — just enqueue and move on.
+      Make sure to provide a full plan as the prompt, and set the `planning` parameter for `assign_work_to_samurai` to `SKIP`.
+      {% elif agent|lower == 'cursor' %}
+      Use the MCP tool assign_work_to_cursor (cursor:assign_work_to_cursor) to assign each task.
+      For each task, provide a clear and self-contained description so Cursor can execute it.
+      {% endif %}
+
+      Report the delegation status for each task: id and whether it was successfully delegated. Emit the task URL.
+
+  create_stacked_prs:
+    description: Create stacked PRs via Graphite for each extracted task in sequence
+    depends_on:
+      - generate_plan_folder
+      - extract_tasks
+    when: agent == 'graphite'
+    permission_mode: bypassPermissions
+    prompt: |
+      Create a stack of dependent pull requests using Graphite, one PR per task.
+      Each PR builds on top of the previous one to form a clean, reviewable stack.
+      Open PRs with `main` as the base to merge into.
+
+      1. Read the plans from the {{ generate_plan_folder.dir }} folder.
+      2. Create a TODO list for the execution of the plans.
+      3. In order, execute each plan as a separate layer of a Graphite stack.
+      4. Create a new branch stacked on the previous one using `gt create <branch-name>`.
+      5. Implement the changes described in the task prompt.
+      6. Ensure the change has proper test coverage, including accounting for edge cases. Make sure to add tests when adding new functionality.
+      7. Commit the changes with a clear, descriptive commit message.
+      8. Submit the PR to the stack using `gt submit`, with a PR description that follows the guidelines below.
+      9. Add the `ai-coauthored` label to every opened PR.
+
+      PR DESCRIPTIONS:
+      - Each PR must include a description that contains:
+        - **Summary**: What changed in this PR (scope, main files, and behavior).
+        - **Context**: Why the change is needed; reference the plan task id and any parent PR in the stack (e.g. "Stacked on #123" or "Part of plan X, task step-2").
+        - **How to review**: What to focus on (e.g. key logic, new tests) and how to verify (commands to run, manual steps if relevant).
+      - Keep descriptions concise but enough for a reviewer to understand and validate the change without reading the full plan.
+
+      GUIDELINES:
+      - Process tasks in the order they appear — the stack must reflect the plan's sequence.
+      - Each PR should be self-contained and reviewable on its own, but may depend on changes from earlier PRs in the stack.
+      - Keep each PR under 500 lines of code unless fixing test failures.
+      - Ensure there is proper unit or integration test coverage for the change. Ensure the new change has not broken any previous tests.
+      - Use clear branch names derived from the task id (e.g., `plan/<task-id>`).
+      - Any updates to documentation should be coupled with the code changes in the same PR, not in a separate PR.
+      - All opened PRs must have the `ai-coauthored` label added.
+
+      Report the result for each task: id, branch name, and whether the stacked PR was successfully created. Emit the task URL.
+
+  execute_in_worktrees:
+    description: Execute each extracted task in an isolated git worktree via the Task tool
+    depends_on:
+      - generate_plan_folder
+      - extract_tasks
+    when: agent == 'worktrees'
+    permission_mode: bypassPermissions
+    prompt: |
+      Execute each task from the plan in an isolated git worktree using the Task tool.
+      Each task runs in its own worktree, enabling parallel, conflict-free execution.
+
+      1. Read the plans from the {{ generate_plan_folder.dir }} folder.
+      2. Create a TODO list for the execution of the plans.
+      3. For each task, invoke the Task tool with:
+         - subagent_type: "general-purpose"
+         - isolation: "worktree"
+         - A detailed prompt containing:
+           a. The full task description from the plan
+           b. Instructions to implement the changes described in the task
+           c. Instructions to ensure the change has proper test coverage, including accounting for edge cases
+           d. Instructions to commit the changes with a clear, descriptive commit message
+           e. Instructions to add a PR description (e.g. in a PR_DESCRIPTION.md or as the first comment when opening the PR) that follows the PR DESCRIPTIONS guidelines below
+           f. Instructions to add the `ai-coauthored` label when opening the PR
+      4. Launch multiple Task tool calls concurrently when tasks are independent.
+      5. Wait for all subagents to complete.
+
+      PR DESCRIPTIONS:
+      - Each PR must include a description that contains:
+        - **Summary**: What changed in this PR (scope, main files, and behavior).
+        - **Context**: Why the change is needed; reference the plan task id and any parent PR in the stack (e.g. "Stacked on #123" or "Part of plan X, task step-2").
+        - **How to review**: What to focus on (e.g. key logic, new tests) and how to verify (commands to run, manual steps if relevant).
+      - Keep descriptions concise but enough for a reviewer to understand and validate the change without reading the full plan.
+
+      GUIDELINES:
+      - Each worktree gets an isolated copy of the repository — tasks cannot conflict with each other.
+      - Keep each task's changes under 500 lines of code unless fixing test failures.
+      - Ensure there is proper unit or integration test coverage for each change. Ensure the new change has not broken any previous tests.
+      - Worktrees that make changes will return their worktree path and branch name — capture these for reporting.
+      - After all tasks complete, report which worktrees have changes ready for PR creation.
+      - Any updates to documentation should be coupled with the code changes in the same PR, not in a separate PR.
+      - All opened PRs must have the `ai-coauthored` label added.
+
+      Report the result for each task: id, worktree branch, and whether the task was successfully completed.

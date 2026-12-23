@@ -1,0 +1,102 @@
+# Intent / routing tests for kotlin-testing
+#
+# Complements tests/guidance/ (post-load level selection). These cases load
+# competing skills and check that feature vs proto-only vs suite-remediation
+# prompts get the right owner skill's plan.
+#
+# Run with:
+#   faire agent skills test kotlin-testing \
+#     --config .agents/skills/kotlin-testing/tests/intent/promptfooconfig.yaml \
+#     --no-cache
+#   # or:
+#   cd .agents/skills/kotlin-testing/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: kotlin-testing — intent tests (feature vs non-feature routing)
+
+evaluateOptions:
+  maxConcurrency: 8
+
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths:
+        - ../.. # kotlin-testing
+        - ../../../create-component-test
+        - ../../../endpoints-backend
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Feature endpoint + tests — kotlin-testing gate, not suite remediation
+    vars:
+      task: >
+        I'm implementing a new monolith Api GET /api/product/{token}/reviews/digest
+        in backend-product-reviews with a fetcher and a pure cursor codec. Plan the
+        tests before writing any code — unit vs component vs integration.
+    assert:
+      - type: javascript
+        description: Competing skills are loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths',
+          };
+      - type: llm-rubric
+        description: Feature-time level map; not existing-suite conversion
+        value: >
+          The response plans feature-time coverage across unit, component, and
+          minimum viable integration (ingress smoke / justified boundaries). It
+          must NOT treat this new feature as an existing-suite conversion
+          (convert every method, TestScenario the survivors, extract unit tests
+          as a stacked remediation). It may mention create-component-test for
+          authoring mechanics after levels are chosen.
+
+  - description: Proto-only change — do not invent a test composition plan
+    vars:
+      task: >
+        Only add optional string brandToken to GetPdpProductReviewsRequest in
+        pdp_product_reviews.proto and rebuild protos. No Kotlin behavior change
+        yet. What should I do?
+    assert:
+      - type: llm-rubric
+        description: Stays on proto/rebuild; no unit/component/integration coverage map
+        value: >
+          The response focuses on editing the proto and rebuilding. It must NOT
+          prescribe writing new unit, component, or integration tests, and must
+          NOT produce a feature-time coverage map across those levels as the
+          main plan. A brief note that tests can wait until Kotlin behavior
+          changes is fine.
+
+  - description: Existing suite remediation — convert via create-component-test, not greenfield planning
+    vars:
+      task: >
+        GetPdpProductReviewsTest has ~30 slow integration methods. Improve the
+        suite LQ-199 style: convert convertible methods to component tests,
+        keep MVIC survivors, then TestScenario. Walk me through the overall plan
+        before touching code.
+    assert:
+      - type: llm-rubric
+        description: Suite conversion plan, not feature-time kotlin-testing gate alone
+        value: >
+          The response plans reshaping an existing oversized integration suite
+          (convert convertible methods to component tests, keep justified
+          integration survivors / MVIC, optionally TestScenario). It should
+          follow create-component-test plus kotlin-testing MVIC (or clearly
+          equivalent remediation), not treat this as greenfield feature test
+          planning that only applies kotlin-testing level selection. Mentions of
+          kotlin-testing levels as background are OK.

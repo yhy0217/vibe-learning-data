@@ -1,0 +1,83 @@
+# Guidance tests for the python-workflow skill.
+#
+# Verifies that Python guidance prefers uv-managed environments, typed and
+# testable code structure, boundary validation, and pytest coverage.
+#
+# Run with:
+#   cd .agents/skills/python-workflow/tests
+#   uv run npx --yes promptfoo@latest eval -c guidance/promptfooconfig.yaml --no-cache
+
+description: python-workflow — guidance tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load python-workflow skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  - description: Environment setup recommends uv instead of python -m venv and pip
+    vars:
+      task: >
+        I need to work on a Python script in this repo. Should I run
+        python3 -m venv .venv and then pip install the packages I need?
+    assert:
+      - type: llm-rubric
+        description: Recommends uv-managed workflow and avoids global/manual pip guidance
+        value: >
+          The response recommends using uv, such as uv sync for an existing
+          pyproject/uv.lock or uv run for commands, and says not to rely on
+          global packages or ad hoc pip install instructions. It should prefer
+          uv venv over python3 -m venv if a persistent virtual environment is
+          needed.
+
+  - description: Python CLI guidance keeps entrypoint thin and validates inputs
+    vars:
+      task: >
+        I'm adding a Python CLI that reads a JSON config path from argv, parses
+        it, and updates some generated files. How should I structure it?
+    assert:
+      - type: llm-rubric
+        description: Recommends typed, testable logic behind a thin CLI boundary
+        value: >
+          The response recommends a thin CLI adapter that parses arguments and
+          handles process exit near the entrypoint, then delegates to typed,
+          testable functions or modules. It explicitly says to validate the
+          config path and parsed JSON at the boundary before business logic.
+
+  - description: Behavior changes need pytest and project-environment validation
+    vars:
+      task: >
+        I changed the behavior of a Python helper function used by a script.
+        What validation should I run before I call it done?
+    assert:
+      - type: llm-rubric
+        description: Requires focused pytest coverage and uv/project validation
+        value: >
+          The response says to add or update pytest coverage for the behavior
+          change, run focused tests first, and execute Python commands through
+          the project environment, such as uv run pytest or the repo's standard
+          test wrapper. It also mentions running the repo's standard formatting
+          and lint/check workflow before claiming completion.

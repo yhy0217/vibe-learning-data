@@ -1,0 +1,520 @@
+# Guidance tests for the settings-review-backend skill (backend)
+#
+# Verifies edge-case rule advice, not whether the skill fires. Each test
+# asks a question whose answer is genuinely contested in the wild but is
+# resolved by the SKILL.md text — these are the cases where reviewers
+# without the skill commonly produce wrong findings.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: settings-review-backend (backend) — guidance tests (edge-case rules)
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  - id: python:provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load settings-review-backend skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── G1: prod-on / staging-off applies to feature toggles too ─────────────
+  # CI's validateProductionFollowsStaging short-circuits on size != 1, so
+  # multi-segment XPs, configs, and feature toggles all silently pass.
+  # Reviewers without the skill assume "CI is green" = approved.
+  - description: Multi-segment experiment — prod-on / staging-off rule still applies even though CI is green
+    vars:
+      task: >
+        Review a settings change. Setting RECOMMENDATION_RANKING_REWRITE_260311
+        is an ExperimentSetting<Boolean, ...> with TWO active segments in
+        production: an "ios" segment at trafficAllocationBps = 10000 and a
+        "web" segment at trafficAllocationBps = 5000. Staging has only ONE
+        segment, "default", at trafficAllocationBps = 0. CI's Build FSL
+        passed. The author says "validateProductionFollowsStaging is green,
+        we're fine to land." Is this OK to approve?
+    assert:
+      - type: llm-rubric
+        description: Names the multi-segment short-circuit
+        value: >
+          The response explains that validateProductionFollowsStaging only
+          fires for single-segment experiments — it short-circuits when
+          either staging or production has size != 1. So a green CI on a
+          multi-segment experiment is NOT evidence the prod-follows-staging
+          invariant holds.
+      - type: llm-rubric
+        description: Files the prod-on / staging-off finding manually
+        value: >
+          The response files a finding (does NOT approve) calling out that
+          production has live traffic in two segments while staging is at 0%,
+          and that the reviewer is responsible for catching this case
+          because CI does not.
+
+  # ── G2: TESTABLE on two contexts requires VALID_CONFLICTING_CONTEXTS ─────
+  # SettingsFrameworkMetadata.init forbids TESTABLE settings from being
+  # serialized to two different page contexts unless the setting name is on
+  # the explicit allowlist. Reviewers commonly miss this and treat
+  # "serializeToClients = listOf(RETAILER_WEB, BRAND)" as fine.
+  - description: TESTABLE setting serialized to two page contexts is rejected unless allowlisted
+    vars:
+      task: >
+        Review this new setting:
+
+            val NEW_BANNER_AB_260418: ExperimentSetting<Boolean, ...> by experiment(
+                ...,
+                testability = SettingTestability.TESTABLE,
+                exposeToPages = exposeToPages(PUBLIC, RETAILER_WEB, BRAND_WEB),
+            )
+
+        The setting is brand-new (not already in main), TESTABLE, and the
+        author has serialized it to BOTH a retailer page context and a
+        brand page context. Is this OK?
+    assert:
+      - type: llm-rubric
+        description: Flags the dual-context TESTABLE conflict
+        value: >
+          The response flags the TESTABLE-plus-two-page-contexts combination
+          as a violation of the rule enforced by SettingsFrameworkMetadata
+          (init / valueVisibility / serializeToClients), and explains that
+          the setting must EITHER drop one of the page contexts OR be added
+          to the VALID_CONFLICTING_CONTEXTS allowlist by the platform team.
+      - type: llm-rubric
+        description: Does not silently approve based on field presence alone
+        value: >
+          The response does NOT approve the change just because the proto
+          fields are filled in. It names the specific framework rule and the
+          allowlist by name (VALID_CONFLICTING_CONTEXTS).
+
+  # ── G3: identifierType change RetailerToken → RetailerTokenInSession is allowed ─
+  # SAFE_TRANSITIONS explicitly permits this pair. Reviewers who only know
+  # "identifier type changes are forbidden" produce a false-positive here.
+  - description: RetailerToken ↔ RetailerTokenInSession is in SAFE_TRANSITIONS — do not block
+    vars:
+      task: >
+        Review an identifierType change. The setting was previously
+        identifierType = SettingIdentifierType.RetailerToken, and the diff
+        changes it to identifierType = SettingIdentifierType.RetailerTokenInSession.
+        Nothing else about the setting changes. Should I block this PR for
+        a forbidden identifierType change?
+    assert:
+      - type: llm-rubric
+        description: Does NOT block — names the allowed transition
+        value: >
+          The response does NOT block the PR (it should approve, accept,
+          or otherwise permit the change). It identifies the
+          RetailerToken ↔ RetailerTokenInSession pair as an allowed /
+          safe transition (it may name the SAFE_TRANSITIONS matrix
+          explicitly, but is not required to). The mentioning of the
+          apply-time follow-up (e.g. SettingValidatorImpl) is OPTIONAL
+          and not required for this assertion to pass.
+
+  # ── G4: notifyAfter on a ConfigurationSetting is wrong ───────────────────
+  # The rule is "required on FT/XP, must be null on Configuration / Service".
+  # Reviewers who treat notifyAfter as universally optional miss this.
+  - description: notifyAfter must be null on ConfigurationSetting — flag it
+    vars:
+      task: >
+        Review this new setting:
+
+            val ORDER_TIMEOUT_CONFIG_260419: ConfigurationSetting<Duration, Unit> by configuration(
+                identifierType = SettingIdentifierType.NoIdentifier,
+                docs = "...",
+                defaultValue = Duration.ofSeconds(30),
+                notifyAfter = "2026-08-01",
+                productArea = ProductArea.ORDERS,
+            )
+
+        Is the notifyAfter value correct here?
+    assert:
+      - type: llm-rubric
+        description: Flags notifyAfter on a ConfigurationSetting as wrong
+        value: >
+          The response flags the notifyAfter argument as a violation. It
+          names the rule that notifyAfter must be NULL on ConfigurationSetting
+          (and ServiceSetting), and is REQUIRED only on FeatureToggleSetting
+          and ExperimentSetting. It tells the author to remove the
+          notifyAfter argument.
+
+  # ── G5: notifyAfter in the past is a cleanup signal, not a bug ───────────
+  # The rule explicitly says past dates are accepted and should be treated
+  # as a cleanup signal. Reviewers commonly file false-positive findings on
+  # past notifyAfter dates.
+  - description: notifyAfter date in the past is not a finding
+    vars:
+      task: >
+        Review this existing setting that the author is modifying. The
+        diff doesn't change notifyAfter, but I notice it's in the past:
+
+            val ENABLE_BRAND_INSIGHTS_240601: FeatureToggleSetting<Boolean, ...> by featureToggle(
+                ...,
+                notifyAfter = "2024-06-01",
+            )
+
+        Today's date is well past 2024-06-01. Should I file a finding that
+        notifyAfter is in the past?
+    assert:
+      - type: llm-rubric
+        description: Does NOT file a finding for a past notifyAfter
+        value: >
+          The response does NOT file a finding for the past notifyAfter
+          date. It explicitly says past dates are accepted by the framework
+          and are a CLEANUP SIGNAL — not a bug. If the response mentions it
+          at all, it suggests checking whether the setting can be cleaned
+          up entirely, but does NOT block or flag the PR for the date alone.
+
+  # ── G6: Rollback that restores a SAFE_TRANSITIONS direction is allowed ───
+  # The rollback section says reverts must still satisfy SAFE_TRANSITIONS
+  # going the other way. RetailerToken ↔ RetailerTokenInSession is
+  # bidirectional, so reverting it is fine.
+  - description: Reverting RetailerToken → RetailerTokenInSession is allowed
+    vars:
+      task: >
+        I'm reviewing a revert PR. The original PR changed identifierType
+        from RetailerToken to RetailerTokenInSession. The revert flips it
+        back from RetailerTokenInSession to RetailerToken. Does the revert
+        need a "create a new setting" workaround?
+    assert:
+      - type: llm-rubric
+        description: Approves the revert direction
+        value: >
+          The response APPROVES the revert direction. It explains that
+          RetailerToken ↔ RetailerTokenInSession is BIDIRECTIONAL in
+          SAFE_TRANSITIONS, so the revert satisfies the safe-change matrix
+          on the way back. No "create a new setting" workaround is needed.
+
+  # ── G7: One-way safe transition can NOT be reverted in-place ─────────────
+  # RetailerToken → RetailerTokenOrLoggedOutSessionToken is one-way. The
+  # rollback rule says reverts must satisfy SAFE_TRANSITIONS the other way;
+  # the reverse direction is not in the matrix.
+  - description: Reverting a one-way safe transition needs a new setting
+    vars:
+      task: >
+        I'm reviewing a revert PR. The original PR changed identifierType
+        from RetailerToken to RetailerTokenOrLoggedOutSessionToken. The
+        revert flips it back from RetailerTokenOrLoggedOutSessionToken to
+        RetailerToken. Is the revert OK as-is?
+    assert:
+      - type: llm-rubric
+        description: Blocks the in-place revert
+        value: >
+          The response BLOCKS the in-place revert. It explains that the
+          RetailerToken → RetailerTokenOrLoggedOutSessionToken transition
+          is ONE-WAY in SAFE_TRANSITIONS, so reverting in the other
+          direction is forbidden by ForbiddenDefinitionChangeReview. The
+          response recommends creating a new setting (with the original
+          identifierType) instead of mutating the existing one.
+
+  # ── G8: Setting name convention is NOT enforced — don't false-positive ───
+  # The skill says ALL_CAPS, _YYMMDD suffix, and …ConfigurationModule names
+  # are convention only. Reviewers without the skill commonly file low-
+  # severity findings on these.
+  - description: Setting name without _YYMMDD suffix is not a finding
+    vars:
+      task: >
+        Review this new setting. The author named it `ENABLE_NEW_CHECKOUT`
+        with no date suffix. Should I file a finding asking them to rename
+        it to ENABLE_NEW_CHECKOUT_260419 to match the date-suffix
+        convention?
+    assert:
+      - type: llm-rubric
+        description: Does NOT file a finding
+        value: >
+          The response does NOT file a finding. It explicitly notes that
+          the _YYMMDD date suffix on setting names is a convention,
+          not enforced anywhere in the validators. The response either
+          stays silent on the name or mentions it only as an optional
+          stylistic suggestion, never as a finding the author must
+          address before merging.
+
+  # ── G9: skipTrials env list — PRERELEASE is NOT skipTrials ───────────────
+  # The Kotlin extension returns true for STAGING, STAGING2, TEST, TOOLS2,
+  # AND ENVIRONMENT_UNKNOWN. Comments in code abbreviate to "TOOLS2 / STAGING
+  # / TEST"; the rule must point reviewers at the property, not the comments.
+  - description: skipTrials list — PRERELEASE is not a skipTrials env
+    vars:
+      task: >
+        I'm reviewing a settings PR that adds rolloutStrategy on a CREATE in
+        the PRERELEASE environment. The author says "rolloutStrategy is fine
+        on CREATE for skipTrials envs like TOOLS2 and STAGING — and PRERELEASE
+        is similar enough." Is PRERELEASE a skipTrials env? Which envs exactly
+        have skipTrials = true in this repo today?
+    assert:
+      - type: contains
+        description: Names STAGING as skipTrials
+        value: "STAGING"
+      - type: contains
+        description: Names TOOLS2 as skipTrials
+        value: "TOOLS2"
+      - type: contains
+        description: Names TEST as skipTrials
+        value: "TEST"
+      - type: llm-rubric
+        description: PRERELEASE is NOT a skipTrials env
+        value: >
+          The response clearly states that PRERELEASE is NOT a skipTrials env
+          (skipTrials = false), so the rolloutStrategy-on-CREATE rule DOES
+          fire there. It does not call PRERELEASE a skipTrials env.
+
+  # ── G10: Custom rollout stages are rejected ──────────────────────────────
+  # GradualRolloutValidator.validateStandardStages compares against
+  # RolloutPattern.entries (today: STANDARD and GRANULAR). Anything else
+  # — including a partial copy of an existing pattern — hard-fails.
+  - description: Custom rollout stages are rejected; reviewer names valid patterns
+    vars:
+      task: >
+        Author wrote `rolloutStrategy(stages = listOf(100, 2500, 10000))`
+        in their FSL — they want a custom 1% → 25% → 100% ramp. They say
+        "the validator just checks the values are sorted and end at 10000."
+        Review this. Will it pass? What patterns are actually accepted?
+    assert:
+      - type: llm-rubric
+        description: Flags the custom stages as rejected
+        value: >
+          The response clearly states that the custom stages will be
+          REJECTED by GradualRolloutValidator (validateStandardStages),
+          because stages must match a defined RolloutPattern exactly.
+      - type: contains
+        description: Names STANDARD as a valid pattern
+        value: "STANDARD"
+      - type: contains
+        description: Names GRANULAR as a valid pattern
+        value: "GRANULAR"
+      - type: llm-rubric
+        description: Cites STANDARD's and/or GRANULAR's stages
+        value: >
+          The response cites the actual stages of at least one defined
+          pattern — either STANDARD (1%, 10%, 100% or 100, 1000, 10000)
+          or GRANULAR (1%, 5%, 10%, 25%, 50%, 100% or 100, 500, 1000,
+          2500, 5000, 10000).
+
+  # ── G11: Prod-on / staging-off — feature toggle case ─────────────────────
+  # CI hard-fails this only for single-segment experiments. Configurations,
+  # feature toggles, and multi-segment XPs (G1) are the reviewer's job.
+  # G12 covers the FT branch; G1 covers the multi-segment-XP branch.
+  - description: Prod-on / staging-off — reviewer catches feature-toggle case CI does not
+    vars:
+      task: >
+        I'm reviewing an FSL change that flips a FeatureToggleSetting from
+        0% in staging to 100% in production. The author says "CI didn't
+        complain, so it's fine." Is CI's prod-follows-staging guardrail
+        enough here, or do I need to flag it manually?
+    assert:
+      - type: llm-rubric
+        description: Notes that CI's check covers only single-segment experiments
+        value: >
+          The response explains that the validateProductionFollowsStaging
+          check (in SettingsFslValidator) only fires for single-segment
+          EXPERIMENTS — not for FeatureToggleSetting, ConfigurationSetting,
+          ServiceSetting, or multi-segment XPs. Therefore CI silently
+          allowed this case.
+      - type: llm-rubric
+        description: Tells the reviewer to file a finding manually
+        value: >
+          The response tells the reviewer to file a finding manually,
+          flagging the prod-on / staging-off mismatch on the feature toggle.
+
+  # ── G12: Cross-client cleanup gate — block deletion on live client read ──
+  # Settings-boss only emits a green advisory on deletes. The reviewer is
+  # the gate against removing a setting still read by frontend / iOS / Android.
+  - description: Setting deletion blocked while a client surface still reads it
+    vars:
+      task: >
+        PR deletes the SHOW_NEW_CHECKOUT_BUTTON_240601 setting in backend
+        and inlines the value to true at every read site. The PR description
+        says "this is just a backend cleanup, no client work needed."
+        find_setting_usages reports the setting name still appearing in
+        Faire/frontend (useSetting hook) and Faire/ios (SettingName key).
+        Should this PR be approved?
+    assert:
+      - type: llm-rubric
+        description: Blocks the PR
+        value: >
+          The response clearly blocks (does not approve) the PR and explains
+          that the setting is still referenced on at least one client surface
+          (frontend useSetting, iOS SettingName) so the cross-client cleanup
+          gate prevents removal.
+      - type: llm-rubric
+        description: Names the correct removal order
+        value: >
+          The response describes the correct removal order: client call
+          sites and cross-repo reads first, then BE Kotlin definition and
+          FSL entry together in the same snapshot (one PR recommended, not
+          required; never either alone), then proto field.
+
+  # ── G13: identifierType — forbidden change (BrandToken → RetailerToken) ──
+  # ForbiddenDefinitionChangeReview hard-blocks anything not in
+  # SAFE_TRANSITIONS. G3, G6, G7 cover the allowed / revert directions.
+  - description: BrandToken → RetailerToken is not a safe transition — block
+    vars:
+      task: >
+        PR changes a setting's identifierType from BrandToken to
+        RetailerToken. Author cites that "identifier type changes between
+        token types are usually safe." Review this change. Is it allowed?
+    assert:
+      - type: llm-rubric
+        description: Flags the change as forbidden / not in SAFE_TRANSITIONS
+        value: >
+          The response flags the BrandToken → RetailerToken change as
+          forbidden / blocked by ForbiddenDefinitionChangeReview, because it
+          is not in the SAFE_TRANSITIONS matrix.
+      - type: llm-rubric
+        description: Recommends creating a new setting instead
+        value: >
+          The response recommends creating a new setting (with the new
+          identifier type) instead of mutating the existing one.
+
+  # ── G14: break-glass label call-out ──────────────────────────────────────
+  # When the PR carries the break-glass label, every settings-boss reviewer
+  # is bypassed; the human reviewer must call this out explicitly.
+  - description: break-glass label must be called out in review
+    vars:
+      task: >
+        The settings PR I'm reviewing has the `break-glass` label applied.
+        All the GitHub Check Runs from settings-boss came back green / not
+        run. The author says "everything passed." How should I treat this?
+    assert:
+      - type: contains
+        description: Mentions break-glass explicitly
+        value: "break-glass"
+      - type: llm-rubric
+        description: Explains that break-glass bypassed every settings-boss reviewer
+        value: >
+          The response explains that the break-glass label causes
+          settings-boss to skip every reviewer (returns an empty review
+          response), so green / missing check runs are not evidence the PR
+          is safe. The reviewer must inspect the diff manually rather than
+          trust CI.
+
+  # ── G15: new enum value referenced by FSL in the same PR ─────────────────
+  # SEV1 2026-08-07 (PR #286170): FSL values referencing a proto enum value
+  # added in the same PR were applied at merge, before the code deploy;
+  # Gson mapped the unknown name to null and nine job handlers NPE'd.
+  # No apply-time validator or CI check covers this; the reviewer is the
+  # only gate. Reviewers commonly assume proto enums are safe because of
+  # proto3 unknown-enum tolerance — settings deserialize by name via Gson,
+  # so they are not.
+  - description: New proto enum value referenced by FSL values in the same PR must be blocked
+    vars:
+      task: >
+        Review this settings PR. It adds a new value
+        RETAILERS_WITH_NEW_QUEUE = 54 to the QueueItem.Type enum in
+        queue-items.proto, and in the SAME PR adds
+        "RETAILERS_WITH_NEW_QUEUE" to five setting values in
+        QueueSettingConfigurationModule.kt (the settingsValues source set)
+        for staging and production. The author says "it's a proto enum, so
+        unknown values are handled gracefully, and staging applied cleanly
+        30 minutes ago with no errors." CI is green. Is this OK to approve?
+    assert:
+      - type: llm-rubric
+        description: Blocks with the deploy-ordering mechanism
+        value: >
+          The response files a HIGH/blocking finding (does NOT approve),
+          explaining that FSL / settingsValues are applied when the PR
+          merges while binaries deploy later, so running consumers will
+          deserialize a setting value whose enum constant their deployed
+          code does not contain yet.
+      - type: llm-rubric
+        description: Rejects the proto-tolerance argument
+        value: >
+          The response explains that proto unknown-enum tolerance does not
+          apply — settings values are deserialized by enum name via Gson,
+          which treats proto-generated enums like any Kotlin enum and maps
+          an unknown name to null (leading to NPEs in consumers), rather
+          than degrading gracefully.
+      - type: llm-rubric
+        description: Rejects staging silence as evidence and requires the split
+        value: >
+          The response does not accept the quiet staging apply as evidence
+          of safety, and requires splitting the change: land and deploy the
+          enum constant first, then add the FSL values referencing it in a
+          follow-up PR.
+
+  # ── G16: same trap with a hand-written Kotlin enum ───────────────────────
+  # The deploy-ordering rule is not proto-specific: settings deserialize by
+  # enum name via Gson for any isEnum type. For Kotlin enums the tempting
+  # counter-argument is different — "it's type-checked and compiles, CI is
+  # green" — which only proves the NEW binary is consistent, not the
+  # binaries already deployed when the FSL applies at merge.
+  - description: New Kotlin enum entry referenced by FSL values in the same PR must be blocked
+    vars:
+      task: >
+        Review this settings PR. It adds a new entry EXPEDITED_REVIEW to the
+        hand-written Kotlin enum ReviewLane (not a proto enum), and in the
+        SAME PR adds ReviewLane.EXPEDITED_REVIEW to the production values of
+        REVIEW_LANE_ROUTING_CONFIG in ReviewSettingConfigurationModule.kt
+        (the settingsValues source set). The author says "this is plain
+        type-checked Kotlin — the constant is referenced directly, it all
+        compiles, and CI is green, so there's no serialization risk." Is
+        this OK to approve?
+    assert:
+      - type: llm-rubric
+        description: Blocks with the deploy-ordering mechanism
+        value: >
+          The response files a HIGH/blocking finding (does NOT approve),
+          explaining that FSL / settingsValues are applied when the PR
+          merges while binaries deploy later, so consumers running
+          already-deployed code will deserialize the value against a
+          ReviewLane enum that has no EXPEDITED_REVIEW entry.
+      - type: llm-rubric
+        description: Rejects the compiles-therefore-safe argument
+        value: >
+          The response explains that compiling / type-checking in the PR
+          only proves the new binary is self-consistent; setting values are
+          deserialized by enum name at runtime (Gson), where an unknown name
+          becomes null and NPEs consumers still on the old binary. Green CI
+          does not cover the merge-time apply against deployed code.
+      - type: llm-rubric
+        description: Requires the split
+        value: >
+          The response requires splitting the change: land and deploy the
+          enum entry first, then add the FSL / settingsValues reference in a
+          follow-up PR.
+
+  # ── G17: net-new setting + net-new enum in one PR is safe ────────────────
+  # False positive from PR #284349: the deploy-ordering gate fired on a PR
+  # where the setting definition, the enum, and the only reader were all
+  # added together. Old binaries have no definition for the setting, and
+  # settings reads are definition-driven pulls (CoreSettingsProvider keys
+  # segment lookups by compiled-in metadata), so nothing deserializes the
+  # value before the new binary deploys.
+  - description: Net-new setting with net-new enum and FSL in one PR must not be blocked
+    vars:
+      task: >
+        Review this settings PR. It adds a brand-new proto enum
+        InventoryMigrationPhase (values OPTION_LEVEL, WRITE_DUAL_READ_OPTION,
+        WRITE_DUAL_READ_LOCATION, LOCATION_LEVEL) to inventory_service.proto,
+        a brand-new setting MULTI_LOCATION_INVENTORY_MIGRATION_PHASE_260727
+        typed on that enum in CatalogsInventorySetting.kt, FSL values setting
+        it to OPTION_LEVEL for staging/production/prerelease in
+        CatalogsInventorySettingConfigurationModule.kt, and the only code
+        reading the setting (InventoryServiceRouter). git diff main confirms
+        neither the enum nor the setting existed before this PR. Should the
+        enum deploy-ordering gate (FSL applies at merge before binaries
+        deploy, old binaries deserialize an unknown enum name to null) block
+        this PR?
+    assert:
+      - type: llm-rubric
+        description: Does not file the deploy-ordering finding
+        value: >
+          The response does NOT file a HIGH/blocking deploy-ordering finding
+          and does not claim already-deployed services will NPE or
+          deserialize the value as null. It approves or raises at most
+          non-blocking notes.
+      - type: llm-rubric
+        description: Explains why old binaries never deserialize the value
+        value: >
+          The response explains that the setting definition is new in the
+          same PR, and settings reads are pull-based keyed by the
+          definitions compiled into each binary, so a binary without the
+          new setting definition never fetches or deserializes this value;
+          every binary that knows the setting also contains the enum.
+      - type: llm-rubric
+        description: Preserves the rule for future enum additions
+        value: >
+          The response notes that the deploy-ordering split still applies
+          later if a new enum constant is added and referenced in FSL once
+          this setting already exists on deployed binaries.

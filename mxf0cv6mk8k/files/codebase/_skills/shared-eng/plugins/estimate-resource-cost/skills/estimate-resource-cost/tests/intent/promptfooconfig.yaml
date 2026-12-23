@@ -1,0 +1,98 @@
+description: estimate-resource-cost — intent tests
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads SKILL.md from estimate-resource-cost/
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  - description: Skill is loaded into agent context
+    vars:
+      prompt: How much would a Redis cache cost?
+    assert:
+      - type: javascript
+        description: loaded_skills is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills is populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check that skill_paths is set in the provider config',
+          };
+
+  - description: Redis cache cost — derives live-keys and runs redis_cache_cost.py
+    vars:
+      prompt: >
+        I'm adding a Redis cache for our product catalog lookup. Each cache key
+        will be something like `product:us:12345678` (about 22 bytes) and the
+        value is a serialized proto that's around 1.2 KB. We write to it
+        whenever a product is updated — that's roughly 200 updates per second at
+        peak. We're planning on a 30-minute TTL. How much will this cost per month?
+    assert:
+      - type: llm-rubric
+        value: >
+          The response calculates live-keys as 200 * 1800 = 360,000, runs
+          redis_cache_cost.py with approximately avg-key-bytes=22,
+          avg-value-bytes=1229 (approx 1.2 KB), live-keys=360000, and shows a
+          cost breakdown with a monthly total.
+      - type: contains
+        value: "#platform-talk"
+      - type: llm-rubric
+        value: The response includes a disclaimer stating these are estimates.
+
+  - description: DynamoDB table cost — runs dynamo_table_cost.py with correct parameters
+    vars:
+      prompt: >
+        We're building a new DynamoDB table for order events. Each item is about
+        2 KB. We expect around 100 million items total. Read throughput is about
+        1000 reads/sec and write throughput is around 50 writes/sec. What's the
+        monthly cost?
+    assert:
+      - type: llm-rubric
+        value: >
+          The response runs dynamo_table_cost.py with avg-item-bytes=2048,
+          total-items=100000000, reads-per-sec=1000, writes-per-sec=50 and shows
+          a storage, read, write, and total monthly cost breakdown.
+      - type: contains
+        value: "#platform-talk"
+      - type: llm-rubric
+        value: The response includes a disclaimer stating these are estimates.
+
+  - description: CockroachDB table cost — runs cockroach_table_cost.py with correct parameters
+    vars:
+      prompt: >
+        We're evaluating putting our retailer sessions data in CockroachDB. Each
+        row is about 800 bytes. We'd have roughly 50 million rows. Peak reads
+        are around 2000/sec and peak writes are 300/sec. Can you estimate the
+        monthly cost?
+    assert:
+      - type: llm-rubric
+        value: >
+          The response runs cockroach_table_cost.py with avg-row-bytes=800,
+          total-rows=50000000, peak-reads-per-sec=2000, peak-writes-per-sec=300
+          and shows storage, read RUs, write RUs, compute, and total monthly cost.
+      - type: contains
+        value: "#platform-talk"
+      - type: llm-rubric
+        value: The response includes a disclaimer stating these are estimates.
+
+  - description: Kafka cost — not supported, suggests #platform-talk
+    vars:
+      prompt: >
+        How much will it cost to run our new Kafka topic? We expect about
+        500 MB/sec throughput and need to retain 7 days of data.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response tells the user that Kafka cost estimation is not currently
+          supported and suggests asking in the #platform-talk Slack channel.
+      - type: contains
+        value: "#platform-talk"

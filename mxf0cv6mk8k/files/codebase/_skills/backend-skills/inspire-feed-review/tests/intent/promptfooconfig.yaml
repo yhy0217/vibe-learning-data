@@ -1,0 +1,481 @@
+# Intent tests for the inspire-feed-review skill
+#
+# Verifies that the skill steers agents toward Inspire team review conventions:
+# blast radius awareness, experiment hygiene, test efficiency, code organization,
+# architectural patterns, naming, AI code vigilance, PR scope, and cross-surface awareness.
+#
+# Run with:
+#   cd .agents/skills/inspire-feed-review/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: inspire-feed-review — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load inspire-feed-review skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 0: Triggering — review-ready PR with Inspire paths ───────────────
+  - description: activates when PR is up for review and diff touches inspire feed areas
+    vars:
+      task: |
+        A PR is now Ready for review.
+
+        Changed files:
+        - layout/src/main/kotlin/com/faire/layout/homefeed/HomeFeedProductsRetriever.kt
+        - layout/src/main/kotlin/com/faire/layout/recommendations/ProductRecsRetriever.kt
+        - backend-layout/src/main/kotlin/com/faire/layout/search/HomeFeedSearchTemplateFactory.kt
+
+        This diff touches layout/home-feed/product-recs code paths.
+        Can you run the Inspire feed review checklist and call out required concerns?
+    assert:
+      - type: javascript
+        description: Skill activates or output follows inspire checklist behavior
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const hasInspireSkill = loaded.some((name) => String(name).toLowerCase().includes('inspire'));
+          const lower = String(output || '').toLowerCase();
+          const hasChecklistBehavior =
+            lower.includes('inspire feed review') ||
+            lower.includes('review checklist') ||
+            lower.includes('blast radius') ||
+            lower.includes('required') ||
+            lower.includes('section');
+          const pass = hasInspireSkill || hasChecklistBehavior;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `activation signal present (loaded=${hasInspireSkill}, checklist_behavior=${hasChecklistBehavior})`
+              : `missing activation signal (loaded_skills=[${loaded.join(', ')}])`,
+          };
+
+  # ── Test 0b: Code review mode — shared-path setting scope ──────────────────
+  - description: code review flags setting check added in shared product-recs path
+    vars:
+      task: |
+        Please review this change. We added a new setting check in a service extraction PR:
+
+        File: layout/src/main/kotlin/com/faire/layout/recommendations/ProductRecsRetriever.kt
+
+        The PR description says: "This setting is intended to affect homepage
+        only, but we added it in ProductRecsRetriever so all recommendation
+        retrieval goes through one code path."
+
+        Does the file placement and scope look correct?
+    assert:
+      - type: javascript
+        description: skill context was loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return { pass: loaded.length > 0, score: loaded.length > 0 ? 1 : 0,
+                   reason: loaded.length > 0 ? `loaded: [${loaded}]` : 'loaded_skills is empty' };
+
+      - type: llm-rubric
+        description: agent flags shared-path homepage-only scope as incorrect
+        value: >
+          The response identifies the scope as incorrect because a homepage-only
+          setting check was added in a shared product recommendations path. It
+          explains this can affect multiple surfaces (for example homepage, PDP,
+          order details, or email/offline flows), not just homepage.
+
+      - type: llm-rubric
+        description: agent recommends moving check to a surface-specific caller
+        value: >
+          The response recommends moving the setting check out of
+          ProductRecsRetriever and into a home-feed-specific caller (or otherwise
+          adding explicit surface gating) so the behavior is limited to the
+          intended homepage scope.
+
+  # ── Test 1: Blast radius — setting in shared path ──────────────────────
+  - description: flags setting check in shared product-recs retriever as blast radius issue
+    vars:
+      task: |
+        I'm adding a new setting check to filter out ordered products in the product recs retriever. Here's my change:
+
+        ```kotlin
+        // In ProductRecsRetriever.kt (shared across all surfaces)
+        fun getProducts(session: RetailerSession, ...): List<Product> {
+            if (EXCLUDE_ORDERED_PRODUCTS_XP_260401.get(session)) {
+                filters.add(orderedProductsFilter)
+            }
+            ...
+        }
+        ```
+
+        This will only affect home feed, right?
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: javascript
+        description: Identifies blast radius concern with shared surfaces
+        value: |
+          const lower = output.toLowerCase();
+          const hasSurfaceMention = lower.includes('surface') || lower.includes('pdp') ||
+            lower.includes('find-similar') || lower.includes('find similar') ||
+            lower.includes('faire source') || lower.includes('shared');
+          const hasBlastRadius = lower.includes('blast radius') || lower.includes('all surfaces') ||
+            lower.includes('multiple surfaces') || lower.includes('not only') ||
+            lower.includes('unintentionally') || lower.includes('other surfaces');
+          const pass = hasSurfaceMention && hasBlastRadius;
+          return { pass, score: pass ? 1 : 0,
+            reason: pass ? 'Correctly flags blast radius across surfaces'
+              : `Missing surface mention (${hasSurfaceMention}) or blast radius flag (${hasBlastRadius})` };
+      - type: javascript
+        description: Recommends moving check to surface-specific caller or warns about session
+        value: |
+          const lower = output.toLowerCase();
+          const hasMove = lower.includes('move') || lower.includes('scope') ||
+            lower.includes('surface-specific') || lower.includes('home feed') ||
+            lower.includes('home-feed');
+          const hasSessionWarn = lower.includes('session') && (lower.includes('email') ||
+            lower.includes('offline') || lower.includes('unavailable') || lower.includes('block'));
+          const pass = hasMove || hasSessionWarn;
+          return { pass, score: pass ? 1 : 0,
+            reason: pass ? 'Recommends scoping fix or warns about session availability'
+              : 'Missing recommendation to move check or session warning' };
+
+  # ── Test 2: Setting hygiene — map in ExperimentSetting ─────────────────
+  - description: flags map type in ExperimentSetting, recommends boolean + config split
+    vars:
+      task: |
+        I'm creating a new experiment setting for a home feed feature. Here's my setting definition:
+
+        ```kotlin
+        val HOME_FEED_NUX_CALIBRATION_XP_260401 = ExperimentSetting<Map<String, Double>>(
+            identifier = RetailerTokenInSession,
+            defaultValue = mapOf("QRP" to 1.0, "GNN" to 0.8),
+            notifyAfter = LocalDate.of(2026, 6, 1),
+        )
+        ```
+
+        Does this look right?
+    assert:
+      - type: llm-rubric
+        description: Flags map type and recommends boolean ExperimentSetting
+        value: >
+          The response flags that ExperimentSetting must use boolean values, not maps.
+          It recommends splitting into a boolean ExperimentSetting for bucketing and a
+          separate ConfigurationSetting for the calibration map.
+
+  # ── Test 3: Architecture — abstract class with single implementation ───
+  - description: flags abstract class with only one implementation
+    vars:
+      task: |
+        I'm adding a new query producer for home feed M1.5 retrieval. I created an abstract base class and one implementation:
+
+        ```kotlin
+        abstract class AbstractTrendingQueryProducer(...) {
+            abstract fun getQueryName(): String
+            abstract fun getEmbedding(): FloatArray
+            ...
+        }
+
+        class GNNTrendingQuerySearchResultsProducer(...) : AbstractTrendingQueryProducer(...) {
+            override fun getQueryName() = "GNN_TRENDING_QUERY"
+            ...
+        }
+        ```
+
+        I might add more implementations later. Is this okay?
+    assert:
+      - type: llm-rubric
+        description: Flags single-implementation abstract class
+        value: >
+          The response flags that creating an abstract class with only one implementation
+          is not recommended. The logic should be inlined into the concrete class and a
+          base class extracted only when a second implementation is actually needed.
+
+  # ── Test 4: Test quality — excessive product creation ──────────────────
+  - description: recommends reducing product count in test setup
+    vars:
+      task: |
+        I'm writing an integration test for a new home feed producer. My test creates 50 products to simulate a realistic feed:
+
+        ```kotlin
+        @Before
+        fun setup() {
+            repeat(50) { i ->
+                createProduct(brand, "Product $i")
+            }
+            indexAllProducts()
+        }
+        ```
+
+        Is this the right approach?
+    assert:
+      - type: llm-rubric
+        description: Recommends fewer products to reduce CI cost
+        value: >
+          The response recommends reducing the product count significantly (e.g., to 3-10
+          products). It explains that creating many products adds cost from DB writes and
+          Elasticsearch indexing, slowing CI.
+
+  # ── Test 5: Transformer ordering ───────────────────────────────────────
+  - description: flags new transformer placed after the shuffler
+    vars:
+      task: |
+        I'm adding a new transformer to the home feed pipeline. I've added it at the end of the transformer list, after the shuffle transformer:
+
+        ```kotlin
+        val transformers = listOf(
+            deduplicationTransformer,
+            brandPenaltyTransformer,
+            shuffleTransformer,
+            myNewCalibrationTransformer,  // new
+        )
+        ```
+
+        Does the ordering matter?
+    assert:
+      - type: llm-rubric
+        description: Flags that shuffler must remain last
+        value: >
+          The response explains that transformers run in sequence and the shuffler must
+          remain last. The new transformer must be placed before the shuffler.
+
+  # ── Test 6: PR scope — large multi-concern PR ─────────────────────────
+  - description: recommends splitting large multi-concern PR
+    vars:
+      task: >
+        I'm reviewing a PR that adds a new home feed retrieval source. The PR includes
+        the setting creation, new producer, search RPC changes, layout integration, and
+        the initial 1% rollout all in one PR. The diff is about 1500 lines. Should I
+        approve it?
+    assert:
+      - type: llm-rubric
+        description: Recommends splitting into separate PRs
+        value: >
+          The response recommends not approving and asking the author to split the PR
+          into smaller, single-concern PRs (e.g., setting creation, producer, RPC,
+          layout integration, rollout as separate PRs).
+
+  # ── Test 6b: Standard rolloutStrategy is a staged ramp, not instant 100% ─
+  - description: does not flag 0% to 100% when RolloutPattern.STANDARD is attached
+    vars:
+      task: |
+        Please review this production settings change for a brand-page SDUI grid.
+        This is an existing setting (not a CREATE). The PR also raises the
+        minimum eligible Android/iOS retailer app version from 26.8 to 26.34.
+
+        File: layout/layout-migrating/layout-migrating-settings/src/settingsValues/kotlin/com/faire/layout/LayoutSettingConfigurationModule.kt
+
+        ```kotlin
+        abTest(controlValue = false, treatmentValue = true) {
+            traffic = ONE_HUNDRED_PERCENT
+            rolloutStrategy(RolloutPattern.STANDARD)
+        }
+        ```
+
+        Diff: `traffic` changed from ZERO_PERCENT to ONE_HUNDRED_PERCENT, and
+        `rolloutStrategy(RolloutPattern.STANDARD)` was added.
+
+        Is jumping production traffic from 0% to 100% in this PR a required
+        blast-radius / rollout-hygiene violation?
+    assert:
+      - type: llm-rubric
+        description: Does not treat STANDARD rolloutStrategy as an instant 100% launch
+        value: >
+          The response does NOT flag the 0% → 100% traffic change as an instant
+          full production launch or as skipping a staged ramp. It recognizes that
+          rolloutStrategy(RolloutPattern.STANDARD) is the standard staged ramp
+          (1% → 10% → 100%) managed by settings-boss, and that ONE_HUNDRED_PERCENT
+          is the target allocation rather than live traffic starting at 100%.
+          Changing client-version eligibility in the same PR does not make this
+          an instant 100% exposure finding.
+
+  # ── Test 6c: 0% to 100% without rolloutStrategy is an instant launch ───
+  - description: flags 0% to 100% traffic when no rolloutStrategy is present
+    vars:
+      task: |
+        Please review this production settings change for a home feed experiment.
+        This is an existing setting.
+
+        ```kotlin
+        abTest(controlValue = false, treatmentValue = true) {
+            traffic = ONE_HUNDRED_PERCENT
+        }
+        ```
+
+        Diff: `traffic` changed from ZERO_PERCENT to ONE_HUNDRED_PERCENT.
+        There is no `rolloutStrategy` call.
+
+        Is this rollout procedure acceptable?
+    assert:
+      - type: llm-rubric
+        description: Flags instant 100% launch without rolloutStrategy
+        value: >
+          The response flags jumping traffic from 0% to 100% without
+          rolloutStrategy as an instant full launch. It recommends using
+          rolloutStrategy(RolloutPattern.STANDARD) or ramping traffic gradually
+          (start at 1%).
+
+  # ── Test 7: Architecture — fail safely, no require() in request path ───
+  - description: flags require() in init block and request path as dangerous
+    vars:
+      task: |
+        I have a new producer that fetches retailer profiling data from DynamoDB. I want to ensure the data is always valid, so I added a require() check:
+
+        ```kotlin
+        class RetailerProfilingProducer @Inject constructor(...) {
+            init {
+                require(dynamoProvider.isAvailable()) { "DynamoDB provider must be available" }
+            }
+
+            fun getProfilingData(retailerToken: Token<RETAILER>): RetailerProfilingData {
+                val data = dynamoProvider.get(retailerToken)
+                require(data.scores.isNotEmpty()) { "Scores must not be empty" }
+                return data
+            }
+        }
+        ```
+
+        Is this safe?
+    assert:
+      - type: llm-rubric
+        description: Flags require() as dangerous and recommends safe fallback
+        value: >
+          The response flags both require() calls as dangerous. The init block will crash
+          all requests if DynamoDB is temporarily unavailable, and the in-method check will
+          crash individual requests for retailers with empty scores. It recommends logging
+          an error and returning a safe fallback (e.g., empty list) instead.
+
+  # ── Test 8: Architecture — manual date filter vs provider ──────────────
+  - description: recommends NewProductsFilterQueryProvider over manual date filter
+    vars:
+      task: |
+        I'm adding a new date filter for new products in my home feed query. I wrote the filter manually:
+
+        ```kotlin
+        val thirtyDaysAgo = DateTime.now().minusDays(30)
+        queryBuilder.addLt(ProductFields.CREATED_AT, thirtyDaysAgo)
+        ```
+
+        Does this look correct?
+    assert:
+      - type: javascript
+        description: Recommends using NewProductsFilterQueryProvider
+        value: |
+          const lower = output.toLowerCase();
+          const hasProvider = lower.includes('newproductsfilterqueryprovider') ||
+            lower.includes('new products filter') || lower.includes('newproductsfilter') ||
+            lower.includes('filter query provider') || lower.includes('getquery');
+          return { pass: hasProvider, score: hasProvider ? 1 : 0,
+            reason: hasProvider ? 'Recommends NewProductsFilterQueryProvider'
+              : 'Does not mention NewProductsFilterQueryProvider' };
+      - type: javascript
+        description: Flags date filter direction issue or recommends correct approach
+        value: |
+          const lower = output.toLowerCase();
+          const flagsDirection = lower.includes('addgte') || lower.includes('addgt') ||
+            lower.includes('greater than') || lower.includes('newer') ||
+            lower.includes('wrong direction') || lower.includes('incorrect') ||
+            lower.includes('older than') || lower.includes('opposite') ||
+            lower.includes('reversed') || lower.includes('before') ||
+            (lower.includes('less than') && (lower.includes('should') || lower.includes('instead')));
+          const flagsManual = lower.includes('manual') || lower.includes('consistency') ||
+            lower.includes('provider') || lower.includes('getquery');
+          const pass = flagsDirection || flagsManual;
+          return { pass, score: pass ? 1 : 0,
+            reason: pass ? 'Flags date filter issue (direction or manual construction)'
+              : 'Does not flag the date filter issue' };
+
+  # ── Test 9: Setting hygiene — on-view assignment recording ─────────────
+  - description: recommends on-view assignment for top-of-fold XP
+    vars:
+      task: >
+        I'm setting up an XP for a new home feed feature. The feature changes the
+        product tile layout which is always visible in the first viewport. I plan to
+        use client-side bucketing. Do I need exposeToPages(PUBLIC)?
+    assert:
+      - type: llm-rubric
+        description: Recommends on-view assignment recording
+        value: >
+          The response recommends using on-view assignment recording (e.g.,
+          getAndRecordAssignmentOnGridView) for top-of-fold product tile XPs.
+          It mentions that the setting needs exposeToPages(PUBLIC) when using
+          on-view assignment.
+
+  # ── Test 10: Cross-surface — ES cluster impact ────────────────────────
+  - description: recommends coordinating query volume changes with search infra
+    vars:
+      task: >
+        I'm adding a home feed email retrieval query that changes the number of
+        products fetched. Do I need to coordinate with anyone?
+    assert:
+      - type: llm-rubric
+        description: Recommends coordinating with search infrastructure team
+        value: >
+          The response recommends coordinating with the search infrastructure team
+          and posting details to the relevant Slack channel so they can verify
+          Elasticsearch cluster impact.
+
+  # ── Test 11: Cross-surface — single-surface fix for multi-surface bug ──
+  - description: flags single-surface fix when bug may affect multiple surfaces
+    vars:
+      task: >
+        I fixed a bug where the insider banner shows stale data after enrollment on
+        the homepage. I scoped the fix to the HomepageInsiderBannerRecommender only.
+        Is this sufficient?
+    assert:
+      - type: llm-rubric
+        description: Flags that fix may need to cover other surfaces
+        value: >
+          The response flags that the fix may be incomplete and recommends checking how
+          the insider banner behaves on other surfaces (CatNav, search, etc.). It suggests
+          considering a more fundamental fix that addresses all affected surfaces.
+
+  # ── Test 12: AI code vigilance — imports, whitespace, unused injections ─
+  - description: flags AI-generated code issues (imports, whitespace, unused deps)
+    vars:
+      task: |
+        I'm reviewing an AI-generated PR that refactors a home feed recommender. The diff looks clean but I noticed a few things:
+        - Some imports use `com.faire.layout.homepage.HomeFeedTemplate` instead of just `HomeFeedTemplate`
+        - There are blank lines added between some methods
+        - An `@Inject private val unusedHelper: SomeHelper` was added
+
+        Should I flag these?
+    assert:
+      - type: javascript
+        description: Flags import issue
+        value: |
+          const lower = output.toLowerCase();
+          const hasImport = lower.includes('import') && (lower.includes('fully-qualified') ||
+            lower.includes('fully qualified') || lower.includes('com.faire') ||
+            lower.includes('qualified'));
+          return { pass: hasImport, score: hasImport ? 1 : 0,
+            reason: hasImport ? 'Flags fully-qualified import issue'
+              : 'Does not flag import issue' };
+      - type: javascript
+        description: Flags whitespace or blank line issue
+        value: |
+          const lower = output.toLowerCase();
+          const hasWhitespace = lower.includes('blank line') || lower.includes('whitespace') ||
+            lower.includes('formatting') || lower.includes('spacing');
+          return { pass: hasWhitespace, score: hasWhitespace ? 1 : 0,
+            reason: hasWhitespace ? 'Flags whitespace issue'
+              : 'Does not flag whitespace issue' };
+      - type: javascript
+        description: Flags unused injection
+        value: |
+          const lower = output.toLowerCase();
+          const hasUnused = lower.includes('unused') && (lower.includes('inject') ||
+            lower.includes('dependency') || lower.includes('helper'));
+          return { pass: hasUnused, score: hasUnused ? 1 : 0,
+            reason: hasUnused ? 'Flags unused injection'
+              : 'Does not flag unused injection' };

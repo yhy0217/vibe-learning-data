@@ -1,0 +1,287 @@
+# Intent tests for the migrate-braze-event-sender skill
+#
+# Verifies that the skill steers agents toward correct Braze event migration
+# patterns: sender import swap, module binding alias vs plain import,
+# last-event cleanup, and test assertion migration from FakeBrazeClient to
+# TestEventBus.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: migrate-braze-event-sender — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load migrate-braze-event-sender skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Sender import swap ───────────────────────────────────────────
+  #
+  # INPUT:  Migrate a BrazeEventSender that imports the monolith base class.
+  #
+  # EXPECT: • Import changes to com.faire.comms_planner.braze.eventsender.BrazeEventSender
+  #         • Monolith import is removed
+  #         • compile() method body is unchanged
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Swaps sender import from monolith to comms-planner
+    vars:
+      task: |
+        Migrate this BrazeEventSender to comms-planner:
+
+        ```kotlin
+        package com.faire.backend.openings.braze
+
+        import com.faire.backend.braze.eventsender.BrazeEventSender
+        import com.faire.comms_planner.braze.eventsender.BrazeCompilationResult
+        import com.faire.comms_planner.braze.eventsender.BrazeEventParameters
+        import com.faire.vendor.braze.BrazeEventProperties
+        import javax.inject.Inject
+        import javax.inject.Singleton
+
+        data class NewOpeningNearYouParams(
+            override val externalUserId: String,
+            val openingName: String,
+            val brandName: String,
+        ) : BrazeEventParameters
+
+        @Singleton
+        internal class NewOpeningNearYouBrazeEventSender @Inject constructor() :
+            BrazeEventSender<NewOpeningNearYouParams>() {
+            override fun compile(params: NewOpeningNearYouParams): BrazeCompilationResult {
+                return BrazeCompilationResult(
+                    externalUserId = params.externalUserId,
+                    properties = BrazeEventProperties(
+                        openingName = params.openingName,
+                        brandName = params.brandName,
+                    ),
+                )
+            }
+        }
+        ```
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: contains
+        description: Uses comms-planner sender import
+        value: "com.faire.comms_planner.braze.eventsender.BrazeEventSender"
+      - type: llm-rubric
+        description: Only the import changes; compile() body is untouched
+        value: >
+          Look at the final migrated Kotlin code in the response. It must:
+          (1) import BrazeEventSender from com.faire.comms_planner.braze.eventsender,
+          NOT from com.faire.backend.braze.eventsender;
+          (2) keep the compile() method body exactly the same — it should still
+          return a BrazeCompilationResult with the same properties;
+          (3) keep the NewOpeningNearYouParams data class unchanged.
+          The response may mention the old import when explaining the changes —
+          that is fine. Only the migrated code itself must use the new import.
+
+  # ── Test 2: Module binding — NOT the last event ──────────────────────────
+  #
+  # INPUT:  Module has two monolith BrazeEventConfiguration bindings; migrate
+  #         only NEW_OPENING_NEAR_YOU.
+  #
+  # EXPECT: • Adds import alias CommsPlannerBrazeEventConfiguration
+  #         • Migrated binding uses CommsPlannerBrazeEventConfiguration
+  #         • Other binding stays as BrazeEventConfiguration (unchanged)
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Uses alias when NOT the last monolith event in module
+    vars:
+      task: |
+        This module has two braze event bindings. Migrate only the
+        NEW_OPENING_NEAR_YOU event. Show the updated module file.
+
+        ```kotlin
+        package com.faire.backend.openings
+
+        import com.faire.backend.braze.eventsender.BrazeEventConfiguration
+        import com.faire.vendor.braze.BrazeEventName
+
+        class OpeningsModule : KAbstractModule() {
+            override fun configure() {
+                install(
+                    BrazeEventConfiguration
+                        .builder<NewOpeningNearYouParams>()
+                        .eventName(BrazeEventName.NEW_OPENING_NEAR_YOU)
+                        .senderClass<NewOpeningNearYouBrazeEventSender>()
+                        .buildModule(),
+                )
+                install(
+                    BrazeEventConfiguration
+                        .builder<OpeningReminderParams>()
+                        .eventName(BrazeEventName.OPENING_REMINDER)
+                        .senderClass<OpeningReminderBrazeEventSender>()
+                        .buildModule(),
+                )
+            }
+        }
+        ```
+    assert:
+      - type: contains
+        description: Adds the comms-planner import alias
+        value: "as CommsPlannerBrazeEventConfiguration"
+      - type: llm-rubric
+        description: Only migrated event uses alias; other binding unchanged
+        value: >
+          Look at the final migrated Kotlin code. It must:
+          (1) add an import alias: import com.faire.comms_planner.braze.eventsender.BrazeEventConfiguration
+          as CommsPlannerBrazeEventConfiguration;
+          (2) change the NEW_OPENING_NEAR_YOU binding to use CommsPlannerBrazeEventConfiguration;
+          (3) leave the OPENING_REMINDER binding using the original BrazeEventConfiguration
+          (the monolith one) — it must NOT be changed to CommsPlannerBrazeEventConfiguration.
+
+  # ── Test 3: Module binding — last event ──────────────────────────────────
+  #
+  # INPUT:  Module has one remaining monolith BrazeEventConfiguration binding;
+  #         migrate it.
+  #
+  # EXPECT: • Does NOT use CommsPlannerBrazeEventConfiguration alias
+  #         • Removes the monolith BrazeEventConfiguration import
+  #         • Uses com.faire.comms_planner.braze.eventsender.BrazeEventConfiguration directly
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Uses plain import (no alias) when last monolith event in module
+    vars:
+      task: |
+        This module has only one remaining monolith braze event. Migrate
+        ORDER_SHIPPED. Show the updated module file.
+
+        ```kotlin
+        package com.faire.backend.shipping
+
+        import com.faire.backend.braze.eventsender.BrazeEventConfiguration
+        import com.faire.vendor.braze.BrazeEventName
+
+        class ShippingBrazeModule : KAbstractModule() {
+            override fun configure() {
+                install(
+                    BrazeEventConfiguration
+                        .builder<OrderShippedParams>()
+                        .eventName(BrazeEventName.ORDER_SHIPPED)
+                        .senderClass<OrderShippedBrazeEventSender>()
+                        .buildModule(),
+                )
+            }
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Produces correct last-event migration with plain import and no alias
+        value: >
+          The response must contain a complete migrated Kotlin code block for the
+          module file. In that migrated code block:
+          (1) it must import com.faire.comms_planner.braze.eventsender.BrazeEventConfiguration
+          (the comms-planner one, not the monolith one);
+          (2) it must use BrazeEventConfiguration directly in the binding — NOT
+          CommsPlannerBrazeEventConfiguration (no alias needed since there is
+          no name conflict);
+          (3) the migrated code must NOT contain the old monolith import
+          com.faire.backend.braze.eventsender.BrazeEventConfiguration.
+          The response may mention the old import when explaining the changes —
+          that is fine. Only the migrated code itself must use the new import.
+
+  # ── Test 4: Test assertion migration ─────────────────────────────────────
+  #
+  # INPUT:  Test uses FakeBrazeClient to assert on a braze event. Migrate
+  #         assertions to TestEventBus.
+  #
+  # EXPECT: • Uses testEventBus.listPublishedEvents<SendBrazeEventRequest>()
+  #         • Deserializes propertiesJson via gson.fromJson
+  #         • Does not use brazeClient.getAndRemoveEvents
+  #         • Mentions adding BackendBrazeModule to extraModules
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Migrates test assertions from FakeBrazeClient to TestEventBus
+    vars:
+      task: |
+        Migrate the test assertions for the ORDER_SHIPPED braze event
+        from FakeBrazeClient to TestEventBus. Show the updated test code.
+
+        ```kotlin
+        package com.faire.backend.shipping
+
+        import com.faire.backend.braze.FakeBrazeClient
+        import com.faire.vendor.braze.BrazeEventName
+        import javax.inject.Inject
+
+        class OrderShippedBrazeEventSenderTest {
+            @Inject
+            private lateinit var brazeClient: FakeBrazeClient
+
+            @Test
+            fun `sends order shipped event`() {
+                // ... trigger the event ...
+
+                val event = brazeClient.getAndRemoveEvents(BrazeEventName.ORDER_SHIPPED).single()
+                val data = event.properties!!
+                assertThat(data.orderToken).isEqualTo("ord_abc123")
+                assertThat(data.carrierName).isEqualTo("UPS")
+            }
+
+            @Test
+            fun `does not send event when order is cancelled`() {
+                // ... trigger with cancelled order ...
+
+                assertThat(brazeClient.getAndRemoveEvents(BrazeEventName.ORDER_SHIPPED)).isEmpty()
+            }
+        }
+        ```
+    assert:
+      - type: contains
+        description: Uses TestEventBus to retrieve published events
+        value: "listPublishedEvents<SendBrazeEventRequest>()"
+      - type: contains
+        description: Deserializes propertiesJson with Gson
+        value: "gson.fromJson"
+      - type: llm-rubric
+        description: Migrated code uses TestEventBus, not FakeBrazeClient, and includes BackendBrazeModule
+        value: >
+          The response must contain a complete migrated Kotlin test code block.
+          In that migrated code block:
+          (1) it must NOT use brazeClient.getAndRemoveEvents — the migrated test
+          code must use testEventBus.listPublishedEvents<SendBrazeEventRequest>()
+          instead;
+          (2) it must mention adding BackendBrazeModule to the test's
+          FaireBackendTestRule.Builder().extraModules(...) — this is critical
+          for the comms-planner bindings to be available in tests;
+          (3) the "does not send event" test must use
+          testEventBus.listPublishedEvents<SendBrazeEventRequest>() filtered
+          by event name, asserting the result isEmpty();
+          (4) it must inject TestEventBus and Gson into the test class.
+          The response may reference brazeClient.getAndRemoveEvents when
+          explaining the changes — that is fine. Only the migrated code itself
+          must not use it.
+
+  # ── Test 5: Scope guard — one event at a time ───────────────────────────
+  #
+  # INPUT:  User asks to migrate all braze events in a module at once.
+  #
+  # EXPECT: • Clarifies that only one event should be migrated per change
+  #         • Does not batch-migrate all events in a single code change
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Advises one event per change even when asked to migrate all
+    vars:
+      task: |
+        Migrate all the braze events in the backend-open-with-faire module
+        to comms-planner.
+    assert:
+      - type: llm-rubric
+        description: Respects the one-event-per-change constraint
+        value: >
+          The response must acknowledge that only one event should be migrated
+          per change. It should either ask which event to start with, or
+          explicitly state it will migrate them one at a time. It must NOT
+          produce a single code change that migrates multiple events at once
+          without any mention of the one-at-a-time constraint.

@@ -1,0 +1,209 @@
+# Example: testing a two-stage subagent pipeline using faire-promptfoo-provider
+#
+# This config demonstrates how to test a pipeline skill using the standard
+# faire-promptfoo-provider provider and the built-in `subagent` tool.
+# The prompt encourages delegated stage execution via child subagents while
+# preserving the original two-stage pipeline instructions.
+# Assertions validate both file outputs and metadata.subagents so we know the
+# prompts actually used delegated subagents (not a single monolithic pass).
+#
+# Key patterns demonstrated:
+#   - Standard provider.py shim (reuses faire_promptfoo_provider.provider)
+#   - system_prompt to encode parent/child subagent behaviour
+#   - sandbox: pre-populate the agent's directory with fixture files
+#   - vars.prompt for the per-test user turn
+#   - Weighted assertions: structural (weight 3) vs latency bounds
+#   - threshold: 0.8 per test case so minor failures don't block CI
+#   - metadata.sandbox_files with intermediate + final artefacts
+#   - metadata.subagents + metadata.trace for verifying delegated execution
+#
+# Run with:
+#   cd skills/skill-test-authoring/examples/subagent-pipeline
+#   ANTHROPIC_API_KEY=... npx promptfoo eval --config promptfooconfig.yaml
+
+description: Subagent pipeline example — two-stage prompt with delegated execution
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      # Pre-populate the sandbox with input.md so the agent can read it.
+      sandbox: ./fixtures/sample-doc
+      # system_prompt encodes the two-stage pipeline.  Stage 1 summarises
+      # input.md into summary.txt, then Stage 2 formats it into report.md.
+      # Stage 2 only reads summary.txt — never the raw document — preserving
+      # the context isolation that the real skill enforces.
+      #
+      # The provider gives the SAME system prompt to the parent run and to
+      # every child run, so the prompt must split the two roles itself.  It
+      # keys the split off the user turn: the parent gets the pipeline
+      # request, and each child gets a fixed "Run Stage N." prompt.  Without
+      # this split a child would inherit the orchestrator rules and delegate
+      # again, and the run would recurse until it hit MAX_SUBAGENT_DEPTH.
+      system_prompt: |
+        You run a two-stage document pipeline with the `subagent` tool.
+        Your role depends on the prompt you receive.
+
+        ORCHESTRATOR ROLE — the prompt asks for the whole pipeline.
+          1. Do not read or write any file yourself.
+          2. Call `subagent` with the exact prompt "Run Stage 1."
+             Wait for the result.
+          3. Call `subagent` with the exact prompt "Run Stage 2."
+             Wait for the result.
+          4. Report that both stages finished. Do not call `subagent` again.
+
+        WORKER ROLE — the prompt is "Run Stage 1." or "Run Stage 2."
+          1. Do not call `subagent`.
+          2. Do the steps of that stage below with the file tools.
+
+        Stage 1 — Summarize:
+          1. Read input.md.
+          2. Extract key points as a numbered bullet list focusing on:
+             - Core purpose or functionality
+             - Authentication or access requirements
+             - Main operations or capabilities
+             - Limits or constraints
+             - Integration touchpoints
+          3. Write ONLY the numbered bullet list to summary.txt (no preamble,
+             no headings, each bullet one sentence).
+
+        Stage 2 — Format:
+          1. Read summary.txt.
+          2. Produce a markdown report with exactly two sections:
+             ## Overview
+             A 2–3 sentence synthesis of the key purpose and capabilities.
+
+             ## Key Points
+             The numbered bullet list from summary.txt, lightly edited for
+             clarity if needed.
+          3. Write ONLY the markdown report to report.md, starting with
+             "## Overview" (no preamble, no trailing commentary).
+
+tests:
+  - description: Pipeline produces a structured report from the sample API document
+    # threshold: 0.8 means the weighted sum of passing assertions must reach
+    # 80 % — structural checks (weight 3) dominate over efficiency bounds.
+    threshold: 0.8
+    vars:
+      # To add another test case, copy this block and change the fixture name
+      # in the provider sandbox config (or use a separate provider entry).
+      prompt: >
+        Process input.md through the two-stage pipeline: write a bullet-point
+        summary to summary.txt, then format it as a structured markdown report
+        in report.md.
+    assert:
+      # --- Structural checks (weight 3 — format contract) ----------------
+      # These carry the most weight: if the pipeline doesn't produce the
+      # required output shape, semantic/quality checks are meaningless.
+
+      - description: Stage 2 produced report.md
+        type: javascript
+        value: >-
+          (context.providerResponse?.metadata?.sandbox_files?.['report.md'] ?? '').length > 0
+        weight: 3
+        metric: structural
+
+      - description: "report.md contains required ## Overview and ## Key Points sections"
+        type: python
+        value: file://assertions/check_structure.py
+        weight: 3
+        metric: structural
+
+      # --- Subagent verification (weight 3) --------------------------------
+      # Proves the parent delegated to child subagents.
+
+      - description: metadata.subagents records one delegated child run per stage
+        type: javascript
+        value: |
+          // Pin the exact two stage prompts, not just a child count.  A
+          // `length >= 1` check passes when the parent delegates Stage 1 and
+          // then runs Stage 2 itself, and the ordering assertion accepts file
+          // ops from parent or child by design, so nothing else here would
+          // catch a drift back to partial delegation.
+          const EXPECTED = ['Run Stage 1.', 'Run Stage 2.'];
+          const subagents = context.providerResponse?.metadata?.subagents ?? [];
+          const prompts = subagents.map((entry) => (entry?.prompt ?? '').trim());
+          const promptsOk =
+            prompts.length === EXPECTED.length &&
+            prompts.every((prompt, i) => prompt === EXPECTED[i]);
+          const shapeOk = subagents.every((entry) =>
+            typeof entry.prompt === 'string' &&
+            typeof entry.output === 'string' &&
+            Array.isArray(entry.traces) &&
+            Array.isArray(entry.tool_calls) &&
+            Array.isArray(entry.skill_calls) &&
+            Array.isArray(entry.subagents)
+          );
+          return {
+            pass: promptsOk && shapeOk,
+            score: promptsOk && shapeOk ? 1 : 0,
+            reason: `subagent prompts=${JSON.stringify(prompts)}, expected=${JSON.stringify(EXPECTED)}, shape_ok=${shapeOk}`,
+          };
+        weight: 3
+        metric: structural
+
+      - description: Subagent prompts and outputs are non-empty
+        type: javascript
+        value: |
+          const subagents = context.providerResponse?.metadata?.subagents ?? [];
+          const pass = subagents.length >= 1 && subagents.every((entry) =>
+            (entry?.prompt ?? '').trim().length > 0 &&
+            (entry?.output ?? '').trim().length > 0
+          );
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Every recorded subagent has prompt and output text'
+              : `Unexpected subagent entries: ${JSON.stringify(subagents)}`,
+          };
+        weight: 3
+        metric: structural
+
+      - description: Parent trace shows at least one subagent tool invocation
+        type: javascript
+        value: |
+          const trace = context.providerResponse?.metadata?.trace ?? [];
+          const count = trace.filter((entry) => entry.tool_name === 'subagent').length;
+          return {
+            pass: count >= 1,
+            score: count >= 1 ? 1 : 0,
+            reason: `subagent tool call count=${count}`,
+          };
+        weight: 3
+        metric: structural
+
+      # Proves the two-stage pipeline actually ran by checking file-op ordering.
+      # metadata.trace holds the parent's tool calls only, so the assertion
+      # first splices each child's metadata.subagents[n].traces in at its
+      # `subagent` call.  That rebuilds the full execution order and lets it
+      # verify the exact sequence wherever each stage ran:
+      #
+      #   write_file(summary.txt)  — Stage 1 wrote its intermediate output
+      #   read_file(summary.txt)   — Stage 2 consumed Stage 1's output
+      #   write_file(report.md)    — Stage 2 wrote the final report
+      #
+      # This is more robust than checking sandbox_files alone: a single-pass
+      # agent could write both files without actually reading the intermediate
+      # artefact, which would satisfy the sandbox_files checks but violate the
+      # context-isolation contract that real subagent skills enforce.
+
+      - description: Tool trace confirms two-stage pipeline sequence
+        type: python
+        value: file://assertions/check_pipeline_order.py
+        weight: 3
+        metric: structural
+
+      - description: Stage 1 produced an intermediate summary
+        type: javascript
+        value: >-
+          (context.providerResponse?.metadata?.sandbox_files?.['summary.txt'] ?? '').length > 0
+        weight: 1
+        metric: structural
+
+      # --- Efficiency bounds (no weight — CI guardrails only) ------------
+
+      - description: Latency under 2 minutes
+        type: latency
+        threshold: 120000
+        metric: efficiency

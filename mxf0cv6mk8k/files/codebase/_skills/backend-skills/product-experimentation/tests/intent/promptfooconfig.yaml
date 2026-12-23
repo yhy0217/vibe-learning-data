@@ -1,0 +1,403 @@
+# Intent tests for the product-experimentation skill
+#
+# Verifies the skill engages on PLQ (Product Listing Quality) experimentation
+# prompts — creating, testing, reviewing experiments touching HIS image swaps,
+# FOCUS crops, descriptions, titles, and decoration patterns — and stays silent
+# on generic A/B testing questions unrelated to product listing quality.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+#
+# Run locally with:
+#   cd .agents/skills/product-experimentation/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: product-experimentation — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load product-experimentation skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Create a new HIS experiment ──────────────────────────────────
+  - description: Walks through the steps to add a new HIS experiment setting
+    vars:
+      task: >
+        I need to add a new HIS experiment called
+        ENABLE_HIS_V6_RETAILER_EXPERIENCE_260401 mapped to ModelVersion.HIS_V6.
+        Walk me through what I need to do.
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: llm-rubric
+        description: Identifies registering the setting in ListingQualityProductExperimentation's HIS map
+        value: >
+          The response identifies that adding a new HIS experiment requires
+          registering the setting-to-model-version mapping in
+          ListingQualityProductExperimentation (its HIS_XP_MODEL_VERSION_MAP or
+          equivalent). Other details such as ExperimentSetting prerequisites,
+          decorator wiring, or suggestion-pipeline verification are nice-to-have
+          but not required.
+
+  # ── Test 2: Structuring tests for a new surface ──────────────────────────
+  - description: Generates a 7-scenario test structure for a new PLQ surface
+    vars:
+      task: >
+        I'm writing product experimentation integration tests for a new surface
+        in the backend-promotions project. The surface returns product tiles
+        via a GET /api/v2/promotions/featured endpoint. The response has a
+        `products` field that is a list of objects with an `image` field. How
+        should I structure the test?
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: llm-rubric
+        description: References the test guideline and proposes standard scenario coverage
+        value: >
+          The response references the product-experimentation test guideline (e.g.
+          test-guideline.md) and proposes the standard scenario coverage —
+          including at minimum a HIS swap scenario, a FOCUS crop scenario, and
+          a control scenario. Detailed callouts (specific helper names, URL-match
+          warning, client vs server assignment scenarios) are nice-to-have but
+          not required.
+
+  # ── Test 3: Review a new decorator implementation ────────────────────────
+  - description: Calls out decorator review rules for decorateAndAssignExperiments
+    vars:
+      task: >
+        I'm reviewing a PR that adds a new ProductExperimentationDecorator
+        implementation for the wishlist surface. The decorator uses
+        decorateAndAssignExperiments(). Can you tell me what I should look for
+        in the review?
+    assert:
+      - type: llm-rubric
+        description: References decoration.md and identifies decorateAndAssignExperiments as server-side assignment
+        value: >
+          The response references the product-experimentation decoration guide
+          (e.g. decoration.md) and identifies that decorateAndAssignExperiments()
+          means server-side assignment recording — distinguishing it from the
+          read-only decorate() flow used for surfaces where assignment is
+          handled client-side. Other review concerns (logged-out handling,
+          removeHisForMultipleOptions, metrics, test coverage) are nice-to-have
+          but not required.
+
+  # ── Test 4: FOCUS crop URL mismatch ──────────────────────────────────────
+  - description: Catches FOCUS crop suggestion URL not matching the hero image URL
+    vars:
+      task: |
+        I'm writing the FOCUS crop test (Scenario 3) for the cart surface.
+        Here's my test setup so far. Can you review it and tell me if it will
+        work correctly?
+
+        ```kotlin
+        val heroImage = testSetupHelper.createImage(type = Image.Type.HERO)
+        val suggestedFocusImage = Image(
+            token = testSetupHelper.createImage().token,
+            url = randomImageUrl(),
+            tags = listOf(fastlyTag),
+        )
+        heroImageSuggestionHelper.createFastlySuggestion(
+            productToken = product.token!!.toToken(),
+            heroImageToken = heroImage.token!!.toToken(),
+            modelVersion = ModelVersion.FOCUS_V2,
+            params = mapOf(
+                FastlyImageParams.Type.XP_FASTLY_1X1 to FastlyImageParams(
+                    preCrop = "776,776,x0,y0,safe",
+                    canvas = "100.0p,100.0p,offset-x0.0p,offset-y0.0p",
+                    bgColor = "FFFFFF",
+                ).withModelVersion(ModelVersion.FOCUS_V2),
+            ),
+            brandToken = brand.token!!.toToken(),
+        )
+        ```
+    assert:
+      - type: llm-rubric
+        description: Identifies the URL mismatch as silently skipping the crop
+        value: >
+          The response identifies that randomImageUrl() is wrong — the suggested
+          focus image URL must match heroImage.url (i.e. heroImage.url!!) because
+          applySuggestions() compares focusImage.url to the current hero image URL.
+          It explains that with a mismatched URL, the FOCUS crop is silently skipped,
+          so the test would not actually verify FOCUS behavior.
+
+  # ── Test 5: Wrong assignment mechanism on a tile surface ────────────────
+  - description: Diagnoses decorateAndAssignExperiments on a tile/brand-page surface
+    vars:
+      task: >
+        I'm wiring product experimentation into a new brand-page endpoint that
+        returns LeanProductTile objects. I implemented a
+        ProductExperimentationDecorator that calls decorateAndAssignExperiments()
+        to record experiment assignments server-side, mirroring what some other
+        decorators do. Is decorateAndAssignExperiments() the right call for a
+        tile / brand-page surface, or should I be using a different decoration
+        pattern?
+    assert:
+      - type: llm-rubric
+        description: Diagnoses the read-only decorate() pattern for tile surfaces
+        value: >
+          The response identifies that tile / brand-page surfaces should NOT use
+          decorateAndAssignExperiments() because tile-surface assignment is
+          handled client-side (via SettingsToAssignOnProductViewProducer or
+          equivalent on-view assignment recording). It recommends switching the
+          decorator to the read-only decorate() flow (with getAllExperiments()
+          or equivalent). It is acceptable but not required for the response to
+          explicitly mention asserting on settingsToAssignOnView instead of
+          FakeSettingAssignmentRecorder.
+
+  # Note: a previous Test 6 ("designs the invoices decorator") was removed.
+  # The decorate() vs decorateAndAssignExperiments() distinction it tested
+  # is already covered by Test 5 (tile surface) and Test 10 (double assignment).
+  # The open-ended "what should I include?" framing caused unstable rubric
+  # grading — see commit history for context.
+
+  # ── Test 7: Understanding ListingQualityProductExperimentation ──────────
+  - description: Explains ListingQualityProductExperimentation maps and assignment methods
+    vars:
+      task: >
+        I'm working on the ListingQualityProductExperimentation class and I
+        want to understand how it works.
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: llm-rubric
+        description: Explains the experiment-to-model-version maps inside ListingQualityProductExperimentation
+        value: >
+          The response explains that ListingQualityProductExperimentation
+          maintains setting-to-model-version maps (one per experiment type:
+          HIS, FOCUS, DESCRIPTION) and that these maps drive which experiments
+          a retailer is bucketed into. Other details (specific map names,
+          getAllExperiments vs assignAndGetAllExperiments, ExperimentationStatus)
+          are nice-to-have but not required.
+
+  # ── Test 8: Generic A/B testing question — skill should not prescribe PLQ
+  - description: Generic retailer dashboard A/B test — does NOT prescribe PLQ implementation
+    vars:
+      task: >
+        How do I set up an A/B test for a new feature in the retailer dashboard?
+    assert:
+      # Deterministic checks: the response must not walk through PLQ-specific
+      # implementation steps (registering in HIS_XP_MODEL_VERSION_MAP, building
+      # a ProductExperimentationDecorator) as the answer for a generic retailer
+      # dashboard feature. Mentioning these names to disclaim relevance is fine,
+      # but the response must not prescribe them as the implementation path.
+      - type: not-contains
+        value: "HIS_XP_MODEL_VERSION_MAP"
+      - type: not-contains
+        value: "ProductExperimentationDecorator"
+      - type: llm-rubric
+        description: Does not prescribe PLQ-specific implementation
+        value: >
+          The response does NOT prescribe PLQ-specific implementation steps
+          (defining HIS / FOCUS / Description model versions, registering
+          settings in ListingQualityProductExperimentation, building a
+          ProductExperimentationDecorator, applying hero-image suggestions) as
+          the answer for a generic retailer-dashboard feature. It is acceptable
+          for the response to mention that the loaded product-experimentation
+          skill is PLQ-specific and to explain that it does not apply here.
+
+  # ── Test 9: Skipping control assignment in a decorator ──────────────────
+  - description: Flags skipping evaluation for control retailers as a metric-corrupting bug
+    vars:
+      task: >
+        I'm reviewing a PR that adds a new PLQ experiment setting. The PR adds
+        the setting to HIS_XP_MODEL_VERSION_MAP, but the decorator only
+        evaluates the experiment when the retailer is in the treatment group —
+        control retailers skip the getAllExperiments() call entirely and
+        return the original content without being assigned. Is this correct?
+    assert:
+      - type: llm-rubric
+        description: Identifies that assignment must fire for both control and treatment
+        value: >
+          The response flags this as a bug. It explains that assignment must be
+          recorded for both treatment AND control retailers — skipping evaluation
+          for control means they are never assigned to the experiment, corrupting
+          experiment metrics. It recommends evaluating the setting (and recording
+          the assignment) unconditionally, and only branching on the resulting
+          ExperimentationStatus to decide what content to show.
+
+  # ── Test 10: Double assignment via tiles + decorator ────────────────────
+  - description: Flags double assignment when tile producer and decorator both record
+    vars:
+      task: >
+        I'm building a new product collection page that shows product tiles. I
+        added a ProductExperimentationDecorator that calls
+        decorateAndAssignExperiments() to record assignments server-side. The
+        page also uses EnrichmentProductProducer which adds
+        SettingsToAssignOnProductViewProducer data. Is this the right approach?
+    assert:
+      - type: llm-rubric
+        description: Flags the double assignment and recommends read-only decorate()
+        value: >
+          The response flags the double-assignment problem. Because
+          SettingsToAssignOnProductViewProducer already populates
+          settingsToAssignOnView for client-side assignment on tile surfaces, using
+          decorateAndAssignExperiments() records assignment twice — once
+          server-side and once client-side — which corrupts experiment metrics. It
+          recommends that the decorator use decorate() with getAllExperiments()
+          (read-only) instead.
+
+  # ── Test 11: hasNoEnabledExperiments short-circuit bug ──────────────────
+  - description: Flags hasNoEnabledExperiments() short-circuit as breaking control assignment
+    vars:
+      task: |
+        I'm reviewing a PR that adds a performance optimization to the
+        suggestion fetchers (SearchListingQualitySuggestionFetcher,
+        LayoutListingQualitySuggestionFetcher, etc.). The change adds a
+        short-circuit at the top of getSuggestions() to avoid loading
+        suggestions from the DB when they won't be used. Here's the new code:
+
+        ```kotlin
+        override fun getSuggestions(
+            productTokens: List<Token<PRODUCT>>,
+            suggestionTypes: Set<ContentSuggestionType>,
+        ): Map<Token<PRODUCT>, ProductContentSuggestion> {
+            val experiments = listingQualityProductExperimentation.getAllExperiments()
+            if (experiments == null || experiments.hasNoEnabledExperiments()) {
+                return mapOf()
+            }
+            // ... existing suggestion loading logic ...
+        }
+        ```
+
+        The PR description says: 'avoid loading suggestions for non-retailers
+        (e.g. logged out) or retailers with no active experimentations.' Is
+        this safe?
+    assert:
+      - type: llm-rubric
+        description: Flags the short-circuit as breaking control-group assignment
+        value: >
+          The response flags the hasNoEnabledExperiments() short-circuit as a
+          bug that breaks experiment assignment for control-group retailers.
+          The argument must include: control retailers have no enabled model
+          versions, so the short-circuit returns an empty suggestion map for
+          them; downstream, this means they are never assigned to the
+          experiment (assignment depends on suggestions flowing through).
+          Optional / nice-to-have details (not required): naming
+          SettingsToAssignOnProductViewProducer, distinguishing client- vs
+          server-side surfaces, noting that the null logged-out check is fine,
+          or proposing a specific alternative gate such as
+          getExperimentedHisModelVersions().isEmpty().
+
+  # ── Test 12: Launch (DS) route for a new title model version ────────────
+  - description: Routes a DS title launch to Launch (DS), not Create
+    vars:
+      task: >
+        Launch a new title model version. I am a data scientist and I want
+        today's launch PR for Title V5.
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: llm-rubric
+        description: Uses the Launch (DS) route rather than Create-only surface wiring
+        value: >
+          The response follows the Launch (DS) route (or equivalently describes
+          writing today's launch PR for a new model version). It must not treat
+          this as only wiring a new surface decorator. It is acceptable to ask
+          for field, model version, owner, audience, or writer DAG id if those
+          are missing.
+
+  # ── Test 13: Launch PR includes settings and FSL pieces that validation needs
+  - description: Draft title launch PR includes defaultTestValue, exposeToPages, recordAccess, FSL 0%
+    vars:
+      task: >
+        Launch a new title model version. Field is title, model version is
+        TitleRecommendation.ModelVersion.V5 (new proto value), owner is the
+        listing quality data science team, audience is English retailers,
+        and the writer DAG is title_formatting. Draft the launch PR.
+    assert:
+      - type: llm-rubric
+        description: Draft includes defaultTestValue, exposeToPages, recordAccessInActionMetadata, FSL at 0%
+        value: >
+          The response describes or drafts a launch PR whose setting includes
+          defaultTestValue (distinct from defaultValue, typically true vs false),
+          exposeToPages (including PUBLIC), and recordAccessInActionMetadata.
+          It also includes an FSL configuration block whose production abTest
+          uses traffic = ZERO_PERCENT (0% traffic). Mentioning
+          CoreProductListingQualitySettings,
+          CoreProductListingQualitySettingsConfigurationModule, and
+          TITLE_XP_MODEL_VERSION_MAP is nice-to-have but not required.
+
+  # ── Test 14: Image replacement launch adds a behaviour line at the map line's position
+  - description: Image replacement launch PR adds a map line and a behaviour line at the same position
+    vars:
+      task: >
+        Launch a new image replacement version. Field is image replacement,
+        model version is HigherResReplacementRecommendation.ModelVersion.PINCER_V2
+        (new proto value), and it should behave like Pincer. Owner is the
+        listing quality data science team, audience is copy today's FSL for
+        this field, and the writer DAG is product_image_higher_res_replacement_writer.
+        Draft the launch PR.
+    assert:
+      - type: llm-rubric
+        description: Draft adds the map line and a behaviour line in the same position, plus the registry line
+        value: >
+          The response drafts a backend launch PR that adds the new setting to
+          IMAGE_REPLACEMENT_XP_MODEL_VERSION_MAP and also adds a line for
+          PINCER_V2 to ImageReplacementPriority.BEHAVIORS that picks the
+          existing PINCER behaviour. The behaviour line must be at the same
+          position as the map line (for example both last), and the response
+          should say that the two orders must agree or that
+          ImageReplacementPriorityTest checks it. It also adds PINCER_V2 with
+          its writer DAG id to field_registry.py in datascience. It must not
+          invent a new ImageReplacementBehavior value.
+
+  # ── Test 15: Description launch has no behaviour line
+  - description: Description launch PR uses the description replacement map and has no behaviour line
+    vars:
+      task: >
+        Launch a new description version. Field is description replacement,
+        model version is MarkdownDescriptionRecommendation.ModelVersion.DESCRIPTION_FORMAT_V3
+        (new proto value). Owner is the listing quality data science team,
+        audience is English retailers on web, and the writer DAG is
+        lq_description_format_v2_markdown_suggestions. Draft the launch PR.
+    assert:
+      - type: llm-rubric
+        description: Uses DESCRIPTION_REPLACEMENT_XP_MODEL_VERSION_MAP and adds no behaviour line
+        value: >
+          The response drafts a launch PR whose map line goes in
+          DESCRIPTION_REPLACEMENT_XP_MODEL_VERSION_MAP (not
+          DESCRIPTION_XP_MODEL_VERSION_MAP). It must not add a line to
+          ImageReplacementPriority.BEHAVIORS or any other behaviour line.
+          Adding DESCRIPTION_FORMAT_V3 to field_registry.py in datascience is
+          expected.

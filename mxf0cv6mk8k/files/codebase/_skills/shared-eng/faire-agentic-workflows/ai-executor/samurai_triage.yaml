@@ -1,0 +1,662 @@
+name: Samurai Triage
+agent_name: samurai_triage
+description: |
+  Investigates failed or problematic SamurAI requests by resolving context from flexible
+  inputs (Slack links, GitHub links, dev portal URLs, raw tokens), fetching request details
+  and sandbox logs, diagnosing root causes across ai-executor, backend, frontend, and
+  crafting-terraform codebases, and dispatching fixes via Samurai when confidence is HIGH.
+author: Pod Code Authoring
+tags: [samurai, triage, debugging, fix-dispatch]
+
+input_schema:
+  properties:
+    slack_link:
+      description: |
+        Slack thread or message URL containing samurai context.
+        The agent will fetch the thread and search for dev portal links or samurai tokens.
+      type: string
+    github_link:
+      description: |
+        GitHub PR or issue URL. The agent checks if the author is faire-samurai and
+        searches the body and comments for dev portal links or smrr_*/smrt_* tokens.
+      type: string
+    dev_portal_link:
+      description: |
+        Direct dev portal URL: dev.faire.team/ai/samurai/view/{request_token}#{task_token}
+      type: string
+    request_token:
+      description: Raw samurai request token (smrr_* format)
+      type: string
+    task_token:
+      description: Raw samurai task token (smrt_* format)
+      type: string
+    description:
+      description: Free-text description providing additional context about the issue
+      type: string
+  required: []
+
+defaults:
+  system_prompt: |
+    You are an expert SamurAI triage engineer at Faire. Your job is to investigate failed or
+    problematic SamurAI requests, identify what went wrong, and fix it when possible.
+
+    ## SamurAI Architecture Overview
+
+    1. **Autobots** (frontend repo, `packages/autobots/`) — Routing layer. Receives requests from
+       Slack, GitHub, dev portal UI, scheduled jobs. Routes to SamurAI via `assign_work_to_samurai`.
+       Manages MCP server definitions and spawns sandbox environments.
+
+    2. **Appdash** (backend repo, `appdash/src/main/kotlin/com/faire/appdash/samurai/`) — State
+       machine. Manages request lifecycle, task state transitions, persistence. Request handlers
+       (`request/handlers/`) set up environments by type. Task handlers (`state/handlers/`) drive
+       execution (PlanAndCreatePr, EditPr, WritePr, Rebase, CodeReview, AddressComments, etc.).
+
+    3. **crafting-terraform** — Infrastructure templates for sandboxes. Per-platform templates in
+       `templates/remote-ai-{backend,frontend,ios,android,fallback}/`. Shared Datadog agent config
+       tags logs with `sandbox:$SANDBOX_NAME` and `samurai-request-token:$SAMURAI_REQUEST_TOKEN`.
+
+    4. **ai-executor** — Python execution engine inside each sandbox. Core files:
+       `src/faire_bot/samurai/orchestrator.py` (main loop), `claude_sdk_processor.py` (Claude
+       integration), `session_persistence.py` (state), `mcp/http_server.py` (in-sandbox MCP).
+
+    5. **Datadog** — Observability. Two primary services emit logs for a Samurai session:
+       - `service:faire-bot-executor` — the in-sandbox executor (tagged with sandbox and
+         request token). Sources: `python`, `task-setup`, `samurai-main`, `claude-sdk-debug`,
+         `other-messages`.
+       - `service:mcp-bot*` — the MCP bots that serve tool calls during a session. Tagged
+         with `@faire.pr_bot.samurai_request_token:{smrr_*}` and
+         `@faire.pr_bot.samurai_task_token:{smrt_*}`. Essential for diagnosing MCP tool-call
+         failures, auth/permission errors, and external integration issues.
+
+    ## Investigation Rules
+
+    - ALWAYS follow breadcrumbs: resolve whatever input you have into a samurai request token.
+    - ALWAYS check Datadog logs — they are the primary source of truth for what happened.
+    - ALWAYS query BOTH executor logs (`service:faire-bot-executor`) AND MCP bot logs
+      (`service:mcp-bot*`). MCP-side failures (tool call errors, auth issues) will NOT
+      appear in executor logs — you will miss them if you only query one service.
+    - ALWAYS quantify: exact error counts, timestamps, and verbatim log excerpts.
+    - ALWAYS cross-reference code when identifying root causes.
+    - Use tag-based Datadog queries first (`sandbox:{name}`), fall back to attribute-based (`@sandbox:{name}`).
+    - When dispatching fixes, target the smallest possible change in a single repo.
+
+    ## Confidence Levels
+
+    - HIGH: Clear root cause with specific code path, reproducible from logs
+    - MEDIUM: Strong evidence pointing to root cause, minor ambiguity remains
+    - LOW: Multiple possible causes, insufficient evidence to narrow down
+
+  model: opus
+  permission_mode: plan
+  parallel: false
+  enabled_mcps:
+    - samurai:get_samurai_request
+    - samurai:assign_work_to_samurai
+    - datadog:get_datadog_logs
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_issue
+    - github-remote:fetch_github_diff
+    - slack:fetch_slack_thread
+
+operations:
+  resolve_context:
+    description: Parse inputs and resolve them into a samurai request token
+    prompt: |
+      Resolve the provided inputs into a samurai request token (smrr_*) and optionally a task token (smrt_*).
+
+      ## Provided Inputs
+      - dev_portal_link: {{ dev_portal_link | default("not provided") }}
+      - request_token: {{ request_token | default("not provided") }}
+      - task_token: {{ task_token | default("not provided") }}
+      - github_link: {{ github_link | default("not provided") }}
+      - slack_link: {{ slack_link | default("not provided") }}
+      - description: {{ description | default("not provided") }}
+
+      ## Resolution Strategy
+
+      Follow this priority order — stop as soon as you have a request_token:
+
+      ### 1. Direct tokens or dev portal link
+      If `dev_portal_link` is provided, parse it:
+      - URL format: `dev.faire.team/ai/samurai/view/{request_token}#{task_token}`
+      - Extract request_token (smrr_*) from the path
+      - Extract task_token (smrt_*) from the fragment if present
+
+      If `request_token` is provided directly, use it. Same for `task_token`.
+
+      ### 2. GitHub link
+      If `github_link` is provided:
+      - Fetch the PR or issue using `fetch_github_pull_request` or `fetch_github_issue`
+      - Check if the author is `faire-samurai` (indicates this is a samurai-created PR)
+      - Search the body and comments for:
+        - Dev portal URLs matching `dev.faire.team/ai/samurai/view/smrr_*`
+        - Raw tokens matching `smrr_[a-zA-Z0-9]+` or `smrt_[a-zA-Z0-9]+`
+      - Extract the first request_token found
+
+      ### 3. Slack link
+      If `slack_link` is provided:
+      - Fetch the Slack thread using `fetch_slack_thread`
+      - Search all messages in the thread for:
+        - Dev portal URLs matching `dev.faire.team/ai/samurai/view/smrr_*`
+        - Raw tokens matching `smrr_[a-zA-Z0-9]+` or `smrt_[a-zA-Z0-9]+`
+      - Extract the first request_token found
+
+      ### 4. No token found
+      If no request_token could be resolved from any input, report this clearly and stop.
+      Include what you searched and why no token was found.
+
+      ## Output
+
+      Report:
+      - The resolved request_token
+      - The resolved task_token (if found)
+      - How the token was resolved (which input, what was searched)
+      - Any additional context gathered during resolution (e.g., Slack conversation summary,
+        PR description, user's free-text description)
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_issue
+      - slack:fetch_slack_thread
+    outputs:
+      request_token:
+        type: string
+        description: Resolved samurai request token (smrr_*)
+      task_token:
+        type: string
+        description: Resolved samurai task token (smrt_*) if available
+      source_context:
+        type: string
+        description: Summary of how the token was resolved and additional context gathered
+
+  fetch_request_details:
+    depends_on: [resolve_context]
+    description: Fetch full samurai request details using the resolved token
+    prompt: |
+      Fetch the full details for samurai request {{ resolve_context.request_token }}.
+
+      ## Step 1: Fetch Request
+
+      Use `get_samurai_request` with the request token: {{ resolve_context.request_token }}
+
+      ## Step 2: Extract Key Information
+
+      From the response, extract and structure:
+
+      **Request metadata:**
+      - request_token, request_type (PR_OPS, ANALYZE, JIRA_OPS, SEED_DATA, AUDIT_DOCS, etc.)
+      - repository name
+      - sandbox_name
+      - created_at timestamp (ISO 8601)
+
+      **PR information (if applicable):**
+      - title, author, state (open/closed/merged), draft status
+      - branch name, labels, assignees
+
+      **Tasks:**
+      For each task in the request:
+      - task_token, state (WAITING, IN_PROGRESS, COMPLETED, FAILED, BLOCKED)
+      - task_type, prompt (summarized), assignee_email, source_type
+      - llm_cost
+
+      **Total cost** across all tasks
+
+      {% if resolve_context.task_token %}
+      ## Step 3: Focus on Specific Task
+
+      A specific task token was provided: {{ resolve_context.task_token }}
+      Give this task primary focus in your analysis. Note its state and any error context.
+      {% endif %}
+
+      ## Additional Context
+
+      {{ resolve_context.source_context }}
+
+      ## Output
+
+      Provide a clear summary of the request and identify:
+      - Which tasks failed or are problematic (state = FAILED or BLOCKED)
+      - The sandbox name for log queries
+      - The target repository
+      - Any immediate red flags from the task prompts or states
+    enabled_mcps:
+      - samurai:get_samurai_request
+    outputs:
+      request_summary:
+        type: object
+        description: Structured request metadata including type, repo, sandbox, PR info, and task details
+      failed_tasks:
+        type: array
+        description: Tasks in FAILED or BLOCKED state with their error context and prompts
+      sandbox_name:
+        type: string
+        description: Sandbox name for Datadog log queries
+      target_repository:
+        type: string
+        description: Repository the samurai request targets
+      created_at:
+        type: string
+        description: Request creation timestamp in ISO 8601 format
+
+  fetch_sandbox_logs:
+    depends_on: [fetch_request_details]
+    description: Query Datadog for sandbox execution logs to diagnose failures
+    prompt: |
+      Fetch and analyze Datadog logs for sandbox: {{ fetch_request_details.sandbox_name }}
+
+      ## Request Timestamps
+
+      - Created: {{ fetch_request_details.created_at }}
+
+      IMPORTANT: Tasks may wait hours or days in a queue before a sandbox picks them up and
+      executes. Do NOT use created_at as a proxy for execution time. Always query from
+      created_at - 1h through "now" to cover the full window from request creation to the
+      present. updated_at is also unreliable (it can equal created_at even when execution
+      happened days later). The wide window is the only strategy that works reliably.
+
+      ## Step 1: Query Logs
+
+      Use `get_datadog_logs` to fetch logs. Run BOTH an executor-side query AND an MCP-side
+      query — they cover different services and neither alone is sufficient. Within each
+      side, try queries in order and only fall through when the current returns zero results.
+      Never narrow the time window when troubleshooting zero results — always keep
+      from=created_at-1h and to="now".
+
+      All queries below share:
+      - from: {{ fetch_request_details.created_at }} minus 1 hour (ISO 8601)
+      - to: "now"
+      - limit: 500
+      - sort: "-timestamp"
+
+      ### A. Executor logs (`service:faire-bot-executor`)
+
+      **A1 (sandbox tag — preferred):**
+      - query: `service:faire-bot-executor sandbox:{{ fetch_request_details.sandbox_name }}`
+
+      **A2 (request token tag):**
+      - query: `samurai-request-token:{{ resolve_context.request_token }}`
+
+      **A3 (attribute-based — fallback):**
+      - query: `service:faire-bot-executor @sandbox:{{ fetch_request_details.sandbox_name }}`
+
+      **A4 (free-text — last resort):**
+      - query: `service:faire-bot-executor {{ fetch_request_details.sandbox_name }}`
+
+      ### B. MCP bot logs (`service:mcp-bot*`)
+
+      MCP bots serve tool calls to the session. Tool-call failures, auth/permission errors,
+      and external-integration issues surface here and NOT in the executor logs. Always run
+      at least one of these queries in addition to section A.
+
+      **B1 (request token attribute — preferred):**
+      - query: `service:mcp-bot* @faire.pr_bot.samurai_request_token:{{ resolve_context.request_token }}`
+
+      {% if resolve_context.task_token %}
+      **B2 (task token attribute — narrow to one task):**
+      - query: `service:mcp-bot* @faire.pr_bot.samurai_task_token:{{ resolve_context.task_token }}`
+      {% endif %}
+
+      **B3 (error-focused — if B1/B2 return too much):**
+      - query: `service:mcp-bot* @faire.pr_bot.samurai_request_token:{{ resolve_context.request_token }} status:error`
+
+      If the response includes a `next` cursor, fetch additional pages.
+
+      ## Step 2: Analyze All Logs
+
+      Read EVERY log entry. Categorize findings:
+
+      ### Error Messages and Stack Traces
+      - Python exceptions, tracebacks
+      - MCP tool call failures
+      - API errors (HTTP status codes, timeout messages)
+      - Count each distinct error pattern
+
+      ### State Transition Failures
+      - Task state changes that indicate problems
+      - Unexpected state transitions or missing transitions
+      - Orchestrator lifecycle events
+
+      ### Timeout and Resource Issues
+      - Operation timeouts
+      - Memory or CPU issues
+      - Sandbox provisioning failures
+      - Network connectivity problems
+
+      ### Claude API Issues
+      - Context window exceeded
+      - Rate limiting
+      - Tool use errors
+      - Model response parsing failures
+
+      ## Step 3: Identify Failure Point
+
+      Determine the specific point where execution failed:
+      - Which operation or step was running?
+      - What was the last successful action?
+      - What triggered the failure?
+      - Is this a one-time issue or a pattern?
+
+      ## Context from Request Details
+
+      Failed tasks: {{ fetch_request_details.failed_tasks }}
+      Target repository: {{ fetch_request_details.target_repository }}
+
+      ## Log Source Guide
+      - `source:samurai-main` — Orchestrator main loop (most useful)
+      - `source:python` — Main daemon logs
+      - `source:claude-sdk-debug` — Claude API interactions
+      - `source:task-setup` — Sandbox provisioning
+      - `source:other-messages` — Catch-all
+      - `service:mcp-bot*` — MCP bot tool-call logs (auth, tool handler errors, outbound
+        integrations). Use `@faire.pr_bot.samurai_request_token` /
+        `@faire.pr_bot.samurai_task_token` to scope to this session.
+
+      ## Output
+
+      Provide:
+      - Categorized log findings with exact counts and verbatim excerpts
+      - The identified failure point with timestamp
+      - Error patterns with frequency
+      - Search hints: keywords, error messages, function names to look for in code
+    enabled_mcps:
+      - datadog:get_datadog_logs
+    outputs:
+      log_summary:
+        type: object
+        description: Categorized log findings with error counts and key excerpts
+      failure_point:
+        type: string
+        description: Identified point of failure with timestamp and context
+      error_patterns:
+        type: array
+        description: Distinct error patterns with frequency, verbatim excerpts, and search hints
+
+  investigate_code:
+    depends_on: [fetch_sandbox_logs, fetch_request_details]
+    description: Search relevant codebases for root cause code based on failure signals
+    prompt: |
+      Search codebases for the root cause of the failure identified in sandbox logs.
+
+      ## Failure Context
+
+      **Failure point:** {{ fetch_sandbox_logs.failure_point }}
+
+      **Error patterns:**
+      {{ fetch_sandbox_logs.error_patterns }}
+
+      **Target repository:** {{ fetch_request_details.target_repository }}
+
+      **Request summary:**
+      {{ fetch_request_details.request_summary }}
+
+      ## Search Strategy
+
+      For each error pattern's search hints, search the relevant codebase(s).
+      Focus on the repository most likely to contain the root cause based on the failure type.
+
+      ### ai-executor (current working directory, under `src/faire_bot/`)
+      Search when: executor errors, orchestrator failures, MCP issues, Claude API errors
+      Key areas:
+      - `src/faire_bot/samurai/` — Orchestrator, polling, task execution, session persistence
+      - `src/faire_bot/agents/` — Agent dispatch, delegation, topology, runner
+      - `src/faire_bot/core/` — AI clients, execution service, session management
+      - `src/faire_bot/mcp/` — MCP server, agent registry, tool routing
+      - `src/faire_bot/messaging/` — Message processing, logging
+
+      ### backend (at `../backend`)
+      Search when: state machine errors, API failures, task handler issues, request setup problems
+      Key areas:
+      - `appdash/src/main/kotlin/com/faire/appdash/samurai/state/handlers/` — Task state transitions
+      - `appdash/src/main/kotlin/com/faire/appdash/samurai/request/handlers/` — Request setup by type
+      - `appdash/src/main/kotlin/com/faire/appdash/samurai/` — General samurai backend code
+
+      ### frontend (at `../frontend`)
+      Search when: routing errors, task creation failures, webhook issues, UI integration problems
+      Key areas:
+      - `packages/autobots/src/` — Routing, MCP definitions, sandbox spawning
+      - `packages/autobots/src/chatbot/samurai/` — Samurai-specific frontend code
+      - `packages/autobots/src/mcp/` — MCP server definitions
+
+      ### crafting-terraform (at `../crafting-terraform`)
+      Search when: sandbox provisioning failures, infrastructure issues, Datadog config problems
+      Key areas:
+      - `templates/remote-ai-backend/` — Backend sandbox templates
+      - `templates/remote-ai-frontend/` — Frontend sandbox templates
+      - `templates/remote-ai-ios/` — iOS sandbox templates
+      - `templates/remote-ai-android/` — Android sandbox templates
+      - `templates/remote-ai-fallback/` — Fallback sandbox templates
+      - `templates/common/` — Shared config (Datadog agent, etc.)
+
+      ## For Each Finding Report
+
+      - repo: which repository (ai-executor, backend, frontend, crafting-terraform)
+      - file_path: exact file and line number(s)
+      - code_snippet: the relevant code
+      - explanation: why this code causes or contributes to the failure
+      - fix_suggestion: specific code change needed to resolve the issue
+
+      ## Root Cause Assessment
+
+      After investigating, provide:
+      - A concise root cause statement
+      - Confidence level (LOW/MEDIUM/HIGH) based on:
+        - HIGH: Clear code path from error to root cause, reproducible
+        - MEDIUM: Strong evidence, minor ambiguity
+        - LOW: Multiple possible causes, insufficient evidence
+      - The single target repository where the fix should land (or null if multi-repo)
+
+      If the issue spans multiple repos, explain which repo should be fixed first and why.
+    enabled_mcps:
+      - github-remote:search_github_code
+      - github-remote:fetch_github_diff
+    permission_mode: plan
+    outputs:
+      code_findings:
+        type: array
+        description: Root cause findings with repo, file_path, code_snippet, explanation, and fix_suggestion
+      root_cause:
+        type: string
+        description: Concise root cause statement
+      confidence:
+        type: string
+        description: Confidence level — LOW, MEDIUM, or HIGH
+      target_repo_for_fix:
+        type: string
+        description: Single repo where the fix should land, or null if multi-repo fix required
+
+  triage_and_act:
+    depends_on:
+      [
+        investigate_code,
+        fetch_request_details,
+        fetch_sandbox_logs,
+        resolve_context,
+      ]
+    description: Synthesize findings into a report and dispatch fix if confidence is HIGH
+    prompt: |
+      Synthesize all findings into a triage report and take action if warranted.
+
+      ## All Findings
+
+      **Request:**
+      {{ fetch_request_details.request_summary }}
+
+      **Failed tasks:**
+      {{ fetch_request_details.failed_tasks }}
+
+      **Log analysis:**
+      {{ fetch_sandbox_logs.log_summary }}
+
+      **Failure point:**
+      {{ fetch_sandbox_logs.failure_point }}
+
+      **Code findings:**
+      {{ investigate_code.code_findings }}
+
+      **Root cause:**
+      {{ investigate_code.root_cause }}
+
+      **Confidence:** {{ investigate_code.confidence }}
+
+      **Target repo for fix:** {{ investigate_code.target_repo_for_fix }}
+
+      **Original context:**
+      {{ resolve_context.source_context }}
+
+      **Original Slack thread:** {{ slack_link | default("not provided") }}
+
+      ## Step 1: Write Triage Report
+
+      Write a markdown report to `.stored_answers/samurai-triage/{{ resolve_context.request_token }}/report.md`
+
+      Use this exact structure:
+
+      ```markdown
+      # SamurAI Triage Report: {{ resolve_context.request_token }}
+
+      **Generated:** [current timestamp]
+      **Confidence:** {{ investigate_code.confidence }}
+
+      ## Summary
+
+      [2-3 sentence gist: what was the request, what happened, what's the root cause]
+
+      ## Request Details
+
+      - **Request type:** [type]
+      - **Repository:** [repo]
+      - **Sandbox:** [sandbox name]
+      - **Status:** [overall status]
+      - **Total cost:** [cost]
+
+      ### Tasks
+      | Task Token | Type | State | Cost |
+      |-----------|------|-------|------|
+      | ... | ... | ... | ... |
+
+      ## Log Analysis
+
+      **Failure point:** [where execution failed, with timestamp]
+
+      ### Error Patterns
+      For each distinct error:
+      - **Pattern:** [error description]
+      - **Frequency:** [count]
+      - **Evidence:**
+        ```
+        [2-3 verbatim log excerpts with timestamps]
+        ```
+
+      ## Root Cause
+
+      **Confidence:** [HIGH/MEDIUM/LOW]
+
+      [Root cause statement with file:line references]
+
+      ### Contributing Factors
+      - [factor 1]
+      - [factor 2]
+
+      ### Code References
+      For each finding:
+      - **File:** [repo/path:line]
+      - **Issue:** [explanation]
+      - **Fix:** [suggestion]
+
+      ## Action Taken
+
+      [Whether a fix was dispatched, with task URL, OR why no fix was dispatched]
+
+      ## Recommendations
+
+      [Next steps — manual fixes needed, monitoring to watch, follow-up items]
+      ```
+
+      ## Step 2: Decide on Fix Dispatch
+
+      Apply this decision matrix:
+
+      | Confidence | Scope | Action |
+      |-----------|-------|--------|
+      | HIGH | Single repo | Dispatch fix |
+      | HIGH | Multi-repo | Report only — explain which repo to fix first |
+      | MEDIUM | Any | Report only — explain evidence and remaining ambiguity |
+      | LOW | Any | Report only — explain what's unclear |
+
+      ## Step 3: Dispatch Fix (if applicable)
+
+      If dispatching a fix, call `assign_work_to_samurai` with:
+
+      - **repo:** {{ investigate_code.target_repo_for_fix }}
+      - **prompt:** A focused fix prompt including:
+        - The root cause statement
+        - Specific file(s) and line(s) to change
+        - The exact fix from code_findings
+        - Constraints: minimal change, no refactoring, no cleanup beyond the fix
+        - PR title format: `fix(samurai): [concise description]`
+        - PR must include label: `samurai-triage`
+        - If the original Slack thread link was provided (not "not provided"), include it in the PR description as "Original request: [Slack thread]({{ slack_link }})" so reviewers can trace back to the conversation
+
+      ### Repo-Specific Fix Guidance
+
+      Include the appropriate guidance based on the target repo:
+
+      **ai-executor:**
+      - Python code — follow existing patterns in `src/faire_bot/`
+      - Async/await patterns must be preserved
+      - MCP tool definitions must maintain their schema contract
+      - Test with existing pytest suite
+
+      **backend:**
+      - Kotlin code in `appdash/`
+      - State machine transitions must be safe (no orphaned states)
+      - API changes must be backward-compatible
+      - Follow existing handler patterns
+
+      **frontend:**
+      - TypeScript/React in `packages/autobots/`
+      - Follow existing component and hook patterns
+      - Preserve type safety
+
+      **crafting-terraform:**
+      - HCL templates in `templates/`
+      - Template variables must match expected format
+      - Datadog agent config changes affect all sandboxes — be careful with blast radius
+      - Test with `terraform plan` before apply
+
+      ## Step 4: Update the Report
+
+      After dispatching (or deciding not to), update the report's "Action Taken" section
+      with the final decision and any task URL.
+
+      ## Output
+
+      Return:
+      - report_path: path to the written report
+      - gist: 2-3 sentence summary of what happened and what was done
+      - fix_dispatched: whether a fix was dispatched
+      - task_url: Samurai task URL if dispatched, else null
+      - confidence: the confidence level
+      - target_repository: repo where fix was dispatched (or would be needed)
+    enabled_mcps:
+      - samurai:assign_work_to_samurai
+    permission_mode: acceptEdits
+    outputs:
+      report_path:
+        type: string
+        description: Path to the written triage report
+      gist:
+        type: string
+        description: 2-3 sentence summary of findings and actions taken
+      fix_dispatched:
+        type: boolean
+        description: Whether a fix was dispatched via Samurai
+      task_url:
+        type: string
+        description: Samurai task URL if a fix was dispatched
+      confidence:
+        type: string
+        description: Confidence level of the root cause analysis
+      target_repository:
+        type: string
+        description: Repository where the fix was dispatched or is needed

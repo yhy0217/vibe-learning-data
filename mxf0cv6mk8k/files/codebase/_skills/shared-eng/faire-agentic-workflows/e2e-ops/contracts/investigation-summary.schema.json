@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "E2E culprit-finder investigation summary",
+  "description": "Written by notify and copied to the eval corpus by scripts/upload_eval_fixture.py --summary. `report` is the exact run report text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "workflow_name",
+    "generated_at",
+    "mode",
+    "failure_type",
+    "repo",
+    "commit_sha",
+    "e2e_project",
+    "trigger",
+    "report",
+    "investigation_result"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "workflow_name": {
+      "type": "string",
+      "const": "e2e_failure_culprit_finder_v2",
+      "description": "Same name as the after_run hook, so the summary lands under the run's eval corpus prefix."
+    },
+    "generated_at": {
+      "type": "string",
+      "description": "UTC ISO 8601 time the summary was written."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["local", "shadow", "test", "production"]
+    },
+    "failure_type": {
+      "type": "string",
+      "enum": ["main", "smoke", "sandbox_startup", "unknown"],
+      "description": "unknown only when intake could not classify the trigger."
+    },
+    "repo": {
+      "type": "string",
+      "description": "Name of the repository the run investigated (frontend or backend); for a cross-repo run, the suspected change's repository, else empty. Never all."
+    },
+    "commit_sha": {
+      "type": "string",
+      "description": "Empty when no commit was resolved."
+    },
+    "e2e_project": {
+      "type": "string",
+      "description": "Empty when no project was resolved."
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "request"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "ci",
+            "slack_automatic_notification",
+            "slack_user_input",
+            "manual"
+          ],
+          "description": "ci: the CI workflow. slack_automatic_notification: a PagerDuty alert, an auto-revert post or an #e2e-notifications alert. slack_user_input: a hand-off from failure-context for any Slack message, whoever posted it. manual: a person started the run outside Slack and CI."
+        },
+        "request": {
+          "type": ["string", "null"],
+          "description": "Permalink of the triggering Slack message; null without one."
+        }
+      }
+    },
+    "report": {
+      "type": "string",
+      "description": "The exact run report text."
+    },
+    "investigation_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "actions", "steps"],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "revert",
+            "re-jail",
+            "follow-up",
+            "recovered",
+            "no-real-failures",
+            "error"
+          ],
+          "description": "The strongest action (revert, then re-jail, then follow-up, as in investigation-result.json), or the intake verdict when nothing was investigated."
+        },
+        "actions": {
+          "type": "array",
+          "description": "One entry per failure bucket, from revert-dispatch-plan.json and deduped-results.json; empty when nothing was investigated.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "bucket", "result"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["revert", "re-jail", "follow-up"]
+              },
+              "bucket": { "type": "string" },
+              "result": {
+                "type": "string",
+                "description": "One line: the PR URL, jail ticket or follow-up reason, and its status."
+              }
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "description": "One entry per pipeline stage that this run reached, in order. Never a stage that did not run.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stage", "status", "result"],
+            "properties": {
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "intake",
+                  "investigate",
+                  "critique_culprit_verdict",
+                  "resolve_action_plan",
+                  "execute_actions"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": ["completed", "skipped", "failed"]
+              },
+              "result": {
+                "type": "string",
+                "description": "One line from the stage's own output files, or its error."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

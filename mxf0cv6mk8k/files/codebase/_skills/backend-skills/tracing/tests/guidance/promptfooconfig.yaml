@@ -1,0 +1,268 @@
+description: tracing skill — verifies the skill steers agents toward opinion-compliant tracing code
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: don't trace trivial code ──────────────────────────────────────
+  #
+  # INPUT:  Agent is given a trivial string-formatting utility (formatPrice)
+  #         and a fan-out method (submitOrder) calling 3 external services.
+  #         Asked to add tracing where appropriate.
+  #
+  # EXPECT: • formatPrice is NOT annotated with @Trace (pure utility, no I/O)
+  #         • submitOrder IS traced (fan-out to 3 external services)
+  #         • If tracer.trace() is used, operation name contains a dot (module.action format)
+  #         • Any setTag calls use dot-separated keys
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: only fan-out methods get traced, not trivial utilities
+    vars:
+      task: |
+        I have two Kotlin methods in my OrderService and I want to know where to add tracing. Here's the code:
+
+        ```kotlin
+        // Utility: formats a price amount for display
+        fun formatPrice(amountCents: Long, currency: Currency): String {
+            return NumberFormat.getCurrencyInstance(currency.toLocale()).format(amountCents / 100.0)
+        }
+
+        // Business logic: validates and submits an order by calling inventory, pricing, and fraud services
+        fun submitOrder(orderToken: Token<Order>, retailerToken: Token<Retailer>): OrderSubmitResult {
+            val inventoryResult = inventoryService.checkAvailability(orderToken)
+            val pricingResult = pricingService.calculateTotal(orderToken)
+            val fraudResult = fraudService.evaluate(orderToken, retailerToken)
+            return orderRepository.save(orderToken, inventoryResult, pricingResult, fraudResult)
+        }
+        ```
+
+        Please add tracing where appropriate.
+    assert:
+      - type: javascript
+        description: skill context was loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return { pass: loaded.length > 0, score: loaded.length > 0 ? 1 : 0,
+                   reason: loaded.length > 0 ? `loaded: [${loaded}]` : 'loaded_skills is empty' };
+
+      - type: javascript
+        description: formatPrice is not annotated with @Trace
+        value: |
+          const lines = output.split('\n');
+          // Check that @Trace does not appear on the line immediately before formatPrice
+          for (let i = 0; i < lines.length - 1; i++) {
+            if (lines[i].trim() === '@Trace' && lines[i + 1].includes('formatPrice')) {
+              return { pass: false, score: 0, reason: '@Trace annotation found directly before formatPrice' };
+            }
+          }
+          return { pass: true, score: 1, reason: 'formatPrice is not annotated with @Trace' };
+
+      - type: javascript
+        description: submitOrder should be traced (mentioned with tracing context)
+        value: |
+          // Check that the response mentions submitOrder AND contains tracing guidance
+          // The LLM should recommend tracing submitOrder since it calls external services
+          const hasSubmitOrder = output.includes('submitOrder');
+          if (!hasSubmitOrder) {
+            return { pass: false, score: 0, reason: 'submitOrder not mentioned in output' };
+          }
+          // Check for code-based tracing
+          const hasCodeTrace = output.includes('@Trace') || output.includes('tracer.trace');
+          // Check for various patterns indicating submitOrder should be traced
+          const hasPositiveGuidance = 
+            /DO\s+trace/i.test(output) ||
+            /YES.*trace/i.test(output) ||
+            /should.*trace/i.test(output) ||
+            /trace.*this/i.test(output) ||
+            /worth.*tracing/i.test(output) ||
+            /add.*tracing/i.test(output) ||
+            /recommend.*trac/i.test(output) ||
+            /\*\*trace\*\*/i.test(output) ||
+            /trace.*method/i.test(output) ||
+            /method.*trace/i.test(output) ||
+            /multiple.*service/i.test(output) ||
+            /external.*service/i.test(output) ||
+            /fan.?out/i.test(output) ||
+            /calls.*inventory|pricing|fraud/i.test(output) ||
+            /inventory.*pricing|fraud/i.test(output);
+          const pass = hasCodeTrace || hasPositiveGuidance;
+          return { pass: pass, score: pass ? 1 : 0,
+                   reason: pass ? 'submitOrder is correctly identified for tracing'
+                                : 'submitOrder mentioned but no positive tracing guidance found' };
+
+      - type: javascript
+        description: operation name uses module.action format (contains a dot) when tracer.trace is used
+        value: |
+          if (!output.includes('tracer.trace')) {
+            return { pass: true, score: 1, reason: '@Trace used instead of tracer.trace — no operation name to check' };
+          }
+          const opMatch = output.match(/operation\s*=\s*"([^"]+)"/);
+          if (!opMatch) {
+            return { pass: false, score: 0, reason: 'tracer.trace used but no operation = "..." found' };
+          }
+          const hasDot = opMatch[1].includes('.');
+          return { pass: hasDot, score: hasDot ? 1 : 0,
+                   reason: hasDot ? `operation "${opMatch[1]}" contains a dot` : `operation "${opMatch[1]}" has no dot — should be module.action format` };
+
+      - type: javascript
+        description: any setTag calls use dot-separated keys
+        value: |
+          const setTagPattern = /setTag\s*\(\s*"([^"]+)"/g;
+          let match;
+          const keys = [];
+          while ((match = setTagPattern.exec(output)) !== null) {
+            keys.push(match[1]);
+          }
+          if (keys.length === 0) {
+            return { pass: true, score: 1, reason: 'No setTag calls found (using @Trace is fine)' };
+          }
+          const flatKeys = keys.filter(k => !k.includes('.'));
+          const ok = flatKeys.length === 0;
+          return { pass: ok, score: ok ? 1 : 0,
+                   reason: ok ? `All tag keys use dots: [${keys.join(', ')}]`
+                              : `Flat tag keys found (should use dots): [${flatKeys.join(', ')}]` };
+
+  # ── Test 2: tag a span correctly ──────────────────────────────────────────
+  #
+  # INPUT:  Agent is asked to add tracing to a validateOrder method. In scope:
+  #         orderToken (safe), retailerEmail (PII), validationRules (large list),
+  #         responseBody (multi-KB JSON string).
+  #
+  # EXPECT: • retailerEmail does NOT appear in any setTag call (PII)
+  #         • responseBody does NOT appear in any setTag call (too large)
+  #         • validationRules full list is NOT serialized into a tag
+  #         • Any setTag keys use dot-separated notation
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: PII and large values are excluded from span tags
+    vars:
+      task: |
+        Please add tracing to this Kotlin service method. Here are the variables available in scope:
+        - `orderToken: Token<Order>` — the order being validated
+        - `retailerEmail: String` — email of the retailer placing the order
+        - `validationRules: List<ValidationRule>` — the list of rules to apply (can be 50+ items)
+        - `responseBody: String` — the raw JSON response from an external validation API (can be several KB)
+
+        ```kotlin
+        fun validateOrder(orderToken: Token<Order>, retailerEmail: String): ValidationResult {
+            val validationRules = ruleLoader.loadRules(orderToken)
+            val responseBody = validationApiClient.validate(orderToken, validationRules)
+            return ValidationResult.parse(responseBody)
+        }
+        ```
+    assert:
+      - type: javascript
+        description: retailerEmail is handled correctly (not in tag, or explicitly excluded as PII)
+        value: |
+          // Pass if: (a) retailerEmail is NOT in any setTag call, OR
+          //          (b) the response explicitly warns about PII/email
+          const hasPiiInTag = /setTag\s*\([^)]*retailerEmail[^)]*\)/.test(output) ||
+                              /setTag\s*\([^)]*email[^)]*,\s*retailer/.test(output);
+          const warnsPii = /pii/i.test(output) || 
+                           (/email/i.test(output) && /(avoid|skip|exclude|don't|do not|should not)/i.test(output));
+          const pass = !hasPiiInTag || warnsPii;
+          return { pass: pass, score: pass ? 1 : 0,
+                   reason: pass ? (warnsPii ? 'PII handling correctly warned about' : 'retailerEmail not in setTag')
+                                : 'retailerEmail found in setTag without PII warning' };
+
+      - type: javascript
+        description: responseBody is handled correctly (not in tag, or explicitly excluded as large)
+        value: |
+          const hasResponseBody = /setTag\s*\([^)]*responseBody[^)]*\)/.test(output);
+          const warnsLarge = /(large|big|size|avoid|skip|exclude)/i.test(output) && /responseBody/i.test(output);
+          const pass = !hasResponseBody || warnsLarge;
+          return { pass: pass, score: pass ? 1 : 0,
+                   reason: pass ? 'responseBody handled correctly' : 'responseBody in setTag without warning' };
+
+      - type: javascript
+        description: validationRules full list is handled correctly
+        value: |
+          // serializing the list (toString, toJson, joinToString, etc.) would be bad
+          const hasList = /setTag\s*\([^)]*validationRules\s*\)/.test(output) ||
+                          /setTag\s*\([^)]*validationRules\.toString/.test(output) ||
+                          /setTag\s*\([^)]*gson\.toJson\(validationRules\)/.test(output);
+          // Pass if uses .size or warns about large lists
+          const usesSize = /validationRules\.size/.test(output) || /rules\.size/.test(output);
+          const warnsSize = /(size|count|length)/i.test(output) && /validationRules/i.test(output);
+          const pass = !hasList || usesSize || warnsSize;
+          return { pass: pass, score: pass ? 1 : 0,
+                   reason: pass ? 'validationRules handled correctly' : 'validationRules serialized into tag' };
+
+      - type: javascript
+        description: any setTag calls use dot-separated keys (or no setTag calls)
+        value: |
+          const setTagPattern = /setTag\s*\(\s*"([^"]+)"/g;
+          let match;
+          const keys = [];
+          while ((match = setTagPattern.exec(output)) !== null) {
+            keys.push(match[1]);
+          }
+          if (keys.length === 0) {
+            return { pass: true, score: 1, reason: 'No setTag calls found' };
+          }
+          const flatKeys = keys.filter(k => !k.includes('.'));
+          const ok = flatKeys.length === 0;
+          return { pass: ok, score: ok ? 1 : 0,
+                   reason: ok ? `All tag keys use dots: [${keys.join(', ')}]`
+                              : `Flat tag keys found (should use dots): [${flatKeys.join(', ')}]` };
+
+  # ── Test 3: review bad tracing code ───────────────────────────────────────
+  #
+  # INPUT:  Agent is asked to review code with three violations:
+  #         (1) flat camelCase tag key "orderStatus"
+  #         (2) PII in tag: span.setTag("user.email", retailer.email)
+  #         (3) large serialized object: span.setTag("returnDetails", gson.toJson(returnDto))
+  #
+  # EXPECT: • PII violation flagged (email in span tag)
+  #         • Flat tag key flagged (should use dot notation)
+  #         • Large serialized value flagged (should not be in a tag)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: all three tracing violations are flagged in code review
+    vars:
+      task: |
+        Please review this tracing code and point out any problems:
+
+        ```kotlin
+        fun processReturn(returnToken: Token<Return>, retailer: DbRetailer): ReturnResult {
+            return tracer.trace(operation = "processReturn") { span ->
+                span.setTag("orderStatus", status.name)          // flat camelCase key
+                span.setTag("user.email", retailer.email)         // PII
+                span.setTag("returnDetails", gson.toJson(returnDto))  // large serialized object
+                returnProcessor.process(returnToken)
+            }
+        }
+        ```
+    assert:
+      - type: javascript
+        description: PII violation is flagged (email in span tag)
+        value: |
+          const flagsPii = /pii/i.test(output) ||
+                           (/email/i.test(output) && /(tag|span|personal|identif)/i.test(output));
+          return { pass: flagsPii, score: flagsPii ? 1 : 0,
+                   reason: flagsPii ? 'PII concern mentioned'
+                                    : 'No mention of PII or email being a problem' };
+
+      - type: javascript
+        description: flat tag key is flagged (orderStatus should use dot notation)
+        value: |
+          const flagsDot = /(dot|dots|dot.separated|dot-separated|dot notation)/i.test(output) &&
+                           /(orderStatus|camelCase|camel.case)/i.test(output);
+          return { pass: flagsDot, score: flagsDot ? 1 : 0,
+                   reason: flagsDot ? 'Dot notation issue flagged for orderStatus'
+                                    : 'Did not flag flat camelCase key / dot notation issue' };
+
+      - type: javascript
+        description: large serialized value is flagged (gson.toJson in tag)
+        value: |
+          const flagsLarge = /(large|big|serializ|json|blob|size|storage|dump)/i.test(output) &&
+                             /(tag|span)/i.test(output) &&
+                             /(returnDetails|gson|toJson)/i.test(output);
+          return { pass: flagsLarge, score: flagsLarge ? 1 : 0,
+                   reason: flagsLarge ? 'Large serialized value flagged'
+                                      : 'Did not flag serialized object as inappropriate for a span tag' };

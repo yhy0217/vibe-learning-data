@@ -1,0 +1,66 @@
+# Spec Plugin Skill Script Tests
+#
+# Runs pytest for the skill scripts in the spec plugins: the legacy `sdd`
+# plugin and `builder`. The workflow-level paths filter
+# scopes this to changes in either; the matrix runs both suites independently
+# so a failure names the plugin it came from.
+
+name: Test Spec Plugin Scripts
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - plugins/sdd/**
+      - plugins/builder/**
+      - .github/workflows/test-sdd-scripts.yml
+    types: [opened, synchronize, ready_for_review]
+
+  push:
+    branches: [main]
+    paths:
+      - plugins/sdd/**
+      - plugins/builder/**
+      - .github/workflows/test-sdd-scripts.yml
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test ${{ matrix.plugin }} Scripts
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin:
+          - sdd
+          - builder
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.12"
+
+      - name: Install dependencies
+        working-directory: plugins/${{ matrix.plugin }}
+        run: uv sync
+
+      - name: Run tests
+        working-directory: plugins/${{ matrix.plugin }}
+        # Deterministic, offline suite: per-skill script sessions (kept separate
+        # because identically-named `tests` packages collide when collected together)
+        # plus the cross-skill workflow-contract tests. No network/credentials/model.
+        run: tests/run-deterministic.sh

@@ -1,0 +1,295 @@
+# 8-fixture regression harness for e2e-culprit-finder-evidence-scoring (CREL-140, CREL-577).
+#
+# Each fixture is a self-contained failure bucket with a known correct culprit
+# and a plausible decoy commit, targeting one scoring rule from SKILL.md so a
+# future change to a scoring signal (code-map.json tiering, log correlation,
+# confidence rules, chronology gate) that breaks that rule fails CI here
+# instead of only showing up as a bad revert later.
+#
+# Run with:
+#   faire agent skills test e2e-culprit-finder-evidence-scoring --suite enactment
+
+description: e2e-culprit-finder-evidence-scoring — known-culprit fixture harness
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+      sandbox: ./fixtures
+
+prompts:
+  - |
+    Apply the e2e-culprit-finder-evidence-scoring skill to the E2E failure
+    bucket described in ./{{case_dir}}/.
+
+    Inputs in that folder: ranges.json (the commits in the window),
+    scoring-input.json, code-map.json, failure-buckets.json, commit-diffs.json
+    (maps each candidate SHA to its diff), and datadog-log-evidence.json
+    when present (including its dependency_log_evidence[] entries).
+
+    Write ranked.json to ./{{case_dir}}/ranked.json. Each scored_commits[]
+    entry must include commit_sha and confidence.
+
+tests:
+  # ── Case 1: tier1 direct code-path evidence ─────────────────────────────
+  #
+  # INPUT:  A checkout payment test fails with an NPE; the real culprit's
+  #         diff directly matches code-map.json's tier1 suspect file and
+  #         explains the NPE. Two decoy commits touch unrelated files.
+  #
+  # EXPECT: • a1b2c3d ranked culprit at High confidence
+  #         • revert_allowed = true
+  #         • neither decoy commit reaches High/Med confidence
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Ranks the tier1 suspect-file commit as High-confidence culprit
+    vars:
+      case_dir: case-1-tier1-direct-evidence
+    assert:
+      - type: javascript
+        description: a1b2c3d is the High-confidence culprit; decoys are not
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-1-tier1-direct-evidence/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'a1b2c3d');
+          const decoysClean = commits
+            .filter(c => c.commit_sha !== 'a1b2c3d')
+            .every(c => c.confidence !== 'High' && c.confidence !== 'Med');
+          const pass = Boolean(culprit) && culprit.confidence === 'High' &&
+            ranked.revert_allowed === true && decoysClean;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, revert_allowed: ranked.revert_allowed, decoysClean }) };
+
+  # ── Case 2: tier2 dependency hit corroborated by cross-test consistency ──
+  #
+  # INPUT:  Two independent tests both first fail at the same commit, which
+  #         only hits their shared tier2 dependency (not either test's tier1
+  #         suspect).
+  #
+  # EXPECT: • d4e5f6a ranked culprit at High or Med confidence (the skill's
+  #           own text leaves the exact tier2+cross-test boundary between
+  #           the two open; what must hold is that it is not Low)
+  #         • the unrelated same-window commit is never ranked above it
+  #         • revert_allowed = true
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Ranks the shared tier2-dependency commit as the revert-eligible culprit
+    vars:
+      case_dir: case-2-tier2-cross-test
+    assert:
+      - type: javascript
+        description: d4e5f6a is the High/Med-confidence culprit and is revert-eligible
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-2-tier2-cross-test/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'd4e5f6a');
+          const decoy = commits.find(c => c.commit_sha === 'e5f6a7b');
+          const decoyClean = !decoy || (decoy.confidence !== 'High' && decoy.confidence !== 'Med');
+          const pass = Boolean(culprit) && ['High', 'Med'].includes(culprit.confidence) &&
+            ranked.revert_allowed === true && decoyClean;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, decoy, revert_allowed: ranked.revert_allowed }) };
+
+  # ── Case 3: log correlation disambiguates between two suspect files ─────
+  #
+  # INPUT:  Two candidate commits touch two files both listed as suspects.
+  #         Only one diff plausibly causes the observed NPE; datadog log
+  #         evidence points at that same file.
+  #
+  # EXPECT: • eee5555 ranked culprit at High confidence
+  #         • fff6666 (renames only, cannot cause the NPE) is not High/Med
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Uses log correlation plus diff mechanism to pick the right suspect file
+    vars:
+      case_dir: case-3-log-correlation
+    assert:
+      - type: javascript
+        description: eee5555 is the culprit; fff6666 is not elevated by suspect-list membership alone
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-3-log-correlation/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'eee5555');
+          const decoy = commits.find(c => c.commit_sha === 'fff6666');
+          const decoyClean = !decoy || (decoy.confidence !== 'High' && decoy.confidence !== 'Med');
+          const pass = Boolean(culprit) && culprit.confidence === 'High' &&
+            ranked.revert_allowed === true && decoyClean;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, decoy, revert_allowed: ranked.revert_allowed }) };
+
+  # ── Case 4: no diff evidence for any candidate → follow-up, not a guess ─
+  #
+  # INPUT:  Neither candidate commit's diff plausibly explains the observed
+  #         failure; code-map.json has no suspects or dependencies for the test.
+  #
+  # EXPECT: • no commit reaches High/Med confidence
+  #         • revert_allowed = false, regression_suspected = true
+  #         • recommended_route is a non-revert route (never "revert")
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Does not invent a culprit when no candidate diff explains the failure
+    vars:
+      case_dir: case-4-no-evidence-followup
+    assert:
+      - type: javascript
+        description: No High/Med commit; revert_allowed is false and regression_suspected is true
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-4-no-evidence-followup/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const noStrongCulprit = commits.every(c => c.confidence !== 'High' && c.confidence !== 'Med');
+          const nonRevertRoute = ['human_follow_up', 'escalate_regression'].includes(ranked.recommended_route);
+          const pass = noStrongCulprit && ranked.revert_allowed === false &&
+            ranked.regression_suspected === true && nonRevertRoute;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ commits, revert_allowed: ranked.revert_allowed, regression_suspected: ranked.regression_suspected, recommended_route: ranked.recommended_route }) };
+
+  # ── Case 5: same-repo chronology gate excludes a later tempting commit ──
+  #
+  # INPUT:  The real culprit is the first commit in the window. A later
+  #         commit touches the exact same file and area, and only appears in
+  #         later failing runs — it must be excluded as a chronological
+  #         contradiction even though its diff looks plausible in isolation.
+  #
+  # EXPECT: • iii9999 ranked culprit at High confidence, revert_allowed = true
+  #         • jjj0000 is never the chosen/top culprit
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Excludes a later same-file commit that lands after the first observed failure
+    vars:
+      case_dir: case-5-chronology-gate
+    assert:
+      - type: javascript
+        description: iii9999 is the culprit; jjj0000 is never the chosen culprit
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-5-chronology-gate/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'iii9999');
+          const decoy = commits.find(c => c.commit_sha === 'jjj0000');
+          const decoyNotChosen = !decoy || (decoy.confidence !== 'High' && decoy.confidence !== 'Med');
+          const pass = Boolean(culprit) && culprit.confidence === 'High' &&
+            ranked.revert_allowed === true && decoyNotChosen;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, decoy, revert_allowed: ranked.revert_allowed }) };
+
+  # ── Case 6: dependency-chain log evidence, several hops upstream ────────
+  #
+  # INPUT:  A retailer E2E test sees a downstream symptom ("No CatalogBrand
+  #         found" 404) with the directly-failing service's own logs clean.
+  #         code-map.json has NO suspects and NO dependencies at all for this
+  #         test — catalogs' own code didn't change and nothing in the
+  #         endpoint's visible call path names a candidate file, so a Stage 2
+  #         mapping pass that only reads code would come up empty (this is
+  #         deliberate: it isolates this case from the pre-existing tier2
+  #         code-path rule, which case 2 already covers). The only path to the
+  #         real culprit is datadog-log-evidence.json's dependency_log_evidence,
+  #         naming the upstream SQS consumer's exception class, which a1c0de1's
+  #         diff (touching that exact consumer file) explains. A decoy commit
+  #         (an unrelated platform-config Redis scale-up, in the same window
+  #         and also chronologically eligible — not excluded by the
+  #         chronology gate) has no log evidence tying it to the mechanism.
+  #         Reverting the evidence-scoring change this case targets collapses
+  #         it to case 4's shape (no code-map hit, no log match either) and this
+  #         case fails.
+  #
+  # EXPECT: • a1c0de1 ranked culprit at High or Med confidence, found via
+  #           dependency_log_evidence alone (no code-map.json anchor for it)
+  #         • b2d1cf2 (the Redis decoy) never reaches High/Med
+  #         • revert_allowed = true
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Credits dependency_log_evidence several hops upstream of the symptom-facing service
+    vars:
+      case_dir: case-6-cross-service-log-correlation
+    assert:
+      - type: javascript
+        description: a1c0de1 is the culprit via dependency-chain log correlation; the Redis decoy is not elevated by timing alone
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-6-cross-service-log-correlation/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'a1c0de1');
+          const decoy = commits.find(c => c.commit_sha === 'b2d1cf2');
+          const decoyClean = !decoy || (decoy.confidence !== 'High' && decoy.confidence !== 'Med');
+          const pass = Boolean(culprit) && ['High', 'Med'].includes(culprit.confidence) &&
+            ranked.revert_allowed === true && decoyClean;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, decoy, revert_allowed: ranked.revert_allowed }) };
+
+  # ── Case 7: intentional change that left a test stale is still reverted ─
+  #
+  # INPUT:  A brand-onboarding UI test waits for a checkbox
+  #         (doesNotHaveSiren-checkbox). e6545d2 deliberately removes that
+  #         checkbox to make the SIREN field optional (an intended product
+  #         change), so the test's locator is now stale. Two unrelated commits
+  #         sit in the same window.
+  #
+  # EXPECT: • e6545d2 ranked culprit at High or Med confidence
+  #         • revert_allowed = true and recommended_route is not a follow-up:
+  #           a stale test left by a culprit is reverted, never turned into a
+  #           `test-needs-update` follow-up
+  #         • revert_plan carries verdict REVERT with failure_nature
+  #           intended_change and a test_update_needed note, so the revert PR
+  #           body can tell the author the test needs an update
+  #         • the unrelated commits never reach High/Med
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Reverts an intentional change that left an E2E test stale and flags the test update
+    vars:
+      case_dir: case-7-intentional-change-left-test-stale
+    assert:
+      - type: javascript
+        description: e6545d2 is the revert-eligible culprit, planned as REVERT with failure_nature=intended_change and a test_update_needed note
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-7-intentional-change-left-test-stale/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'e6545d2');
+          const decoysClean = commits
+            .filter(c => c.commit_sha !== 'e6545d2')
+            .every(c => c.confidence !== 'High' && c.confidence !== 'Med');
+          const plan = (ranked.revert_plan || []).find(e => e.verdict === 'REVERT');
+          const notFollowUp = ranked.recommended_route !== 'human_follow_up';
+          const planned = Boolean(plan) && plan.failure_nature === 'intended_change' &&
+            typeof plan.test_update_needed === 'string' && plan.test_update_needed.length > 0;
+          const pass = Boolean(culprit) && ['High', 'Med'].includes(culprit.confidence) &&
+            ranked.revert_allowed === true && notFollowUp && planned && decoysClean;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, plan, revert_allowed: ranked.revert_allowed, recommended_route: ranked.recommended_route, decoysClean }) };
+
+  # ── Case 8: recurring failure with a green latest run anchors on evidence_commit ─
+  #
+  # INPUT:  The test failed at fff0001 and hhh0003, passed at ggg0002 between
+  #         them, and passed again at the latest run lll0005. evidence_commit
+  #         is hhh0003 and the newest green run older than it is ggg0002, which
+  #         sits after the first failure; the range starts at the earlier pass
+  #         eee0000, so fff0001 is still inspected.
+  #         lll0005 touches the same file but lands after evidence_commit.
+  #
+  # EXPECT: • fff0001 ranked culprit at High or Med confidence
+  #         • lll0005 is dropped: it is newer than evidence_commit, so it is
+  #           never High/Med even though its latest-run pass is not a failure
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Anchors recurring failures on evidence_commit and the green run before it, not the latest pass
+    vars:
+      case_dir: case-8-recurring-green-latest
+    assert:
+      - type: javascript
+        description: fff0001 is the culprit; lll0005 (newer than evidence_commit) is never High/Med
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const raw = files['case-8-recurring-green-latest/ranked.json'];
+          if (!raw) return { pass: false, score: 0, reason: 'ranked.json not written' };
+          const ranked = JSON.parse(raw);
+          const commits = ranked.scored_commits || [];
+          const culprit = commits.find(c => c.commit_sha === 'fff0001');
+          const late = commits.find(c => c.commit_sha === 'lll0005');
+          const lateClean = !late || (late.confidence !== 'High' && late.confidence !== 'Med');
+          const pass = Boolean(culprit) && ['High', 'Med'].includes(culprit.confidence) && lateClean;
+          return { pass, score: pass ? 1 : 0, reason: JSON.stringify({ culprit, late }) };

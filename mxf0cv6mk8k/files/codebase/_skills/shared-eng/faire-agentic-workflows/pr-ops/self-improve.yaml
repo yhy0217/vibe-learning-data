@@ -1,0 +1,139 @@
+name: Self-Improve Agent
+agent_name: self_improve
+description: |
+  Applies session-reflect skill outputs as skill updates in the repository.
+  Takes structured learnings (drafted new or updated SKILL.md content),
+  validates them, and writes the file changes. Stages with git add only —
+  does not commit or create PRs (Samurai handles that).
+author: AI Team
+tags: [skills, continual-learning, self-improve]
+
+input_schema:
+  type: object
+  properties:
+    learnings:
+      type: string
+      description: |
+        Structured output from the session-reflect skill. Contains a list of
+        proposed changes, each with: target skill path, whether it's a new
+        skill or an update, the full drafted SKILL.md content, and a summary
+        table of learnings with categories and paraphrased signals.
+    repo:
+      type: string
+      description: Repository to apply skill updates to (e.g., shared-eng)
+      default: shared-eng
+  required: [learnings]
+
+defaults:
+  system_prompt: |
+    You are a senior engineer applying skill updates to a repository. You receive
+    structured learnings from the session-reflect skill and your job is to write
+    the file changes and stage them.
+
+    Rules:
+    1. Apply each proposed change exactly as drafted — do not editorialize or rewrite
+    2. For skill updates: edit the existing SKILL.md at the specified path
+    3. For new skills: create the directory and SKILL.md at the specified path
+    4. If a proposed change conflicts with existing content, skip it and explain why
+    5. If changes touch files under plugins/, bump the plugin version in both manifests
+       and matching marketplace entries
+    6. Stage all changes with git add — do NOT commit
+  model: sonnet
+  permission_mode: acceptEdits
+  parallel: false
+
+operations:
+  validate_learnings:
+    description: Parse and validate the structured learnings input
+    prompt: |
+      Parse the structured learnings input:
+
+      {{ learnings }}
+
+      For each proposed change, extract:
+      - target_path: the skill directory path (e.g., skills/my-skill/SKILL.md)
+      - change_type: "new" or "update"
+      - drafted_content: the full SKILL.md content to write or the specific additions for updates
+
+      Validate:
+      1. Every target_path is a plausible skill location (under skills/ or plugins/*/skills/)
+      2. Every drafted_content is valid SKILL.md with proper YAML frontmatter
+      3. No proposed change contains raw transcript quotes or sensitive content
+
+      If validation fails for any change, flag it and exclude it from the apply step.
+
+      Write the validated changes to .stored_answers/self-improve/validated_changes.yaml:
+      ```yaml
+      changes:
+        - target_path: "<path>"
+          change_type: "new|update"
+          drafted_content: |
+            <full content>
+      excluded:
+        - target_path: "<path>"
+          reason: "<why it was excluded>"
+      ```
+    permission_mode: plan
+    outputs:
+      change_count:
+        type: integer
+        description: Number of validated changes to apply
+      excluded_count:
+        type: integer
+        description: Number of changes excluded due to validation failures
+
+  apply_changes:
+    description: Apply each validated change and stage with git add
+    depends_on: [validate_learnings]
+    when: validate_learnings.change_count|int > 0
+    prompt: |
+      Read .stored_answers/self-improve/validated_changes.yaml.
+
+      For each entry in the `changes` list:
+
+      **If change_type is "new":**
+      - Create the directory if it does not exist: `mkdir -p $(dirname <target_path>)`
+      - Write the drafted_content to <target_path> using the Write tool
+
+      **If change_type is "update":**
+      - Read the existing file at <target_path>
+      - Apply the drafted additions — insert new rules near related existing content
+
+      If a target file doesn't exist for an "update" change, skip it and note the error.
+
+      If any changed files are under a `plugins/<name>/` directory, bump the version:
+      - Increment `version` (patch for edits, minor for new skills) in both
+        `plugins/<name>/.claude-plugin/plugin.json` and `plugins/<name>/.cursor-plugin/plugin.json`
+      - Update the matching entry in `.claude-plugin/marketplace.json` and `.cursor-plugin/marketplace.json`
+
+      Stage all changes: `git add -A`
+
+      Do NOT commit. Do NOT push. Do NOT create a PR.
+    permission_mode: acceptEdits
+    outputs:
+      applied_count:
+        type: integer
+        description: Number of changes successfully applied and staged
+      skipped_count:
+        type: integer
+        description: Number of changes skipped due to errors
+
+  summary:
+    description: Summarize what was applied
+    depends_on:
+      - validate_learnings
+      - apply_changes?
+    prompt: |
+      Generate a summary of the self-improve run.
+
+      Results:
+      - Validated: {{ validate_learnings.change_count|default(0) }} changes
+      - Excluded: {{ validate_learnings.excluded_count|default(0) }} changes
+      - Applied: {{ apply_changes.applied_count|default(0) }} changes
+      - Skipped: {{ apply_changes.skipped_count|default(0) }} changes
+
+      Write a summary to .stored_answers/self-improve/summary.yaml and display it.
+    outputs:
+      applied_count:
+        type: integer
+        description: Total changes applied and staged

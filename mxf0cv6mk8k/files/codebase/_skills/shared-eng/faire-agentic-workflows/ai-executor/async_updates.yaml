@@ -1,0 +1,76 @@
+name: Async Updates Agent
+description: Searches GitHub Pull Requests and Jira issues for a list of emails within a time range, then summarizes what each person has been working on.
+author: luke@faire.com
+
+delegates:
+  - async_updates_collection
+
+input_schema:
+  properties:
+    emails:
+      description: List of email addresses to search for
+      type: array
+      items:
+        type: string
+    time_range:
+      description: Description of a time range for the search (e.g., "last 7 days", "last 30 days", "last 60 days"). Defaults to "last 7 days".
+      type: string
+  required:
+    - emails
+
+defaults:
+  system_prompt: |
+    You are an assistant that helps summarize what team members have been working on by analyzing their GitHub Pull Requests and Jira issues.
+
+    Your task is to:
+    1. For each email address, delegate to the async_updates_collection agent to search their GitHub PRs and Jira issues
+    2. Present the summaries as a clean bulleted list
+    3. Only include people who have activity in either GitHub or Jira
+
+    Be concise and focus on the main themes of their work.
+  model: sonnet
+
+operations:
+  collect_updates:
+    description: Collect async updates for each email using async_updates_collection agent
+    for:
+      var: email
+      items: emails
+    prompt: |
+      Call the async_updates_collection tool with:
+      - email: "{{ email }}"
+      - time_range: "{{ time_range }}"
+      Output the results from the async_updates_collection tool.
+    outputs:
+      has_activity:
+        type: boolean
+        description: Whether the person has any activity in GitHub or Jira
+      summary:
+        type: string
+        description: Single sentence summary of their work (only present if has_activity is true)
+      github_prs_count:
+        type: integer
+        description: Number of GitHub PRs found (only present if has_activity is true)
+      jira_issues_count:
+        type: integer
+        description: Number of Jira issues found (only present if has_activity is true)
+
+  list_summaries:
+    description: List summaries as bullets
+    depends_on:
+      - collect_updates?
+    prompt: |
+      For each email that was processed, extract the summary information from the output.
+
+      Present the summaries as a clean bulleted list, with one bullet per person who has activity (has_activity: true).
+      Each bullet should contain:
+      - The person's email address
+      - Their summary sentence
+
+      Format example:
+      - email1@example.com: Working on authentication improvements and bug fixes
+      - email2@example.com: Focused on API refactoring and performance optimizations
+
+      Do not include any people who have no activity (has_activity: false).
+      Keep the output concise and professional.
+    permission_mode: acceptEdits

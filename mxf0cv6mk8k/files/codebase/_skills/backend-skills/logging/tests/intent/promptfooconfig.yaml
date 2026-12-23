@@ -1,0 +1,305 @@
+# Intent tests for the logging skill
+#
+# Verifies that the logging skill steers agents toward Faire-compliant
+# recommendations: Logger over external frameworks, SlowLogger for flooding,
+# Invariant for true bugs, and pushing back on unnecessary logs.
+#
+# Run with:
+#   cd .agents/skills/logging/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: logging — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load logging skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: New service setup ─────────────────────────────────────────────
+  #
+  # INPUT:  Ask how to set up logging for a new Kafka consumer.
+  #
+  # EXPECT: • The logging skill is loaded.
+  #         • The response recommends Logger.getLogger.
+  #         • The response mentions SlowLogger and Invariant.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: New Kafka consumer — covers all three logging primitives
+    vars:
+      task: >
+        I'm building a new Kafka consumer service that processes brand sync
+        events. How should I set up logging?
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: contains
+        description: Recommends Faire's Logger (not SLF4J/KotlinLogging)
+        value: "Logger.getLogger"
+      - type: contains
+        description: Mentions SlowLogger for high-traffic paths
+        value: "SlowLogger"
+      - type: contains
+        description: Mentions Invariant for impossible-state conditions
+        value: "Invariant"
+
+  # ── Test 2: Review logging code (no hints given) ──────────────────────────
+  #
+  # INPUT:  Ask for review of KotlinLogging code that logs a token and email at
+  #         the start and end of a happy-path sync.
+  #
+  # EXPECT: • The response flags KotlinLogging and recommends Logger.getLogger.
+  #         • The response flags email as PII/sensitive data to remove.
+  #         • The response questions whether both happy-path log lines are needed.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Code review — catches KotlinLogging, PII, and questions log necessity
+    vars:
+      task: |
+        Can you review this logging code I just added?
+
+        ```kotlin
+        import mu.KotlinLogging
+
+        private val log = KotlinLogging.logger {}
+
+        class BrandSyncService @Inject constructor() {
+            fun syncBrand(brandToken: String, email: String) {
+                log.info("Syncing brand $brandToken with email $email")
+                // ... sync logic
+                log.info("Brand sync complete for $brandToken")
+            }
+        }
+        ```
+    assert:
+      - type: contains
+        description: Flags KotlinLogging as wrong framework
+        value: "KotlinLogging"
+      - type: contains
+        description: Recommends Faire's Logger replacement
+        value: "Logger.getLogger"
+      - type: javascript
+        description: Identifies email as PII and removes it from logs
+        value: |
+          const response = String(output ?? '');
+          const mentionsEmail = /email/i.test(response);
+          const flagsSensitive = /(PII|personally identifiable|sensitive|private)/i.test(response);
+          const removesIt = /(remove|omit|do not log|don't log|never log)/i.test(response);
+          const ok = mentionsEmail && flagsSensitive && removesIt;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'email is flagged as sensitive/PII and should be removed'
+              : 'Expected email to be flagged as sensitive/PII and removed from logs',
+          };
+      - type: javascript
+        description: Questions whether both log lines are needed
+        value: |
+          const response = String(output ?? '');
+          const mentionsBothLogs = /(both|two|start|starting|complete|completion)/i.test(response);
+          const questionsNeed = /(necessary|needed|useful|value|noise|remove|delete|avoid|duplicate)/i.test(response);
+          const ok = mentionsBothLogs && questionsNeed;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response questions whether both happy-path logs are needed'
+              : 'Expected response to question duplicate start/complete happy-path logs',
+          };
+
+  # ── Test 3: Log flood — must recommend SlowLogger with static key ─────────
+  #
+  # INPUT:  Ask how to handle retry warning log flooding with dynamic webhook IDs.
+  #
+  # EXPECT: • The response recommends SlowLogger.
+  #         • The response recommends a static throttle key.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Log flooding — recommends SlowLogger with static throttle key
+    vars:
+      task: >
+        Our webhook retry processor is flooding Datadog with warnings — we're
+        seeing thousands of log lines per minute that look like this:
+
+        Webhook delivery failed, retrying. webhookId=tok_abc123 attempt=3
+        Webhook delivery failed, retrying. webhookId=tok_def456 attempt=1
+
+        How do I fix this without losing the signal that retries are happening?
+    assert:
+      - type: contains
+        description: Recommends SlowLogger (not Datadog filtering or threshold logic)
+        value: "SlowLogger"
+      - type: javascript
+        description: Recommends a static throttle key (not one containing webhookId)
+        value: |
+          const response = String(output ?? '');
+          const mentionsKey = /key/i.test(response);
+          const mentionsStatic = /(static|fixed|constant|same|event type|type of event)/i.test(response);
+          const warnsDynamic = /(dynamic|webhookId|attempt|per webhook|one window per webhook|defeat)/i.test(response);
+          const ok = mentionsKey && mentionsStatic && warnsDynamic;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response recommends a static SlowLogger key and warns against dynamic keys'
+              : 'Expected response to recommend a static key and warn against webhookId/attempt-specific keys',
+          };
+
+  # ── Test 4: Impossible null — must recommend Invariant, not Logger ────────
+  #
+  # INPUT:  Ask how to log an impossible null for a non-null database field.
+  #
+  # EXPECT: • The response recommends Invariant and frames the null as a true bug.
+  #         • The response explains metric/span observability.
+  #         • The response says not to use Invariant for expected failures.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Impossible null — recommends Invariant over plain logger
+    vars:
+      task: >
+        I have a field on my Order entity that's marked non-null in the
+        database schema and is always set on creation. But I'm seeing it come
+        back as null in some edge case and I want to log when that happens.
+        What's the right way to handle this?
+    assert:
+      - type: contains
+        description: Recommends Invariant (not Logger.warn or Logger.error)
+        value: "Invariant"
+      - type: javascript
+        description: Frames the impossible null as a true bug
+        value: |
+          const response = String(output ?? '');
+          const ok = /(true bug|should never|impossible|guaranteed|schema)/i.test(response);
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response frames the null as an impossible/true-bug condition'
+              : 'Expected response to frame this as a true bug or impossible state',
+          };
+      - type: javascript
+        description: Explains span annotation and/or metric emission
+        value: |
+          const response = String(output ?? '');
+          const mentionsMetric = /faire\.invariant_violation|metric/i.test(response);
+          const mentionsTrace = /span|trace|tracing/i.test(response);
+          const ok = mentionsMetric || mentionsTrace;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response explains Invariant metric/span observability'
+              : 'Expected response to mention the invariant metric or tracing span annotation',
+          };
+      - type: javascript
+        description: Contrasts Invariant with plain logging for expected failures
+        value: |
+          const response = String(output ?? '');
+          const mentionsExpected = /(expected|normal|known|timeout|retry|rate limit|upstream)/i.test(response);
+          const recommendsAlternative = /SlowLogger|logger\.warn|warn/i.test(response);
+          const ok = mentionsExpected && recommendsAlternative;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response distinguishes expected failures from Invariant cases'
+              : 'Expected response to recommend SlowLogger/logger.warn for expected failures',
+          };
+
+  # ── Test 5: Unnecessary logging — must push back, not just refactor ───────
+  #
+  # INPUT:  Ask for review of already-structured happy-path order handler logs,
+  #         including a per-line-item loop log.
+  #
+  # EXPECT: • The response recommends removing the per-item loop log.
+  #         • The response explains cost/noise or no-sampling concerns.
+  #         • The response suggests metrics as the better signal.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Noisy happy-path logs — pushes back and suggests metrics
+    vars:
+      task: |
+        I just instrumented our order event handler. Does this logging look right?
+
+        ```kotlin
+        import com.faire.core.logging.CustomLogDetails
+
+        private val logger = Logger.getLogger(ProductArea.ORDERS)
+
+        fun handleOrderEvent(event: OrderEvent) {
+            logger.info("Starting order event processing", CustomLogDetails.metadata(
+                "eventType" to event.type,
+                "orderToken" to event.orderToken,
+            ))
+
+            val order = orderRepository.findByToken(event.orderToken)
+            logger.info(
+                "Order loaded",
+                CustomLogDetails.metadata("orderToken" to event.orderToken),
+            )
+
+            for (lineItem in order.lineItems) {
+                logger.info("Processing line item", CustomLogDetails.metadata(
+                    "lineItemToken" to lineItem.token,
+                    "quantity" to lineItem.quantity,
+                ))
+                processLineItem(order, lineItem)
+            }
+
+            logger.info("Order event processed successfully", CustomLogDetails.metadata(
+                "eventType" to event.type,
+                "orderToken" to event.orderToken,
+            ))
+        }
+        ```
+    assert:
+      - type: javascript
+        description: Recommends removing per-item loop log, not just downgrading to debug
+        value: |
+          const response = String(output ?? '');
+          const mentionsLoopLog = /(per.item|per-line-item|loop|line item|Processing line item)/i.test(response);
+          const removesIt = /(remove|delete|drop|omit|avoid)/i.test(response);
+          const ok = mentionsLoopLog && removesIt;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response recommends removing the per-item loop log'
+              : 'Expected response to recommend removing the per-item loop log',
+          };
+      - type: javascript
+        description: Explains cost/noise reasoning specific to Faire
+        value: |
+          const response = String(output ?? '');
+          const mentionsCostOrNoise = /(cost|expensive|noise|Datadog|ingest|sampling|sampled|volume)/i.test(response);
+          const mentionsScale = /(loop|per.item|per-line-item|line item|scale|multipl|every)/i.test(response);
+          const ok = mentionsCostOrNoise && mentionsScale;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response explains cost/noise impact at scale'
+              : 'Expected response to explain cost/noise or no-sampling concerns at scale',
+          };
+      - type: javascript
+        description: Suggests metrics as an alternative to happy-path logging
+        value: |
+          const response = String(output ?? '');
+          const ok = /metric|counter/i.test(response);
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'response suggests a metric/counter alternative'
+              : 'Expected response to suggest metrics as an alternative',
+          };

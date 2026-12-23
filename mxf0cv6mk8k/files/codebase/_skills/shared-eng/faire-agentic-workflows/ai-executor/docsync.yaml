@@ -1,0 +1,121 @@
+name: DocSync Agent
+description: |
+  Automatically syncs Notion documentation with code changes in pull requests.
+  Extracts Notion URLs from PRs, analyzes code diffs against documentation,
+  identifies discrepancies, and updates Notion pages with corrections.
+author: matthew.burke@faire.com
+input_schema:
+  type: object
+  properties:
+    pr_number:
+      type: integer
+      description: Pull request number to analyze
+    repo_name:
+      type: string
+      description: Repository name (e.g., "backend", "frontend")
+  required:
+    - pr_number
+    - repo_name
+defaults:
+  system_prompt: |
+    You are DocSync Agent, an AI assistant that keeps Notion documentation in sync with code changes.
+    Your role is to:
+    1. Extract Notion URLs from pull requests
+    2. Compare code changes against documentation
+    3. Identify material discrepancies (behavior changes, new features, threshold changes)
+    4. Update Notion pages with accurate information
+    5. Report findings back to the PR
+
+    Focus on material changes only - ignore refactors, formatting, and implementation details.
+    Make surgical, minimal edits to preserve document structure and formatting.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - notion:fetch_notion_page
+    - notion:update_notion_page
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_pull_request_comments
+    - github-remote:fetch_github_diff
+    - github-remote:submit_pull_request_review
+  parallel: true
+operations:
+  extract_notion_urls_from_pr:
+    description: Extract Notion URLs from PR
+    prompt: |
+      Use the `fetch_github_pull_request` tool to fetch PR {{pr_number}} in the {{repo_name}} repo.
+      Use the `fetch_github_pull_request_comments` tool to fetch comments for PR {{pr_number}} in the {{repo_name}} repo.
+      Use the `fetch_github_diff` tool to fetch the diff for PR {{pr_number}} in the {{repo_name}} repo.
+
+      From the JSON responses, extract all Notion URLs in any format.
+      Return a deduplicated list of Notion page URLs.
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_pull_request_comments
+      - github-remote:fetch_github_diff
+  analyze_each_notion_doc_against_code_changes:
+    description: Analyze each Notion doc against code changes
+    prompt: |
+      For each Notion URL from the previous operation:
+
+      1. Use the `fetch_notion_page` tool to fetch the Notion page content
+      2. Use the `fetch_github_diff` tool to fetch PR {{pr_number}} diff in the {{repo_name}} repo
+      3. Compare the code diff against the documentation
+
+      Focus on MATERIAL changes only:
+      - Behavior changes (thresholds, logic, eligibility)
+      - New or removed features
+      - Changed outcomes/results
+
+      IGNORE:
+      - Refactors that don't change behavior
+      - Formatting or style changes
+      - Implementation details not in the docs
+
+      For each discrepancy, note:
+      - Type (e.g., "Threshold Change", "New Feature")
+      - Which doc section needs updating
+      - What changed in the code
+      - Suggested text update
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - notion:fetch_notion_page
+      - github-remote:fetch_github_diff
+    depends_on:
+      - extract_notion_urls_from_pr
+  update_notion_pages_with_corrections:
+    description: Update Notion pages with corrections
+    prompt: |
+      For each Notion page with discrepancies:
+
+      Use the `update_notion_page` tool to make surgical edits.
+
+      Make minimal, targeted changes:
+      1. Locate the outdated section
+      2. Update with correct information from code changes
+      3. Preserve existing structure and formatting
+
+      Do NOT add meta-commentary on the page.
+      All changes are tracked in Notion version history.
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - notion:update_notion_page
+    depends_on:
+      - analyze_each_notion_doc_against_code_changes
+  post_summary_comment_on_pr:
+    description: Post summary comment on PR
+    prompt: |
+      Use the `submit_pull_request_review` tool to post a comment on PR {{pr_number}} in the {{repo_name}} repo.
+
+      Include:
+      - Number of Notion docs analyzed
+      - Number of docs updated (with links to each)
+      - Specific changes made (what and why)
+      - Reminder that changes are in Notion version history
+
+      Format with "🤖 DocSync Results" header.
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - github-remote:submit_pull_request_review
+    depends_on:
+      - update_notion_pages_with_corrections

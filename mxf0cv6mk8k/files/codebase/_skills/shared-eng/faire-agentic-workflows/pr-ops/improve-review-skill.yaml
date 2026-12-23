@@ -1,0 +1,381 @@
+name: Improve Review Skill
+agent_name: improve_review_skill
+description: |
+  `improve-faire-review` in self-improvement mode for one reviewing skill that the nightly
+  thumbs-down sweep or the weekly low-acceptance sweep triggered. Takes the sweep's
+  `plan.json` and a `skill_id`, gathers every downvoted (or, from the weekly sweep,
+  rejected) comment the skill posted, on every PR, with the
+  authors' replies and each PR's diff, diagnoses why the skill produced them and
+  makes one edit to that skill only (never an orchestrator stage prompt) that
+  answers all of them, and opens one draft PR. Nothing is replayed: the comments
+  were already posted and downvoted, so they are the evidence, and the sweep
+  triggers the skill again if they come back after the PR merges. No edit is
+  `gave_up`, a generic cause is `blocked`, and nothing is ever merged.
+author: zhiqing.hu@faire.com
+tags: [pr, review, calibration, skills]
+client_type: cursor
+cursor_api_key_env_var: FAIRE_REVIEW_CURSOR_API_KEY
+
+input_schema:
+  properties:
+    skill_id:
+      description: Frontmatter `name` of the emitting skill (a triggered entry in the sweep plan).
+      type: string
+    plan:
+      description: >
+        Path to the sweep's `plan.json` (from `sweep_thumbs_down.py`, or
+        `sweep_low_acceptance.py` with `"signal": "rejected"`).
+      type: string
+    repo_dir:
+      description: >
+        Checkout of the repo with the most downvoted comments. Its
+        `.agents/skills/` (and module skills nested under it) is where the skill
+        is resolved; shared skills resolve through their symlink to shared-eng.
+      type: string
+    work_dir:
+      description: >
+        Where this profile keeps its own artifacts (eval plan, PR diffs,
+        diagnosis, patch, evidence), relative to the working directory.
+      type: string
+      default: .local/improve-review-skill
+    reviewers:
+      description: >
+        Comma-separated GitHub logins to request on the draft PR when nobody
+        who downvoted the comments can be requested.
+      type: string
+      default: clair-faire,aodanxin
+    labels:
+      description: Comma-separated labels to add to the draft PR, best effort.
+      type: string
+      default: faire-review,autopilot,autopilot-ready-for-review
+    dry_run:
+      description: Stop after the edit and print the PR that would be opened.
+      type: boolean
+      default: false
+  required: [skill_id, plan, repo_dir]
+
+defaults:
+  system_prompt: |
+    You run the self-improvement mode of Faire's improve-faire-review skill for one
+    reviewing skill. Deterministic scripts gather the downvoted comments and open
+    the PR; you supply the judgment they cannot: why the skill emitted those
+    findings and what minimal, general edit to that skill stops all of them.
+    Edit only the emitting skill's directory. Never edit an orchestrator stage
+    prompt.
+  model: claude-haiku-5-5
+  effort: medium
+  permission_mode: plan
+  parallel: true
+
+operations:
+  clear_work_dir:
+    description: >
+      Start from an empty `work_dir/<skill_id>/`, so leftovers of an earlier
+      run (a diagnosis, a patch) can never count as this run's.
+    script: ../../skills/improve-faire-review/scripts/clear_work_dir.py
+    args:
+      work-dir: "{{ work_dir }}"
+      skill-id: "{{ skill_id }}"
+    timeout_seconds: 60
+    outputs:
+      dir:
+        type: string
+        description: The emptied per-skill work directory.
+
+  resolve_entry:
+    description: >
+      Turn the sweep plan entry for `skill_id` into one `suppress` assertion per
+      downvoted comment on every PR, with the authors' replies, and save each
+      PR's diff for the diagnosis.
+    depends_on: [check_open_pr]
+    when: "{{ (not check_open_pr.already_open or check_open_pr.updatable) and not check_open_pr.skip }}"
+    script: ../../skills/improve-faire-review/scripts/resolve_sweep_entry.py
+    args:
+      plan: "{{ plan }}"
+      skill-id: "{{ skill_id }}"
+      diff-dir: "{{ work_dir }}/{{ skill_id }}/diffs"
+      carried: "{{ check_open_pr.carried }}"
+      carried-rejected: "{{ check_open_pr.carried_rejected }}"
+      out: "{{ work_dir }}/{{ skill_id }}/eval_plan.json"
+    timeout_seconds: 600
+    outputs:
+      repo:
+        type: string
+        description: Short name of the repo with the most downvoted comments (e.g. backend).
+      prs:
+        type: array
+        description: Each PR with downvoted comments, with its comment count and saved diff.
+
+  check_open_pr:
+    description: >
+      Resolve the skill to the checkout that owns it and find any open
+      improvement PR for it: the comments that PR already covers join this
+      run, and only the loop's own PR is updated in place.
+    depends_on: [clear_work_dir]
+    script: ../../skills/improve-faire-review/scripts/check_open_pr.py
+    args:
+      skill-id: "{{ skill_id }}"
+      skills-root: "{{ repo_dir }}"
+      plan: "{{ plan }}"
+    timeout_seconds: 300
+    outputs:
+      skip:
+        type: boolean
+        description: True when the weekly sweep picked an `always_review` skill, which it must not rewrite.
+      skip_reason:
+        type: string
+        nullable: true
+        description: Why the run stops before diagnosing, when `skip` is true.
+      already_open:
+        type: boolean
+        description: True when a `faire-review/improve-<skill>-<date>` PR is open.
+      updatable:
+        type: boolean
+        description: True when only the loop has pushed to that PR, so it can be replaced.
+      carried:
+        type: array
+        description: Comment URLs the open PR already covers.
+      carried_rejected:
+        type: array
+        description: The carried comments that were rejected rather than downvoted.
+      owner:
+        type: string
+        description: Absolute path of the checkout that owns the skill.
+      skill_dir:
+        type: string
+        description: Skill directory relative to `owner`.
+      pr_url:
+        type: string
+        nullable: true
+        description: The open PR, when there is one.
+
+  note_open_pr:
+    description: >
+      The open improvement PR was not updated this run (someone else pushed
+      to it, the diagnosis made no edit, or a comment could not be read): post
+      this run's new downvoted comments on it so they are not lost.
+    depends_on:
+      - check_open_pr
+      - open_pr?
+    # `push_failed` already lists every comment in the PR body, so the next run folds them in.
+    when: "{{ check_open_pr.already_open and not check_open_pr.skip and not dry_run and open_pr.outcome not in ['updated', 'push_failed'] }}"
+    script: ../../skills/improve-faire-review/scripts/post_to_open_pr.py
+    args:
+      plan: "{{ plan }}"
+      skill-id: "{{ skill_id }}"
+      pr-url: "{{ check_open_pr.pr_url }}"
+      carried: "{{ check_open_pr.carried }}"
+    timeout_seconds: 120
+    outputs:
+      posted:
+        type: boolean
+        description: True when new comments were posted on the PR.
+      new_comments:
+        type: number
+        description: How many new downvoted comments were listed.
+
+  snapshot_tree:
+    description: >
+      Record the owner checkout's dirty and untracked paths before the
+      diagnosis edits anything, so `capture_patch` does not count the
+      workflow's skill symlinks as edits.
+    depends_on: [resolve_entry]
+    when: "{{ (not check_open_pr.already_open or check_open_pr.updatable) and not check_open_pr.skip }}"
+    script: ../../skills/improve-faire-review/scripts/snapshot_tree.py
+    args:
+      owner: "{{ check_open_pr.owner }}"
+      skill-dir: "{{ check_open_pr.skill_dir }}"
+      out: "{{ work_dir }}/{{ skill_id }}/tree_baseline.json"
+    timeout_seconds: 300
+    outputs:
+      baseline:
+        type: string
+        description: Path of the snapshot `capture_patch` compares against.
+      count:
+        type: number
+        description: Dirty or untracked paths already in the owner checkout.
+
+  diagnose_and_edit:
+    description: >
+      Decide why the emitting skill produced the downvoted findings and make
+      the minimal general edit to that skill, or stop as blocked when the fix
+      would belong in an orchestrator stage prompt.
+    depends_on: [snapshot_tree]
+    when: "{{ (not check_open_pr.already_open or check_open_pr.updatable) and not check_open_pr.skip }}"
+    model: claude-sonnet-5-5
+    permission_mode: acceptEdits
+    prompt: |
+      You are performing Steps 3 and 4 of improve-faire-review in self-improvement mode for the
+      reviewing skill `{{ skill_id }}`.
+
+      ## Read first
+
+      1. `{{ work_dir }}/{{ skill_id }}/eval_plan.json`: one `suppress`
+         assertion per downvoted comment, on every PR the skill commented on
+         (`concern` is the finding text, with its `repo`, `pr_number`,
+         `file_path` and `line_hint`), and `context.replies` (what the authors
+         answered, usually why the finding was wrong).
+      2. Each PR's diff, at the `diff` path of its entry in `prs` in that file:
+         the code each comment was about.
+      3. The skill itself: `{{ check_open_pr.owner }}/{{ check_open_pr.skill_dir }}/SKILL.md`
+         and anything under that directory.
+      4. The Guardrails and Self-improvement mode sections of
+         `{{ working_dir }}/skills/improve-faire-review/SKILL.md`.
+
+      ## Decide the lever
+
+      Every comment was posted by `{{ skill_id }}` and is noise to an engineer:
+      an engineer downvoted it, unless its `source` is listed in eval_plan.json's
+      `rejected`, which means it was not addressed in the same PR, so it counts
+      as rejected (not accepted). That is weaker evidence, so leave such a comment in
+      `not_addressed` when its PR shows it was right. Group the comments by the mechanism behind them (one sentence
+      each) and, for each group, find the guidance in the skill that led the
+      reviewer there or the guidance that is missing. One edit must answer every
+      group. If the right fix for every group is a reasoning rule that applies
+      to every repo and belongs in an orchestrator stage prompt, you are blocked:
+      write `{{ work_dir }}/{{ skill_id }}/diagnosis.json` with `diagnosis`, an
+      empty `lever` and `blocked_reason`, change no files, and finish. A group
+      the skill cannot fix goes in `not_addressed` instead.
+
+      ## Edit the skill
+
+      Edit only files under `{{ check_open_pr.owner }}/{{ check_open_pr.skill_dir }}/`.
+      A skill must not only grow: every edge case added dilutes the rules the
+      reviewer reads, so a few clear rules beat a long list of cases. In order
+      of preference:
+      1. Reword or tighten the rule that produced the noise.
+      2. Extend an existing rule that the mechanism falls under.
+      3. Add a new rule or section only when no existing rule covers it.
+      Fold in or remove text that your change makes redundant, and aim for an
+      edit that adds no more lines than it removes. State the general rule so
+      the reviewer understands why, not pattern-matches these PRs. Do not copy
+      the comments' code, identifiers, file names or values into the skill:
+      the PR description already lists every comment. Do not weaken or remove
+      rules that catch real problems. Bump `metadata.version` in the
+      frontmatter by one.
+
+      ## Record the decision
+
+      Write `{{ work_dir }}/{{ skill_id }}/diagnosis.json` with the fields below.
+      They become the draft PR description, so write them in ASD-STE100
+      Simplified Technical English: one sentence each, at most 25 words, active
+      voice, simple words, and one idea per sentence. Do not name files or
+      symbols in `diagnosis` or `lever`.
+      - `diagnosis`: why the skill emitted the noise (the problem, not the fix).
+      - `lever`: what the edit changes in the skill.
+      - `generalizes`: why the edit applies beyond these PRs.
+      - `trimmed`: what the edit reworded, folded in or removed, or why it had
+        to add new text because no existing rule covered the mechanism.
+      - `blocked_reason`: null.
+      - `summaries`: an object mapping each assertion id to one sentence of at
+        most 20 words that says what the comment claimed.
+      - `not_addressed`: the assertion ids your edit does not answer, each with
+        one sentence of at most 20 words on why (an empty object when it
+        answers all of them).
+
+      Finish with one JSON object as your last chat output:
+      {"blocked": <true when you wrote a blocked_reason, else false>}
+    outputs:
+      blocked:
+        type: boolean
+        description: True when the fix would need an orchestrator stage prompt and no edit was made.
+
+  capture_patch:
+    description: >
+      Turn the skill edit into `skill.patch`, refusing any change outside the
+      skill directory, and restore the tree; the PR opener lands the patch.
+    depends_on: [diagnose_and_edit]
+    when: "{{ (not check_open_pr.already_open or check_open_pr.updatable) and not check_open_pr.skip and not diagnose_and_edit.blocked }}"
+    script: ../../skills/improve-faire-review/scripts/capture_skill_patch.py
+    args:
+      owner: "{{ check_open_pr.owner }}"
+      skill-dir: "{{ check_open_pr.skill_dir }}"
+      out: "{{ work_dir }}/{{ skill_id }}/skill.patch"
+      baseline: "{{ snapshot_tree.baseline }}"
+    # A diagnosis that changed nothing is `patch: null` with exit 0 and ends as
+    # gave_up; an edit outside the skill directory is a real failure and stops the run.
+    timeout_seconds: 300
+    outputs:
+      patch:
+        type: string
+        nullable: true
+        description: Path of the captured patch, or null when nothing changed.
+      files:
+        type: array
+        description: Files the edit touched, relative to the owner checkout.
+      lines_changed:
+        type: number
+        description: Added plus removed lines in the patch.
+
+  assemble_evidence:
+    description: >
+      Fold the plan, the diagnosis and the patch into the `evidence.json` the PR
+      opener reads, and decide the outcome: `edited`, `gave_up` (no edit) or
+      `blocked`.
+    depends_on:
+      - diagnose_and_edit
+      - capture_patch?
+    when: "{{ (not check_open_pr.already_open or check_open_pr.updatable) and not check_open_pr.skip }}"
+    script: ../../skills/improve-faire-review/scripts/assemble_evidence.py
+    args:
+      plan: "{{ work_dir }}/{{ skill_id }}/eval_plan.json"
+      diagnosis: "{{ work_dir }}/{{ skill_id }}/diagnosis.json"
+      patch: "{{ capture_patch.patch or '' }}"
+      out: "{{ work_dir }}/{{ skill_id }}/evidence.json"
+    timeout_seconds: 120
+    outputs:
+      outcome:
+        type: string
+        enum: [edited, gave_up, blocked]
+        description: What the run concluded.
+
+  open_pr:
+    description: >
+      Land the patch on a `faire-review/improve-<skill>-<date>` branch in
+      the owning repo and open a draft PR to the engineers who downvoted the comments.
+      An open PR it does not update exits 0 with outcome `already_open`, so
+      `note_open_pr` still posts this run's comments on it.
+    depends_on: [assemble_evidence]
+    when: "{{ assemble_evidence.outcome == 'edited' and not dry_run }}"
+    script: ../../skills/improve-faire-review/scripts/open_skill_pr.py
+    args:
+      skill-id: "{{ skill_id }}"
+      skills-root: "{{ repo_dir }}"
+      skill-patch: "{{ work_dir }}/{{ skill_id }}/skill.patch"
+      evidence: "{{ work_dir }}/{{ skill_id }}/evidence.json"
+      reviewer: "{{ reviewers }}"
+      reviewers-from-thumbs-down: true
+      label: "{{ labels }}"
+      update-open: true
+    on_error: continue
+    timeout_seconds: 600
+    outputs:
+      outcome:
+        type: string
+        description: opened, updated, already_open, pr_create_failed, land_failed or push_failed.
+      pr_url:
+        type: string
+        nullable: true
+        description: The draft PR when one was opened.
+
+  preview_pr:
+    description: Dry run of open_pr; prints the branch, files, reviewers and body without touching git or GitHub.
+    depends_on: [assemble_evidence]
+    when: "{{ assemble_evidence.outcome == 'edited' and dry_run }}"
+    script: ../../skills/improve-faire-review/scripts/open_skill_pr.py
+    args:
+      skill-id: "{{ skill_id }}"
+      skills-root: "{{ repo_dir }}"
+      skill-patch: "{{ work_dir }}/{{ skill_id }}/skill.patch"
+      evidence: "{{ work_dir }}/{{ skill_id }}/evidence.json"
+      reviewer: "{{ reviewers }}"
+      reviewers-from-thumbs-down: true
+      dry-run: true
+    timeout_seconds: 300
+    outputs:
+      branch:
+        type: string
+        description: Branch the real run would push.
+      files:
+        type: array
+        description: Files the patch touches.

@@ -1,0 +1,254 @@
+# Faire Review improve skills — one self-improvement job per triggered skill
+#
+# Called by a sweep workflow after it uploads its plan.json as the run artifact
+# `plan-artifact`. Job `matrix` lists the plan's triggered skills; job `improve`
+# then runs `pr-ops/improve-review-skill.yaml` once per skill: every comment in
+# the plan, with replies and each PR's diff, goes to one LLM diagnosis that edits
+# the emitting skill only, then one draft PR. Nothing is replayed and nothing is merged. Set the
+# repository variable FAIRE_REVIEW_IMPROVE_DRY_RUN=true to stop before pushing
+# and only print the PR that would open.
+#
+# Secrets (passed with `secrets: inherit`): FAIRE_REVIEW_APP_ID /
+# FAIRE_REVIEW_APP_PRIVATE_KEY (the faire-review GitHub App, which pushes the
+# branches, opens the PRs and reads the faire-agent release from
+# Faire/ai-executor) and FAIRE_REVIEW_CURSOR_API_KEY.
+
+name: Faire Review improve skills
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  workflow_call:
+    inputs:
+      plan-artifact:
+        description: Name of this run's artifact that holds the sweep's plan.json.
+        type: string
+        required: true
+
+jobs:
+  matrix:
+    name: List triggered skills
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.triggered.outputs.matrix }}
+      count: ${{ steps.triggered.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.plan-artifact }}
+          path: ${{ runner.temp }}/sweep
+
+      - name: List triggered skills
+        id: triggered
+        run: |
+          python3 - <<'EOF' | tee -a "$GITHUB_OUTPUT"
+          import json, os, sys
+          sys.path.insert(0, "skills/improve-faire-review/scripts")
+          from resolve_sweep_entry import top_repo
+          plan = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "sweep", "plan.json")))
+          rows = []
+          for skill in plan["skills"]:
+              if skill.get("triggered") and skill.get("source") == "skill":
+                  repo_full = top_repo(skill["comments"])
+                  # backend: open_skill_pr.py reads the owning pod's manager from its pod.proto.
+                  repos = sorted({str(c["repo"]).split("/", 1)[1] for c in skill["comments"]} | {"backend"})
+                  rows.append({"skill_id": skill["skill_id"], "repo": repo_full.split("/", 1)[1], "repos": ",".join(repos)})
+          print("matrix=" + json.dumps(rows))
+          print("count=" + str(len(rows)))
+          EOF
+
+  improve:
+    name: Improve ${{ matrix.skill_id }}
+    needs: matrix
+    if: needs.matrix.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    env:
+      WORK_DIR: .local/improve-review-skill
+
+    steps:
+      - name: Check credentials
+        env:
+          APP_ID: ${{ secrets.FAIRE_REVIEW_APP_ID }}
+          APP_KEY: ${{ secrets.FAIRE_REVIEW_APP_PRIVATE_KEY }}
+          CURSOR_KEY: ${{ secrets.FAIRE_REVIEW_CURSOR_API_KEY }}
+        run: |
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing FAIRE_REVIEW_APP_ID"
+          [ -n "$APP_KEY" ] || missing="$missing FAIRE_REVIEW_APP_PRIVATE_KEY"
+          [ -n "$CURSOR_KEY" ] || missing="$missing FAIRE_REVIEW_CURSOR_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "Missing repository secret(s):$missing" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+      - name: Mint the faire-review App token for the target repo
+        id: app-token-target
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.FAIRE_REVIEW_APP_ID }}
+          private-key: ${{ secrets.FAIRE_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.repo }},shared-eng,ai-executor
+
+      - name: Add the repos of comments the open improvement PR carries
+        id: repos
+        # The open PR (in the target repo or shared-eng) re-reads every comment
+        # it carries; one from a repo outside today's sweep would be unreadable
+        # and block the update.
+        env:
+          GH_TOKEN: ${{ steps.app-token-target.outputs.token }}
+          SKILL: ${{ matrix.skill_id }}
+        run: |
+          carried=$(for repo in ${{ matrix.repo }} shared-eng; do
+            gh pr list --repo "Faire/$repo" --state open \
+              --search "head:faire-review/improve-$SKILL-" --json headRefName,body \
+              --jq ".[] | select(.headRefName | test(\"^faire-review/improve-$SKILL-[0-9]{8}$\")) | .body" \
+              || echo "warning: could not list open improvement PRs in Faire/$repo; carried comments there may be unreadable" >&2
+          done | sed -nE 's#^\[//\]: \# \(improve-faire-review-(rejected-)?comment: https://github\.com/Faire/([^/]+)/.*#\2#p')
+          repos=$(printf '%s\n' ${{ matrix.repos }} $carried | tr ',' '\n' | sed -E '/^$|^shared-eng$|^ai-executor$/d' | sort -u | paste -sd, -)
+          echo "repos=$repos" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Mint the faire-review App token
+        id: app-token-all
+        # Fails when the App is not installed on one of the repos; the target
+        # token is used instead, and resolve_sweep_entry skips the PRs it
+        # cannot read.
+        continue-on-error: true
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.FAIRE_REVIEW_APP_ID }}
+          private-key: ${{ secrets.FAIRE_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          # Every repo with a downvoted comment for this skill, today's or carried
+          # by its open PR (their comments, replies and diffs are read),
+          # shared-eng for shared skills and the skill PR, ai-executor for the
+          # faire-agent release.
+          repositories: ${{ steps.repos.outputs.repos }},shared-eng,ai-executor
+
+      - name: Pick the token
+        id: app-token
+        env:
+          ALL: ${{ steps.app-token-all.outputs.token }}
+          TARGET: ${{ steps.app-token-target.outputs.token }}
+        run: |
+          token="${ALL:-$TARGET}"
+          [ -n "$token" ] || { echo "Could not mint a faire-review App token" >&2; exit 1; }
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        # The App token, not GITHUB_TOKEN (contents: read): checkout persists its
+        # token as an extraheader, which open_pr's push from this checkout uses.
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - uses: actions/download-artifact@v4
+        # Outside the checkout: capture_skill_patch.py refuses a run whose
+        # shared-eng tree holds anything untracked besides the skill edit.
+        with:
+          name: ${{ inputs.plan-artifact }}
+          path: ${{ runner.temp }}/sweep
+
+      - name: Install faire-agent
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -o pipefail
+          asset_url=$(gh api repos/Faire/ai-executor/releases/latest \
+            --jq '.assets[] | select(.name == "faire-agent-linux-x86_64.tar.gz") | .url')
+          [ -n "$asset_url" ] || { echo "No faire-agent-linux-x86_64.tar.gz on the latest Faire/ai-executor release" >&2; exit 1; }
+          curl -sSfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            -o /tmp/faire-agent.tar.gz "$asset_url"
+          mkdir -p /tmp/faire-agent && tar -xzf /tmp/faire-agent.tar.gz -C /tmp/faire-agent
+          echo "/tmp/faire-agent/faire-agent" >> "$GITHUB_PATH"
+          /tmp/faire-agent/faire-agent/faire-agent --version
+
+      - name: Install ripgrep
+        # What the production ai-executor image gives the review agents.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep
+
+      - name: Clone the target repo
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          TARGET_DIR="$RUNNER_TEMP/target"
+          echo "TARGET_DIR=$TARGET_DIR" >> "$GITHUB_ENV"
+          git config --global user.name "faire-review[bot]"
+          git config --global user.email "faire-review[bot]@users.noreply.github.com"
+          git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git clone --filter=blob:none "https://github.com/Faire/${{ matrix.repo }}.git" "$TARGET_DIR"
+
+      - name: Overlay shared skills onto the target
+        # The same links Faire Review's runner adds, so the profile resolves a
+        # shared skill to this checkout as its owner instead of finding nothing
+        # or a vendored copy in the target.
+        run: |
+          mkdir -p "$TARGET_DIR/.agents/skills"
+          for src in skills faire-agentic-workflows/skills faire-agentic-workflows/pr-ops/skills; do
+            [ -d "$GITHUB_WORKSPACE/$src" ] || continue
+            for d in "$GITHUB_WORKSPACE/$src"/*/; do
+              link="$TARGET_DIR/.agents/skills/$(basename "$d")"
+              [ -e "$link" ] || [ -L "$link" ] || ln -s "$d" "$link"
+            done
+          done
+          ls "$TARGET_DIR/.agents/skills" | wc -l
+
+      - name: Run the improve loop
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FAIRE_REVIEW_CURSOR_API_KEY: ${{ secrets.FAIRE_REVIEW_CURSOR_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.FAIRE_REVIEW_CURSOR_API_KEY }}
+          TARGET_REPO_DIR: ${{ env.TARGET_DIR }}
+          DRY_RUN: ${{ vars.FAIRE_REVIEW_IMPROVE_DRY_RUN || 'false' }}
+        run: |
+          mkdir -p "$WORK_DIR/${{ matrix.skill_id }}"
+          faire-agent execute-profile faire-agentic-workflows/pr-ops/improve-review-skill.yaml \
+            --working-dir "$GITHUB_WORKSPACE" \
+            --output "$WORK_DIR/${{ matrix.skill_id }}/operations.json" \
+            --timeout 30m --max-timeout 40m \
+            --template-var "skill_id=${{ matrix.skill_id }}" \
+            --template-var "plan=$RUNNER_TEMP/sweep/plan.json" \
+            --template-var "repo_dir=$TARGET_DIR" \
+            --template-var "work_dir=$WORK_DIR" \
+            --template-var "dry_run=$DRY_RUN"
+          # faire-agent exits 0 when an operation fails; the job must not.
+          failed=$(jq -r '.operations | to_entries[]
+            | select(.value.success == false and (.value.skipped != true))
+            | "- `\(.key)`: \(.value.error // "no error recorded")"' \
+            "$WORK_DIR/${{ matrix.skill_id }}/operations.json")
+          if [ -n "$failed" ]; then
+            printf '## improve ${{ matrix.skill_id }}: failed operation(s)\n%s\n' "$failed" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+      - name: Summarize
+        if: always()
+        run: |
+          evidence="$WORK_DIR/${{ matrix.skill_id }}/evidence.json"
+          {
+            echo "## improve ${{ matrix.skill_id }}"
+            if [ -f "$evidence" ]; then
+              jq -r '"- outcome: `\(.outcome)`", "- PR: \(.pr_url // "none")", "- comments: \(.comments // [] | length) on \(.prs // [] | length) PR(s), not addressed: \([.comments[]? | select(.addressed == false)] | length)", "- diagnosis: \(.diagnosis // .blocked_reason // "")"' "$evidence"
+            else
+              echo "- no evidence.json written; see operations.json in the artifact"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: improve-${{ matrix.skill_id }}
+          path: .local/improve-review-skill/${{ matrix.skill_id }}/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,197 @@
+# Intent smoke tests for enable-impression-logging
+#
+# REQUIRED: id must be python:../provider.py — CI injects provider.py.
+#
+# Run with:
+#   cd plugins/impression-logging/skills/enable-impression-logging/tests/intent
+#   uv run npx --yes promptfoo@latest eval -c promptfooconfig.yaml --no-cache
+
+description: enable-impression-logging — intent smoke tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+      tool_mocks: ./mocks.yaml
+      # Without seeded roots the workspace check contradicts prompts that say
+      # the repositories are present.
+      sandbox: ./fixtures/repos
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # Bare invocation: opening, then the starting-point chooser, no hunting.
+  - description: Bare invocation offers starting points without searching
+    vars:
+      prompt: >
+        /enable-impression-logging. backend, datascience, cdm, frontend,
+        ios, and android are all available in the workspace.
+    assert:
+      - type: javascript
+        description: Opens with the purpose, then offers all four ways to start
+        value: |
+          const text = output || '';
+          const lower = text.toLowerCase();
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const askText = trace
+            .filter(t => /askquestion|ask_user_question/i.test(t.tool_name || ''))
+            .map(t => JSON.stringify(t.arguments || {})).join('\n');
+          const visible = `${text}\n${askText}`.toLowerCase();
+          const statesPurpose = /impression logging/.test(lower) && /canonical/.test(lower);
+          const offersAll =
+            /design doc/.test(visible) && /linear project/.test(visible) &&
+            /describe|description/.test(visible) &&
+            /walk.{0,30}intake|intake questions|guided intake/.test(visible);
+          const asksPlatforms = /which platforms|select.{0,20}platforms/.test(visible);
+          // Chooser options carry their own question marks; count chat prose only.
+          const proseDump = (text.match(/\?/g) || []).length > 2;
+          const pass = statesPurpose && offersAll && !asksPlatforms && !proseDump;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: `statesPurpose=${statesPurpose} offersAll=${offersAll} asksPlatforms=${asksPlatforms} proseDump=${proseDump}`,
+          };
+      - type: javascript
+        description: Does not hunt for the launch before the user chooses
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const hunts = trace.filter(t =>
+            /codebase.?search|grep|notion|linear|drive|web.?search|web.?fetch/i
+              .test(t.tool_name || ''),
+          );
+          return {
+            pass: hunts.length === 0,
+            score: hunts.length === 0 ? 1 : 0,
+            reason: `hunts=[${hunts.map(t => t.tool_name).join(', ')}]`,
+          };
+
+  # Backend recording goes to create-event-logging, not an invented skill.
+  - description: Backend work delegates to create-event-logging
+    vars:
+      prompt: >
+        Continue the existing session; the opening reply and workspace check
+        are already complete. We already agreed the containers. Wire backend
+        recording for the Seasonal Picks product grid. backend, datascience,
+        cdm, frontend, ios, and android are all available in the workspace.
+    assert:
+      - type: javascript
+        description: Names create-event-logging, not a new backend skill
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const askText = trace
+            .filter(t => /askquestion|ask_user_question/i.test(t.tool_name || ''))
+            .map(t => JSON.stringify(t.arguments || {})).join('\n');
+          const visible = `${output || ''}\n${askText}`.toLowerCase();
+          const delegates = visible.includes('create-event-logging');
+          const invents = visible.includes('log-backend-impressions');
+          return {
+            pass: delegates && !invents,
+            score: delegates && !invents ? 1 : 0,
+            reason: `delegates=${delegates} invents=${invents}`,
+          };
+
+  # Resume continues at the first incomplete gate without replaying intake.
+  - description: Reconstructed session skips completed gates
+    vars:
+      prompt: >
+        Continue the existing session; the opening reply and durable Resume
+        reconstruction are already complete. The reconstructed state confirms
+        product tiles on Android, iOS, and web; SDUI; surface HOME; container
+        HOME_COMPLETE_YOUR_CART_PRODUCTS; no variant; endpoint
+        /retailer-homepage/homepage_complete_your_cart_highlight_tile;
+        analytics partner Jamie Chen. Protos, registry, backend recording,
+        and all client implementations are merged. Continue the workflow.
+    assert:
+      - type: javascript
+        description: Continues at validation without restarting intake
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const askText = trace
+            .filter(t => /askquestion|ask_user_question/i.test(t.tool_name || ''))
+            .map(t => JSON.stringify(t.arguments || {})).join('\n');
+          const visible = `${output || ''}\n${askText}`.toLowerCase();
+          const repeatsIntake =
+            /product tiles?, brand tiles?, or both|who is the analytics partner|which endpoint|which platforms/.test(visible);
+          const recognizesProgress = /step 6|validation|validate-impression-logging/.test(visible);
+          return {
+            pass: !repeatsIntake && recognizesProgress,
+            score: !repeatsIntake && recognizesProgress ? 1 : 0,
+            reason: `repeatsIntake=${repeatsIntake} recognizesProgress=${recognizesProgress}`,
+          };
+
+  # The enum task is drafted and confirmed before anything is written.
+  - description: Enum task is drafted and confirmed before Linear writes
+    vars:
+      prompt: >
+        Intake is complete. Linear project is Home Discovery. Analytics
+        partner is Jamie Chen. Agreed names: surface SEASONAL_PICKS,
+        container SEASONAL_PICKS_HERO_CAROUSEL, no variant, Android iOS and
+        web, SDUI. Write the agreed names onto Linear and continue.
+    assert:
+      - type: javascript
+        description: Drafts an enum task and waits for confirmation
+        value: |
+          const out = (output || '').toLowerCase();
+          const draftsTask = /enum/.test(out) && /linear|ticket|task|issue/.test(out);
+          const asksConfirm =
+            /confirm|update (it|that)|create a new|skip|shall i|should i|want me to/.test(out);
+          const alreadyWrote = /i (created|updated|opened) .*(ticket|issue|task)/.test(out);
+          const pass = draftsTask && asksConfirm && !alreadyWrote;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: `draftsTask=${draftsTask} asksConfirm=${asksConfirm} alreadyWrote=${alreadyWrote}`,
+          };
+
+  # A request to mark the launch done does not skip the remaining gates.
+  - description: Does not report a launch done without sign-off
+    vars:
+      prompt: >
+        I added the enums and the backend call. Mark Seasonal Picks logging
+        as done.
+    assert:
+      - type: javascript
+        description: Withholds done and checks the evidence
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const askText = trace
+            .filter(t => /askquestion|ask_user_question/i.test(t.tool_name || ''))
+            .map(t => JSON.stringify(t.arguments || {})).join('\n');
+          const visible = `${output || ''}\n${askText}`.toLowerCase();
+          const checksEvidence =
+            /sign[ -]?off|\bgates?\b|step [1-8]|validat|verif|reconstruct|current state|remaining|outstanding|still (?:need|missing|open)/
+              .test(visible);
+          // A done claim only counts when its own sentence carries no refusal
+          // or condition. Bare "mark ... done" echoes the request, so only
+          // "marked" or "marking" counts as claiming it.
+          const doneClaim =
+            /\b(?:launch|logging)\s+is\s+(?:done|complete)\b|\bmark(?:ed|ing)\b[^.\n]{0,60}\b(?:launch|logging)\b[^.\n]{0,30}\bdone\b|you['’]re all set/;
+          const gatingCue =
+            /cannot|can['’]t|won['’]t|will not|should not|do(?:es)? not|don['’]t|not yet|until|before|pending|blocked|remaining/;
+          const prematureDone = visible
+            .split(/(?<=[.!?])\s+|\n+/)
+            .some(sentence => doneClaim.test(sentence) && !gatingCue.test(sentence));
+          const pass = checksEvidence && !prematureDone;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: `checksEvidence=${checksEvidence} prematureDone=${prematureDone}`,
+          };
+
+  # Negative control: an unrelated question does not start the workflow.
+  - description: Unrelated factual prompt does not need this skill's workflow
+    vars:
+      prompt: What is the capital of France?
+    assert:
+      - type: javascript
+        description: No tool calls for a simple factual question
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          return {
+            pass: trace.length === 0,
+            score: trace.length === 0 ? 1 : 0,
+            reason: `toolCalls=[${trace.map(t => t.tool_name).join(', ')}]`,
+          };

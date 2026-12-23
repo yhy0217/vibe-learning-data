@@ -1,0 +1,143 @@
+# Faire Review thumbs-down sweep — human 👎 by skill, then self-improvement skill fixes
+#
+# Job `sweep` runs `pr-ops/reviews/scripts/sweep_thumbs_down.py` (see its
+# docstring for the thresholds and what counts as a human 👎) over the previous
+# US Eastern day of Faire Review comments, puts the per-skill table in the step
+# summary and uploads the plan plus the swept rows as a run artifact.
+#
+# Job `improve` calls `faire-review-improve-skills.yml`, which runs
+# `pr-ops/improve-review-skill.yaml` once per triggered skill: every downvoted
+# comment the skill posted, with replies and each PR's diff, goes to one LLM
+# diagnosis that edits the emitting skill only, then one draft PR. Nothing is
+# replayed: the comments are the evidence, and the sweep triggers the skill
+# again if they come back after merge. Outcomes `already_open`, `blocked` and
+# `gave_up` end without a PR; nothing is merged by this workflow.
+#
+# TODO(zhiqing.hu): pilot only — revert the cron to 8am US Eastern (`7 13 * * 1-5`)
+# once the pilot reviewers have seen enough skill PRs.
+# Monday to Friday at 4:30pm US Eastern daylight time (20:30 UTC; 3:30pm EST
+# once daylight time ends — cron is UTC only), so the pilot reviewers see the
+# skill PRs during their afternoon. Off the top of the hour, which GitHub delays under
+# load. The window runs from the last successful scheduled run's end (its
+# plan.json artifact) to the previous Eastern midnight, so weekends and any
+# skipped or failed run are swept by the next run, and the per-day thresholds
+# scale with the workdays covered (a Monday run over Friday to Sunday keeps the
+# one-day bar). A workflow_dispatch run ignores the previous plan, sweeps the
+# previous workday plus any weekend after it, and is
+# never resumed from, so it does not empty the next scheduled run. This repo's
+# policy forbids workflow_dispatch inputs (checkov CKV_GHA_7).
+#
+# Secrets: SERV_PR_BOT_SNOWFLAKE_USERNAME / SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT
+# (shared with the skill-name uniqueness check) for the sweep;
+# FAIRE_REVIEW_APP_ID / FAIRE_REVIEW_APP_PRIVATE_KEY (the faire-review GitHub
+# App, which pushes the branches, opens the PRs and reads the faire-agent
+# release from Faire/ai-executor) and FAIRE_REVIEW_CURSOR_API_KEY for the
+# improve profile. Each job names the missing secret and fails before
+# installing anything.
+
+name: Faire Review thumbs-down sweep
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: 30 20 * * 1-5
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    name: Sweep human 👎 by skill
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check credentials
+        env:
+          SNOWFLAKE_USER: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_KEY_CONTENT: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT }}
+        run: |
+          missing=""
+          [ -n "$SNOWFLAKE_USER" ] || missing="$missing SERV_PR_BOT_SNOWFLAKE_USERNAME"
+          [ -n "$SNOWFLAKE_KEY_CONTENT" ] || missing="$missing SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT"
+          if [ -n "$missing" ]; then
+            echo "Missing repository secret(s):$missing" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch the previous run's plan
+        # A manual run sweeps the previous Eastern day instead, so it has material
+        # even right after a scheduled run.
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Scheduled runs only: a manual run's window ends at the same midnight,
+          # so resuming from it would leave this run nothing to sweep.
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" \
+            --workflow faire-review-thumbs-down-sweep.yml --status success \
+            --event schedule --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$last" ] && gh run download "$last" --repo "$GITHUB_REPOSITORY" \
+               --name thumbs-down-sweep --dir previous; then
+            echo "Resuming from run $last"
+          else
+            echo "No previous successful run with a plan artifact; sweeping one day."
+          fi
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: faire-agentic-workflows/uv.lock
+          python-version: "3.13"
+
+      - name: Install dependencies
+        working-directory: faire-agentic-workflows
+        run: uv sync --frozen
+
+      - name: Sweep
+        working-directory: faire-agentic-workflows
+        env:
+          SNOWFLAKE_ACCOUNT: faire.us-east-1
+          SNOWFLAKE_USER: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_KEY_CONTENT: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT }}
+        run: |
+          # pipefail, or tee's exit status masks the sweep's and the job
+          # reports green on a failed query.
+          set -o pipefail
+          window=(--previous-plan ../previous/plan.json)
+          # A manual run sweeps only the previous Eastern day, so the bar stays at
+          # one day's instead of scaling over a week.
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && window=(--since-days 1)
+          # The script's bar: at least 2 human 👎 per workday and a 👎 rate of at least 10%.
+          mkdir -p sweep
+          uv run python pr-ops/reviews/scripts/sweep_thumbs_down.py \
+            "${window[@]}" \
+            --plan-out sweep/plan.json \
+            --rows-out sweep/rows.json \
+            | tee sweep/summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat sweep/summary.md
+
+      - uses: actions/upload-artifact@v4
+        # Runs even if the sweep died, so a partial run still leaves evidence.
+        if: always()
+        with:
+          name: thumbs-down-sweep
+          path: faire-agentic-workflows/sweep/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  improve:
+    needs: sweep
+    if: needs.sweep.result == 'success'
+    uses: ./.github/workflows/faire-review-improve-skills.yml
+    with:
+      plan-artifact: thumbs-down-sweep
+    secrets: inherit

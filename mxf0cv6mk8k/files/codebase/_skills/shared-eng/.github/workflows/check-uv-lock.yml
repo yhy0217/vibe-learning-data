@@ -1,0 +1,49 @@
+# Verify that uv.lock files are consistent with their pyproject.toml.
+# Uses `uv lock --check` — the official consistency check — instead of
+# manually diffing git commits.
+
+name: Check uv.lock Updates
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-lock-files:
+    name: Verify uv.lock files are up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Check all lock files
+        run: |
+          status=0
+          while IFS= read -r lockfile; do
+            dir="$(dirname "$lockfile")"
+            echo "::group::Checking $dir"
+            if (cd "$dir" && uv lock --check 2>&1); then
+              echo "✅ $dir/uv.lock is up to date"
+            else
+              echo "::error::$dir/uv.lock is out of date. Run 'cd $dir && uv lock' to fix."
+              status=1
+            fi
+            echo "::endgroup::"
+          done < <(find . -name "uv.lock" -not -path "*/node_modules/*" -not -path "*/.venv/*" | sort)
+          exit "$status"

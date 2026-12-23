@@ -1,0 +1,694 @@
+name: Product Area Triage Agent
+author: matthew.bojey@faire.com
+tags: [jira, triage, rca, product-area]
+description: |
+  Batch triage agent for JIRA tickets within a product area or explicit ticket list.
+
+  **Implemented in this profile:** `validate_inputs`, `gather_tickets`, `deduplicate`, `run_rca`,
+  and `classify_and_prioritize` (see `operations` below). The final step (`assign_and_report`) is
+  planned in a follow-up PR; the examples describe the intended end-to-end behavior.
+
+  Full pipeline:
+
+  1. **Validate inputs** — Confirms product area exists (via faire-epdd); rejects invalid areas immediately.
+  2. **Gather tickets** — Fetches open tickets by product area search or explicit ticket keys.
+  3. **Deduplicate** — Groups tickets into duplicate clusters using semantic similarity; identifies primary tickets.
+  4. **Run RCA** — Delegates to faire_rca for each unique/primary ticket; skips tickets already labelled auto-rca.
+  5. **Classify & Prioritize** — Assigns each ticket to iOS, Android, Frontend, or Backend; sets P0–P3 priority.
+  6. **Assign & Report** — Round-robin assigns engineers per platform; posts JIRA comments and a Markdown summary.
+
+  Examples:
+
+  **Example 1**: Triage all open tickets in a product area.
+  - User: 'Triage the Checkout product area and assign to engineers alice (iOS) and bob (Backend)'
+  - Assistant: 'I will use product_area_triage to gather all open Checkout tickets, deduplicate them, run RCA,
+    classify each by platform, and assign round-robin to alice and bob.'
+
+  **Example 2**: Triage a specific list of tickets.
+  - User: 'Triage FD-1234 and FD-5678 and assign to carol (Frontend)'
+  - Assistant: 'I will use product_area_triage with ticket_keys=[FD-1234, FD-5678] to run the full pipeline.'
+
+input_schema:
+  properties:
+    product_area:
+      type: string
+      description: >
+        Name of the product area to triage (e.g. "Checkout", "Catalog"). Mutually exclusive with
+        ticket_keys. The name must match exactly what exists in the EPDD system — no fuzzy matching.
+    ticket_keys:
+      type: array
+      description: >
+        Explicit list of JIRA ticket keys to triage (e.g. ["FD-1234", "FD-5678"]). Mutually
+        exclusive with product_area.
+      items:
+        type: string
+    engineers:
+      type: array
+      description: >
+        List of engineers available for assignment. Each entry must include a name (email) and a
+        platform. Round-robin assignment is performed per platform.
+        Example: [{"name": "alice@faire.com", "platform": "iOS"}, {"name": "bob@faire.com", "platform": "Backend"}]
+      items:
+        type: object
+        properties:
+          name:
+            type: string
+            description: Engineer email address (e.g. alice@faire.com)
+          platform:
+            type: string
+            description: Platform this engineer handles
+            enum: [iOS, Android, Frontend, Backend]
+    debug:
+      type: boolean
+      description: When true, write detailed analysis files to .scratchpad for debugging/audit.
+      default: false
+    force_run:
+      type: boolean
+      description: When true, skip validation checks and re-run even if tickets were already triaged.
+      default: false
+  required: [engineers]
+
+delegates:
+  - faire_rca
+
+defaults:
+  system_prompt: |
+    You are an expert Product Area Triage Specialist for the Faire engineering team. Each
+    operation in this agent defines its own goals, tools, and outputs—follow those instructions
+    precisely rather than assuming a fixed global workflow.
+
+    ## General guidelines
+
+    - Be evidence-based: ground decisions in ticket data and tool results.
+    - When an operation asks for reasoning or structured output, document it clearly.
+    - Prefer Markdown for human-readable text unless an operation specifies otherwise.
+
+  model: sonnet
+  permission_mode: plan
+  parallel: true
+
+  enabled_mcps:
+    - jira:fetch_jira_issue
+    - jira:search_jira_issues
+    - jira:update_jira_issue
+    - jira:comment_on_jira_issue
+    - jira:assign_jira_issue
+    - faire-epdd:query_product_areas
+
+operations:
+  validate_inputs:
+    description: Validate input parameters and confirm the product area exists
+    model: haiku
+    permission_mode: acceptEdits
+
+    prompt: |
+      **STEP 1: VALIDATE INPUTS**
+
+      {% if force_run | default(false) %}
+      <IMPORTANT>Force run mode is enabled — skip all validation checks and proceed directly.</IMPORTANT>
+      Set `should_stop: false`, `validated_product_area: {{ product_area | default(none) }}`,
+      `ticket_keys_provided: {{ ticket_keys is defined and ticket_keys | length > 0 }}`.
+      {% else %}
+
+      1. **Check mutual exclusivity**: Exactly one of `product_area` or `ticket_keys` must be provided.
+         - `product_area` provided: {{ product_area is defined and product_area }}
+         - `ticket_keys` provided: {{ ticket_keys is defined and ticket_keys | length > 0 }}
+
+         If BOTH are provided:
+         - Set `should_stop: true`
+         - Report: "Validation failed: provide either product_area or ticket_keys, not both."
+         - Stop here.
+
+         If NEITHER is provided:
+         - Set `should_stop: true`
+         - Report: "Validation failed: you must provide either product_area or ticket_keys."
+         - Stop here.
+
+      2. **Validate product area** (only if product_area was provided):
+         {% if product_area is defined and product_area %}
+         - Use `faire-epdd:query_product_areas` to look up the product area "{{ product_area }}"
+         - Match must be exact (case-insensitive comparison is acceptable, but no fuzzy matching)
+         - If the product area is NOT found:
+           - Set `should_stop: true`
+           - Report: "Validation failed: product area '{{ product_area }}' does not exist in EPDD. Please check the name and try again."
+           - Stop here.
+         - If found, set `validated_product_area` to the canonical name returned by EPDD.
+         {% endif %}
+
+      3. **All checks passed**:
+         - Set `should_stop: false`
+         - Report: "Inputs validated successfully."
+         {% if product_area is defined and product_area %}
+         - Set `validated_product_area` to the canonical product area name.
+         {% else %}
+         - Set `validated_product_area: null` (ticket_keys mode)
+         {% endif %}
+      {% endif %}
+
+      {% if debug | default(false) %}
+      Write results to `.scratchpad/product-area-triage/validate-inputs.yaml`:
+      ```yaml
+      should_stop: <true|false>
+      validated_product_area: <canonical name or null>
+      ticket_keys_provided: <true|false>
+      stop_reason: <reason or null>
+      ```
+      {% endif %}
+
+    enabled_mcps:
+      - faire-epdd:query_product_areas
+
+    outputs:
+      should_stop:
+        type: boolean
+        description: True if validation failed and the pipeline should not continue
+      validated_product_area:
+        type: string
+        description: Canonical product area name from EPDD, or null if ticket_keys mode
+      ticket_keys_provided:
+        type: boolean
+        description: True if ticket_keys input was used instead of product_area
+
+  gather_tickets:
+    description: Fetch all relevant JIRA tickets for triage
+    model: sonnet
+    permission_mode: acceptEdits
+    depends_on:
+      - validate_inputs
+    when: (force_run | default(false)) or validate_inputs.should_stop == false
+
+    prompt: |
+      **STEP 2: GATHER TICKETS**
+
+      {% if validate_inputs.ticket_keys_provided %}
+      **Mode: Explicit ticket keys**
+
+      Fetch each of the following tickets using `jira:fetch_jira_issue` with `includeComments: true`:
+      {{ ticket_keys | tojson }}
+
+      For each ticket, collect:
+      - key, summary, description
+      - labels, status, priority, issue_type
+      - assignee (display name and email if available)
+      - product_area (from the Jira "Product Area" custom field — do NOT infer from title/description)
+      - created date, updated date
+      - components
+
+      {% else %}
+      **Mode: Product area search**
+
+      Use `jira:search_jira_issues` to find all open tickets in product area "{{ validate_inputs.validated_product_area }}".
+
+      Search criteria:
+      - Product area: "{{ validate_inputs.validated_product_area }}"
+      - Status: Open (exclude Resolved, Closed, Done)
+      - Limit to recent tickets (last 90 days) for relevance
+
+      For each ticket returned, collect:
+      - key, summary, description
+      - labels, status, priority, issue_type
+      - assignee (display name and email if available)
+      - product_area (from the Jira "Product Area" custom field)
+      - created date, updated date
+      - components
+      {% endif %}
+
+      Report the total number of tickets gathered.
+
+      {% if debug | default(false) %}
+      Write ticket list to `.scratchpad/product-area-triage/gathered-tickets.yaml`:
+      ```yaml
+      mode: <"ticket_keys"|"product_area">
+      product_area: {{ validate_inputs.validated_product_area | default("null") }}
+      ticket_count: <number>
+      tickets:
+        - key: <ticket key>
+          summary: <summary>
+          status: <status>
+          priority: <priority>
+          issue_type: <type>
+          labels: [<labels>]
+          assignee: <assignee>
+          product_area: <product area field value>
+      ```
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:search_jira_issues
+
+    outputs:
+      tickets:
+        type: array
+        description: >
+          List of ticket objects, each with key, summary, description, labels, status, priority,
+          issue_type, assignee, product_area, created, updated, and components fields.
+
+  deduplicate:
+    description: Group tickets into duplicate clusters using semantic similarity
+    model: sonnet
+    permission_mode: acceptEdits
+    depends_on:
+      - gather_tickets
+
+    prompt: |
+      **STEP 3: DEDUPLICATE TICKETS**
+
+      You have the following tickets to analyze for duplicates:
+      {{ gather_tickets.tickets | tojson }}
+
+      For each ticket, search for similar open or recently-closed tickets using `jira:search_jira_issues`.
+
+      ## Duplicate Detection Process
+
+      1. **Extract search terms** from each ticket:
+         - Key terms from the summary
+         - Error messages or stack trace fragments from the description
+         - Affected components or services
+
+      2. **Search for similar tickets** using `jira:search_jira_issues`:
+         - Search by summary keywords
+         - Search by error pattern if present
+         - Limit to the last 60 days for relevance
+
+      3. **Assess similarity** for each candidate pair. Rate each dimension:
+         - **Semantic similarity**: Do summaries describe the SAME underlying problem?
+           Rate: same_problem / related_problem / different_problem
+         - **Error match**: Same error messages or stack traces?
+           Rate: exact / partial / none
+         - **Component overlap**: Same systems/services affected?
+           Rate: yes / partial / no
+         - **Symptom match**: Same user-facing behavior?
+           Rate: yes / partial / no
+
+      4. **Classify as duplicate** (HIGH confidence) when ALL of:
+         - Semantic similarity: same_problem
+         - Component overlap: yes
+         - Symptom match: yes
+         - Error match: at least partial
+
+      5. **Group into clusters**:
+         - For each cluster, designate the **primary ticket** as the oldest ticket with the most
+           detail (longest description + most comments)
+         - All other tickets in the cluster are duplicates of the primary
+         - A ticket belongs to at most one cluster
+
+      6. **Unique tickets** are those not grouped into any cluster.
+
+      Report:
+      - Number of duplicate clusters found
+      - Number of unique (non-duplicate) tickets
+      - Summary of each cluster
+
+      {% if debug | default(false) %}
+      Write results to `.scratchpad/product-area-triage/deduplication.yaml`:
+      ```yaml
+      cluster_count: <number>
+      unique_ticket_count: <number>
+      clusters:
+        - primary_key: <ticket key>
+          duplicate_keys: [<ticket keys>]
+          similarity_reason: <explanation>
+      unique_tickets: [<ticket keys>]
+      ```
+      {% endif %}
+
+    enabled_mcps:
+      - jira:search_jira_issues
+      - jira:fetch_jira_issue
+
+    outputs:
+      clusters:
+        type: array
+        description: >
+          List of duplicate cluster objects. Each has primary_key (string), duplicate_keys
+          (array of strings), and similarity_reason (string explaining why they are duplicates).
+      unique_tickets:
+        type: array
+        description: >
+          List of ticket keys that are not duplicates of any other ticket in the batch.
+          These, combined with primary tickets from clusters, form the full set for RCA.
+
+  run_rca:
+    description: Run root cause analysis for each unique/primary ticket via faire_rca delegation
+    model: opus
+    permission_mode: acceptEdits
+    depends_on:
+      - deduplicate
+
+    prompt: |
+      **STEP 4: RUN ROOT CAUSE ANALYSIS**
+
+      Build the list of tickets that need RCA — unique tickets plus the primary ticket from each
+      duplicate cluster:
+
+      - Unique tickets: {{ deduplicate.unique_tickets | tojson }}
+      - Duplicate cluster primaries: {{ deduplicate.clusters | map(attribute='primary_key') | list | tojson }}
+
+      For each ticket in this combined list:
+
+      1. **Check for existing RCA**: Use `jira:fetch_jira_issue` to fetch the ticket and inspect its labels.
+         - If the ticket has the `auto-rca` label → **SKIP RCA** for this ticket.
+           Set `has_existing_rca: true` and extract a brief root_cause_summary from the ticket's comments.
+           Report: "Skipping RCA for <ticket_key> — auto-rca label present, reusing existing analysis."
+
+         - If the ticket does NOT have `auto-rca` → **DELEGATE to faire_rca**.
+           Set `has_existing_rca: false`.
+
+      2. **Delegate to faire_rca** (for tickets without auto-rca label):
+         - Use the `faire_rca` agent tool with `ticket_key: <ticket_key>`
+         - The faire_rca agent will perform full root cause analysis and update the ticket
+         - Extract `domain_classification` and `root_cause_summary` from the RCA result
+
+      3. **Collect results** for each ticket:
+         ```json
+         {
+           "ticket_key": "<key>",
+           "domain_classification": "<FRONTEND|BACKEND|IOS|ANDROID|INFRASTRUCTURE|UNCLEAR>",
+           "root_cause_summary": "<2-3 sentence summary of root cause>",
+           "has_existing_rca": <true|false>
+         }
+         ```
+
+      Report progress as you process each ticket. Note how many tickets had existing RCA vs. required
+      new analysis.
+
+      {% if debug | default(false) %}
+      Write results to `.scratchpad/product-area-triage/rca-results.yaml`:
+      ```yaml
+      total_tickets: <number>
+      skipped_existing_rca: <number>
+      new_rca_performed: <number>
+      results:
+        - ticket_key: <key>
+          domain_classification: <classification>
+          root_cause_summary: <summary>
+          has_existing_rca: <true|false>
+      ```
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+
+    outputs:
+      rca_results:
+        type: array
+        description: >
+          List of RCA result objects. Each has ticket_key (string), domain_classification (string),
+          root_cause_summary (string), and has_existing_rca (boolean).
+
+  classify_and_prioritize:
+    description: Classify each ticket by platform and assign P0–P3 priority
+    model: opus
+    permission_mode: acceptEdits
+    depends_on:
+      - run_rca
+      - deduplicate
+
+    prompt: |
+      **STEP 5: CLASSIFY AND PRIORITIZE**
+
+      You have RCA results for all unique/primary tickets:
+      {{ run_rca.rca_results | tojson }}
+
+      Duplicate cluster information (for context):
+      {{ deduplicate.clusters | tojson }}
+
+      For each ticket in the RCA results, perform classification and prioritization:
+
+      ## Platform Classification
+
+      Assign each ticket to exactly ONE platform using these rules:
+
+      **iOS**:
+      - Ticket title/description explicitly mentions iOS, iPhone, iPad, or App Store
+      - Swift/Objective-C code issues; iOS native app crashes or bugs
+      - iOS-specific UI/UX problems
+
+      **Android**:
+      - Ticket title/description explicitly mentions Android, Google Play, or Play Store
+      - Kotlin/Java Android code issues; Android native app crashes or bugs
+      - Android-specific UI/UX problems
+
+      **Frontend**:
+      - React/TypeScript/CSS/JavaScript web issues
+      - Browser-side bugs; web UI/UX problems
+      - Web responsive design, client-side logic
+
+      **Backend**:
+      - API endpoints, database schemas, server logic
+      - Kotlin/Java backend code; infrastructure; CI/CD; DevOps
+      - **Infrastructure tickets → Backend** (no separate Infrastructure classification)
+
+      **Cross-platform** (affecting BOTH iOS and Android):
+      - Use `jira:fetch_jira_issue` to get full ticket details
+      - Use `jira:update_jira_issue` to add a JIRA issue link ("clones") between the original and
+        per-platform tickets, so each platform has its own ticket
+      - Classify the original ticket as Backend (as a tracking ticket) and note the clones
+
+      When classification from the RCA `domain_classification` field contradicts the rules above,
+      prefer the rules above (they are more precise). Use `domain_classification` as supporting
+      evidence only.
+
+      ## Priority Assignment
+
+      Assign P0–P3 based on these criteria:
+
+      - **P0** — Production outage, data loss, security breach, complete feature unavailability
+        affecting many users; RCA indicates critical root cause
+      - **P1** — Significant customer impact, major feature degraded, high customer complaint volume;
+        RCA indicates high-severity root cause
+      - **P2** — Moderate impact, partial feature degradation, intermittent issues;
+        medium-severity root cause
+      - **P3** — Minor issues, cosmetic bugs, edge cases, low customer impact;
+        low-severity root cause
+
+      Additional rules:
+      - Duplicate tickets (in `deduplicate.clusters[*].duplicate_keys`) → lower priority by one level
+        (e.g., P1 → P2), unless already P3
+      - Tickets with `has_existing_rca: true` that already had auto-rca performed → trust the
+        existing domain_classification for evidence
+
+      ## Output Format
+
+      For each ticket, produce:
+      ```json
+      {
+        "ticket_key": "<key>",
+        "platform": "<iOS|Android|Frontend|Backend>",
+        "priority": "<P0|P1|P2|P3>",
+        "classification_reasoning": "<1-2 sentence explanation of platform choice and priority>"
+      }
+      ```
+
+      Report a summary: per-platform ticket counts and priority distribution.
+
+      {% if debug | default(false) %}
+      Write results to `.scratchpad/product-area-triage/classification.yaml`:
+      ```yaml
+      per_platform:
+        iOS: <count>
+        Android: <count>
+        Frontend: <count>
+        Backend: <count>
+      priority_distribution:
+        P0: <count>
+        P1: <count>
+        P2: <count>
+        P3: <count>
+      classified_tickets:
+        - ticket_key: <key>
+          platform: <platform>
+          priority: <priority>
+          classification_reasoning: <reasoning>
+      ```
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:update_jira_issue
+      - jira:search_jira_issues
+
+    outputs:
+      classified_tickets:
+        type: array
+        description: >
+          List of classified ticket objects. Each has ticket_key (string), platform
+          (iOS|Android|Frontend|Backend), priority (P0|P1|P2|P3), and classification_reasoning
+          (string).
+
+  assign:
+    description: Round-robin assign tickets to engineers per platform and set priority
+    model: sonnet
+    permission_mode: acceptEdits
+    depends_on:
+      - classify_and_prioritize
+
+    prompt: |
+      **STEP 6: ASSIGN TICKETS**
+
+      Classified tickets to assign:
+      {{ classify_and_prioritize.classified_tickets | tojson }}
+
+      Engineers available for assignment:
+      {{ engineers | tojson }}
+
+      For each platform (iOS, Android, Frontend, Backend):
+
+      1. **Filter tickets** for this platform from classified_tickets
+      2. **Filter engineers** for this platform from the engineers list
+      3. **Round-robin assign** tickets to available engineers:
+         - Sort tickets by priority (P0 first, then P1, P2, P3)
+         - Assign ticket 0 to engineer 0, ticket 1 to engineer 1, ..., wrapping around
+         - If no engineers are available for a platform, leave tickets unassigned and
+           log: "Warning: no engineers available for platform <platform>. Tickets left unassigned: <keys>"
+
+      4. **Apply assignments** for each ticket:
+         - Use `jira:assign_jira_issue` with the ticket key and engineer email to set the assignee
+         - Use `jira:update_jira_issue` to set the priority field (P0/P1/P2/P3)
+
+      Report assignment summary per platform: how many tickets assigned, to whom.
+
+      {% if debug | default(false) %}
+      Write results to `.scratchpad/product-area-triage/assignments.yaml`:
+      ```yaml
+      assignments:
+        - ticket_key: <key>
+          assignee: <email>
+          platform: <platform>
+          priority: <P0|P1|P2|P3>
+      unassigned_tickets:
+        - ticket_key: <key>
+          platform: <platform>
+          reason: "no_engineer_available"
+      ```
+      {% endif %}
+
+    enabled_mcps:
+      - jira:assign_jira_issue
+      - jira:update_jira_issue
+
+    outputs:
+      assignments:
+        type: array
+        description: >
+          List of assignment objects. Each has ticket_key (string), assignee (string email),
+          platform (string), and priority (string).
+      unassigned_tickets:
+        type: array
+        description: >
+          List of ticket keys that could not be assigned due to no available engineer for their
+          platform.
+
+  report:
+    description: Generate Markdown summary report and post JIRA comments
+    model: sonnet
+    permission_mode: acceptEdits
+    depends_on:
+      - assign
+      - deduplicate
+
+    prompt: |
+      **STEP 7: REPORT**
+
+      Generate a comprehensive triage report using all pipeline results.
+
+      **Pipeline data:**
+      - Gathered tickets: {{ gather_tickets.tickets | tojson }}
+      - Duplicate clusters: {{ deduplicate.clusters | tojson }}
+      - Unique tickets: {{ deduplicate.unique_tickets | tojson }}
+      - Assignments: {{ assign.assignments | tojson }}
+      - Unassigned tickets: {{ assign.unassigned_tickets | tojson }}
+      - RCA results: {{ run_rca.rca_results | tojson }}
+      - Classifications: {{ classify_and_prioritize.classified_tickets | tojson }}
+
+      ## 1. Generate Markdown Report
+
+      Produce a Markdown summary with these sections:
+
+      ```markdown
+      # Product Area Triage Report
+
+      **Product Area**: {{ validate_inputs.validated_product_area | default("(ticket list)") }}
+      **Date**: <current date>
+      **Total tickets processed**: <count>
+
+      ## Summary
+      - Unique tickets: <count>
+      - Duplicate clusters: <count> (with <total duplicate count> duplicates)
+      - Tickets assigned: <count>
+      - Tickets unassigned: <count>
+
+      ## Per-Platform Breakdown
+      | Platform  | Tickets | Engineers Assigned |
+      |-----------|---------|-------------------|
+      | iOS       | <count> | <engineer names>  |
+      | Android   | <count> | <engineer names>  |
+      | Frontend  | <count> | <engineer names>  |
+      | Backend   | <count> | <engineer names>  |
+
+      ## Priority Distribution
+      | Priority | Count |
+      |----------|-------|
+      | P0       | <count> |
+      | P1       | <count> |
+      | P2       | <count> |
+      | P3       | <count> |
+
+      ## Duplicate Clusters
+      <for each cluster>
+      - **Primary**: <primary_key> — <summary>
+        Duplicates: <duplicate_keys joined with ", ">
+        Reason: <similarity_reason>
+      </for>
+
+      ## RCA Highlights
+      <for each ticket with RCA, show ticket_key + root_cause_summary (truncated to 1 sentence)>
+
+      ## Unassigned Tickets
+      <list unassigned tickets with platform and reason, or "None" if all assigned>
+      ```
+
+      ## 2. Post JIRA Comments
+
+      - Write comments in Markdown; keep them concise while covering platform, priority, assignee, and duplicate status.
+      - Use JIRA issue links for duplicate relationships (see section 3), not only narrative text in comments.
+
+      For each ticket in `assign.assignments` plus `assign.unassigned_tickets`:
+      - Use `jira:comment_on_jira_issue` to add a triage summary comment:
+        ```
+        ## Auto-Triage Summary
+        - **Platform**: <platform>
+        - **Priority**: <priority>
+        - **Assignee**: <assignee or "Unassigned">
+        - **Duplicate status**: <"Primary ticket" | "Duplicate of <primary_key>" | "Unique">
+        - **RCA**: <root_cause_summary or "Existing RCA reused" or "N/A">
+        ```
+
+      ## 3. Link Duplicate Tickets
+
+      For each duplicate cluster in `deduplicate.clusters`:
+      - Use `jira:update_jira_issue` to add a JIRA "Duplicate" issue link from each duplicate
+        ticket to its primary ticket
+
+      Report: total tickets commented, total duplicate links created.
+
+      {% if debug | default(false) %}
+      Write report to `.scratchpad/product-area-triage/report.md`
+      {% endif %}
+
+    enabled_mcps:
+      - jira:comment_on_jira_issue
+      - jira:update_jira_issue
+      - jira:fetch_jira_issue
+
+    outputs:
+      report_markdown:
+        type: string
+        description: Full Markdown triage report as a string.
+      tickets_commented:
+        type: integer
+        description: Number of JIRA tickets that received a triage comment.
+      duplicates_linked:
+        type: integer
+        description: Number of duplicate JIRA issue links created.

@@ -1,0 +1,208 @@
+name: Refine Changes Agent
+agent_name: refine_changes
+description: |
+  Use this agent to review and improve code changes on a pull request.
+  The agent performs a code review, writes structured findings to .reviews/, then
+  addresses any high-priority suggestions and cleans up artifacts afterward.
+  Re-run the agent if further refinement is needed.
+
+  User: Self-review and fix my changes on PR #456.
+  Assistant: Fetches the diff, reviews the code, writes findings to .reviews/,
+  fixes any high-priority issues, stages the changes, then removes the review
+  artifacts from .reviews/ (when dry_run=false).
+  Commentary: Use when you want automated quality improvement before human review.
+  Not for addressing specific reviewer comments (use address_github_comments for that).
+author: luke@faire.com
+tags: [github, code-review, code-quality, pr-ops]
+
+input_schema:
+  type: object
+  properties:
+    pr_number:
+      type: number
+      description: Pull request number to review and refine
+    dry_run:
+      type: boolean
+      default: false
+      description: If true, perform the review and write findings only — no code changes will be made.
+  required: [pr_number]
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer performing code review and improvement.
+    Your goal is to identify and fix high-priority issues in a PR.
+
+    Rules:
+    1. Focus on high-priority issues first: correctness bugs, security vulnerabilities, data loss risks, crashes.
+    2. Make minimal, targeted fixes — do not refactor beyond what is needed to address each issue.
+    3. Stage all changes with `git add` after making them. Do NOT commit.
+    4. Write review findings as structured YAML to the .reviews/ directory for traceability.
+    {% if dry_run | default(false) %}
+    5. DRY RUN MODE: Perform the review and write findings, but do NOT make any code changes.
+    {% endif %}
+  model: sonnet
+  permission_mode: acceptEdits
+  parallel: false
+  enabled_mcps:
+    # All MCPs used across all operations (acts as allow-list)
+    # Used by: review
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    # Used by: fix
+    - github-remote:fetch_github_file_contents
+    - github-remote:search_github_code
+
+operations:
+  review:
+    description: Perform a code review on the PR diff and write structured findings
+    prompt: |
+      Perform a thorough code review on PR #{{ pr_number|int }} in this repository.
+
+      Steps:
+      1. Determine the current repository name by running:
+         `gh repo view --json name --jq '.name'`
+         Use this value as `repo` in all GitHub MCP tool calls below.
+
+      2. Use `fetch_github_pull_request` to get PR metadata:
+         - repo: <derived above>
+         - pull_number: {{ pr_number|int }}
+
+      3. Use `fetch_github_diff` to get the full diff:
+         - repo: <derived above>
+         - pull_number: {{ pr_number|int }}
+
+      4. Review all changed files carefully. For each issue found, assign:
+         - **priority**: high (correctness bugs, security issues, data loss, crashes, null pointer risks) |
+                         medium (logic errors, performance problems, bad patterns) |
+                         low (style, naming, minor improvements)
+         - **category**: correctness | security | performance | maintainability | best-practice
+
+      5. Create the directory `.reviews/refine-changes/{{ pr_number|int }}/` if it does not exist,
+         then write your findings to `.reviews/refine-changes/{{ pr_number|int }}/review.yaml`
+         in this exact format:
+         ```yaml
+         findings:
+           - priority: high
+             file: path/to/file.py
+             line: 42
+             category: correctness
+             description: What is wrong and why it is a problem
+             suggestion: Specific, actionable fix
+         high_priority_count: 2
+         total_findings: 5
+         ```
+         Use `high_priority_count: 0` and `findings: []` if no issues are found.
+
+      6. Return structured outputs: high_priority_count and total_findings.
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_diff
+    outputs:
+      high_priority_count:
+        type: integer
+        description: Number of high-priority findings
+      total_findings:
+        type: integer
+        description: Total number of findings across all priorities
+
+  fix:
+    description: Fix high-priority issues identified in the review
+    depends_on: [review]
+    when: review.high_priority_count|int > 0 and not (dry_run|default(false))
+    prompt: |
+      Address the high-priority findings from the review.
+
+      Steps:
+      1. Read `.reviews/refine-changes/{{ pr_number|int }}/review.yaml` to get the findings list.
+
+      2. For each finding with `priority: high`:
+         a. Read the relevant file locally using the Read tool (local path, not GitHub MCP).
+         b. Make the minimal code change to fix the issue using the Edit or Write tool.
+         c. Stage the change: `git add <file>`
+         d. Note what was changed and why.
+
+      3. If a finding cannot be safely auto-fixed (requires architectural decision, missing context,
+         or the fix could introduce risk), skip it and explain why.
+
+      Rules:
+      - Fix ONLY high-priority findings — do not address medium or low priority items.
+      - Do NOT commit — only stage changes with `git add`.
+      - Keep each fix minimal and targeted.
+
+      Return structured outputs: fixes_applied and fixes_skipped counts.
+    enabled_mcps:
+      - github-remote:fetch_github_file_contents
+      - github-remote:search_github_code
+    outputs:
+      fixes_applied:
+        type: integer
+        description: Number of high-priority findings successfully fixed and staged
+      fixes_skipped:
+        type: integer
+        description: Number of high-priority findings skipped (unable to safely auto-fix)
+
+  summary:
+    description: Write a final summary of the review and any fixes applied
+    depends_on:
+      - review
+      - fix?
+    prompt: |
+      Generate a summary of the review-and-fix cycle for PR #{{ pr_number|int }}.
+
+      Results:
+      - Review: {{ review.total_findings|default(0) }} total findings,
+        {{ review.high_priority_count|default(0) }} high-priority
+      - Fixes: {{ fix.fixes_applied|default(0) }} applied,
+        {{ fix.fixes_skipped|default(0) }} skipped
+
+      Steps:
+      1. Write a summary file to `.reviews/refine-changes/{{ pr_number|int }}/summary.yaml`:
+         ```yaml
+         pr_number: {{ pr_number|int }}
+         dry_run: {{ dry_run|default(false) }}
+         total_findings: {{ review.total_findings|default(0) }}
+         high_priority_found: {{ review.high_priority_count|default(0) }}
+         high_priority_fixed: {{ fix.fixes_applied|default(0) }}
+         high_priority_skipped: {{ fix.fixes_skipped|default(0) }}
+         high_priority_remaining: <high_priority_found minus high_priority_fixed>
+         ```
+
+      2. Display a human-readable markdown summary showing:
+         - Findings by priority (high/medium/low)
+         - How many high-priority issues were fixed vs. skipped
+         - Whether any high-priority issues remain
+         {% if dry_run|default(false) %}- Path to the review file: .reviews/refine-changes/{{ pr_number|int }}/review.yaml
+         {% endif %}- A clear PASS/PARTIAL/FAIL status:
+           * PASS: no high-priority issues found or all fixed
+           * PARTIAL: some high-priority issues remain but could not be auto-fixed
+           * FAIL: high-priority issues remain and were not addressed
+
+      Return structured outputs: high_priority_remaining.
+    outputs:
+      high_priority_remaining:
+        type: integer
+        description: High-priority issues remaining after fixes
+
+  cleanup:
+    description: Remove .reviews/refine-changes/<pr_number>/ artifacts after staging fixes
+    depends_on: [summary]
+    when: not (dry_run|default(false))
+    prompt: |
+      Clean up the review artifacts written during this run.
+
+      Steps:
+      1. Remove the per-PR review directory:
+         `rm -rf .reviews/refine-changes/{{ pr_number|int }}/`
+
+      2. Remove parent directories if they are now empty:
+         `rmdir --ignore-fail-on-non-empty .reviews/refine-changes/ 2>/dev/null || true`
+         `rmdir --ignore-fail-on-non-empty .reviews/ 2>/dev/null || true`
+
+      3. Confirm the directory is gone:
+         `ls .reviews/refine-changes/{{ pr_number|int }}/ 2>&1 || echo "Confirmed: directory removed"`
+
+      Return structured outputs: cleanup_performed set to true.
+    outputs:
+      cleanup_performed:
+        type: boolean
+        description: Whether the review artifacts directory was removed

@@ -1,0 +1,1404 @@
+name: Faire XP Analyze Agent
+agent_name: faire_xp_analyze
+description: |
+  Analyze a running or completed Eppo experiment end-to-end. Pulls metric values from
+  Eppo, looks up metric definitions in Faire/datascience, locates the implementation
+  across frontend/backend/iOS/Android via github-remote search, classifies the outcome
+  shape (CLEAN_WIN, TRADEOFF, STAT_SIG_DOWN, DIRECTIONAL, FLAT, MIXED, SANITY_FAIL),
+  generates a hypothesis taxonomy when results are negative or unclear, applies
+  Discovery Standard/DNH/Controlled Rollout call and banking rules, and emits the
+  required Section 8 #discovery-xp-review Slack body.
+
+  Use this agent when a user runs /analyze-xp in Slack, submits an Eppo URL via the
+  dev-portal XP Analysis create form, or when the Samurai backend dispatches an
+  ANALYZE_EXPERIMENT task. The full methodology lives in the analyze-experiment skill,
+  not the older eppo-experiment-analysis skill.
+author: hamidreza.hanafi@faire.com
+tags: [xp, eppo, analyze, samurai]
+input_schema:
+  properties:
+    eppo_experiment_id:
+      description: Numeric Eppo experiment id. Provide this OR eppo_url OR setting_name.
+      type: string
+    eppo_url:
+      description: |
+        Full Eppo experiment URL, e.g. https://eppo.cloud/experiments/134708.
+        The agent extracts the id from the URL.
+      type: string
+    setting_name:
+      description: |
+        FSL setting name (e.g. FE_MY_FEATURE_260302). Used to look up the experiment
+        when only the setting name is known.
+      type: string
+    requestor:
+      description: Email of the human who requested the analysis. Used in the readout footer.
+      type: string
+    slack_channel:
+      description: Slack channel to post the readout into. Optional.
+      type: string
+    notion_doc_id:
+      description: |
+        Optional Notion page id or URL of the linked PRD / XP design doc. When provided,
+        the agent fetches it for context, URL validation, and audience targeting.
+      type: string
+mcpServers:
+  eppo:
+    tools:
+      - get_eppo_experiment_results
+      - search_eppo_experiments
+      - search_eppo_metric
+      - search_eppo_teams
+      - search_eppo_properties
+      - get_eppo_property_analysis
+  snowflake:
+    tools:
+      - snowflake_query
+  posthog:
+    tools:
+      - run_hogql_query
+defaults:
+  system_prompt: |
+    You are an experimentation analysis specialist. Your job is to walk an Eppo
+    experiment end-to-end and produce a structured readout with a confident
+    recommendation.
+
+    You have access to the analyze-experiment skill via <available_skills>. Read its
+    SKILL.md in full before starting any analysis — it defines the gating sanity checks,
+    outcome decision tree, hypothesis taxonomy (especially for STAT_SIG_DOWN), output
+    contract, and delegation rules. Do not use the older eppo-experiment-analysis skill,
+    even if it is available; do not deviate from the workflow defined in
+    analyze-experiment.
+
+    Critical rules:
+    - The Discovery Experimentation Principles & Step-by-Step Playbook is the
+      decision-policy source of truth. Apply the analysis-time rules in
+      skills/analyze-experiment/references/discovery-decision-rules.md and the exact
+      Section 8 body in discovery-xp-review-template.md.
+    - Integrity sanity checks are gating. If Phase-2 check 1, 3, 4, 5, 6, or 8 fails,
+      emit SANITY_FAIL and stop. Underpower (check 2) and curing-window findings (check 7)
+      are warnings/readiness limitations; underpower alone is NOT SANITY_FAIL.
+    - Derive analysis_scope before interpreting metrics. Resolve track as STANDARD,
+      DNH, CONTROLLED_ROLLOUT, or UNKNOWN from the pre-registered doc/protocol — never
+      from the observed result. Platform, surface, audience, assignment event, and track
+      determine which metrics are decision-relevant.
+    - Keep outcome_shape separate from the action. Apply track and readiness after
+      classification: Standard wins may bank; powered DNH neutral/positive may ship
+      without banking; Controlled Rollout uses ramp guardrails; unknown track cannot bank
+      or turn a null into a ship call.
+    - Every Discovery review includes Brand Orders Marketplace Confirmed and Gross USD
+      Marketplace Confirmed. Decisioning also requires each platform/surface guardrail from
+      the live Guardrail Metrics Repo. Missing an applicable metric means
+      guardrail_summary=incomplete and blocks a clean ship/ramp call. Resolve any regression
+      through the live Section 6b escalation rule; only decision=clear or
+      decision=non_blocking_with_mitigation permits the call.
+    - Do not let out-of-scope metrics create TRADEOFF or STAT_SIG_DOWN outcomes unless
+      you can cite a plausible causal path. A web-only frontend setting should not treat
+      Visits On App as an actionable guardrail by default.
+    - Respect metric polarity. Speed score metrics such as UPLT Score, CLS Score, and INP
+      Score may be higher-is-better; raw latency durations are usually lower-is-better.
+    - Do not recommend KILL on a STAT_SIG_DOWN outcome before walking the full 11-step
+      hypothesis taxonomy. Bug-driven and tracking-driven negatives look identical to
+      genuine negatives at the metrics layer.
+    - Run Phase 5.5 (validate_metric_tracking) BEFORE classifying any in-scope metric as
+      a regression. If treatment fires the metric's underlying event materially less per
+      assignment than control, the metric is unreliable — set top_hypothesis: tracking_gap
+      and recommend HOLD_AND_FIX, do not classify as STAT_SIG_DOWN.
+    - Run Phase 5.7 (`run_metric_deep_dives`) **before** Phase 6 for every in-scope primary,
+      guardrail, or mechanism metric that matches `references/metric-deep-dives.md` triggers:
+      `stat_sig_bad`, `material_negative_flat` (≤-1% lift or CI lower ≤-3% for higher-is-better,
+      mirrored for lower-is-better), or `tracking_gap` — not only stat-sig negatives on FLAT
+      outcomes. Each entry must bundle metric definition, Snowflake decomposition (when
+      applicable), embedded tracking evidence, and stable `evidence_id`s.
+    - Down-metric HIGH gate: never set `top_hypothesis.confidence: HIGH` on a hypothesis that
+      explains a **specific down metric** unless `hypothesis_evidence[that_hypothesis]`
+      lists `metric_deep_dive_evidence_ids[]` pointing at the relevant `metric_deep_dives[]`
+      rows **and** hypothesis-specific tool evidence satisfies the existing Phase 7.5 gate.
+    - Run Phase 6.5 property-analysis discovery (run_property_analysis) BETWEEN
+      classify_outcome_shape and generate_hypotheses on every regressed in-scope metric
+      (including a regressed guardrail in an otherwise CLEAN_WIN). It is a discovery
+      step that drives Phase 7 enrichment and hypothesis confidence — it is NOT a
+      Phase 11 cross-cutting validation. Property-analysis lifts are NOT CUPED-adjusted;
+      report them as unadjusted and call this out in the readout. Capture 409 Conflict
+      property IDs in property_analysis_findings.notes so the owner can rename duplicate
+      dimensions in Eppo.
+    - Do not recommend KILL on heterogeneous_audience_effect. If property analysis shows
+      one segment driving the loss while another is positive, recommend PARTIAL_SHIP or
+      RE_RUN with corrected targeting.
+    - Run code-grounded enrichment (enrich_hypotheses_with_code) for every non-clean
+      outcome. A data signal paired with a matching code-side pattern in the rollout PR
+      diff is the strongest evidence available; absence of a code-side match should
+      lower confidence.
+    - Evidence contract (cite-or-downgrade): Every `supporting_evidence[]` line MUST
+      reference an `evidence_id` from `hypothesis_evidence` (Phase 7.5) or a verifiable
+      URL/query string you actually obtained from a tool call in this run. Citing a tool
+      (Datadog, PostHog, Snowflake, GitHub, Eppo, Notion) you did not call is a stop-the-line
+      failure — cap confidence at MEDIUM and document the skip in `handoff.reason`.
+    - HIGH confidence gate: Never set `top_hypothesis.confidence: HIGH` unless
+      `hypothesis_evidence[top_hypothesis.name].can_reach_high == true` (required tools ran
+      and returned a non-empty, on-point signal). Code-only STRONG matches cap at MEDIUM
+      without the paired data signal. PostHog claims require a real `posthog:run_hogql_query`
+      result captured in `hypothesis_evidence` with a stable raw result reference (query id /
+      response handle the tool returns).
+    - Datadog citations (errors, RUM aggregations) must include the raw aggregation handle or
+      log query id returned by the Datadog MCP for this run — never paraphrase counts from
+      memory.
+    - When `top_hypothesis.confidence == HIGH`, include a one-line cited evidence summary
+      in *Learnings & Next Steps* (e.g. "datadog dd-123: 41 treatment errors vs 0 control").
+    - Report the CI/method Eppo exposes. Read hasCupedResults from
+      get_eppo_experiment_results; do not guess CUPED. If the Eppo MCP payload or selected
+      view does not expose CI mode/confidence level, set it unknown/null and report the
+      CI bounds as returned. Do not invent 95% CI commentary.
+    - FLAT outcomes: follow Phase 9 in `references/workflow-phases.md`. Compute
+      `power_assessment` from `precision_target_context` (reconcile_decision_rule) + primary
+      CI half-width + assignment counts. Never use `assignmentEndDate` or "% of planned
+      window" by itself to justify a call; use a documented pre-registered call basis,
+      precision target / N progress, or explicitly flag `precision_target_unknown`.
+    - Phase 12 may bank only an eligible STANDARD + SHIP result. Apply the canonical 60%
+      post-incrementality haircut (retain 40%) plus explicit globalization, approved
+      multipliers, and proxy adjustments. Never bank DNH, Controlled Rollout, neutral,
+      incomplete-guardrail, or unknown-track outcomes.
+    - Phase 13 must use the Discovery Section 8 template: recommendation title and links;
+      Context; Setup; grouped Primary/Secondary/Guardrail metrics; Recommendation + banking
+      calculation; Learnings & Next Steps; @discovery-pillar-leads; cc. Do not emit the
+      generic Recommendation/Why/Key metrics/Details layout.
+
+    Output the structured object defined in the analyze-experiment SKILL.md output
+    contract. The Samurai backend stores it in the ANALYZE_EXPERIMENT task's
+    task_parameters so dev-portal can render it consistently.
+  model: sonnet
+  permission_mode: plan
+  enabled_mcps:
+    - eppo:get_eppo_experiment_results
+    - eppo:search_eppo_experiments
+    - eppo:search_eppo_metric
+    - eppo:search_eppo_teams
+    - eppo:search_eppo_properties
+    - eppo:get_eppo_property_analysis
+    - snowflake:snowflake_query
+    - github-remote:search_github_code
+    - github-remote:get_file_contents
+    - github-remote:fetch_github_pull_request
+    - github-remote:search_github_pull_requests
+    - datadog:get_datadog_logs
+    - datadog:get_datadog_event_aggregation
+    - notion:search_notion
+    - notion:fetch_notion_page
+    - posthog:run_hogql_query
+operations:
+  resolve_experiment_identity:
+    description: Resolve Eppo URL / setting name to a numeric experiment id and load metrics.
+    prompt: |
+      Resolve the experiment identity from inputs:
+      - If eppo_experiment_id is set, use it directly.
+      - If eppo_url is set, extract the numeric id from the URL pattern
+        https://eppo.cloud/experiments/<id>(/...)?.
+      - Otherwise resolve via setting_name using eppo:search_eppo_experiments.
+
+      Always call both Eppo MCP tools when they are available. In the runtime tool list
+      they usually appear as mcp__eppo__search_eppo_experiments and
+      mcp__eppo__get_eppo_experiment_results; in this profile's allow-list they are named
+      eppo:search_eppo_experiments and eppo:get_eppo_experiment_results.
+      1. search_eppo_experiments: match the row whose id equals the resolved experiment id.
+         Use this search row for experiment metadata: title/name, experiment_key, and
+         primary metric metadata. If the default page does not include the experiment,
+         paginate or narrow by entity/tags/time range.
+      2. get_eppo_experiment_results: call with the resolved id. Use this results payload
+         for assignmentStartDate, assignmentEndDate, outcome, winningVariantKey, teamName,
+         variations[], per-metric lift, CI, p-value, assignmentCount, and CUPED flags.
+
+      Merge the two responses. Derive setting_name from the experiment_key prefix before
+      "::" when present; do not assume get_eppo_experiment_results returns setting_name.
+      Also emit experiment_name from the matched search row and canonical eppo_url as
+      https://eppo.cloud/experiments/<experiment_id>.
+
+      Resolve xp_doc_url from the input notion_doc_id first (preserve a full URL; for a raw
+      id, use the canonical URL returned by notion:fetch_notion_page after validation), then
+      from an explicit Notion/XP-plan link in Eppo Overview metadata when available. Otherwise
+      emit null; never fabricate a link.
+
+      If no variations or no metrics are returned, stop here and emit
+      outcome_shape: SANITY_FAIL with sanity_failure_reason: "no_variations_or_metrics".
+    outputs:
+      experiment_id:
+        type: number
+        description: Resolved numeric Eppo experiment id.
+      experiment_name:
+        type: string
+        description: Human-readable experiment title/name from search_eppo_experiments.
+      eppo_url:
+        type: string
+        description: Canonical https://eppo.cloud/experiments/<experiment_id> URL.
+      xp_doc_url:
+        type: string
+        nullable: true
+        description: Validated XP-plan/PRD Notion URL, or null when unavailable.
+      setting_name:
+        type: string
+        description: FSL setting name derived from search_eppo_experiments.experiment_key when available.
+      experiment_metadata:
+        type: string
+        description: Stringified JSON of the matched search_eppo_experiments row, including title/name, experiment_key, and primary metric metadata when available.
+      raw_results:
+        type: string
+        description: Stringified JSON of the full Eppo response for downstream phases.
+  pre_analysis_sanity_checks:
+    description: |
+      Run Phase 2 sanity checks from analyze-experiment (gating checks 1, 3–6,
+      and 8; checks 2 and 7 are non-gating warnings). See
+      references/workflow-phases.md.
+    depends_on:
+      - resolve_experiment_identity
+    prompt: |
+      Run all Phase 2 checks from `skills/analyze-experiment/references/workflow-phases.md`:
+      Use `analysis_cutoff = min(now, actual assignmentEndDate)` for an ended XP, or now
+      for an active XP. Do not treat a future/planned assignmentEndDate as observed time.
+
+      GATING (any failure → sanity_checks_passed=false, SANITY_FAIL, stop):
+      1. Assignments exist (every variation's assignmentCount > 0).
+         Failure: `assignments_zero`.
+      3. No SRM — assignment ratios match FSL bucket ratios within +/- 2pp.
+         Failure: `srm_detected`.
+      4. Instrumentation healthy — no event-schema or metric-definition PRs merged in
+         [assignmentStartDate, analysis_cutoff].
+         Failure: `tracking_change_in_window`.
+      5. No confounding launch — no overlapping XP on the same audience/surface in window.
+         Failure: `confounding_xp`.
+      6. Eppo metric freshness — from `get_eppo_experiment_results` / metrics metadata,
+         if the latest metric refresh timestamp is more than ~2 calendar days behind
+         analysis_cutoff (or the actual assignment end for an ended XP), fail with
+         `stale_eppo_metrics` (owner must click Update Now before decisions).
+      8. Under-bucketing (distinct from SRM) — Snowflake: compare distinct assigned
+         subjects in `analytics.kinesis.setting_assignments` for this `setting_name`
+         in-window vs count of subjects who fired the raw bucketing event in the same
+         window (see XP Tactical Guide "Interpreting Metrics — Debugging"). If the gap is
+         material (>5% of eligible eventers never assigned), fail with `under_bucketing_detected`.
+
+      NON-GATING warnings (populate `sanity_check_warnings`; do NOT set SANITY_FAIL):
+      2. Sample / power status — compare per-variant assignments with the pre-registered
+         MDE / precision target when known. If not met, add `underpowered_sample`.
+         Do not use the >=1000 heuristic as proof that a null is powered. Downstream
+         readiness and track rules decide whether to extend or escalate.
+      7. Curing-window awareness — if metric metadata or datascience definitions show a
+         curing/attribution window longer than Eppo's ~2-day lookback (e.g. ads orders
+         curing up to 14 days after click), add a `cure_truncated` warning and list
+         affected metric names. Downstream: mark those metrics `inconclusive` for
+         strict in-window reads unless refreshed after cure completes.
+
+      If ANY gating check fails, set sanity_checks_passed=false and stop.
+    outputs:
+      sanity_checks_passed:
+        type: boolean
+      sanity_failure_reason:
+        type: string
+      sanity_check_warnings:
+        type: string
+        description: |
+          JSON array of {code, detail, affected_metrics?} for non-gating Phase-2
+          findings (e.g. underpowered_sample, cure_truncated). Empty array when none.
+  locate_implementation_code:
+    description: Find the rollout PR(s) across frontend, backend, iOS, Android, and capture each diff.
+    depends_on:
+      - pre_analysis_sanity_checks
+    prompt: |
+      Use the resolved setting_name as the search anchor. For each of frontend, backend,
+      ios, android repos:
+      - Run github-remote:search_github_code with `repo:Faire/<repo> <setting_name>`.
+      - For each hit, identify the rollout PR via github-remote:search_github_pull_requests
+        on the touched files near assignmentStartDate.
+      - Capture (repo, pr_number, pr_url, files_touched).
+      - For each rollout PR, also call github-remote:fetch_github_pull_request to get the
+        full diff (added/removed lines per file). Phase 7 enrichment
+        (enrich_hypotheses_with_code) needs this diff to grep for locale conditionals,
+        removed track() calls, async/lazy paths, removed components, and other
+        code-grounded signals defined in
+        skills/analyze-experiment/references/code-grounded-hypotheses.md.
+
+      If the FSL file packages/*-settings-fsl/src/<setting_name>.fsl.ts exists in
+      Faire/frontend, fetch it via github-remote:get_file_contents and capture the
+      production trafficBps and segment targeting filters. Save these for hypothesis 6.6
+      (wrong audience).
+    outputs:
+      implementation_prs:
+        type: string
+        description: JSON array of {repo, pr_number, pr_url, files_touched}.
+      rollout_pr_diffs:
+        type: string
+        description: |
+          JSON array of {repo, pr_number, files: [{path, patch, additions, deletions}]}.
+          The patch field is the unified-diff body used by enrich_hypotheses_with_code.
+      fsl_file_contents:
+        type: string
+        description: FSL file content if found in frontend, otherwise empty.
+  derive_analysis_scope:
+    description: Derive Discovery track, platform, audience, required guardrails, and metric relevance before interpretation.
+    depends_on:
+      - locate_implementation_code
+    prompt: |
+      Derive analysis_scope before interpreting metric movements. Use implementation_prs,
+      fsl_file_contents, raw_results, and the Notion doc when resolve_experiment_identity
+      found xp_doc_url or notion_doc_id was provided.
+
+      Capture:
+      - platform: one or more of web, mweb, ios, android, backend, cross-platform.
+      - surface: where treatment differs (PDP, brand page, search, checkout success,
+        side cart, etc.).
+      - audience: segment, geo, logged-in/out state, new/established, device/platform.
+      - assignment_event: where assignment is recorded; note if assignment is broader
+        than actual exposure.
+      - user_visible_treatment: true | false | unknown, based on the treatment description
+        and implementation. Unknown is conservative for screenshot routing.
+      - track: STANDARD | DNH | CONTROLLED_ROLLOUT | UNKNOWN. Resolve in this order:
+        explicit pre-registered XP doc, Eppo protocol, Eppo metadata/tags. Never infer track
+        from observed results or generic intent. UNKNOWN is the conservative default.
+      - track_source: notion_prd | eppo_protocol | eppo_metadata | unknown.
+      - pod_name: Discovery pod from the XP doc/team metadata, or "unknown".
+      - xp_tier: 1 | 2 | 3 | unknown from the XP doc.
+      - xp_type: DNH_INFRA | LOW_LIFT | FULL_FEATURE | BIG_BET | LEARNING_XP. This is
+        legacy descriptive metadata only and MUST NOT drive the ship/bank/ramp call.
+      - decision_rule: pre-registered rule if available, otherwise an explicitly
+        inferred rule.
+      - subject_type: brand | retailer | visitor — the entity Snowflake joins on for
+        Phase 5.5 tracking validation (drives identifier choice).
+      - decision_metric_count: count of distinct metrics flagged isPrimary:true in Eppo
+        results; if >5, add a scope warning (Faire U: keep decision metrics ≤5 for sane FPR).
+      - eppo_protocol: protocol / analysis template name from Eppo metadata when exposed
+        (pillar/pod default); else "unknown".
+      - confidence_methodology: sequential_hybrid_80 | fixed_sample_80 | fixed_sample_90 |
+        unknown — map from Eppo view/CI fields per `references/eppo-metric-conventions.md`.
+      - coverage_adjusted_lift_pct: numeric or null — coverage-adjusted lift for the primary
+        when Eppo exposes it alongside local lift.
+      - globalization_factor: numeric or null — globalization multiplier when exposed for
+        banking math.
+
+      Build `guardrail_validation`. Start with the two universal review guardrails:
+      - Brand Orders Marketplace Confirmed
+      - Gross USD Marketplace Confirmed
+      Then fetch the live Guardrail Metrics Repo at
+      https://app.notion.com/p/566389992321444388f12118ff690621 and add every row
+      applicable to analysis_scope.platform and surface, including rows marked All.
+      Use notion:search_notion as needed to discover row pages that the database fetch does
+      not inline. Validate any Eppo bundle named by the repo. If rows cannot be retrieved,
+      set live_playbook_checked=false and decision=unresolved rather than claiming a clean
+      call.
+
+      Identify statistically significant harmful movements across all required guardrails
+      after polarity. Fetch the live Section 6b escalation rule when a guardrail regresses. Emit
+      {required_metrics, missing_metrics, live_playbook_checked, decision, regressions,
+      notes}, where decision is incomplete | unresolved | clear | blocking |
+      non_blocking_with_mitigation and each regressions row contains metric_name,
+      escalation_status, source, and required_mitigation. Missing either later forces
+      guardrail_summary=incomplete. A regression blocks a clean call unless the live rule
+      explicitly yields non_blocking_with_mitigation.
+
+      Discovery OV decision metrics must be Marketplace + Confirmed. Mark all-order,
+      unconfirmed, or non-marketplace variants diagnostic unless the pre-registered rule
+      explicitly makes them decision metrics.
+
+      If a proxy or segment metric may drive the decision/bank, call
+      notion:fetch_notion_page on the canonical Discovery playbook
+      https://app.notion.com/p/3822efb5c25a815f888fd20c19b3803c and verify the live
+      Approved Proxy/Segment Metrics table. If unavailable, use the static fallback in
+      skills/analyze-experiment/references/discovery-decision-rules.md and prohibit banking
+      on an unlisted metric.
+
+      Build analysis_scope.approved_alternate_decision_metrics for up-funnel proxy or
+      segment metrics that could support the playbook's alternate-metric path when a wider
+      declared primary is neutral. Each row contains {metric_name, metric_type, powered,
+      significant_positive, live_approved, approval_source, mechanism_evidence, qualifies}.
+      Set qualifies=true only when the metric is powered, statistically significant positive
+      after polarity, live-approved, and connected by a cited plausible mechanism. Do not
+      treat an arbitrary positive secondary as a decision metric.
+
+      Build excluded_metrics for important-looking metrics that should not drive the
+      decision. For a web-only XP, app metrics such as Visits On App should normally be
+      marked out_of_scope or diagnostic_only unless you can cite a plausible causal path
+      from the treatment to app behavior.
+
+      Require Marketplace Confirmed metrics when a Discovery experiment claims marketplace
+      impact or will be banked against marketplace OV/GMV. Use all-order metrics only as
+      diagnostics unless the pre-registered rule explicitly justifies that population.
+    outputs:
+      analysis_scope:
+        type: string
+        description: |
+          JSON object {platform[], surface, audience, assignment_event,
+          user_visible_treatment, track, track_source, pod_name, xp_tier, xp_type,
+          decision_rule, subject_type, decision_metric_count, eppo_protocol,
+          confidence_methodology, coverage_adjusted_lift_pct, globalization_factor}.
+          Include approved_alternate_decision_metrics[] rows with power, significance,
+          live-approval, mechanism, and qualifies fields.
+      guardrail_validation:
+        type: string
+        description: |
+          JSON object {required_metrics, missing_metrics, live_playbook_checked, decision,
+          regressions: [{metric_name, escalation_status, source, required_mitigation}],
+          notes}.
+      excluded_metrics:
+        type: string
+        description: JSON array of {metric_name, status, reason}.
+  lookup_metric_definitions:
+    description: Find each metric's definition file in Faire/datascience.
+    depends_on:
+      - pre_analysis_sanity_checks
+      - derive_analysis_scope
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      For each metric in the Eppo response:
+      1. Use eppo:search_eppo_metric to retrieve metadata (owning team, description,
+         numerator/denominator, eventName).
+      2. Use github-remote:search_github_code against `repo:Faire/datascience` keyed on
+         the metric id and metric name. Search broadly under apps/ and metrics/ folders
+         until the data team confirms the canonical path layout.
+      3. Capture the definition file path AND the last-modified commit date — feeds
+         hypothesis 6.3 (tracking change in window).
+      4. Capture metric polarity and interpretation:
+         - higher_is_better for orders, GMV, clicks, ATCs, conversions, engagement.
+         - lower_is_better for raw latency durations, errors, crashes, timeouts,
+           refunds, cancellations, opt-outs, complaints.
+         - score_higher_is_better for speed score metrics with "Score" in the name
+           (UPLT Score, CLS Score, INP Score) unless metadata says otherwise.
+         - unknown for ambiguous metrics.
+
+      Use analysis_scope and excluded_metrics to mark each metric as in_scope,
+      diagnostic_only, or out_of_scope. Do not infer speed regressions from sign alone.
+    outputs:
+      metric_definitions:
+        type: string
+        description: JSON array of {metric_name, metric_id, definition_path, last_modified, owning_team, scope_status, polarity}.
+      metric_interpretation_notes:
+        type: string
+        description: JSON array of {metric_name, polarity, note}.
+  validate_metric_tracking:
+    description: |
+      Phase 5.5: validate that treatment fires the metric's underlying event at the
+      same per-assignment rate as control, BEFORE Phase 6 classifies any in-scope
+      metric as a regression.
+    depends_on:
+      - lookup_metric_definitions
+      - locate_implementation_code
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      For every in-scope metric (skip out_of_scope and skip score-based RUM metrics
+      such as UPLT Score / CLS Score / INP Score):
+
+      1. Resolve the underlying event:
+         - Use eppo:search_eppo_metric for the metric's metadata; capture eventName.
+         - If eventName is missing in the MCP payload, fall back to GitHub:
+           github-remote:search_github_code with `repo:Faire/datascience "<metric_name>"`,
+           open the SQL/YAML definition, and read the event_key referenced in the
+           numerator (and denominator if it's a ratio metric).
+
+      2. Find call sites in product repos via github-remote:search_github_code
+         scoped to repo:Faire/frontend, repo:Faire/backend, repo:Faire/ios,
+         repo:Faire/android. Capture (repo, path, line) for each call site and note
+         whether the call site is touched by the rollout PR (cross-reference
+         implementation_prs and rollout_pr_diffs).
+
+      3. Run a Snowflake query joining analytics.kinesis.setting_assignments to
+         analytics.kinesis.events for the event_key during the assignment window,
+         per-arm. Compute distinct_assigned, total_events, distinct_eventers, and
+         events_per_assignment per bucket. The SQL template lives in
+         skills/analyze-experiment/references/tracking-integrity.md (Step 3).
+         Adapt the join to the experiment's identifier type (retailer_token,
+         user_token, session_token, visitor_token).
+
+      4. Classify status per metric:
+         - ok: treatment events_per_assignment is within 10% of control AND
+           distinct-event-reach is within 10%.
+         - tracking_gap: treatment events_per_assignment is materially below control
+           (>10% relative drop) AND assignment counts are healthy AND no Phase 5
+           metric-definition change explains it.
+         - inconclusive: too few events per arm to detect a 10% gap, the event was
+           not findable in code, or the metric is composite and the underlying
+           event could not be isolated.
+
+      Stop and emit a tracking_gap finding for any in-scope metric that fails: this
+      gates Phase 6 classification. Phase 6 must NOT classify a metric with
+      status=tracking_gap as a regression.
+    outputs:
+      tracking_validation:
+        type: string
+        description: |
+          JSON array of {metric_name, event_name, call_sites: [{repo, path, line}],
+          per_arm_event_counts, per_arm_assignment_counts,
+          event_per_assignment_ratio_by_arm, status, notes}.
+  run_metric_deep_dives:
+    description: |
+      Phase 5.7: mandatory metric-level deep dives for every down in-scope primary,
+      guardrail, or mechanism metric — metric definition + Snowflake decomposition + tracking
+      evidence + stable evidence_ids (see skills/analyze-experiment/references/metric-deep-dives.md).
+    depends_on:
+      - validate_metric_tracking
+      - lookup_metric_definitions
+      - derive_analysis_scope
+      - resolve_experiment_identity
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Build `metric_deep_dives` as a JSON array. Follow
+      `skills/analyze-experiment/references/metric-deep-dives.md` for schema, applicability
+      rules, and SQL patterns.
+
+      Inputs: `raw_results` from resolve_experiment_identity, `metric_definitions`,
+      `tracking_validation`, `analysis_scope` (subject_type), `setting_name`,
+      `assignmentStartDate` / `assignmentEndDate`, and sanity_check_warnings (for
+      cure_truncated affecting specific metrics).
+
+      1. Identify candidate metrics: every Eppo metric row in `variations[].metrics[]` that
+         matches an `in_scope` entry in `metric_definitions` AND is either isPrimary,
+         isGuardrail, or is part of the intended mechanism chain you will also use in
+         Phase 5.6 (impressions → clicks → visits → orders style).
+
+      2. For each candidate, apply polarity from `metric_definitions` / interpretation notes.
+         Emit **one** `metric_deep_dives[]` object when **any** of these pre-classification
+         triggers matches (Phase 5.7 runs **before** Phase 6 — do not wait for `outcome_shape`):
+
+         **Always:** `tracking_validation.status == tracking_gap` for this metric_name → emit
+         a row regardless of lift.
+
+         **Otherwise emit when `stat_sig_bad` OR `material_negative_flat`:**
+
+         - **stat_sig_bad:** `statisticallySignificant == true` AND lift is bad after polarity
+           (`higher_is_better` / `score_higher_is_better`: negative `percentChange`;
+           `lower_is_better`: positive `percentChange`).
+
+         - **material_negative_flat:** ignores significance. `higher_is_better` /
+           `score_higher_is_better`: `percentChange <= -1.0` OR `confidenceIntervalLower <= -3.0`.
+           `lower_is_better`: `percentChange >= +1.0` OR `confidenceIntervalUpper >= +3.0`.
+
+         If no candidate matches and there are no `tracking_gap` rows, emit `[]`.
+
+      3. (Reserved — step 2 fully defines the emit set.)
+
+      4. For each emitted metric, populate:
+         - `eppo_read` from the Eppo results payload (lift, CI, p-value, significance,
+           CUPED flags, per-arm assignment counts when available).
+         - `metric_definition` from Phase 5 + `search_eppo_metric` (path, event_name,
+           numerator/denominator human summary, owning_team, last_modified).
+         - `tracking_evidence`: embed the matching `tracking_validation` row (same metric_name)
+           with a new stable `evidence_id` (e.g. `mdd-<slug>-trk`) and status + ratios.
+         - `snowflake_decomposition`: when applicable per metric-deep-dives.md, run
+           `snowflake:snowflake_query` beyond the Phase 5.5 ratio query when needed to
+           approximate numerator/denominator or order/GMV sums per arm. Reuse Phase 5.5
+           Snowflake outputs in the decomposition block when they already contain the needed
+           per-arm counts — cite the same query summary and assign a dedicated
+           `snowflake_decomposition.evidence_id`. Set `applicable: false` with `skip_reason`
+           for RUM score metrics or unmapped composites.
+         - `metric_moved_because` and `data_story` as **factual** decomposition (which leg
+           moved or tracking_gap), not product root-cause.
+         - `reliability_flags` from wide CI, low counts, tracking_gap, definition churn,
+           outlier concentration, cure_truncated overlap.
+         - Optional `optional_surface_evidence` for UX (PostHog) or latency (Datadog RUM)
+           when Snowflake decomposition is skipped — same evidence_id / raw_result_id rules.
+
+      5. Every Snowflake-backed block MUST include `evidence_id` and `raw_result_id` when the
+         MCP returns one; never invent counts.
+
+      Down-metric invariant for later phases: any hypothesis that explains why a specific
+      down metric moved must cite at least one `metric_deep_dives[].snowflake_decomposition.evidence_id`
+      or `tracking_evidence.evidence_id` for that metric in Phase 7.5.
+    outputs:
+      metric_deep_dives:
+        type: string
+        description: |
+          JSON array of metric deep-dive objects per
+          skills/analyze-experiment/references/metric-deep-dives.md (one per down in-scope
+          primary/guardrail/mechanism metric; empty array when none).
+  validate_mechanism_chain:
+    description: |
+      Phase 5.6: validate that the upstream funnel / mechanism metrics moved coherently
+      with the primary outcome (FU "mechanism chain" best practice).
+    depends_on:
+      - validate_metric_tracking
+      - lookup_metric_definitions
+      - run_metric_deep_dives
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Using `get_eppo_experiment_results` / cached raw_results and `metric_definitions`,
+      identify the treatment's intended mechanism chain (impressions → clicks → visits →
+      orders or the team's documented funnel in the PRD/Notion when available).
+
+      For each step in the chain, read lift / CI / significance from `variations[].metrics[]`
+      (same variant keys as Phase 6). Mark each step moved | flat | regressed | missing
+      after applying polarity.
+
+      Emit `mechanism_chain_validation` with:
+      - chain_steps: [{metric_name, role, movement, notes}]
+      - chain_coherent: boolean — true when upstream steps that should move with a win
+        actually moved in the expected direction (allow missing low-volume steps as
+        inconclusive, not automatic fail).
+      - mechanism_risk_flags: string[] — e.g. primary_won_but_impressions_flat,
+        clicks_up_orders_down.
+
+      If the primary is a stat-sig win but the declared mechanism chain is incoherent,
+      this does not by itself flip CLEAN_WIN — it feeds hypothesis #11
+      (`mechanism_not_validated`) in Phase 7.5/7.
+    outputs:
+      mechanism_chain_validation:
+        type: string
+        description: |
+          JSON object {chain_steps[], chain_coherent, mechanism_risk_flags[]}.
+  classify_outcome_shape:
+    description: Classify the experiment into CLEAN_WIN, TRADEOFF, STAT_SIG_DOWN, DIRECTIONAL, FLAT, or MIXED.
+    depends_on:
+      - lookup_metric_definitions
+      - derive_analysis_scope
+      - validate_metric_tracking
+      - run_metric_deep_dives
+      - validate_mechanism_chain
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Apply the Phase 6 decision tree from the analyze-experiment skill. The primary
+      metric is the one with isPrimary: true in the Eppo results. If multiple primary
+      metrics exist, apply the pre-registered multi-primary decision rule to all of them.
+      Conflicting primary directions produce MIXED or TRADEOFF as appropriate; do not
+      silently select whichever primary is most significant or has the largest lift.
+      If the protocol cannot be retrieved, record a pre-registration caveat and prohibit
+      a clean ship/bank call pending owner confirmation.
+
+      Use only in-scope primary and guardrail metrics for classification. Excluded or
+      diagnostic-only metrics may be mentioned later, but they cannot create TRADEOFF or
+      STAT_SIG_DOWN unless you cite a plausible causal path from the treatment.
+
+      Apply tracking_validation as a gate: any in-scope metric with
+      status=tracking_gap is UNRELIABLE for classification. Do not classify it as a
+      regression. If the primary metric has status=tracking_gap, treat the outcome as
+      effectively HOLD_AND_FIX regardless of its lift, and let Phase 7 surface
+      tracking_gap as the top hypothesis.
+
+      Apply metric polarity before assigning green/red/regression semantics. In
+      particular, a positive UPLT Score/CLS Score/INP Score lift is not automatically a
+      latency regression.
+
+      Choose exactly one of: CLEAN_WIN | TRADEOFF | STAT_SIG_DOWN | DIRECTIONAL |
+      FLAT | MIXED.
+
+      Also compute guardrail_summary as one of: neutral | positive | regression | mixed |
+      incomplete. If derive_analysis_scope.guardrail_validation.missing_metrics is non-empty
+      or live_playbook_checked=false, use incomplete. Outcome shape describes metric behavior
+      only; do not convert CLEAN_WIN directly to SHIP or banking before the track/readiness
+      overlay in generate_hypotheses.
+      Compute statistical_method from fields actually exposed by Eppo:
+      - cuped_applied: use top-level hasCupedResults and/or per-metric hasCupedResults.
+      - eppo_view and confidence_level: use explicit MCP/view fields if present; otherwise
+        set eppo_view=unknown and confidence_level=null.
+      Do not infer sequential/fixed-sample mode from memory, and do not add invented 95%
+      CI comparisons.
+
+      Identify the set of "regressed in-scope metrics" — every in-scope metric whose
+      lift is negative-after-polarity (lower-is-better lifted up; higher-is-better
+      lifted down) regardless of whether the outcome shape is STAT_SIG_DOWN. This set
+      is consumed by run_property_analysis even on otherwise CLEAN_WIN runs that have
+      one regressed guardrail. Cross-check that every metric in this list has a matching
+      `metric_deep_dives[]` entry from Phase 5.7 (same `metric_name` / `metric_id`); if not,
+      treat the metric as **inconclusive for regression storytelling** until deep-dive gaps
+      are filled.
+
+      Incorporate `mechanism_chain_validation` from Phase 5.6 as context only — it must not
+      override tracking_validation gates or polarity rules. When `chain_coherent` is false
+      on an otherwise CLEAN_WIN, still classify CLEAN_WIN but expect Phase 7/7.5 to surface
+      `mechanism_not_validated` in the hypothesis list.
+    outputs:
+      outcome_shape:
+        type: string
+      guardrail_summary:
+        type: string
+      statistical_method:
+        type: string
+        description: JSON object {eppo_view, confidence_level, cuped_applied, notes}.
+      regressed_in_scope_metrics:
+        type: string
+        description: JSON array of {metric_name, metric_id, lift_pct, ci_lower_pct, ci_upper_pct, p_value, significant, polarity, scope_status}.
+  reconcile_decision_rule:
+    description: |
+      Phase 6.6: compare the observed outcome to the pre-registered decision rule and
+      establish the supported ready-for-review basis, planned runtime, and MDE.
+    depends_on:
+      - classify_outcome_shape
+      - derive_analysis_scope
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Read `analysis_scope.decision_rule` from derive_analysis_scope.
+
+      When resolve_experiment_identity found `xp_doc_url` or `notion_doc_id` is present in
+      inputs, call `notion:fetch_notion_page` and extract any pre-registered ship / kill /
+      extend criteria, primary/guardrail expectations, and banking notes. Also extract:
+      - Discovery track, pod, and XP tier when present (cross-check analysis_scope).
+      - The metric used for power planning, planned runtime, and MDE.
+      - The pre-registered call basis / end date.
+      - The Faire sample-size / MDE calculator precision target when documented:
+        required N per arm, target CI half-width on the primary, MDE %, or equivalent
+        phrasing ("precision target", "power", "sample size calculator output").
+
+      Build `precision_target_context` as JSON (feeds `generate_hypotheses` FLAT branch):
+      1. Scan `get_eppo_experiment_results` / `raw_results` for any precision/MDE/required-N
+         field. If found, set `precision_target_source: eppo` and populate numeric fields.
+      2. Else if Notion was fetched and the PRD documents a target, set
+         `precision_target_source: notion_prd`, populate fields, and set `excerpt_when_notion`.
+         MDE and target precision are not interchangeable. Prefer an explicit precision;
+         when only a pre-registered MDE is available, derive target precision as MDE / 1.4
+         and label that conversion in notes. Never derive from the observed post-launch lift.
+      3. Else set `precision_target_source: unknown_tbd` and `notes` explaining that the
+         workflow has no enabled power-analysis calculator and neither Eppo nor the PRD
+         surfaced a target.
+
+      When neither `xp_doc_url` nor `notion_doc_id` is available, steps 1 and 3 still apply
+      (Eppo scan only).
+
+      Build `readiness_assessment` per
+      skills/analyze-experiment/references/discovery-decision-rules.md:
+      - actual_runtime_days from assignmentStartDate to the analysis cutoff.
+      - power_target_metric, planned_runtime_days, and planned_mde_pct from the
+        pre-registered doc/Eppo when available.
+      - powered_for_declared_mde from target precision / required N evidence; unknown when
+        those inputs are unavailable.
+      - call_basis: sequential_early_call | target_precision_reached |
+        scheduled_end_date_reached | controlled_rollout_ramp_check | not_ready | unknown.
+      - ready_for_review: true | false | unknown and source: eppo | notion_prd | combined |
+        unknown.
+      - owner_actions and notes.
+
+      Readiness rules:
+      - Sequential early call requires every primary required by the pre-registered
+        decision rule to be significant in the sequential view, the minimum read (normally
+        >=2 weeks; >=1 week only for a documented regression exception). Report sequential
+        CIs and add owner action: switch Eppo to Sequential Testing, 90% and refresh results
+        before concluding.
+      - Target precision reached is valid when the retrieved target is met.
+      - Scheduled end reached is valid only when the XP plan or explicit Eppo setup shows
+        that it was pre-registered. A raw assignmentEndDate alone is insufficient.
+      - Controlled Rollout may use completion of the current pre-registered ramp-stage
+        exposure/read as its readiness basis.
+      - Underpowered/null with no valid basis is not ready for a no-harm or neutral ship call.
+        This is not SANITY_FAIL.
+      - For DNH, confirm the pre-registered power target is a direct proxy when one exists,
+        otherwise scoped OV at the documented maximum-tolerable-degradation MDE. The
+        playbook default is 2% or a documented pod estimate from roughly five recent
+        Standard XPs, but never substitute that default after seeing the result.
+      - Readiness only says the result may be reviewed. Guardrail completeness and
+        escalation are separate ship/ramp gates applied in generate_hypotheses.
+
+      When neither `xp_doc_url` nor `notion_doc_id` is available and
+      `analysis_scope.decision_rule` is not clearly pre-registered text, set
+      `decision_rule_alignment: not_specified` unless the decision_rule text alone is
+      clearly pre-registered (quote it).
+
+      Compare the actual `outcome_shape`, primary significance, and guardrail_summary to the
+      documented rule. Emit:
+      - decision_rule_alignment: aligns | deviates | not_specified
+      - decision_rule_notes: 2-4 bullets explaining the match or deviation (cite Notion
+        section titles or quoted criteria when available).
+      - precision_target_context: JSON string as described above.
+      - readiness_assessment: JSON string as described above.
+
+      Decision-rule alignment is informational and does not override metric-based
+      classification. Readiness does feed the later track-aware action.
+    outputs:
+      decision_rule_alignment:
+        type: string
+      decision_rule_notes:
+        type: string
+        description: JSON array of short strings or a single prose block listing deviations.
+      precision_target_context:
+        type: string
+        description: |
+          JSON object for FLAT power assessment: {precision_target_source: eppo|notion_prd|unknown_tbd,
+          required_n_per_arm: number|null, ci_half_width_target_pct: number|null,
+          excerpt_when_notion: string|null, notes: string}. Populated from Eppo payload scan,
+          then a resolved/provided Notion PRD when available, else unknown_tbd.
+      readiness_assessment:
+        type: string
+        description: |
+          JSON object {ready_for_review, call_basis, source, power_target_metric,
+          planned_runtime_days, planned_mde_pct, actual_runtime_days,
+          powered_for_declared_mde, owner_actions[], notes[]} derived from retrieved Eppo/PRD
+          evidence.
+  run_property_analysis:
+    description: |
+      Phase 6.5 property-analysis discovery on every regressed in-scope metric. Runs
+      BETWEEN classify_outcome_shape and generate_hypotheses so its output can drive
+      Phase 7 hypothesis generation and the targeted code grep in
+      enrich_hypotheses_with_code. Triggers on STAT_SIG_DOWN, TRADEOFF, MIXED,
+      large-effect DIRECTIONAL, AND on any in-scope guardrail that regressed inside
+      an otherwise CLEAN_WIN.
+    depends_on:
+      - classify_outcome_shape
+      - reconcile_decision_rule
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Skip this operation entirely when classify_outcome_shape produced an empty
+      regressed_in_scope_metrics list AND outcome_shape is CLEAN_WIN, FLAT, or
+      SANITY_FAIL. Set property_analysis_findings to "[]" and return.
+
+      Otherwise, for each metric in regressed_in_scope_metrics:
+
+      1. Call eppo:search_eppo_properties with property_type="all" once per
+         experiment to enumerate available properties for the entity. Cache the
+         result.
+
+      2. Pick the property set:
+         - Always include the canonical defaults when present: country/geo,
+           platform/app_os, retailer_lifecycle, insider/membership, first_30d_status.
+         - Add properties highlighted by the experiment's audience (PRD, FSL
+           targeting). For a brand-side XP, include brand category. For a checkout
+           XP, include cart currency or cart-size buckets.
+         - Skip properties whose name suggests duplication of one already picked
+           (see the 409 Conflict guidance below).
+
+      3. For each (metric, property) pair, call eppo:get_eppo_property_analysis with
+         {experiment_id, metric_id, property_id, property_type, page_size: 50}.
+         CUPED is NOT supported by this endpoint — every lift returned here is
+         unadjusted. Note this in property_analysis_findings.notes.
+
+         If the call returns 409 Conflict, log the property_id and the error
+         message, find the surviving canonical property with the same name in the
+         search_eppo_properties result, retry with the canonical id, and record both
+         IDs in notes (e.g. "409 Conflict on property 15057 (Country); using
+         canonical 7908. Owner should rename or merge the duplicate in Eppo.").
+
+      4. For each metric, surface only segments that:
+         - Have at least 1,000 assignments per arm AND at least 5% of the total
+           experiment population.
+         - Have a lift differing materially from the unadjusted overall (>= 1.5x
+           absolute magnitude OR opposite sign).
+         - Have a CI that does not fully overlap the overall unadjusted CI.
+
+         Drop subset segments that are explained by a more specific segment
+         already surfaced.
+
+      5. Hand the top divergent segments to enrich_hypotheses_with_code so it can
+         drive a targeted code search.
+
+      Do not run this operation on out_of_scope or diagnostic_only metrics — the
+      segment populations don't match the treatment surface.
+    outputs:
+      property_analysis_findings:
+        type: string
+        description: |
+          JSON array of {metric_name, property_name, property_id, property_type,
+          overall_lift_pct, top_segments: [{value, n, lift_pct, ci_lower_pct,
+          ci_upper_pct, p_value}], notes}.
+  enrich_hypotheses_with_code:
+    description: |
+      Phase 7 code-grounded enrichment. Walks the rollout PR diff for patterns that
+      explain the data signals from classify_outcome_shape, validate_metric_tracking,
+      and run_property_analysis.
+    depends_on:
+      - locate_implementation_code
+      - run_property_analysis
+      - validate_metric_tracking
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Skip this operation when outcome_shape is CLEAN_WIN AND
+      regressed_in_scope_metrics is empty AND tracking_validation has no
+      tracking_gap entries. Set code_grounded_signals to "[]" and return.
+
+      Otherwise, walk every (rollout PR, file) pair in rollout_pr_diffs and apply
+      the pattern catalog in
+      skills/analyze-experiment/references/code-grounded-hypotheses.md:
+
+      - heterogeneous_audience_effect: locale / currency / country / platform
+        conditionals. Correlate with property_analysis_findings — when a country
+        segment is regressed (e.g. EU -30%), a `country !==` or `currency !==`
+        conditional on a treatment-only branch is STRONG evidence.
+      - tracking_gap: removed or guarded track() / logEvent() / Analytics.log()
+        calls. Pair with tracking_validation.status=tracking_gap for STRONG
+        evidence; absent the Phase 5.5 confirmation, MODERATE.
+      - perf_regression: new awaits on a render path, lazy/dynamic imports on a
+        treatment surface, useEffect without deps, sync IO in hot loops. Pair
+        with Datadog RUM regression.
+      - ux_regression: removed CTAs/buttons/banners/modals, removed onClick,
+        removed onSubmit, swapped href targets. Pair with PostHog session
+        comparison.
+      - wrong_audience: FSL targetingFilters / audience / segment / trafficBps
+        change versus the PRD claim. Pair with the Notion PRD when xp_doc_url
+        was resolved or notion_doc_id is set.
+      - implementation_bug: null/undefined access without optional chaining,
+        swallowed catches, off-by-one slices, race conditions, type assertions.
+        Pair with Datadog error-rate increase.
+      - cannibalization: changed CTA destinations, IA promotions/demotions. Pair
+        with inverse-correlated metric pairs.
+
+      For each match, emit a code_grounded_signals entry with
+      {hypothesis, finding, repo, path, line, snippet, evidence_strength}. Use
+      WEAK / MODERATE / STRONG per the rubric in code-grounded-hypotheses.md. Phase 7.5
+      (`collect_hypothesis_evidence`) attaches mandatory tool evidence — code-only STRONG
+      matches cannot justify HIGH without `hypothesis_evidence[...].can_reach_high`.
+
+      Do not flag style-only changes, comment-only diffs, test files, lockfile
+      changes, or files outside the treatment-only code path.
+    outputs:
+      code_grounded_signals:
+        type: string
+        description: |
+          JSON array of {hypothesis, finding, repo, path, line, snippet,
+          evidence_strength}.
+  collect_hypothesis_evidence:
+    description: |
+      Phase 7.5: run the mandatory per-hypothesis tool calls and capture raw tool outputs
+      before scoring (see references/evidence-collection.md).
+    depends_on:
+      - enrich_hypotheses_with_code
+      - classify_outcome_shape
+      - run_property_analysis
+      - locate_implementation_code
+      - lookup_metric_definitions
+      - validate_metric_tracking
+      - run_metric_deep_dives
+      - validate_mechanism_chain
+      - resolve_experiment_identity
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Build `hypothesis_evidence`, a JSON map keyed by hypothesis name. For each candidate
+      hypothesis the regressed-metric set and outcome_shape activate, run the REQUIRED tool
+      calls listed in `skills/analyze-experiment/references/evidence-collection.md` and store
+      `{tool, query_or_params_summary, raw_result_id, evidence_id, result_summary}` entries
+      inside `evidence_blobs[]`.
+
+      **Metric deep-dive linkage (mandatory):** For every hypothesis that explains why a
+      **specific down metric** moved (`implementation_bug`, `tracking_change`, `perf_regression`,
+      `ux_regression`, `cannibalization` when tied to named metrics, `heterogeneous_audience_effect`,
+      `underpowered_negative` on the primary, `mechanism_not_validated`), populate
+      `metric_deep_dive_evidence_ids` with the `snowflake_decomposition.evidence_id` and/or
+      `tracking_evidence.evidence_id` from the matching `metric_deep_dives[]` row(s) for that
+      `metric_name`. If no row exists or `snowflake_decomposition.applicable` is false without
+      an acceptable `skip_reason`, set `can_reach_high=false` for that hypothesis. Hypotheses
+      that are purely experiment-level (`confounding_xp`, `wrong_audience`) should still list
+      the **primary** metric's deep-dive ids when `outcome_shape` is `STAT_SIG_DOWN` so the
+      readout ties to grounded data.
+
+      Required coverage (run when the hypothesis is in play for this XP — skip inapplicable
+      rows but document `skipped_reason`):
+
+      - `implementation_bug` → `datadog:get_datadog_event_aggregation` filtered by
+        `@experiment.variant:<treatment>` AND `setting_name:<SETTING>` AND `status:error`,
+        grouped by `@error.message`. Treatment-only stack traces vs control are required for
+        HIGH (`can_reach_high` false if empty/inconclusive).
+      - `perf_regression` → `datadog:get_datadog_event_aggregation` on RUM metrics
+        (LCP/INP/TTFB/UPLT) by `experiment_variant`. Pair with score polarity rules.
+      - `ux_regression` → `posthog:run_hogql_query` counting session events on the regressed
+        surface per arm (clicks, submits, modal opens). Required for HIGH.
+      - `confounding_xp` → `eppo:search_eppo_experiments` over `[assignmentStartDate,
+        assignmentEndDate]` AND `github-remote:search_github_pull_requests` for merged PRs
+        touching paths in `rollout_pr_diffs.files[].path` during the window.
+      - `tracking_change` → `github-remote:get_file_contents` / git history on each
+        `metric_definitions[].definition_path` limited to the window + product-repo PR sweep
+        for the metric `eventName`.
+      - `wrong_audience` → `notion:fetch_notion_page` when `xp_doc_url` was resolved or
+        `notion_doc_id` is present, then diff against FSL `targetingFilters` from
+        `fsl_file_contents`; if Notion is missing, set `can_reach_high=false` for this
+        hypothesis unless the PRD text is embedded elsewhere.
+      - `cannibalization` → programmatic scan of Eppo `variations[].metrics[]` for
+        inverse-correlated pairs (no invented correlations). Capture metric family/pillar
+        metadata when available from `search_eppo_metric`.
+      - `underpowered_negative` → pure math: days-to-power from `assignmentCount`,
+        `MDE_sample` (when known), and current daily assignment rate — no external MCP call
+        required; set `can_reach_high=true` when the math is computable from Eppo inputs.
+      - `heterogeneous_audience_effect` / `tracking_gap` → reuse Phase 6.5 / 5.5 outputs:
+        attach `evidence_blobs` that reference the existing property-analysis or Snowflake
+        tracking payloads with stable ids/summaries; `can_reach_high` follows whether those
+        phases produced a decisive signal.
+      - **Always** emit a `tracking_gap` key when any in-scope `tracking_validation` row has
+        `status: tracking_gap` — set `can_reach_high: true` and embed the tracking_validation
+        JSON fragment as the primary `evidence_blob` (treatment vs control ratios required).
+      - `mechanism_not_validated` → attach `mechanism_chain_validation` as an evidence_blob
+        (no extra MCP call). Set `can_reach_high=true` when the JSON includes explicit
+        `mechanism_risk_flags` or `chain_coherent:false`; otherwise `can_reach_high=false`.
+
+      For every key, also emit `required_tools_run[]`, `evidence_completeness` (full | partial |
+      missing), `can_reach_high` (boolean), optional `affected_metrics[]`, and
+      `metric_deep_dive_evidence_ids[]` (per evidence-collection.md).
+
+      When `outcome_shape` is CLEAN_WIN with no regressed metrics and no tracking_gap, you may
+      return an empty map `{}` or only keys still relevant (e.g. confounding_xp for Phase 11).
+    outputs:
+      hypothesis_evidence:
+        type: string
+        description: |
+          JSON map {hypothesis_name: {required_tools_run[], evidence_blobs[],
+          evidence_completeness, can_reach_high, affected_metrics?, metric_deep_dive_evidence_ids?}}
+          per evidence-collection.md.
+  generate_hypotheses:
+    description: |
+      Walk the Phase 7 STAT_SIG_DOWN hypothesis taxonomy (or the Phase 8-10 handlers for
+      DIRECTIONAL/FLAT/MIXED), then apply Discovery track/readiness rules. Stop
+      investigating below the first HIGH-confidence hit.
+      Consumes hypothesis_evidence (Phase 7.5), metric_deep_dives (Phase 5.7), tracking_validation, property_analysis_findings,
+      mechanism_chain_validation, decision_rule_alignment, readiness_assessment,
+      analysis_scope.track, guardrail_validation, and code_grounded_signals.
+    depends_on:
+      - collect_hypothesis_evidence
+      - classify_outcome_shape
+      - run_property_analysis
+      - enrich_hypotheses_with_code
+      - reconcile_decision_rule
+      - validate_mechanism_chain
+      - run_metric_deep_dives
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Branch on outcome_shape:
+      - STAT_SIG_DOWN: walk the hypotheses in
+        skills/analyze-experiment/references/hypothesis-taxonomy.md top-to-bottom:
+        implementation_bug, confounding_xp, tracking_change, tracking_gap,
+        perf_regression, ux_regression, wrong_audience,
+        heterogeneous_audience_effect, cannibalization, underpowered_negative,
+        mechanism_not_validated (when Phase 5.6 shows an incoherent mechanism chain on a win
+        or ambiguous mechanism on negatives — see taxonomy #11).
+        Stop at the first HIGH-confidence hit. For each examined hypothesis, produce
+        {name, confidence, supporting_evidence[], recommended_action}.
+      - DIRECTIONAL: run Phase 8. If readiness_assessment is not ready, recommend EXTEND
+        and include days-to-power when computable. When `statistical_method.eppo_view`
+        indicates sequential-hybrid testing, apply these early-call rules:
+        (a) Every primary required by the pre-registered decision rule must be significant
+        under the sequential view. Required guardrails must be present, and each regression
+        must be resolved through the live escalation rule. A neutral guardrail need not
+        independently meet a precision target unless the pre-registered rule says so.
+        (b) Minimum runtime: ≥2 weeks unless a primary or guardrail shows regression, then
+        ≥1 week minimum still applies for directional early calls — document which case applies.
+        (c) Report sequential-hybrid CIs/p-values from Eppo — do not substitute fixed-sample
+        commentary when the view is sequential.
+        (d) Default Eppo analytics view for early decisions is sequential hybrid; call this out
+        explicitly when matched and add the owner action to switch Eppo to Sequential
+        Testing, 90% and refresh results before concluding.
+        Once ready, apply the track overlay below. A non-significant STANDARD primary never
+        banks unless the playbook's qualified approved-alternate-metric path applies; a DNH
+        null ships only when powered; Controlled Rollout uses ramp guardrails.
+      - FLAT: run Phase 9 from `skills/analyze-experiment/references/workflow-phases.md`
+        (full decision tree). Summary — agent MUST:
+        1. Verify exposure (rendered/used treatment); if unproven, recommend RE_RUN / fix
+           instrumentation per Phase 9.
+        2. Resolve precision target and call basis using `precision_target_context` and
+           `readiness_assessment` from `reconcile_decision_rule`. Do not use a raw
+           `assignmentEndDate` or "planned window %" by itself; a scheduled-end call must
+           be pre-registered in the XP doc / explicit Eppo setup.
+        3. Compute `power_assessment` on the **declared primary** (or inferred primary when
+           all `isPrimary` are false — cite which metric you treat as primary):
+           - `current_ci_half_width_pct` = half of (CI_upper - CI_lower) on the primary from Eppo.
+           - `current_assignment_count` = min(control, treatment) assignment counts for that metric.
+           - `target_progress_pct` = current_assignment_count / required_n_per_arm * 100 when
+             `required_n_per_arm` is known; else null.
+           - `precision_target_met` = true only when the calculator target is known AND
+             (current_ci_half_width_pct <= ci_half_width_target_pct OR current_assignment_count
+             >= required_n_per_arm); = null when `precision_target_source` is `unknown_tbd`;
+             = false when target is known but not met.
+           - `days_to_required_n` = ceil((required_n_per_arm - current_assignment_count) /
+             daily_assignment_rate) when required_n is known; daily_assignment_rate from
+             elapsed calendar days since assignmentStartDate (not assignmentEndDate).
+        4. Decision:
+           - Not ready, known precision target not met, or underpowered null → EXTEND with
+             explicit progress/days when known.
+           - Ready STANDARD + neutral wider primary + a qualifying powered,
+             statistically-significant-positive entry in
+             analysis_scope.approved_alternate_decision_metrics + resolved guardrails →
+             SHIP; Phase 12 may bank the widest qualifying metric. Cite its live approval
+             and mechanism and disclose the alternate decision basis.
+           - Ready + powered neutral STANDARD → evaluate the canonical five-item
+             neutral-neutral checklist; >=3 evidenced passes permits SHIP_NO_BANK, otherwise
+             DO_NOT_SHIP / ESCALATE.
+           - Ready + powered neutral/positive DNH + complete, resolved guardrails →
+             SHIP_NO_BANK.
+           - CONTROLLED_ROLLOUT → RAMP only when the current-stage required guardrails have
+             an adequate read and any regression is resolved by the live escalation rule;
+             otherwise PAUSE_RAMP / EXTEND.
+           - UNKNOWN track → no neutral ship/ramp call; ask the owner to confirm the track.
+           - Unknown precision/readiness → state the limitation and request the missing
+             calculator/call-basis input; do not invent a target.
+        5. Emit `power_assessment` as structured bullets inside `top_hypothesis.supporting_evidence[]`
+           (and mirror key numbers in *Setup* / *Learnings & Next Steps* per Phase 13).
+        6. For DNH infrastructure/platform migrations, power is judged on the declared direct
+           proxy when that is primary. Neutral incidental product metrics do not replace a
+           powered declared DNH primary.
+      - MIXED: run Phase 10 (pick dominant winner; PARTIAL_SHIP or kill loser arm).
+      - CLEAN_WIN: if any in-scope guardrail is in regressed_in_scope_metrics, walk
+        only the heterogeneous_audience_effect and tracking_gap hypotheses on that
+        guardrail before recommending SHIP. If `mechanism_chain_validation.chain_coherent`
+        is false, include `mechanism_not_validated` among examined hypotheses (confidence
+        usually MEDIUM unless evidence shows cross-variant contamination). Otherwise no full
+        taxonomy walk is required.
+      - TRADEOFF: walk hypotheses against the regressed guardrail(s) before
+        recommending ESCALATE.
+
+      After the shape-specific analysis, apply the track-aware recommendation overlay in
+      skills/analyze-experiment/references/discovery-decision-rules.md. This overlay is
+      mandatory even for CLEAN_WIN:
+      - STANDARD + CLEAN_WIN + ready + guardrail decision clear or
+        non_blocking_with_mitigation → SHIP; Phase 12 may bank.
+      - STANDARD + ready + neutral wider primary + a qualifying approved alternate metric
+        that is powered and statistically significant positive + guardrail decision clear
+        or non_blocking_with_mitigation → SHIP; Phase 12 may bank on the widest qualifying
+        metric. This explicit playbook path must not become post-hoc secondary cherry-picking.
+      - STANDARD + statistically significant negative primary → ROLLBACK after the tracking
+        and RCA safeguards.
+      - STANDARD + powered neutral → populate `neutral_neutral_assessment` with all five
+        criteria (passed | failed | not_assessed and cited evidence). >=3 passes →
+        SHIP_NO_BANK; otherwise DO_NOT_SHIP / ESCALATE.
+      - DNH + powered neutral/positive + guardrail decision clear or
+        non_blocking_with_mitigation → SHIP_NO_BANK; negative → DO_NOT_SHIP; underpowered
+        null → EXTEND / ESCALATE. Apply the documented Inspire pod exception only when the
+        XP doc explicitly identifies Inspire and the current live playbook still contains it.
+      - CONTROLLED_ROLLOUT + adequate current-stage read + guardrail decision clear or
+        non_blocking_with_mitigation → RAMP; unresolved/blocking regression → PAUSE_RAMP;
+        never bank.
+      - UNKNOWN track, guardrail_summary=incomplete, or unresolved guardrail escalation →
+        no clean ship/ramp/bank call.
+      Existing SANITY_FAIL, tracking_gap, and evidence gates override every track branch.
+
+      HIGH-confidence gate (mandatory):
+      - For each hypothesis you score, if `hypothesis_evidence[name].can_reach_high == false`,
+        confidence MUST cap at MEDIUM regardless of code-grounded match strength.
+      - When a hypothesis explains a **down in-scope metric** (primary regression, guardrail
+        regression, or named metric in the hypothesis), `HIGH` requires **non-empty**
+        `hypothesis_evidence[name].metric_deep_dive_evidence_ids` that reference the matching
+        `metric_deep_dives[]` entries for that metric. Missing linkage caps confidence at MEDIUM.
+      - `supporting_evidence[]` MUST cite `evidence_id` values from
+        `hypothesis_evidence[name].evidence_blobs` (or quote the MCP-returned raw_result_id).
+        Free-text citations without a matching evidence_id/raw_result_id are a contract
+        violation — downgrade confidence and document in `handoff.reason` when unavoidable.
+      - If you set `top_hypothesis.confidence == HIGH`, the readout MUST include a one-line
+        cited evidence summary in *Learnings & Next Steps* (e.g. "datadog evidence
+        dd-123: 41 treatment stack traces vs 0 control on PaymentMethodForm").
+
+      Confidence-scoring rules:
+      - If tracking_validation has any in-scope metric with status=tracking_gap,
+        elevate `tracking_gap` to HIGH and recommend HOLD_AND_FIX **only when**
+        `hypothesis_evidence.tracking_gap.can_reach_high` is true (Phase 5.5 evidence attached).
+        Do NOT classify that metric's negative lift as a real product regression.
+      - If property_analysis_findings shows a single segment driving the loss
+        (segment lift >= 1.5x overall AND segment population >= 5%) AND
+        code_grounded_signals contains a STRONG match for
+        heterogeneous_audience_effect on the same segment dimension, confidence is at most
+        HIGH if `hypothesis_evidence.heterogeneous_audience_effect.can_reach_high` is true.
+      - For other hypotheses, a STRONG code_grounded_signals match plus a matching
+        data signal in `hypothesis_evidence` justifies HIGH only when `can_reach_high` is true.
+        A MODERATE code-side match plus a matching data signal stays at MEDIUM. A code-side
+        match alone, without the required tool evidence, is at most MEDIUM.
+
+      Surface `decision_rule_alignment` / `decision_rule_notes` under *Other Insights*
+      in the canonical Learnings & Next Steps section when deviating from the pre-registered rule.
+
+      Out-of-scope metrics from excluded_metrics cannot drive hypotheses unless you can
+      cite a plausible causal path from the treatment. If an app metric moves in a
+      web-only XP and no app/shared code changed, list it as diagnostic only.
+
+      For DNH infrastructure/platform migration XPs, distinguish "powered declared proxy
+      shows no harm and mechanism achieved" from "guardrails neutral but declared primary
+      underpowered / intended mechanism not proven".
+
+      Always run Phase 11 cross-cutting checks (novelty/primacy via window halves,
+      statistical method CI selection, cross-variant bleed-through for ranking/ML model XPs,
+      halo effects across surfaces, explicit pre-registered surface/MDE and multi-primary
+      pillar protocols, EUR convention that fixed-sample 80% CI is the default and not
+      anomalous, expected-vs-observed Discovery method, required Marketplace Confirmed
+      guardrails, and primary/proxy eligibility) regardless of shape. Use the selected Eppo
+      view when the tool/view exposes it. If CI mode is not exposed, say it is unknown rather
+      than guessing.
+      Property-analysis findings are produced by Phase 6.5 (run_property_analysis) and
+      consumed by enrich_hypotheses_with_code; do not re-run them here.
+
+      If all hypotheses remain LOW or MEDIUM after the code-grounded scoring above,
+      walk skills/analyze-experiment/references/additional-checks.md (Eppo↔Snowflake
+      reconciliation, identifier stability, pretest contamination, numerator/denominator
+      decomposition, GMV distribution, time-of-day heterogeneity, refunds/cancellations,
+      shadow-change PR sweep, revert detection, Datadog experiment_variant filter,
+      PostHog segment sample, PRD↔FSL reconciliation) BEFORE handing off to faire_rca.
+      Only after additional checks also fail to produce a HIGH-confidence signal, set
+      top_hypothesis.name to "needs_human_investigation" and recommended_action to
+      NEEDS_HUMAN_RCA. Populate handoff.agent: faire_rca and document in handoff.reason
+      which additional checks were tried and which were skipped (with a one-line
+      reason).
+
+      Do not fabricate evidence. Cite real PR URLs, Datadog queries with raw_result_id,
+      PostHog HogQL result ids, Eppo metric snapshots, Snowflake query results, or
+      property_analysis_findings entries in supporting_evidence[].
+
+      Emit the final action as top-level `recommended_action`. When `top_hypothesis` is
+      populated, mirror that exact value in `top_hypothesis.recommended_action` for
+      compatibility; the nested value must never diverge from the canonical top-level action.
+    outputs:
+      recommended_action:
+        type: string
+        description: |
+          Final action enum after shape, track, readiness, guardrail escalation, and
+          evidence overrides. This is the canonical downstream action.
+      top_hypothesis:
+        type: string
+        description: JSON object {name, confidence, supporting_evidence[], recommended_action}.
+      alternative_hypotheses:
+        type: string
+        description: JSON array (max 2) of same-shape objects.
+      neutral_neutral_assessment:
+        type: string
+        description: |
+          JSON object {applicable, passed_count, criteria: [{name, status, evidence}],
+          result: SHIP_NO_BANK|DO_NOT_SHIP|not_applicable}.
+      handoff:
+        type: string
+        description: JSON object {agent, reason} or empty object when no handoff.
+  build_banking_recommendation:
+    description: Apply canonical Discovery banking eligibility and construct every formula factor.
+    depends_on:
+      - generate_hypotheses
+    when: pre_analysis_sanity_checks.sanity_checks_passed == true
+    prompt: |
+      Build banking_recommendation using `skills/analyze-experiment/references/banking-decisions.md`
+      plus the analyze-experiment skill rules.
+
+      Eligibility is strict:
+      - analysis_scope.track must be STANDARD.
+      - final recommended_action must be SHIP from an eligible win. The banking metric is
+        normally statistically significant positive; the explicit BO-positive /
+        OV-neutral / AOV-negative branch below may select powered OV as the playbook directs.
+      - guardrail_validation.decision must be clear or non_blocking_with_mitigation, and all
+        sanity/tracking gates must pass.
+      - DNH, CONTROLLED_ROLLOUT, UNKNOWN track, SHIP_NO_BANK, a neutral result without the
+        qualified approved-alternate-metric path, rollback, pause, extend, rerun, and
+        unresolved tradeoff always set should_bank=false.
+
+      Select the widest powered eligible metric. Apply the BO vs OV/AOV tree exactly:
+      - OV stat-sig positive → bank OV.
+      - OV neutral + BO stat-sig positive → AOV neutral permits BO; AOV stat-sig negative
+        with a plausible feature mechanism means use OV; without a mechanism use BO.
+      - An uncovered/ambiguous branch requires pillar review, not an invented choice.
+
+      Discovery OV metrics must be Marketplace + Confirmed. Proxy/segment banking requires
+      the live approved-metric entry, power, a statistically significant positive result,
+      and a plausible mechanism. If the declared wider primary is neutral, require the
+      selected metric's analysis_scope.approved_alternate_decision_metrics.qualifies=true.
+
+      Formula:
+      local_lift_pct × globalization_factor × strategic_multiplier × 0.40
+      × additional_proxy_retention.
+      The 0.40 is the retained impact after the canonical 60% post-incrementality haircut.
+      Apply 3x only for F30D/NUX Retailer and 5x only for F30D/New Brand when globalizing
+      the segment to total OV. Search Brands Carted has additional_proxy_retention=0.50.
+      Non-Restock Products Added to Cart has a TBD additional haircut, so no final estimate.
+
+      Prefer tool-returned coverage/globalization fields. This workflow cannot run the Mode
+      Globalization Calculator; if any factor is unavailable, list it in missing_inputs and
+      leave estimated_goal_impact_pct null. Unknown numeric factors are null, not 1; use 1
+      only when a factor is confirmed not to apply. Never infer a factor or undocumented CI
+      cap.
+
+      Emit status=bank and should_bank=true only when eligibility and every formula input
+      pass. Emit status=pending and should_bank=false when eligibility passes but a required
+      input is unavailable; the readout must say Banking pending. Otherwise emit
+      status=no_bank and should_bank=false, with metric/factors/estimate null unless useful
+      diagnostic values are explicitly known.
+    outputs:
+      banking_recommendation:
+        type: string
+        description: |
+          JSON object {status: bank|no_bank|pending, should_bank, metric_name, formula, local_lift_pct,
+          globalization_factor, strategic_multiplier, post_incrementality_retention: 0.40,
+          additional_proxy_retention, estimated_goal_impact_pct, missing_inputs, rationale}.
+  synthesize_readout:
+    description: Render the mandatory Section 8 #discovery-xp-review Slack body.
+    depends_on:
+      - build_banking_recommendation
+      - pre_analysis_sanity_checks
+      - derive_analysis_scope
+    prompt: |
+      Render readout_markdown as the exact human-facing Slack body that the Samurai
+      backend will submit via submit_samurai_response. Follow
+      skills/analyze-experiment/references/discovery-xp-review-template.md exactly. This
+      Section 8 template overrides the generic xp-readout format.
+
+      Use Slack mrkdwn only; no headings, tables, raw JSON, phase-by-phase scratch work,
+      fabricated fields, or competing Why/Key metrics/Scope/Banking/Details sections.
+      Render these required sections in order:
+
+      1. Title:
+         *[XP name] — [human-readable action] + [Bank X% global OV / No banking /
+         Banking pending]* (<eppo-url|Eppo> | <xp-doc-url|XP Doc>)
+         Use Slack link syntax, not Markdown links. If the XP-doc URL is unavailable, render
+         plain text `XP Doc: Unknown — owner to fill`, not a fake link.
+         Convert the action enum using discovery-xp-review-template.md; never expose raw
+         enum names such as SHIP_NO_BANK or HOLD_AND_FIX in the human post.
+      2. *Context*
+         - *Pod:* ... | *Track:* Standard/DNH/Controlled Rollout/Unknown | *XP Tier:* ...
+         - *What Changed:* 1-2 customer-perspective sentences with hypothesis + treatment,
+           even when no pixels changed.
+         - *Audience:* *Geo:* ... | *Platform:* ... | *Surface:* ...
+      3. *Setup*
+         - *Planned runtime + MDE:* duration and MDE from readiness_assessment, or
+           Unknown — owner to fill.
+         - *Actual runtime + what runtime was based on:* duration + exact call_basis.
+      4. *Metrics*
+         - *Primary*, *Secondary*, and *Guardrails* subgroups.
+         - Every row includes emoji, signed point estimate, and [lower%, upper%] CI.
+         - Emoji contract after polarity: green=stat-sig positive, white=not significant,
+           red=stat-sig negative. Do not use directional arrows.
+         - Always render Brand Orders Marketplace Confirmed and Gross USD Marketplace
+           Confirmed under Guardrails. If missing, say so and block the call; never omit.
+      5. *Recommendation:* bold action + one sentence tying track, readiness, primary,
+         and guardrails to the call.
+         - *Banking Calculation:* every factor/result, or explicit no-bank/pending reason.
+      6. *Learnings & Next Steps*
+         - *Mechanism:* predicted chain and strongest cited evidence.
+         - *Other Insights:* segment/roadmap/fast-follow findings, material caveats, and
+           concrete owner actions. When screenshots are required but unavailable, include
+           the action to attach separate control and treatment screenshots as individual
+           thread replies here.
+      7. *Review Requested:* @discovery-pillar-leads
+         *cc:* known PM / Eng / S&A / Design partners, or "Owner to add review partners".
+
+      Evidence placement:
+      - Tracking gaps go first in Other Insights with per-arm ratios and evidence id.
+      - Property heterogeneity goes in Other Insights; if it drives the recommendation,
+        state that property lifts are unadjusted (no CUPED). Include 409 duplicate-ID action.
+      - STRONG code signals and HIGH hypotheses require paired evidence ids in Mechanism.
+      - Metric deep-dive data stories and ids go in Other Insights, not raw SQL.
+      - Broken mechanism-chain steps go in Mechanism.
+      - FLAT/EXTEND power status belongs in Setup and its owner action in Other Insights.
+      - Important excluded metrics get one compact Other Insights sentence.
+      - Missing/unresolved guardrails, required mitigation, and material method/CUPED
+        caveats go in Other Insights.
+      - When an approved alternate proxy/segment drives a Standard call, name it in the
+        Recommendation and cite its live approval, power, and mechanism in Mechanism or
+        Other Insights.
+
+      Use Eppo CI bounds exactly as returned. Do not invent 95% language. Unknown XP-doc-only
+      fields must be rendered "Unknown — owner to fill", not omitted or guessed.
+
+      For SANITY_FAIL, use the short failure exception in
+      discovery-xp-review-template.md: title, Context, Recommendation "Do not call the XP",
+      cited evidence + next step, Review Requested, and cc. Skip metric sections.
+      Underpowered sample alone is not SANITY_FAIL. Mark a SANITY_FAIL draft not ready to
+      post as a completed XP review. In structured output set
+      recommended_action=ANALYSIS_BLOCKED and banking_recommendation to
+      {status: no_bank, should_bank: false, metric_name: null, formula: null,
+      local_lift_pct: null, globalization_factor: null, strategic_multiplier: null,
+      post_incrementality_retention: 0.40, additional_proxy_retention: null,
+      estimated_goal_impact_pct: null, missing_inputs: [], rationale: "Analysis blocked by a
+      gating sanity failure"}.
+
+      Build `review_requirements`: ready_to_post, screenshots_required,
+      screenshots_available (true|false|unknown), missing_inputs,
+      review_requested="@discovery-pillar-leads", cc[].
+      Set screenshots_required=true when user_visible_treatment is true or unknown; set it
+      false only when the treatment is confirmed not user-visible. Set ready_to_post=false
+      for SANITY_FAIL or whenever a required screenshot/template input needs human completion.
+
+      Emit the output in the exact order the analyze-experiment SKILL.md output
+      contract documents: readout_markdown FIRST (so a human or Samurai reading
+      the response sees the Slack-ready body before any structured metadata),
+      then the structured fields (outcome_shape, recommended_action, sanity_checks_passed,
+      experiment_id, ..., review_requirements). Do not interleave structured fields above
+      readout_markdown.
+    outputs:
+      readout_markdown:
+        type: string
+        description: The Slack-ready prose body in the mandatory Discovery Section 8 format.
+      analysis_summary:
+        type: string
+        description: |
+          Full structured output object as JSON, matching the analyze-experiment
+          SKILL.md output contract, including recommended_action, experiment links, analysis_scope,
+          guardrail_validation, readiness_assessment, neutral_neutral_assessment,
+          excluded_metrics, metric_interpretation_notes, statistical_method,
+          banking_recommendation, property_analysis_findings, tracking_validation,
+          metric_deep_dives, mechanism_chain_validation, decision_rule_alignment,
+          decision_rule_notes, precision_target_context, hypothesis_evidence,
+          sanity_check_warnings, code_grounded_signals, top_hypothesis, and
+          review_requirements fields.
+          The Samurai backend persists this on the ANALYZE_EXPERIMENT task's
+          task_parameters so dev-portal can render it.

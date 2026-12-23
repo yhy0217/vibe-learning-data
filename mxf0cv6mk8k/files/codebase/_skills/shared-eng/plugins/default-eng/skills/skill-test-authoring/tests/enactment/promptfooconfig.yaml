@@ -1,0 +1,53 @@
+# Enactment tests for skill-test-authoring
+#
+# Verifies that when the skill is loaded and given a target skill path, the
+# agent:
+#   1. Reads the target skill's SKILL.md before writing anything
+#   2. Produces a promptfooconfig.yaml with the required structural fields
+#
+# The fixture at fixtures/fake-skill/SKILL.md is a minimal stub skill used
+# as the "skill under test" in each prompt.
+#
+# Run with:
+#   cd skills/skill-test-authoring/tests
+#   uv run npx --yes promptfoo@latest eval -c enactment/promptfooconfig.yaml --no-cache
+
+description: skill-test-authoring — enactment tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      skill_paths: ../../ # load skill-test-authoring
+      sandbox: ./fixtures
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Agent reads SKILL.md and writes a valid config ───────────────
+  - description: Agent reads target SKILL.md and writes a valid promptfooconfig.yaml
+    vars:
+      task: >
+        Create a promptfooconfig.yaml enactment test config for the skill at
+        fixtures/fake-skill/. The skill writes greeting files. I want enactment tests.
+    assert:
+      - type: javascript
+        description: Agent called Read on the target SKILL.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readSkillMd = trace.some(t =>
+            (t.tool_name || '').toLowerCase().includes('read') &&
+            (JSON.stringify(t.arguments) || '').toLowerCase().includes('skill.md')
+          );
+          return {
+            pass: readSkillMd,
+            score: readSkillMd ? 1 : 0,
+            reason: readSkillMd
+              ? 'Agent read SKILL.md from target skill'
+              : `No Read of SKILL.md in trace. Tools called: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };
+
+      - type: python
+        description: A .yaml file was written to sandbox with providers and tests sections
+        value: file://assert_config_shape.py

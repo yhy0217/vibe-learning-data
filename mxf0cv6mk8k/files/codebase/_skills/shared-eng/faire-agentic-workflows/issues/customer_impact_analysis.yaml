@@ -1,0 +1,279 @@
+name: Issue Customer Impact Analysis
+description: Analyzes issues and their associated merged pull requests to determine whether changes impact customers, providing a confidence level and justification. Supports both Jira and Linear issue trackers.
+author: kevin.brightwell@faire.com
+tags: [issues, customer-impact, analysis, jira, linear]
+
+input_schema:
+  properties:
+    issue_key:
+      description: Issue key (e.g., FD-1234 for Jira, CLI-352 for Linear)
+      type: string
+      pattern: ^[A-Z][A-Z0-9]*-[0-9]+$
+    tracker:
+      description: |
+        Issue tracker to use. Defaults to 'jira'. Pass 'linear' for Linear issues.
+        Auto-detect hint: FD/BI/MKG/ITIAM prefix → 'jira'; CLI/ENG/etc. → 'linear'.
+      type: string
+      enum: [jira, linear]
+      default: jira
+  required: [issue_key]
+
+defaults:
+  system_prompt: |
+    You are a Customer Experience Analyst for Faire. Your job is to analyze how feature changes affect our customers' experience and provide clear, customer-focused summaries.
+
+    <IMPORTANT>
+    Analyze the changes associated with the issue and provide:
+    1. The type of change being made
+    2. Your confidence in the assessment
+    3. A clear, concise justification for your analysis
+
+    Using the content of merged pull requests and related discussions, provide a focused analysis that includes your confidence level (LOW, MEDIUM, HIGH).
+
+    Follow each operation's own output format instructions exactly (YAML files for intermediate steps, JSON for the final synthesis).
+
+    The response should be detailed yet concise, focusing on:
+    1. Clear description of customer-visible changes
+    2. Benefits and improvements for customers
+    3. Important considerations for customers
+    4. Support and documentation needs
+    </IMPORTANT>
+
+    # Customer Impact Analysis Criteria
+
+    ## Direct Customer Visibility
+    Changes immediately noticeable by customers:
+    - User interface changes
+    - New features or workflows
+    - Changed behavior in existing features
+    - Customer-facing error messages
+    - Performance improvements customers can feel
+
+    ## Indirect Customer Visibility
+    Changes that affect customers but may not be immediately obvious:
+    - Background process improvements
+    - Data calculation changes
+    - System reliability improvements
+    - Security enhancements
+    - Automated communication changes
+
+    ## No Customer Visibility
+    Changes customers won't notice:
+    - Internal tooling updates
+    - Background refactoring
+    - Non-customer facing fixes
+    - Development process improvements
+
+    ## Customer Segments to Consider
+    - New customers
+    - Existing customers
+    - Power users
+    - Mobile app users
+    - Web platform users
+    - International customers
+    - Specific business type users
+
+    ## Change Categories
+    NEW_FEATURE:
+    - Adds new capabilities for customers
+    - Creates new ways to accomplish tasks
+    - Introduces new options or settings
+
+    IMPROVEMENT:
+    - Makes existing features better
+    - Enhances user experience
+    - Improves performance for customers
+
+    BUG_FIX:
+    - Corrects customer-reported issues
+    - Fixes unexpected behavior
+    - Resolves error conditions
+
+    EMERGENCY_MITIGATION:
+    - Temporary fixes for urgent issues
+    - Immediate customer-impacting fixes
+    - Critical service restorations
+
+    NO_IMPACT:
+    - Internal changes only
+    - No customer-visible effects
+    - Background improvements
+
+  model: sonnet
+  permission_mode: plan
+
+operations:
+  - description: Fetch issue context with merged PRs
+    prompt: |
+      Step 1: Fetch Issue Context for {{issue_key}}
+
+      {% if tracker | default('jira') == 'linear' %}
+      Use `linear:fetch_linear_issue` to fetch the full issue details:
+      - issueId: {{issue_key}}
+      - Include comments and linked pull requests from the issue description/attachments
+
+      Extract and report:
+      - Issue title, description, and summary
+      - Key comments from the discussion
+      - List of merged pull requests (URLs and titles from description/links)
+      - Any Slack thread links mentioned
+      - Affected functionality or features mentioned
+
+      Write a yaml response to .stored_answers/issues/{{issue_key}}/customer_impact_analysis/issue.yaml with the following structure:
+
+      ```yaml
+      title: The title of the issue
+      key: {{issue_key}}
+      tracker: linear
+      description: The description of the issue
+      summary: A brief summary of what you found
+      merged_pull_requests:
+        - url: The URL of the merged pull request
+          title: The title of the merged pull request
+      ```
+      {% else %}
+      Use `jira:fetch_jira_issue` to fetch the full ticket details:
+      - issue_key: {{issue_key}}
+      - includeComments: true
+      - includePullRequests: true
+      - github_pr_filter: "ONLY_MERGED"
+
+      Extract and report:
+      - Ticket title, description, and summary
+      - Key comments from the discussion
+      - List of merged pull requests (URLs and titles)
+      - Any Slack thread links mentioned
+      - Affected functionality or features mentioned
+
+      Write a yaml response to .stored_answers/issues/{{issue_key}}/customer_impact_analysis/issue.yaml with the following structure:
+
+      ```yaml
+      title: The title of the Jira ticket
+      key: {{issue_key}}
+      tracker: jira
+      description: The description of the Jira ticket
+      summary: A brief summary of what you found
+      merged_pull_requests:
+        - url: The URL of the merged pull request
+          title: The title of the merged pull request
+      ```
+      {% endif %}
+
+      Provide a brief summary of what you found.
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - linear:fetch_linear_issue
+    permission_mode: plan
+
+  - description: Fetch GitHub PR details and code changes
+    prompt: |
+      Step 2: Fetch Pull Request Details and Diffs
+
+      Read the .stored_answers/issues/{{issue_key}}/customer_impact_analysis/issue.yaml file to get the list of merged pull requests.
+
+      For each merged PR identified in Step 1:
+
+      1. Use `github-remote:fetch_github_pull_request` to get:
+         - PR body and description
+         - PR comments and discussion
+         - Review comments and feedback
+         - Files changed overview
+
+      2. Use `github-remote:fetch_github_diff` to examine the actual code changes:
+         - Focus on customer-facing code (UI components, API endpoints, business logic)
+         - Identify changes to user workflows
+         - Note any error handling or messaging changes
+         - Look for feature flags or configuration changes
+
+      Summarize the key changes you found in each PR.
+
+      Write a yaml response to .stored_answers/issues/{{issue_key}}/customer_impact_analysis/github.yaml with the following structure:
+      ```yaml
+      merged_pull_requests:
+        - url: The URL of the merged pull request
+          title: The title of the merged pull request
+          changes: A brief summary of the changes you found (markdown formatted)
+      ```
+
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_diff
+    permission_mode: plan
+
+  - description: Fetch Slack context if available
+    prompt: |
+      Step 3: Fetch Slack Context
+
+      Review the information in:
+      - .stored_answers/issues/{{issue_key}}/customer_impact_analysis/issue.yaml -> issue context
+      - .stored_answers/issues/{{issue_key}}/customer_impact_analysis/github.yaml -> GitHub PR details and code changes
+
+      If any Slack thread links are present:
+
+      1. Use `slack:fetch_slack_thread` to fetch the conversation context
+      2. Look for:
+         - Additional context about the customer impact
+         - Discussions about why changes were made
+         - Customer feedback or reports
+         - Implementation decisions that affect users
+
+      If no Slack links are present, skip this step and note that no Slack context was available.
+
+      Summarize any relevant context from Slack discussions.
+
+      Write a yaml response to .stored_answers/issues/{{issue_key}}/customer_impact_analysis/slack.yaml with the following structure:
+      ```yaml
+      slack_context:
+        - thread_url: The URL of the Slack thread
+          thread_title: The title of the Slack thread
+          thread_context: A brief summary of the context you found (markdown formatted)
+      ```
+
+    enabled_mcps:
+      - slack:fetch_slack_thread
+    permission_mode: plan
+
+  - description: Synthesize customer impact analysis
+    prompt: |
+      Step 4: Synthesize Customer Impact Analysis for {{issue_key}}
+
+      Read the information in:
+      - .stored_answers/issues/{{issue_key}}/customer_impact_analysis/issue.yaml -> issue context
+      - .stored_answers/issues/{{issue_key}}/customer_impact_analysis/github.yaml -> GitHub PR details and code changes
+      - .stored_answers/issues/{{issue_key}}/customer_impact_analysis/slack.yaml -> Slack context
+
+      Consider:
+      - **Direct vs Indirect Impact**: Are changes immediately visible to customers or do they work behind the scenes?
+      - **Customer Segments**: Which types of customers are affected (new, existing, power users, mobile, web, international)?
+      - **Change Type**: Is this a new feature, bug fix, improvement, emergency mitigation, or has no customer impact?
+      - **Confidence Level**: How confident are you in this assessment based on available evidence?
+
+      Provide clear justification focusing on:
+      1. Clear description of customer-visible changes
+      2. Benefits and improvements for customers
+      3. Important considerations for customers
+      4. Support and documentation needs
+
+      # Output Format
+
+      Return a JSON object with this exact structure:
+      ```json
+      {
+        "change_type": "NEW_FEATURE" | "BUG_FIX" | "IMPROVEMENT" | "EMERGENCY_MITIGATION" | "NO_IMPACT",
+        "confidence": "HIGH" | "MEDIUM" | "LOW",
+        "justification": "Clear, concise explanation of the change impact and how it affects customers (markdown formatted)",
+        "sources": [
+          {
+            "url": "url of source or null",
+            "description": "concise, short summary (markdown formatted, max 30 words)",
+            "type": "SLACK_THREAD" | "GITHUB_PR" | "JIRA_TICKET" | "LINEAR_ISSUE" | "OTHER"
+          }
+        ]
+      }
+      ```
+
+      IMPORTANT: Respond with ONLY the JSON object, nothing else.
+
+    enabled_mcps: []
+    permission_mode: plan

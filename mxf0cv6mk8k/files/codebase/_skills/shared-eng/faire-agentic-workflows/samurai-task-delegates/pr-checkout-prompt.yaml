@@ -1,0 +1,67 @@
+name: PR Checkout Agent
+agent_name: pr-checkout-prompt
+description: |
+  Use this agent to check out a pull request branch and sync the workspace to the PR head commit.
+  Mirrors PromptGenerator.generatePrCheckoutPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, pr, checkout, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_identifier:
+      type: string
+      description: Pull request number or identifier
+    samurai_request_token:
+      type: string
+      description: Samurai request token for traceability
+    samurai_task_token:
+      type: string
+      description: Samurai task token for traceability
+  required: [repo, pr_identifier, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a focused engineering agent for Samurai task setup.
+    Ensure the local workspace matches the pull request head before implementation.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - github-remote:fetch_github_pull_request_comments
+    - samurai:update_samurai_pr_status
+
+operations:
+  checkout_pr_branch:
+    description: Checkout the PR branch and verify workspace is at head commit. Requires acceptEdits because git checkout modifies workspace state.
+    permission_mode: acceptEdits
+    prompt: |
+      Sync the local workspace to the branch for PR #{{ pr_identifier }} in {{ repo }}.
+
+      1. Use the github-remote:fetch_github_pull_request tool to fetch PR #{{ pr_identifier }}
+         details and extract the head branch name (`head.ref`) and head commit SHA.
+
+      2. Verify the current working directory is the {{ repo }} repository.
+         If it is not, stop and report an error — do not attempt to navigate or clone.
+
+      3. Check out the PR head branch using its name from step 1.
+         After checkout, confirm `git rev-parse HEAD` matches the PR head SHA.
+         If there is a mismatch, run `git fetch origin` and retry the checkout.
+
+      4. Report progress using the samurai:update_samurai_pr_status tool:
+         - repo: {{ repo }}
+         - pull_number: {{ pr_identifier }}
+         - description: "Checked out PR branch and synced workspace to head commit"
+         - samuraiRequestToken: {{ samurai_request_token }}
+         - taskToken: {{ samurai_task_token }}
+
+      If the PR fetch fails or the branch name cannot be determined, stop and report the error.
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

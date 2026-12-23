@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faire.com/sdd/handoff.schema.json",
+  "title": "handoff.json",
+  "description": "Contract for the spec-apply handoff payload written to .local/spec-apply/handoff.json",
+  "type": "object",
+  "required": [
+    "spec_id",
+    "feature",
+    "phase_count",
+    "total_tasks",
+    "phases",
+    "groups",
+    "tasks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "spec_id": {
+      "type": "string",
+      "description": "Spec identifier, matching the sibling spec.json id and the .specs directory name.",
+      "pattern": "^\\d{8}-[a-z0-9-]+$"
+    },
+    "feature": {
+      "type": "string",
+      "description": "Human-readable feature name from spec.json.",
+      "minLength": 1
+    },
+    "phase_count": {
+      "type": "integer",
+      "description": "Total number of parsed phases in tasks.md.",
+      "minimum": 1
+    },
+    "total_tasks": {
+      "type": "integer",
+      "description": "Total number of parsed tasks across all phases.",
+      "minimum": 1
+    },
+    "phases": {
+      "type": "object",
+      "description": "Lookup map of phase_id -> phase metadata.",
+      "minProperties": 1,
+      "patternProperties": {
+        "^\\d+$": {
+          "$ref": "#/$defs/phase_entry"
+        }
+      },
+      "additionalProperties": false
+    },
+    "groups": {
+      "type": "object",
+      "description": "Lookup map of {phase_id}:{group_id} -> group metadata.",
+      "minProperties": 1,
+      "patternProperties": {
+        "^\\d+:\\w+$": {
+          "$ref": "#/$defs/group_entry"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tasks": {
+      "type": "object",
+      "description": "Lookup map of task_id -> task handoff payload.",
+      "minProperties": 1,
+      "patternProperties": {
+        "^P\\d+\\.\\w+\\.\\d+$": {
+          "$ref": "#/$defs/task_entry"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "phase_entry": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Numeric phase identifier parsed from `## Phase {N}: ...`."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable phase name."
+        }
+      }
+    },
+    "group_entry": {
+      "type": "object",
+      "required": ["id", "name", "phase_id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^\\w+$",
+          "description": "Group identifier parsed from `### Group: {ID} — ...`."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable group name."
+        },
+        "phase_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Owning phase id for this group."
+        }
+      }
+    },
+    "code_pointer": {
+      "type": "object",
+      "required": ["action", "target", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["CREATE", "MODIFY", "CALL", "QUERY", "PATTERN", "TEST"],
+          "description": "Structured code-pointer action tag."
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "File path, identifier, or table name the task points at."
+        },
+        "note": {
+          "type": ["string", "null"],
+          "description": "Optional clarifying note for the code pointer."
+        }
+      }
+    },
+    "task_entry": {
+      "type": "object",
+      "required": [
+        "title",
+        "priority",
+        "depends_on",
+        "repo",
+        "deployment_unit",
+        "description",
+        "code_pointers",
+        "phase_id",
+        "group_id",
+        "bridge_task_type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Task title from the task heading."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["P0", "P1", "P2"],
+          "description": "Task priority."
+        },
+        "depends_on": {
+          "type": "array",
+          "description": "Ordered list of prerequisite task ids.",
+          "items": {
+            "type": "string",
+            "pattern": "^P\\d+\\.\\w+\\.\\d+$"
+          }
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Git repository URL for the task owner repo."
+        },
+        "deployment_unit": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Independently deployed unit that owns this task."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Freeform markdown description passed downstream as implementation context."
+        },
+        "code_pointers": {
+          "type": "array",
+          "description": "Structured list of code pointers attached to the task.",
+          "items": {
+            "$ref": "#/$defs/code_pointer"
+          }
+        },
+        "phase_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Owning phase id."
+        },
+        "group_id": {
+          "type": "string",
+          "pattern": "^\\w+$",
+          "description": "Owning group id."
+        },
+        "bridge_task_type": {
+          "type": ["string", "null"],
+          "enum": ["WEB_API", "BF", "RPC_CONFIG", null],
+          "description": "Bridge task type, or null for regular tasks."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "spec_id": "20260312-brand-false-oos-nudge",
+      "feature": "Brand False OOS Nudge",
+      "phase_count": 2,
+      "total_tasks": 3,
+      "phases": {
+        "1": {
+          "id": 1,
+          "name": "Core Implementation"
+        },
+        "2": {
+          "id": 2,
+          "name": "Frontend Rollout"
+        }
+      },
+      "groups": {
+        "1:DB": {
+          "id": "DB",
+          "name": "Database Migrations",
+          "phase_id": 1
+        },
+        "2:FE": {
+          "id": "FE",
+          "name": "Frontend",
+          "phase_id": 2
+        },
+        "2:WEB_API": {
+          "id": "WEB_API",
+          "name": "Web API Bridge",
+          "phase_id": 2
+        }
+      },
+      "tasks": {
+        "P1.DB.1": {
+          "title": "Create false_oos exclusion table",
+          "priority": "P0",
+          "depends_on": [],
+          "repo": "git@github.com:Faire/backend.git",
+          "deployment_unit": "catalogs",
+          "description": "Create the table used by the brand false OOS nudge flow.",
+          "code_pointers": [
+            {
+              "action": "CREATE",
+              "target": "catalogs/src/main/resources/db/migration/v1__false_oos.sql",
+              "note": null
+            }
+          ],
+          "phase_id": 1,
+          "group_id": "DB",
+          "bridge_task_type": null
+        },
+        "P2.FE.1": {
+          "title": "Render false OOS banner",
+          "priority": "P1",
+          "depends_on": ["P1.DB.1"],
+          "repo": "git@github.com:Faire/frontend.git",
+          "deployment_unit": "brand-portal",
+          "description": "Show the nudge in the brand portal when the backend data is available.",
+          "code_pointers": [
+            {
+              "action": "MODIFY",
+              "target": "packages/brand-portal/src/views/products/ProductsPage.tsx",
+              "note": "Add banner slot"
+            }
+          ],
+          "phase_id": 2,
+          "group_id": "FE",
+          "bridge_task_type": null
+        },
+        "P2.WEB_API.1": {
+          "title": "Generate false OOS web API client",
+          "priority": "P1",
+          "depends_on": ["P1.DB.1"],
+          "repo": "git@github.com:Faire/frontend.git",
+          "deployment_unit": "brand-portal",
+          "description": "Run the web API codegen step that bridges backend changes into the frontend client.",
+          "code_pointers": [
+            {
+              "action": "CALL",
+              "target": "generateWebApiAll script",
+              "note": "Trigger the BE -> FE codegen pipeline"
+            }
+          ],
+          "phase_id": 2,
+          "group_id": "WEB_API",
+          "bridge_task_type": "WEB_API"
+        }
+      }
+    }
+  ]
+}

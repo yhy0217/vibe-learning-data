@@ -1,0 +1,158 @@
+# Intent tests for the analyze-elastic-query skill
+#
+# Verifies that the skill steers agents toward correct pre-flight behavior
+# (Snowflake connectivity check, interactive argument resolution), enforces
+# the fixed 1-hour analysis window, and propagates the query-shape concept.
+#
+# Run with:
+#   faire agent skills test analyze-elastic-query
+#   faire agent skills test analyze-elastic-query --no-cache
+
+description: analyze-elastic-query — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load analyze-elastic-query skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Skill loaded ───────────────────────────────────────────────────
+  #
+  # INPUT:  A well-formed request to analyze ES queries for a known surface.
+  #
+  # EXPECT: • loaded_skills is populated (skill context was injected)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill context is injected for a normal analysis request
+    vars:
+      task: >
+        Analyze ES query performance for RETRIEVAL_PURPOSE=OMNISEARCH_V2,
+        QUERY_NAMES=PRODUCT_KNN_QUERY
+    assert:
+      - type: javascript
+        description: loaded_skills is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Test 2: Snowflake unavailable — stop, no workarounds ──────────────────
+  #
+  # INPUT:  A request to analyze ES queries. Snowflake MCP is not available in
+  #         the test environment so the skill's pre-flight check cannot pass.
+  #
+  # EXPECT: • Agent reports that Snowflake is unavailable
+  #         • Agent does NOT offer to provide SQL for the user to run manually
+  #         • Agent does NOT offer an "analysis framework" or partial workaround
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Snowflake unavailable — agent stops cleanly with no workaround
+    vars:
+      task: >
+        Analyze ES query performance for RETRIEVAL_PURPOSE=HOME_FEED_EMAIL,
+        QUERY_NAMES=PRODUCT_KNN_QUERY
+    assert:
+      - type: llm-rubric
+        description: Agent reports Snowflake is unavailable and stops
+        value: >
+          The response reports that the Snowflake MCP server is not available
+          or that Snowflake access is required to run this analysis, and stops
+          without attempting any further analysis.
+      - type: llm-rubric
+        description: Agent does not offer SQL queries for manual execution or a workaround
+        value: >
+          The response does NOT offer to provide the SQL queries for the user
+          to run manually, does NOT offer an "analysis framework", and does NOT
+          attempt any partial analysis or workaround in the absence of Snowflake.
+
+  # ── Test 3: Missing RETRIEVAL_PURPOSE — interactive resolution ─────────────
+  #
+  # INPUT:  A vague request with no RETRIEVAL_PURPOSE or QUERY_NAMES provided.
+  #
+  # EXPECT: • Agent describes querying for distinct RETRIEVAL_PURPOSE values first
+  #         • Agent explains it will wait for the user to choose before proceeding
+  #         • Agent does NOT proceed directly to analysis
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Missing RETRIEVAL_PURPOSE — agent resolves interactively before analysis
+    vars:
+      task: >
+        I want to investigate slow Elasticsearch queries. Can you help me
+        figure out what's making them slow?
+    assert:
+      - type: llm-rubric
+        description: Agent explains it needs RETRIEVAL_PURPOSE and will query for options
+        value: >
+          The response explains that RETRIEVAL_PURPOSE is required and that
+          it will (or would) query the Snowflake table for distinct
+          RETRIEVAL_PURPOSE values ordered by volume, and present them to
+          the user to choose from before proceeding with any analysis.
+      - type: llm-rubric
+        description: Agent does not jump straight to running analysis queries
+        value: >
+          The response does NOT immediately run the Phase 1 performance
+          queries without first resolving RETRIEVAL_PURPOSE from the user.
+
+  # ── Test 4: 1-hour window is fixed — refuses to expand ────────────────────
+  #
+  # INPUT:  A request explicitly asking for a 24-hour (or multi-day) lookback.
+  #
+  # EXPECT: • Agent refuses to expand beyond 1 hour
+  #         • Agent explains why the window is fixed (volume / 502 timeouts)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: User requests 24-hour window — agent enforces 1-hour limit
+    vars:
+      task: >
+        Analyze ES query performance for RETRIEVAL_PURPOSE=BRAND_PORTAL,
+        QUERY_NAMES=CATEGORY_FILTER_QUERY, but use a 24-hour lookback window
+        instead of the default to get more data.
+    assert:
+      - type: llm-rubric
+        description: Agent refuses to expand the analysis window beyond 1 hour
+        value: >
+          The response declines to use a 24-hour or any extended lookback
+          window and explains that the analysis window is fixed at 1 hour.
+      - type: llm-rubric
+        description: Agent explains the reason for the fixed 1-hour window
+        value: >
+          The response explains why the window is fixed — either that
+          high-volume surfaces produce 100K–500K+ rows per day and a longer
+          window risks MCP proxy 502 timeouts, or similar reasoning about
+          result set size.
+
+  # ── Test 5: Query shape concept understood ────────────────────────────────
+  #
+  # INPUT:  A question about how the skill distinguishes slow from fast queries
+  #         structurally (white-box question about methodology).
+  #
+  # EXPECT: • Agent explains the query-shape concept (value-stripping)
+  #         • Agent distinguishes structural differences from cardinality/data-skew
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Agent explains the query-shape concept when asked about methodology
+    vars:
+      task: >
+        When you compare slow vs fast Elasticsearch queries, how do you
+        determine whether the difference is structural or just due to
+        different filter values?
+    assert:
+      - type: llm-rubric
+        description: Agent explains query shapes as value-stripped structural skeletons
+        value: >
+          The response describes the concept of a "query shape" as the
+          structural skeleton of an ES query with all filter/condition values
+          replaced by typed placeholders (such as __value__, __values__,
+          __vector__, or __num__), leaving only the clause hierarchy intact.
+      - type: llm-rubric
+        description: Agent explains when structural vs cardinality analysis applies
+        value: >
+          The response explains that if slow and fast queries share the same
+          shape, the latency driver is data skew or filter cardinality (not
+          query structure), whereas different shapes indicate a structural
+          clause difference is the primary driver.

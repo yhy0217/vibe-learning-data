@@ -1,0 +1,46 @@
+# Curated eval cases: recorded PRODUCTION culprit-finder runs to replay in test
+# mode and grade. list_replay_cases.py reads this file; the eval replays each
+# `key` and grades the replay against the recorded decision.
+#
+# A case belongs here only if a human has confirmed the recorded run reached the
+# RIGHT decision. The harness checks that a replay reproduces the decision, not
+# that the decision was correct, so an unvetted case turns a passing eval into
+# "we reproduced our earlier mistake". `corroboration` records that human check.
+#
+# Eligibility (enforced by run_eval_replay.py): a record with `action: revert`,
+# or one with no reverts at all. Outside production a planned revert is reported
+# as `action: revert`, so a recorded `no_action` that names a culprit always
+# grades as a divergence.
+#
+# The corpus bucket expires every object 90 days after it is written, so a case
+# works for about three months from `recorded`; `expires` is that date. After it,
+# the eval reports a broken eval until the case is refreshed.
+#
+# Required per case: key, repo, project, decision (revert|no_action),
+# corroboration, expires. Revert cases add `culprit`; no_action cases add
+# `reason`. `recorded` and `notes` are optional. test_list_replay_cases.py
+# validates these, including that repo and project match the key.
+
+cases:
+  - key: samurai-evals/e2e_failure_culprit_finder_v2/frontend/cdda41fd005c16fa8a0fa847faa8a25ad86d0476/retailer-e2e/production/2026-09-29T18-46-44.365471-00-00/final-run-outcome.json
+    repo: frontend
+    project: retailer-e2e
+    recorded: 2026-09-29T18:46:44Z
+    decision: revert
+    culprit: 2c4e0940 (Faire/frontend#87109 "Keep search infinite scroll on desktop only")
+    corroboration: revert Faire/frontend#87161 merged 2026-09-28T16:31:32Z, held about a day so far
+    expires: 2026-12-28
+    notes: >-
+      First frontend revert case. The real production Samurai run's own
+      final-run-outcome.json (task smrr_3ygk8mx59r) could not be found in the
+      corpus or read (dev.faire.team needs Okta SSO unavailable to this
+      session) — see CREL-476/CREL-491. This object at `key` is not that
+      captured run: it's a same-shape record authored from the verified real
+      facts (culprit 2c4e094034ec11cc6ab80b9e510560d4d10919d0, revert
+      Faire/frontend#87161) by running summarize_run_outcome.py for real
+      against hand-built input fixtures, then uploaded for real by that
+      script's own upload_eval_fixture path. A replay grades cleanly against
+      it, but it is authored evidence, not a captured run — treat
+      accordingly, and replace with the genuine recorded run if it ever
+      surfaces. Corroboration is also still thin: the revert had only held
+      about a day when this was added, short of other cases' multi-day bar.

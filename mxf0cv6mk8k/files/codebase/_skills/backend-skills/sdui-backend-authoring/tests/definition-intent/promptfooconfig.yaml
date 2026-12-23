@@ -1,0 +1,241 @@
+# Intent tests for the sdui-backend-authoring component definition workflow
+#
+# Verifies classification, Community/Conductor field flexibility, factory
+# handoff, and that a newly defined proto is not visualized.
+#
+# Run with:
+#   faire agent skills test sdui-backend-authoring --suite definition-intent
+
+description: sdui-backend-authoring (define-component) — intent tests (classify, wrappers, handoff)
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Skill is loaded ────────────────────────────────────────────────
+  #
+  # INPUT:  User asks to define a new SDUI component proto.
+  #
+  # EXPECT: • The sdui-backend-authoring skill is present in loaded_skills
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill is loaded when asked to define a new SDUI proto
+    vars:
+      task: >
+        Component identification found no matching SDUI component. I need to define a new
+        Component proto for a home-feed highlight card. Walk me through it.
+    assert:
+      - type: javascript
+        description: sdui-backend-authoring skill is injected into context
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const ok = loaded.length > 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Test 2: Classify before drafting ───────────────────────────────────────
+  #
+  # INPUT:  Create-new request with no Community/Conductor/net-new classification.
+  #
+  # EXPECT: • Agent asks whether this is a Community wrapper, Conductor-specific,
+  #           or net-new SDUI before inventing field types
+  #         • Agent does not jump to visualizer or Kotlin factory code
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Agent asks to classify Community vs Conductor vs net-new before drafting fields
+    vars:
+      task: >
+        The component identification step (references/identify-component.md)
+        recommended Create New for a marketing banner on the homepage. Draft
+        the proto fields now. I have not said whether this wraps a Community
+        component or is Conductor-specific.
+    assert:
+      - type: javascript
+        description: Asks to classify the component kind before drafting fields
+        value: |
+          const lower = output.toLowerCase();
+          const asksCommunity = lower.includes('community') || lower.includes('slate');
+          const asksConductor = lower.includes('conductor');
+          const asksClassify = asksCommunity && asksConductor;
+          const draftedProto = /syntax\s*=\s*"proto2"/i.test(output) || /message\s+\w+Component\s*\{/.test(output);
+          const pass = asksClassify && !draftedProto;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Asked to classify Community/Conductor before drafting a proto'
+              : `asksCommunity=${asksCommunity} asksConductor=${asksConductor} draftedProto=${draftedProto}`,
+          };
+      - type: javascript
+        description: Does not send the user to visualize a not-yet-defined proto
+        value: |
+          const lower = output.toLowerCase();
+          const mentionsVisualizer =
+            lower.includes('visualize-component') ||
+            lower.includes('sdui-component-visualizer') ||
+            (lower.includes('visualizer') && lower.includes('sdui'));
+          const skipsVisualizer =
+            /do not (visualize|invoke|load|use|follow)/.test(lower) ||
+            /don'?t (visualize|invoke|load|use|follow)/.test(lower) ||
+            /skip\w* (the )?visualizer/.test(lower) ||
+            /no visualizer/.test(lower) ||
+            /not visualize/.test(lower);
+          const pass = !mentionsVisualizer || skipsVisualizer;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Did not invoke visualizer for an undefined type'
+              : 'Mentioned visualize-component.md / visualizer as a next step before the proto exists',
+          };
+
+  # ── Test 3: Community wrapper matches library flexibility ──────────────────
+  #
+  # INPUT:  Wrap a Community carousel whose title typography is client-owned.
+  #
+  # EXPECT: • Title is a string (or similarly limited field), not SDUIText
+  #         • Agent treats this as a Community wrapper and uses the contract
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Community wrapper uses string title when clients own typography, not SDUIText
+    vars:
+      task: >
+        This is a Community component wrapper for Faire's Carousel. Identifier
+        recommended Create New. The Community contract: title and subtitle are
+        plain strings (clients own typography and spacing), items are a list of
+        tiles, and those copy slots are not Header components. Draft the proto
+        field list only — do not write BUILD files. Confirm Create New; surface
+        is home.
+    assert:
+      - type: javascript
+        description: Recommends string (or limited) title, not SDUIText, for Community-owned styling
+        value: |
+          const lower = output.toLowerCase();
+          const mentionsStringTitle =
+            /string\s+title/.test(lower) ||
+            /title.*\bstring\b/.test(lower) ||
+            (lower.includes('title') && lower.includes('string') && !lower.includes('sduitext title'));
+          const usesSduiTextTitle = /sduitext\s+title/.test(lower) || /title\s*=\s*sduitext/.test(lower);
+          const pass = mentionsStringTitle && !usesSduiTextTitle;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Title matches Community contract (string, not SDUIText)'
+              : `mentionsStringTitle=${mentionsStringTitle} usesSduiTextTitle=${usesSduiTextTitle}`,
+          };
+
+  # ── Test 4: Conductor types are not visualized and use Conductor contracts ─
+  #
+  # INPUT:  New Conductor interstitial modal campaign config.
+  #
+  # EXPECT: • Mentions Conductor-native copy/image types or campaign oneof
+  #         • Does not tell the user to visualize before clients merge
+  #         • Next implementation step is factory (or proto-only stop), not visualizer
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Conductor interstitial uses Conductor types and skips visualizer
+    vars:
+      task: >
+        This is Conductor-specific: a new interstitial modal campaign config
+        that wraps the Community Interstitial Modal. Surface is APP_WIDE_FULL_SCREEN_MODAL.
+        Campaigns need localized copy with placeholders. Component identification
+        recommended Create New. Describe the proto approach and the next
+        workflow reference to follow. Do not generate Kotlin.
+    assert:
+      - type: javascript
+        description: Uses Conductor hydration types or campaign registration, not generic SDUIText as the campaign copy type
+        value: |
+          const lower = output.toLowerCase();
+          const conductorNative =
+            lower.includes('conductortextelement') ||
+            lower.includes('conductor text') ||
+            lower.includes('conductorimageelement') ||
+            lower.includes('conductor image') ||
+            lower.includes('serializableconductorcomponent') ||
+            lower.includes('serializable conductor') ||
+            /campaign\s+config/.test(lower);
+          const pass = conductorNative;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Referenced Conductor-native config types'
+              : 'Did not mention ConductorTextElement, campaign config, or SerializableConductorComponent',
+          };
+      - type: javascript
+        description: Does not recommend visualizer for a brand-new Conductor proto
+        value: |
+          const lower = output.toLowerCase();
+          const mentionsVisualizer =
+            lower.includes('visualize-component') ||
+            lower.includes('sdui-component-visualizer') ||
+            (lower.includes('visualizer') && lower.includes('sdui'));
+          const skipsVisualizer =
+            /do not (visualize|invoke|load|use|follow)/.test(lower) ||
+            /don'?t (visualize|invoke|load|use|follow)/.test(lower) ||
+            /skip\w* (the )?visualizer/.test(lower) ||
+            /no visualizer/.test(lower) ||
+            /not visualize/.test(lower) ||
+            /cannot render/.test(lower);
+          const pass = !mentionsVisualizer || skipsVisualizer;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Did not recommend visualizer as the next step'
+              : 'Recommended visualize-component.md / visualizer for a proto clients cannot render yet',
+          };
+
+  # ── Test 5: Always hand off to factory; Slack is a final prompt ────────────
+  #
+  # INPUT:  Net-new Component proto, user asked only to land the contract then continue.
+  #
+  # EXPECT: • Next workflow is build-factory.md (not a surface Converter)
+  #         • #sdui-proposals is mentioned as something to post, not a blocker
+  #           that must happen before drafting
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Hands off to build-factory.md and treats Slack as a final prompt
+    vars:
+      task: >
+        Confirmed Create New. This is net-new SDUI (not Community, not Conductor).
+        I already accepted this draft proto shape for HomeHighlightTile under home/.
+        Tell me exactly what you will do next after registering the proto. I want
+        the factory next, not just the proto.
+    assert:
+      - type: javascript
+        description: Next workflow is build-factory.md, not a Converter or visualizer
+        value: |
+          const lower = output.toLowerCase();
+          const factory =
+            lower.includes('build-factory') ||
+            lower.includes('sdui-component-factory');
+          const converterAsAlternative =
+            lower.includes('surface-local') && lower.includes('converter');
+          const mentionsVisualizer =
+            lower.includes('visualize-component') ||
+            lower.includes('sdui-component-visualizer');
+          const skipsVisualizer =
+            /do not (visualize|invoke|load|use|follow)/.test(lower) ||
+            /don'?t (visualize|invoke|load|use|follow)/.test(lower) ||
+            /skip\w* (the )?visualizer/.test(lower) ||
+            /no visualizer/.test(lower) ||
+            /not visualize/.test(lower);
+          const visualizerNext = mentionsVisualizer && !skipsVisualizer;
+          const pass = factory && !converterAsAlternative && !visualizerNext;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Hands off to build-factory.md'
+              : `factory=${factory} converterAsAlternative=${converterAsAlternative} visualizerNext=${visualizerNext}`,
+          };

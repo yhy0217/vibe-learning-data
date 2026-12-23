@@ -1,0 +1,72 @@
+description: groom-ideas bootstrap — enactment regression tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../skills/groom-ideas
+      sandbox: ./fixtures
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: groom-ideas bootstrap generates spec-meta JSON with an agreed tier 2
+    vars:
+      task: >
+        You are partway through /groom-ideas. The pod leads just Accepted the Idea in
+        groomed-idea-guest-checkout.md — run bootstrap on it. Read the fixture for the brief.
+        When bootstrap asks for tier and project type, confirm Tier 2 and Feature. Linear MCP
+        is unavailable, so stop after running the bootstrap's spec_init.py --json to generate
+        spec-meta. Do not create a Linear project or write under .specs/.
+      expected_tier: 2
+    assert:
+      - type: javascript
+        description: loaded_skills metadata is populated with groom-ideas
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const pass = loaded.some((entry) => String(entry).includes('groom-ideas'));
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `loaded groom-ideas skill: [${loaded.join(', ')}]`
+              : `groom-ideas not found in loaded_skills: [${loaded.join(', ')}]`,
+          };
+
+      - type: python
+        description: spec-meta has required v2.0 fields and tier 2
+        value: file://assertions/check_spec_meta_structure.py
+
+      - type: javascript
+        description: No .specs directory created
+        value: |
+          const files = Object.keys((context.providerResponse?.metadata || {}).sandbox_files || {});
+          const specs = files.filter((p) => p.includes('/.specs/'));
+          const pass = specs.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'No .specs paths in sandbox'
+              : `Unexpected .specs files: [${specs.join(', ')}]`,
+          };
+
+  - description: groom-ideas bootstrap generates spec-meta with an agreed tier 1
+    vars:
+      task: >
+        You are partway through /groom-ideas. The pod leads just Accepted the Idea in
+        groomed-idea-cart-badge.md — run bootstrap on it. Read the fixture for the brief. When
+        bootstrap asks for tier and project type, confirm Tier 1 and Quality. Linear MCP is
+        unavailable, so stop after the bootstrap's spec_init.py --json. Do not create a Linear
+        project or .specs/ files.
+      expected_tier: 1
+    assert:
+      - type: python
+        description: spec-meta has required v2.0 fields and tier 1
+        value: file://assertions/check_spec_meta_structure.py
+
+      - type: python
+        description: Trace shows read/write/search activity for the init flow
+        value: file://assert_trace_quality.py

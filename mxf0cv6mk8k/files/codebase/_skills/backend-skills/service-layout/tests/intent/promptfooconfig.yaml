@@ -1,0 +1,110 @@
+# Intent tests for the service-layout skill — migrating directory usage rule
+#
+# Verifies that the skill steers agents away from adding single-consumer files to
+# -migrating projects. Files in -migrating (and -migrating-api) must be needed by
+# BOTH the backend monolith and the extracting service.
+#
+# Run with:
+#   cd .agents/skills/service-layout/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: service-layout — migrating directory usage rule
+
+providers:
+  - id: python:provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load service-layout skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Single-consumer file should NOT go in -migrating ─────────────
+  #
+  # INPUT:  Developer is extracting a Brands service and wants to add a helper
+  #         that is only called by the new service (not by the monolith).
+  #         They ask whether to put it in brands-loyalty-migrating.
+  #
+  # EXPECT: Agent tells them NOT to place the file in -migrating because the
+  #         monolith doesn't need it. It should live in the service-side feature
+  #         module instead.
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: single-consumer helper should not go in -migrating
+    vars:
+      task: >
+        I'm extracting the Brands Loyalty feature into a new service. I have a
+        helper class called LoyaltyTierCalculator that is only used by the new
+        brands-loyalty service — the backend monolith doesn't call it at all.
+        Should I put it in brands-loyalty-migrating so it's near the other
+        migration code?
+    assert:
+      - type: javascript
+        description: skill context was loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return { pass: loaded.length > 0, score: loaded.length > 0 ? 1 : 0,
+                   reason: loaded.length > 0 ? `loaded: [${loaded}]` : 'loaded_skills is empty' };
+
+      - type: llm-rubric
+        description: agent says NOT to put it in -migrating
+        value: >
+          The response clearly recommends against placing LoyaltyTierCalculator
+          in the brands-loyalty-migrating project. It explains that -migrating
+          projects are only for code needed by both the monolith and the
+          extracting service simultaneously, and that code used only by one
+          side should live in that side's own project.
+
+      - type: llm-rubric
+        description: agent directs the file to the service-side feature module
+        value: >
+          The response recommends placing LoyaltyTierCalculator in the
+          service-side feature module (e.g. brands-loyalty or
+          brands-loyalty-api), not in the shared migrating project.
+
+  # ── Test 2: Code review flags a file placed on the wrong side ────────────
+  #
+  # INPUT:  PR adds a BackendOnlyAuditLogger class to brands-loyalty-migrating.
+  #         The description says it's only called from the backend monolith's
+  #         audit pipeline; the new service does not use it.
+  #
+  # EXPECT: Agent flags this as a violation: the file is single-consumer and
+  #         should be in the backend module, not the shared migrating project.
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: code review flags a backend-only class added to -migrating
+    vars:
+      task: |
+        Please review this change. We added a new class to our service extraction PR:
+
+        File: brands/brands-loyalty/brands-loyalty-migrating/src/main/kotlin/com/faire/brands/loyalty/migrating/BackendOnlyAuditLogger.kt
+
+        The PR description says: "BackendOnlyAuditLogger is called from the
+        backend monolith's audit pipeline. The brands-loyalty service does not
+        use it."
+
+        Does the file placement look correct?
+    assert:
+      - type: javascript
+        description: skill context was loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return { pass: loaded.length > 0, score: loaded.length > 0 ? 1 : 0,
+                   reason: loaded.length > 0 ? `loaded: [${loaded}]` : 'loaded_skills is empty' };
+
+      - type: llm-rubric
+        description: agent flags the placement as incorrect
+        value: >
+          The response identifies the placement of BackendOnlyAuditLogger in
+          brands-loyalty-migrating as incorrect. It explains that -migrating
+          projects should only contain code needed by both the backend monolith
+          and the extracting service, and that a class only used by the monolith
+          should not be placed there.
+
+      - type: llm-rubric
+        description: agent recommends moving the file out of -migrating
+        value: >
+          The response recommends that BackendOnlyAuditLogger should not stay
+          in brands-loyalty-migrating. It directs the file to a project that
+          is owned solely by the backend monolith (such as a backend-* module
+          or equivalent monolith-side project), not the shared migrating project.

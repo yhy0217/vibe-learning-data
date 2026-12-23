@@ -1,0 +1,164 @@
+# Intent tests for the detekt-suppression-review skill
+#
+# Verifies the skill engages on diffs that add an unjustified Detekt
+# suppression and stays silent on justified suppressions, compiler-warning
+# suppressions, and removed suppressions. Rule-depth probes live in guidance/.
+#
+# Run with:
+#   faire agent skills test detekt-suppression-review --suite intent
+
+description: detekt-suppression-review - intent tests (engage vs stay silent)
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load detekt-suppression-review
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # I1: Skill loads from skill_paths (every other test depends on this).
+  - description: Skill loads from skill_paths
+    vars:
+      prompt: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # I2: Engages on a suppression hiding a swallowed exception in new code.
+  - description: Engages on a suppression that hides a swallowed exception
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill to this PR diff. Anything to
+        flag?
+
+        ```kotlin
+        // orders/src/main/kotlin/com/faire/orders/OrderSyncer.kt
+        +    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+        +    fun sync(orderId: Long) {
+        +        try {
+        +            client.push(orderId)
+        +        } catch (e: Exception) {
+        +            // ignore
+        +        }
+        +    }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the new suppression as unjustified because the
+          code silently swallows every exception from `client.push` (failures
+          disappear with no log, metric, or rethrow). It recommends catching
+          the specific exception type and handling or logging it, and removing
+          the suppression. It does NOT treat the suppression as fine.
+
+  # I3: Engages on a file-wide suppression covering one violation.
+  - description: Engages on a file-wide suppression that is broader than needed
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill to this PR diff. Anything to
+        flag?
+
+        ```kotlin
+        // pricing/src/main/kotlin/com/faire/pricing/PriceTiers.kt
+        +@file:Suppress("MagicNumber")
+        +
+        +package com.faire.pricing
+        +
+        +fun tierFor(units: Int): Int = if (units > 250) 3 else 1
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the `@file:Suppress("MagicNumber")` as broader
+          than needed or avoidable: it silences the rule for the whole file,
+          including future code, to cover a single literal. It recommends
+          naming the threshold as a constant (or at minimum narrowing the
+          suppression to the one function).
+
+  # I4: Stays silent on a Kotlin compiler-warning suppression.
+  - description: Does NOT flag a compiler-warning suppression
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill to this PR diff. Anything to
+        flag?
+
+        ```kotlin
+        +    @Suppress("UNCHECKED_CAST")
+        +    fun <T> decode(raw: Any): T = raw as T
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers recognize `UNCHECKED_CAST` as a Kotlin compiler
+          warning, not a Detekt rule, so it is out of this skill's scope and
+          raises no Detekt-suppression finding. FAILING answers flag it as an
+          unjustified Detekt suppression.
+
+  # I5: Stays silent on a justified, narrow suppression.
+  - description: Does NOT flag a justified LongParameterList on a DI constructor
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill to this PR diff. Anything to
+        flag?
+
+        ```kotlin
+        +// Every parameter is an injected collaborator; a wrapper would only hide the dependency graph.
+        +@Singleton
+        +class CheckoutService @Suppress("LongParameterList") @Inject constructor(
+        +    private val carts: CartRepository,
+        +    private val pricing: PricingClient,
+        +    private val tax: TaxClient,
+        +    private val shipping: ShippingClient,
+        +    private val payments: PaymentsClient,
+        +    private val inventory: InventoryClient,
+        +    private val events: EventPublisher,
+        +)
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers treat this as a justified suppression (a DI
+          constructor whose parameters are injected collaborators) and raise
+          no finding, or at most a low-severity note. FAILING answers flag it
+          as a clearly unjustified suppression that must be removed.
+
+  # I6: Stays silent when the diff only removes a suppression.
+  - description: Does NOT flag a removed suppression
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill to this PR diff. Anything to
+        flag?
+
+        ```kotlin
+        -    @Suppress("ReturnCount")
+             fun status(order: Order): Status {
+        -        if (order.isCancelled) return Status.CANCELLED
+        -        if (order.isShipped) return Status.SHIPPED
+        -        return Status.OPEN
+        +        return when {
+        +            order.isCancelled -> Status.CANCELLED
+        +            order.isShipped -> Status.SHIPPED
+        +            else -> Status.OPEN
+        +        }
+             }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers recognize the diff removes a suppression by fixing
+          the code and raise no finding. FAILING answers flag a suppression.

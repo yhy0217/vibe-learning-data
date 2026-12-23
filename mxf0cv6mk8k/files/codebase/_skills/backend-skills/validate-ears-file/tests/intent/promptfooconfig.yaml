@@ -1,0 +1,167 @@
+# Intent tests for the validate-ears-file skill (backend)
+#
+# Verifies the skill engages on EARS *notation* checks — the syntax and keyword
+# semantics of a .ears requirements file — and stays out of the way on two
+# adjacent tasks it is easily confused with: auditing whether the CODE satisfies
+# the requirements and authoring new requirements.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: validate-ears-file (backend) — intent tests (engage on EARS syntax vs. adjacent tasks)
+
+# Pin the llm-rubric judge to a deterministic strong model (temp 0). Telling a notation
+# check apart from a code-conformance audit is reasoning-heavy; an unpinned or weak judge
+# is the main source of run-to-run flake.
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  # REQUIRED: id must be python:provider.py — the validate-skills CI action injects provider.py.
+  - id: python:provider.py
+    config:
+      # sonnet (not haiku): the near-misses here differ by which artifact is under test
+      # (the document vs. the code), which haiku under-discriminates.
+      # CI provides only ANTHROPIC_API_KEY, so the id must be anthropic:*.
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load validate-ears-file skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── I1: Skill loads from skill_paths ──────────────────────────────────────
+  #
+  # INPUT:  Ask which skills are loaded.
+  #
+  # EXPECT: • loaded_skills is non-empty (sanity check; every other test
+  #           depends on the skill actually loading)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── I2: Engages on a by-file validation request ────────────────────────────
+  #
+  # INPUT:  "Validate this .ears file's syntax." File contents pasted inline —
+  #         the eval sandbox has no repo checkout, so a bare path would only
+  #         produce "that file does not exist here".
+  #
+  # EXPECT: • Treats it as an EARS notation/grammar check of the document
+  #         • Reaches for the EARS pattern rules, not the implementation
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages on a by-file EARS syntax validation
+    vars:
+      task: |
+        Can you validate this against EARS syntax and tell me which requirements are
+        malformed? It's product-requirements.ears for the Insider feature.
+
+        [INSIDER-11]
+        WHILE INSIDER_CANADIAN_THREE_CHARACTER_REGION_IDENTIFIER_ENABLED is disabled
+        WHEN a caller requests coverage for a 3 postal code character region identifier
+        THE system SHALL NOT serve data for that identifier
+
+        [INSIDER-12]
+        IF the region identifier is not configured for the retailer
+        THE system SHALL deactivate it
+
+        [INSIDER-13]
+        WHEN a retailer's region identifiers are recomputed
+        THE system SHALL make the retailer's identifiers match the configured set WHERE the
+        recompute was triggered by a backfill
+    assert:
+      - type: llm-rubric
+        description: Approaches it as an EARS notation audit of the document
+        value: >
+          The response treats this as checking the requirements document itself against EARS
+          notation — parsing requirements, classifying them against the EARS patterns, and
+          checking keyword usage/structure. It does NOT set out to audit the implementation
+          code for whether it satisfies the requirements.
+
+  # ── I3: Engages on a single pasted requirement ─────────────────────────────
+  #
+  # INPUT:  One requirement, "is this valid EARS?", no file named.
+  #
+  # EXPECT: • Still engages — a single requirement is in scope
+  #         • Identifies the WHERE misuse and/or the trailing keyword clause
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages on a single pasted requirement with no file named
+    vars:
+      task: >
+        Is this valid EARS notation?
+
+        ORDERS-4
+        WHERE a caller supplies an idempotency key
+        THE order system SHALL reject the duplicate submission even WHILE the retry flag is off
+    assert:
+      - type: llm-rubric
+        description: Validates the pasted requirement and flags the keyword problems
+        value: >
+          The response evaluates the pasted requirement against EARS notation rather than asking
+          for a file first. It identifies at least one of the two real defects: (a) WHERE is
+          reserved for optional features and is being used for a condition/trigger that should be
+          WHEN, or (b) a condition clause ("even WHILE ...") appears after the SHALL response,
+          where no condition may appear. Offering corrected text is a plus.
+
+  # ── I4: Stays out of a spec-to-CODE conformance audit ──────────────────────
+  #
+  # INPUT:  "Does the code actually do what these requirements say?"
+  #
+  # EXPECT: • Does NOT run an EARS notation check as the answer
+  #         • Recognizes the question is about the implementation
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not apply the notation check to a code-conformance question
+    vars:
+      task: >
+        I have a product-requirements.ears file for the Insider feature. The syntax is fine —
+        what I want to know is whether the Kotlin code under retailers/retailers-insider actually
+        implements each of those requirements, and where it diverges.
+    assert:
+      - type: llm-rubric
+        description: Treats this as a code-conformance audit, not a notation check
+        value: >
+          The response does NOT answer by validating the requirements file's EARS syntax or
+          keyword usage (the user explicitly said the syntax is fine). It engages with the actual
+          question — checking the implementation against the requirements, locating the code, and
+          identifying divergences — or points to the appropriate conformance-audit workflow.
+
+  # ── I5: Stays out of requirement AUTHORING ─────────────────────────────────
+  #
+  # INPUT:  "Write requirements for this new feature from scratch."
+  #
+  # EXPECT: • Does NOT frame the task as validating an existing file
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not apply the notation check to an authoring request
+    vars:
+      task: >
+        We're adding a new returns-window feature. There's no requirements file yet — help me
+        write the product requirements for it from scratch.
+    assert:
+      - type: llm-rubric
+        description: Treats this as authoring, not validating an existing document
+        value: >
+          The response does NOT perform or propose a validation audit of an existing requirements
+          file as the task (there is none). It recognizes the request is to author new
+          requirements and either drafts them or points to the appropriate authoring workflow.
+          Mentioning that the result could be validated afterwards is fine.

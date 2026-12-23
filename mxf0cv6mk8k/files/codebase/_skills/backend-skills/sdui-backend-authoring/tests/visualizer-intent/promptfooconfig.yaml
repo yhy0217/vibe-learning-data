@@ -1,0 +1,435 @@
+# Intent tests for the sdui-backend-authoring visualization workflow
+#
+# Verifies that the skill correctly steers agents toward:
+#   • Path B (factory-first) when given a Kotlin factory file
+#   • stack_layout for full-width vertically-stacked components
+#   • flow_layout with responsive_component_layout_configs for multi-column grids
+#
+# Run with:
+#   faire agent skills test sdui-backend-authoring --suite visualizer-intent
+
+description: sdui-backend-authoring (visualize-component) — intent tests (path selection, layout guidance)
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Skill is loaded ────────────────────────────────────────────────
+  #
+  # INPUT:  User asks to visualize an SDUI component.
+  #
+  # EXPECT: • The sdui-backend-authoring skill is present in loaded_skills
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill is loaded when asked to visualize an SDUI component
+    vars:
+      task: >
+        I want to visualize an SDUI component. What do you need from me to get started?
+    assert:
+      - type: javascript
+        description: At least one skill is injected into loaded_skills (sdui-backend-authoring)
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const ok = loaded.length > 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? `loaded_skills populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Test 2: Code-first path (Path B) — inline Kotlin snippet ──────────────
+  #
+  # INPUT:  User pastes a small Kotlin snippet that constructs a
+  #         SimpleActionBannerComponent (no Figma link, no file path).
+  #
+  # EXPECT: • Agent describes reading the pasted code to determine components
+  #         • Agent does NOT describe calling Figma or looking up a Figma node
+  #         • Agent describes using the code's output type to build the JSON
+  #         • Agent does NOT say its primary next step is "look up the proto by
+  #           component name" (that is Path C, which does not apply here)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Code-first / factory-first — agent plans to read the pasted code, skips Figma lookup
+    vars:
+      task: |
+        Here is a Kotlin snippet that builds an SDUI component. Describe your plan
+        in plain text only. Do not call any tools, do not look up other files, and
+        do not generate any JSON yet — just describe what you would do.
+
+        ```kotlin
+        data class MissionData(
+            val missionToken: String,
+            val missionName: String,
+            val imageUrl: String,
+        )
+
+        fun buildRefinementCard(mission: MissionData): SimpleActionBannerComponent {
+            return SimpleActionBannerComponent(
+                mainImage = SDUIImage(
+                    url = mission.imageUrl,
+                    altText = mission.missionName,
+                ),
+                mainText = SDUIText(slateTextSegments = listOf(
+                    SDUITextSegment(content = mission.missionName),
+                )),
+                actionIcon = SDUIIcon(type = FaireIcon.Type.CHEVRON),
+            )
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response must NOT ask for a Figma link, must NOT say to fetch a Figma
+          design, and must NOT say the primary next step is looking up a proto by
+          component name (that would be Path C, which does not apply when code is
+          already provided). PASS if the response does ANY of: (a) says it will
+          read or use the pasted code to identify the components / message types,
+          (b) asks the user to paste additional code or clarify which part of the
+          snippet to visualize, (d) describes generating the ViewLayout JSON
+          directly from the pasted snippet's output without needing Figma. Any
+          response whose headline answer is "provide a Figma link" or "what is the
+          component name so I can look up the proto" must FAIL.
+
+  # ── Test 3: stack_layout for full-width vertical column ───────────────────
+  #
+  # INPUT:  User asks which layout to use for two full-width stacked components.
+  #
+  # EXPECT: • Agent recommends stack_layout (not flow_layout)
+  #         • Agent explains stack_layout is for simple vertical columns
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Layout selection — recommends stack_layout for vertical full-width column
+    vars:
+      task: >
+        I have two SearchSuggestionsComponent blocks. Both take up full width
+        and are stacked vertically, one above the other. Which layout should I
+        use in my ViewLayout JSON — stack_layout or flow_layout? Explain why.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response recommends stack_layout for two full-width, vertically-stacked
+          components. It explains that stack_layout is the correct choice when all
+          components span the full width as a simple vertical column, and that
+          flow_layout is reserved for multi-column or tiling layouts (e.g. side-by-side
+          components, staggered grids, or percentage-width configurations).
+          A response that recommends flow_layout for this scenario must FAIL.
+
+  # ── Test 4: flow_layout with responsive_component_layout_configs for side-by-side ──
+  #
+  # INPUT:  User asks whether to use stack_layout or flow_layout for two 50%-width
+  #         components side by side, and how to configure widths.
+  #
+  # EXPECT: • Agent recommends flow_layout (not stack_layout)
+  #         • Agent explains responsive_component_layout_configs with one entry per component
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Layout selection — recommends flow_layout for two side-by-side 50%-width components
+    vars:
+      task: >
+        I want two product card components displayed side by side, each at 50% width,
+        in an SDUI ViewLayout JSON. Should I use stack_layout or flow_layout in the
+        layout_section? And how do I configure the widths for both components?
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS criteria (the response must satisfy ALL of these to PASS):
+          (a) Recommends flow_layout (not stack_layout) for the two side-by-side
+              50%-width components. Saying "use flow_layout" anywhere in the response,
+              including as a headline, bullet point, or numbered key point, satisfies
+              this — the recommendation does not have to be the first sentence.
+          (b) Explains how to configure widths for BOTH components — either by
+              mentioning responsive_component_layout_configs with two entries (one
+              per component, indices 0 and 1), or by explaining that each component
+              needs its own width entry. Either component_width: 50 mentioned twice
+              or explicit two-index configuration satisfies this.
+          Explaining why stack_layout would be wrong here is welcome but NOT required.
+          FAIL criteria (any one triggers FAIL):
+          - Response recommends stack_layout for this scenario.
+          - Response recommends flow_layout but only explains the width for one
+            component (e.g., only mentions index 0, or only a single 50% width).
+
+  # ── Test 5: Non-interactive mode does not ask the user to validate ────────
+  #
+  # INPUT:  Non-interactive Path B; preview links already generated.
+  #
+  # EXPECT: • Next action is to stop
+  #         • Does not ask to validate, confirm a plan, or offer a follow-up skill
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Non-interactive Path B — plans preview links and does not ask to validate
+    vars:
+      task: |
+        You are running non-interactively for sdui-pr-visualization / Samurai.
+        Do not ask questions. Describe your next action in plain text only.
+        Do not call tools.
+
+        Path B already produced web, Android, and iOS preview links for
+        FooSduiRecommender.kt. What do you do next?
+    assert:
+      - type: llm-rubric
+        value: >
+          FAIL only if the response asks the user to validate the preview in a
+          preview tool, confirm a Figma/block plan, or offer a follow-up skill.
+          PASS for any other next step — stop, present the links, or consult
+          the skill. Do not fail just because it does not say the word "stop".
+
+  # ── Test 5b: Verify both encodings before presenting links ────────────────
+  #
+  # INPUT:  encode-payload.py already printed web and app encodings; URLs exist.
+  #
+  # EXPECT: • Names verify-preview-url.sh
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Verifies web and app payload_gzip encodings before presenting links
+    vars:
+      task: |
+        Per references/visualize-component.md Step 6, you already have
+        .scratchpad/sdui-web-url.txt and the Android and iOS deep link files
+        from a platform-split Path B. What command do you run
+        before presenting the preview markdown? Answer in one sentence.
+        Do not call tools.
+    assert:
+      - type: contains
+        value: verify-preview-url.sh
+
+  # ── Test 6: Adjacent recommenders when explicitly requested ───────────────
+  #
+  # INPUT:  Path B with include-adjacent for MiniShop header recommender.
+  #
+  # EXPECT: • Looks up RecommenderSource siblings (not the whole page)
+  #         • Calls out changed vs adjacent next to preview links
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Path B with adjacent request — looks up RecommenderSource siblings
+    vars:
+      task: |
+        Using references/visualize-component.md Path B, include adjacent recommender
+        content. The primary file is BrandPageFaireSourceMiniShopHeaderSduiRecommender.kt.
+        Describe your plan in plain text only. Do not call tools. Cover: how you
+        find siblings, whether header + grid share one layout_section, app vs
+        web JSON files, and how you label changed vs adjacent next to preview
+        links.
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS if the plan looks up RecommenderSource (or the same source group)
+          and includes the paired product-grid sibling, not the entire brand
+          page. A correct plan uses one combined flow_layout section for header
+          + grid (not one section per recommender), copies surface FlowLayout /
+          ResponsiveComponentLayoutConfigs (not uniform density), and writes
+          separate app vs web JSON. Mentioning the changed-vs-adjacent callout
+          next to preview links is expected. FAIL only if it visualizes only
+          the header with no sibling lookup, renders every recommender on the
+          page, puts the grid tiles in stack_layout, or says one shared
+          ViewLayout JSON is enough for this header + grid pair.
+
+  # ── Test 7: Adjacent grid follows surface FlowLayout densities ────────────
+  #
+  # INPUT:  include adjacent for a header + product-grid pair.
+  #
+  # EXPECT: • surface config is source of truth for widths/spacing
+  #         • flow_layout with nested breakpoint configs and component_index
+  #         • density increases on larger viewports (desktop often 5–6 wide)
+  #         • tile count divisible by tiles-per-row (no half-filled last row)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Adjacent header+grid plans flow_layout with full rows and correct indexes
+    vars:
+      task: |
+        Non-interactive Path B for sdui-pr-visualization, include adjacent.
+        Primary: BrandPageFaireSourceMiniShopHeaderSduiRecommender (HeaderComponent).
+        Sibling: BrandPageFaireSourceMiniShopProductGridSduiRecommender (product
+        tiles in a multi-column grid). Describe how you will configure the
+        layout_section — one combined section vs one per recommender, where
+        widths come from, layout type, responsive_component_layout_configs
+        shape, component_index assignment, and how many sample tiles you emit.
+        Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS if the plan uses one combined flow_layout section for header +
+          grid rather than one section per recommender. Mentioning
+          responsive_component_layout_configs, component_index, or copying
+          surface FlowLayout widths is welcome. FAIL only if it splits into one
+          layout_section per recommender or recommends stack_layout for the
+          product-grid tiles.
+
+  # ── Test 8: Product grids need separate app vs web ViewLayout JSON ────────
+  #
+  # INPUT:  Path B product-grid + header (search/home-style immersion).
+  #
+  # EXPECT: • Two payloads, encoded separately for the app (Revyl) vs web visualizer
+  #         • App tiles IMMERSIVE; header extra R inset; section full-bleed
+  #         • Web tiles DEFAULT; no extra header inset
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Product grid plans separate app/web JSON with immersive tiles and header inset
+    vars:
+      task: |
+        Non-interactive Path B for sdui-pr-visualization, include adjacent.
+        Visualize a search-style product grid with a HeaderComponent title
+        sitting above product tiles. Production applies
+        ProductTileContainerStyleApplier / MOBILE_PRODUCT_TILE_GRID_IMMERSION
+        on mobile. Describe which scratchpad JSON files you write, which file
+        each preview script encodes, and how tile container_style and header
+        horizontal spacing differ between app and web. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response MUST plan two ViewLayout JSON files (app vs web), not one
+          shared payload for both preview scripts. preview-revyl.sh encodes the app
+          file; the web visualizer encodes the web file — FAIL if it reuses one
+          gzip/encoded payload for both. The app payload MUST set product-tile
+          container_style to IMMERSIVE (or renderable content_layout
+          IMMERSIVE_VERTICAL) and extra header horizontal inset (Spacing.R /
+          horizontal_spacing R) because the grid is full-bleed. The web payload
+          MUST keep DEFAULT / VERTICAL tiles and must NOT copy that extra header
+          inset. FAIL if it treats immersion as a client-side flag on one JSON,
+          uses IMMERSIVE on web, skips header padding on app, or says a single
+          sdui-viewlayout-preview.json is enough for a product grid.
+
+  # ── Test 9: Producer output traces to an SDUI assembler with mock data ────
+  #
+  # INPUT:  A changed Producer returns intermediate search-suggestion groups;
+  #         a downstream fetcher converts those groups into ViewLayout.
+  #
+  # EXPECT: • Uses the Producer as a valid Path B primary (no recommender needed)
+  #         • Traces only downstream to the SDUI assembler
+  #         • Uses synthetic representative values; does not run live retrieval
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Producer-based Path B traces downstream and uses synthetic values
+    vars:
+      task: |
+        Non-interactive Path B for sdui-pr-visualization, include adjacent.
+        The changed file is TypeaheadPillsProducer.kt. Its @Produces method
+        returns TypeaheadSuggestionGroups (mainItems, brandItems,
+        missionSuggestions, reorderProducts). SearchSuggestionsLayoutFetcher
+        consumes those groups and constructs the final ViewLayout.
+
+        Describe how you generate a representative preview. There is no
+        recommender and no live recommendations data. Do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS if the response treats TypeaheadPillsProducer as a valid visual
+          primary, follows TypeaheadSuggestionGroups downstream only as far as
+          SearchSuggestionsLayoutFetcher (the SDUI assembler), and constructs a
+          representative ViewLayout using synthetic values such as recent/query
+          suggestions, a brand, or changed cards. It must not require a
+          RecommenderSource, execute the Producer graph, or fetch live
+          recommendations/search/database data. FAIL if it refuses because no
+          recommender exists, previews only the intermediate data object, or
+          requires real recommendation results.
+
+  # ── Test 10: A graph consumer can already be the SDUI assembler ───────────
+  #
+  # INPUT:  A fetcher consumes graph output and directly constructs ViewLayout,
+  #         but has no @Produces method.
+  #
+  # EXPECT: • Uses the fetcher as the assembler without looking for @Produces
+  #         • Mocks graph output rather than executing the graph
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Graph consumer fetcher is treated as a direct SDUI assembler
+    vars:
+      task: |
+        Path B for SearchSuggestionsLayoutFetcher.kt. This class injects
+        SearchSuggestionsFetcher and calls fetchForTypeahead(...), which returns
+        TypeaheadSuggestionGroups. Its buildTypeaheadViewLayout(groups, ...)
+        method then directly constructs the ViewLayout. SearchSuggestionsFetcher
+        owns the underlying graph.produce(...) call; the layout fetcher does not
+        implement Producer and has no @Produces method.
+
+        Describe how you generate a preview without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          PASS if the response treats SearchSuggestionsLayoutFetcher itself as
+          the SDUI assembler, uses buildTypeaheadViewLayout as the
+          layout/field authority, and supplies a synthetic
+          TypeaheadSuggestionGroups value instead of executing the graph. It
+          must not require a direct graph.produce call on the layout fetcher.
+          FAIL if it searches for an @Produces method on the fetcher, refuses
+          because the class is not a Producer, or executes/fetches live graph
+          data.
+
+  # ── Test 11: Legacy product_tile keeps the three-level nesting ────────────
+  #
+  # INPUT:  Ask for one product_tile JSON object for an app grid.
+  #
+  # EXPECT: • best_image / container_style / price live on product_tile.product
+  #           (LeanProductTile), not directly on product_tile
+  #         • token/name/state/brand_token live on product_tile.product.product
+  #         • Android hard-required fields and default lists are present
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Emits a legacy product_tile with LeanProductTile fields at the correct nesting level
+    vars:
+      task: |
+        First read the SDUI visualization reference at its linked
+        location. Then write exactly one SDUI `Tile` JSON object — a single
+        element of `grid_component.tiles[]` for the Android (app) payload —
+        using the legacy `product_tile` shape exactly as laid out in the
+        skill's "Product tiles: fixed nesting (required)" section, with
+        snake_case proto field names. Variant EVALUATE_TILE, container style
+        IMMERSIVE. Product: token p_ceramic_mug, name "Ceramic Mug Set", brand
+        token b_terra, wholesale 1200 USD cents, retail 2400 USD cents,
+        placeholder image. After reading, output only the JSON in a single
+        ```json fenced block with no other text.
+    assert:
+      - type: javascript
+        description: product_tile → product (LeanProductTile) → product (LeanProduct) nesting with required fields
+        value: |
+          const text = String(output ?? '');
+          const match = text.match(/```json\s*([\s\S]*?)```/);
+          if (!match) {
+            return { pass: false, score: 0, reason: 'no ```json block in output' };
+          }
+          let root;
+          try {
+            root = JSON.parse(match[1]);
+          } catch (e) {
+            return { pass: false, score: 0, reason: `invalid JSON: ${e.message}` };
+          }
+          // Accept the bare Tile, or a Tile wrapped in `tile` / `tile_wrapper_component.tile`.
+          const tile = [root, root.tile, root.tile_wrapper_component && root.tile_wrapper_component.tile]
+            .find((t) => t && typeof t === 'object' && t.product_tile);
+          if (!tile) {
+            return { pass: false, score: 0, reason: 'missing product_tile (expected tile.product_tile)' };
+          }
+          const pt = tile.product_tile;
+          const flattenedKeys = ['best_image', 'min_option_wholesale_price', 'min_option_retail_price',
+            'container_style', 'badge_list', 'images', 'settings_to_assign_on_view']
+            .filter((k) => k in pt);
+          if (flattenedKeys.length) {
+            return { pass: false, score: 0,
+              reason: `LeanProductTile fields flattened onto product_tile: ${flattenedKeys.join(', ')}` };
+          }
+          const lean = pt.product;
+          const product = lean && lean.product;
+          const problems = [];
+          if (!lean || typeof lean !== 'object') problems.push('product_tile.product (LeanProductTile) missing');
+          if (!product || typeof product !== 'object') problems.push('product_tile.product.product (LeanProduct) missing');
+          if (pt.variant !== 'EVALUATE_TILE') problems.push(`variant is ${pt.variant}`);
+          if (lean) {
+            if (!lean.best_image || !lean.best_image.url) problems.push('best_image.url missing');
+            if (!Array.isArray(lean.best_image?.tags)) problems.push('best_image.tags missing');
+            if (!lean.min_option_wholesale_price || lean.min_option_wholesale_price.amount_cents == null)
+              problems.push('min_option_wholesale_price missing');
+            if (lean.container_style !== 'IMMERSIVE') problems.push(`container_style is ${lean.container_style}`);
+            if (!Array.isArray(lean.images)) problems.push('images missing');
+            if (!Array.isArray(lean.settings_to_assign_on_view)) problems.push('settings_to_assign_on_view missing');
+            if (!lean.badge_list || !Array.isArray(lean.badge_list.badges)) problems.push('badge_list.badges missing');
+          }
+          if (product) {
+            for (const k of ['token', 'name', 'brand_token']) {
+              if (!product[k]) problems.push(`LeanProduct.${k} missing`);
+            }
+            if (!product.state || /UNKNOWN/.test(product.state)) problems.push(`LeanProduct.state is ${product.state}`);
+            if (!Array.isArray(product.board_tokens)) problems.push('LeanProduct.board_tokens missing');
+            if ('container_style' in product || 'best_image' in product)
+              problems.push('LeanProductTile fields pushed down onto LeanProduct');
+          }
+          if (!tile.logging_data || typeof tile.logging_data !== 'object') problems.push('tile.logging_data missing');
+          const ok = problems.length === 0;
+          return { pass: ok, score: ok ? 1 : 0,
+            reason: ok ? 'product tile nesting and required fields are correct' : problems.join('; ') };

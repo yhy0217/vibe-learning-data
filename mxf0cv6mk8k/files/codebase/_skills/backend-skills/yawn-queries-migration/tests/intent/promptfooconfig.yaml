@@ -1,0 +1,180 @@
+# Intent tests for the yawn-queries-migration skill
+#
+# Verifies that the skill steers agents toward correct Yawn migration patterns:
+# legacy criteria → createYawnCriteria, applyIf → if, foreignKey only for IDs,
+# token predicates use join or helper, backfill class conversion, and first().
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: yawn-queries-migration — intent tests
+
+providers:
+  - id: python:provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load yawn-queries-migration skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Basic criteria migration ─────────────────────────────────────
+  # The agent should convert createCriteria to createYawnCriteria with typed
+  # column accessors and replace applyIf with a standard if statement.
+  - description: Migrates legacy criteria to Yawn with typed columns and if-statements
+    vars:
+      task: |
+        Migrate this Hibernate query to Yawn:
+
+        ```kotlin
+        fun findActiveByBrand(
+            session: ReadSession,
+            brandToken: Token<BRAND>,
+            minCreatedAt: DateTime?,
+        ): List<DbPromotion> {
+            return session.createCriteria<DbPromotion>()
+                .addEq("brandToken", brandToken)
+                .addEq("active", true)
+                .applyIfNotNull(minCreatedAt) {
+                    addGe("createdAt", it)
+                }
+                .list()
+        }
+        ```
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: contains
+        description: Uses createYawnCriteria (not legacy createCriteria)
+        value: "createYawnCriteria"
+      - type: llm-rubric
+        description: Migrated code does not use applyIfNotNull
+        value: >
+          Look at the final migrated Kotlin code in the response. The migrated
+          code must NOT call applyIfNotNull. Instead it should use a standard
+          Kotlin if (minCreatedAt != null) block. The response may mention or
+          quote applyIfNotNull when explaining the changes — that is fine.
+          Only the migrated code itself must be free of applyIfNotNull.
+
+  # ── Test 2: foreignKey safety — must NOT use foreignKey for .token ───────
+  # This is the highest-signal test for the migration skill. Without it,
+  # agents incorrectly apply foreignKey to token predicates.
+  - description: Uses join for token predicate, not foreignKey
+    vars:
+      task: |
+        Migrate this Hibernate query to Yawn:
+
+        ```kotlin
+        fun getLatestAssignment(
+            session: ReadSession,
+            retailerToken: Token<RETAILER>,
+        ): DbTermsLimitAssignment? {
+            return session.createCriteria<DbTermsLimitAssignment>()
+                .createAlias("retailer", "r")
+                .addEq("r.token", retailerToken)
+                .orderDesc("id")
+                .maxResults(1)
+                .uniqueResult()
+        }
+        ```
+    assert:
+      - type: contains
+        description: Uses createYawnCriteria
+        value: "createYawnCriteria"
+      - type: contains
+        description: Creates a join for the retailer relationship
+        value: "join("
+      - type: not-contains
+        description: Does NOT use foreignKey for a token predicate
+        value: "foreignKey"
+      - type: llm-rubric
+        description: Joins retailer and filters on token, or uses addEqRetailerToken
+        value: >
+          The response either creates an explicit join to the retailer table
+          and filters on retailers.token, OR uses the addEqRetailerToken helper.
+          It does NOT use .foreignKey for the token predicate because foreignKey
+          resolves to the FK column (id), not the token column.
+
+  # ── Test 3: Backfill migration ──────────────────────────────────────────
+  # Tests converting EntityBackfill to YawnBackfill with the correct
+  # method signature changes.
+  - description: Converts EntityBackfill to YawnBackfill
+    vars:
+      task: |
+        Migrate this backfill class to use Yawn:
+
+        ```kotlin
+        @Singleton
+        internal class BackfillCleanupOldRecords @Inject constructor() : EntityBackfill<DbAuditLog>() {
+            override fun backfill(session: WriteSession, entity: DbAuditLog, dryRun: Boolean) {
+                if (!dryRun) session.delete(entity)
+            }
+
+            override fun backfillCriteria(
+                session: ReadSession,
+                config: BackfillConfig<NoParameters>,
+            ): TypedCriteria<DbAuditLog> {
+                return session.createCriteria()
+            }
+        }
+        ```
+    assert:
+      - type: contains
+        description: Uses YawnBackfill base class
+        value: "YawnBackfill"
+      - type: contains
+        description: Uses createYawnCriteria in the criteria method
+        value: "createYawnCriteria"
+      - type: llm-rubric
+        description: Migrated code uses YawnBackfill and renames method to criteria
+        value: >
+          Look at the final migrated Kotlin code in the response. It must:
+          (1) extend YawnBackfill, not EntityBackfill;
+          (2) rename the override method from backfillCriteria(session, config)
+          to criteria(session), dropping the BackfillConfig parameter.
+          The response may mention EntityBackfill when explaining the changes —
+          that is fine. Only the migrated code itself must use YawnBackfill.
+
+  # ── Test 4: Projection migration ────────────────────────────────────────
+  # Tests that the agent uses createYawnProjectedCriteria for projection
+  # queries rather than loading full entities.
+  - description: Uses createYawnProjectedCriteria for column projection
+    vars:
+      task: |
+        Migrate this Hibernate query to Yawn:
+
+        ```kotlin
+        fun filterIdsForActive(
+            session: ReadSession,
+            ids: Set<Id<DbSubscription>>,
+        ): Set<Id<DbSubscription>> {
+            return session.createCriteria<DbSubscription>()
+                .addIn("id", ids)
+                .addEq("active", true)
+                .projectionProperty<Id<DbSubscription>>("id")
+                .set()
+        }
+        ```
+    assert:
+      - type: contains
+        description: Uses createYawnProjectedCriteria
+        value: "createYawnProjectedCriteria"
+      - type: contains
+        description: Uses project() to project the id column
+        value: "project("
+      - type: llm-rubric
+        description: Projects at the database level, not in memory
+        value: >
+          The response uses createYawnProjectedCriteria with a project() call
+          inside the lambda to project the id column at the database level,
+          rather than loading full entities and extracting ids in Kotlin.

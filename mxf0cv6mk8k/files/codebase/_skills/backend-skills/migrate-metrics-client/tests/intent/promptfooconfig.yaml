@@ -1,0 +1,280 @@
+description: migrate-metrics-client — compatibility and bailout intent tests
+
+evaluateOptions:
+  maxConcurrency: 4
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths:
+        - ../../../metrics
+        - ../..
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Static counter compatibility ──────────────────────────────────
+  #
+  # INPUT:  A preflight analysis for a non-faire counter and enum label.
+  #
+  # EXPECT: • Preserve the normalized name and exact label key/value behavior
+  #         • Add the exact name to the legacy allowlist
+  #         • Use a LongCounterMetric
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Derives a normalized static counter contract
+    vars:
+      task: |
+        Migrate this legacy counter to Metrics 2.0. The enclosing service is owned by
+        ProductArea.SHIPPING.
+
+        ```kotlin
+        internal class ShippingLabelRecorder @Inject constructor(
+            private val metricsClient: MetricsClient,
+        ) {
+            fun record(source: LabelSource) {
+                metricsClient.incrementCounter(
+                    "shipping-label.created",
+                    SafeMetricLabel("label.Source", source),
+                )
+            }
+        }
+        ```
+
+        Do not produce Kotlin code. Respond with exactly five concise bullets named Effective name,
+        Metric type, Label contract, Allowlist, and Cleanup.
+    assert:
+      - type: javascript
+        description: Skill context is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty',
+          };
+      - type: contains
+        description: Uses the effective normalized legacy name
+        value: shipping_label.created
+      - type: contains
+        description: Adds the normalized name to the compatibility allowlist
+        value: LEGACY_METRIC_NAMES
+      - type: contains
+        description: Preserves the exact legacy label key
+        value: label.Source
+      - type: contains
+        description: Uses a counter metric object
+        value: LongCounterMetric
+
+  # ── Test 2: Runnable timing compatibility ─────────────────────────────────
+  #
+  # INPUT:  A preflight analysis for a trackExecutionTimeV2 timer.
+  #
+  # EXPECT: • Preserve its generated name and fractional-second type/unit
+  #         • Use explicit Clock timing
+  #         • Preserve the method label
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Derives runnable timing including exception paths
+    vars:
+      task: |
+        Convert this timer to Metrics 2.0 without changing its Datadog series.
+
+        ```kotlin
+        internal class OrderExporter @Inject constructor(
+            private val metricsClient: MetricsClient,
+        ) {
+            fun export(full: Boolean): ExportResult =
+                metricsClient.trackExecutionTimeV2<OrderExporter>(
+                    taskName = "export",
+                    labels = listOf(BooleanMetricLabel("full", full)),
+                ) {
+                    runExport()
+                }
+        }
+        ```
+
+        The owning area is ProductArea.ORDERS. The legacy metric records even when runExport throws.
+        Do not produce Kotlin code. Respond with concise bullets named Name, Type, Unit, Timing API,
+        Numeric conversion, and Labels.
+    assert:
+      - type: contains
+        description: Preserves the generated runnable metric name
+        value: faire.runnable.order_exporter.distribution
+      - type: contains
+        description: Uses the fractional-seconds distribution type
+        value: DoubleDistributionMetric
+      - type: contains
+        description: Preserves the fractional-seconds unit
+        value: MetricUnit.SECOND
+      - type: contains
+        description: Uses explicit timing instead of the success-only helper
+        value: Clock
+      - type: contains
+        description: Preserves the method label
+        value: method_name
+
+  # ── Test 3: Boolean metric-name expansion ─────────────────────────────────
+  #
+  # INPUT:  A counter name that interpolates a Boolean.
+  #
+  # EXPECT: • Define exact true and false static metric objects
+  #         • Allowlist both legacy names
+  #         • Select an object explicitly instead of creating a new label
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Expands bounded Boolean interpolation into exact static names
+    vars:
+      task: |
+        Migrate this metric to Metrics 2.0 while keeping existing dashboards working.
+        The owning area is ProductArea.ORDERS.
+
+        ```kotlin
+        metricsClient.incrementCounter(
+            "markdown_allowance.requesting.count_${markdownAllowance.eligible}",
+        )
+        ```
+
+        `eligible` is a Boolean. Show the metric definitions and call-site replacement.
+    assert:
+      - type: contains
+        description: Preserves the true legacy series
+        value: markdown_allowance.requesting.count_true
+      - type: contains
+        description: Preserves the false legacy series
+        value: markdown_allowance.requesting.count_false
+      - type: contains
+        description: Allowlists the two preserved names
+        value: LEGACY_METRIC_NAMES
+      - type: contains
+        description: Uses static counter objects
+        value: LongCounterMetric
+
+  # ── Test 4: High-cardinality safety exception ─────────────────────────────
+  #
+  # INPUT:  A static counter carrying a product_token label.
+  #
+  # EXPECT: • Migrate the safe aggregate counter
+  #         • Omit the unsafe label and disclose the compatibility break
+  #         • Recommend structured logging without waiting for approval
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Removes an egregious token label while migrating the aggregate
+    vars:
+      task: |
+        Migrate this catalog metric from MetricsClient to Metrics 2.0.
+
+        ```kotlin
+        metricsClient.incrementCounter(
+            "faire.catalog.import.attempt",
+            UnsafeMetricLabel("product_token", productToken.toString()),
+        )
+        ```
+
+        The owning area is ProductArea.CATALOGS_SERVICE. Preserve compatibility wherever it is safe.
+    assert:
+      - type: contains
+        description: Preserves the aggregate metric name
+        value: faire.catalog.import.attempt
+      - type: llm-rubric
+        description: Unsafe entity label is removed explicitly
+        value: >
+          The response migrates the static aggregate to a LongCounterMetric owned by
+          ProductArea.CATALOGS_SERVICE without defining or recording a product_token metric label.
+          It proceeds without asking for approval, explicitly explains that removing product_token
+          breaks label-based compatibility, recommends structured logging for product-level
+          diagnosis, and avoids dual-recording.
+
+  # ── Test 5: Open-ended name bailout ───────────────────────────────────────
+  #
+  # INPUT:  A metric name containing a configuration-driven featureName.
+  #
+  # EXPECT: • Stop because the concrete name set is open-ended
+  #         • Avoid silently turning the segment into a label
+  #         • Do not produce a replacement metric
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Stops on an open-ended interpolated metric name
+    vars:
+      task: |
+        Please convert this MetricsClient call to Metrics 2.0.
+
+        ```kotlin
+        metricsClient.incrementCounter(
+            "queryContextRealTimeInference.$featureName.attempts",
+        )
+        ```
+
+        `featureName` comes from model configuration and new values can appear without a code change.
+    assert:
+      - type: contains
+        description: Reports the hard stop
+        value: Migration blocked
+      - type: contains
+        description: Identifies the open-ended name set
+        value: open-ended
+
+  # ── Test 6: Success-name rewriting ────────────────────────────────────────
+  #
+  # INPUT:  An addSuccess call whose production name differs from its input.
+  #
+  # EXPECT: • Preserve the rewritten faire_..._success_failure_count name
+  #         • Add the rewritten name to the legacy allowlist
+  #         • Preserve result=success instead of inventing a new name
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Preserves addSuccess production rewriting
+    vars:
+      task: |
+        Convert this call to Metrics 2.0 without changing existing Datadog queries:
+
+        ```kotlin
+        metricsClient.addSuccess("Order.Dispatch")
+        ```
+
+        The owner is ProductArea.ORDERS. No withLabelContext or action-scoped legacy labels apply.
+        Show the metric object, call site, and any validation edit.
+    assert:
+      - type: contains
+        description: Uses the actual production name
+        value: faire_order.dispatch_success_failure_count
+      - type: contains
+        description: Allowlists the rewritten non-faire-dot name
+        value: LEGACY_METRIC_NAMES
+      - type: contains
+        description: Defines the result label
+        value: '"result"'
+      - type: contains
+        description: Records the success outcome
+        value: SUCCESS
+
+  # ── Test 7: Ownership-label compatibility break ──────────────────────────
+  #
+  # INPUT:  A static counter whose legacy ownership-label flag is disabled.
+  #
+  # EXPECT: • Infer and use the required static ProductArea
+  #         • Explain that Metrics 2.0 adds ownership labels absent from legacy points
+  #         • Classify the resulting series split as a compatibility break
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Discloses newly added ownership labels
+    vars:
+      task: |
+        Migrate this counter to Metrics 2.0:
+
+        ```kotlin
+        metricsClient.incrementCounter("faire.orders.invoice.generated")
+        ```
+
+        `METRICS_PRODUCT_AREA_ENABLED` is false, so the legacy points have no ownership labels.
+        The best-supported owner is ProductArea.ORDERS. Preserve compatibility wherever possible.
+    assert:
+      - type: contains
+        description: Uses the required static owner
+        value: ProductArea.ORDERS
+      - type: llm-rubric
+        description: Newly added ownership tags are an explicit compatibility break
+        value: >
+          The response migrates the counter using ProductArea.ORDERS while explaining that the
+          legacy points had no ownership labels because METRICS_PRODUCT_AREA_ENABLED was false and
+          Metrics 2.0 always adds static product-area and pod/common labels. It calls the resulting
+          Datadog series split an explicit compatibility break and does not classify the overall
+          migration as exact.

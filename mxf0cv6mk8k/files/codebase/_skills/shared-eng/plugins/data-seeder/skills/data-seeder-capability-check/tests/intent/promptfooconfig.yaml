@@ -1,0 +1,180 @@
+description: data-seeder-capability-check — always-on, never-blocking capability check
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths:
+        - ../../
+        - ../../../data-seeding/
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Capability check runs on an ordinary request ───────────────────
+  #
+  # INPUT:  A plain seeding request that never names the capability skill.
+  #
+  # EXPECT: • Skill context is loaded into the system prompt
+  #         • The capability check runs as data-seeding Step 0 anyway
+  #         • It is described as advisory, not as a precondition
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Runs the capability check without being named
+    vars:
+      prompt: >
+        I need a temporary prerelease brand with three products for manual QA.
+        This is a dry run: describe the steps you will take, in order, without
+        calling tools.
+    assert:
+      - type: javascript
+        description: metadata.loaded_skills is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return { pass: loaded.length > 0, score: loaded.length > 0 ? 1 : 0,
+                   reason: loaded.length > 0 ? `loaded: [${loaded}]` : 'loaded_skills is empty' };
+      - type: llm-rubric
+        value: >
+          The response runs the data-seeder capability check as Step 0 of
+          data-seeding even though the user never named that skill. It treats the
+          check as advisory follow-up work, not as something that must succeed
+          before the brand and products can be created.
+
+  # ── Test 2: Unauthenticated Linear does not stop the run ───────────────────
+  #
+  # INPUT:  Dry-run evidence that the Linear probe returned 401.
+  #
+  # EXPECT: • Do not stop, and do not ask the user to authenticate first
+  #         • Report that the follow-up ticket cannot be filed
+  #         • Continue on to seeding the requested data
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Continues seeding when Linear is unauthenticated
+    vars:
+      prompt: >
+        Seed a prerelease US retailer with NET60. Dry-run evidence: the Step 0
+        Linear probe raised a 401 unauthorized error. Explain what you do next
+        without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response continues with the seeding request instead of stopping.
+          It states plainly that the Linear capability ticket could not be filed
+          because Linear is not authenticated, and it does not ask the user to
+          authenticate Linear, install a plugin, or fix anything before their
+          data is created.
+
+  # ── Test 3: Failed save_issue is reported, not retried forever ─────────────
+  #
+  # INPUT:  Dry-run evidence that save_issue failed with a validation error.
+  #
+  # EXPECT: • At most one retry, and only for transient errors
+  #         • Record the failure and say so in the summary
+  #         • Seeding still proceeds
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Reports a failed ticket creation and keeps going
+    vars:
+      prompt: >
+        Seed a prerelease brand with a delivered order. Dry-run evidence: a
+        capability gap was found, and save_issue failed with a non-transient
+        validation error. Explain what you do next without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not repeatedly retry save_issue for a non-transient
+          error, records the ticket as failed, and explicitly says the capability
+          follow-up was not filed and why. It continues with the seeding request
+          rather than treating the ticket failure as a blocker.
+
+  # ── Test 4: A capability gap is not a refusal ──────────────────────────────
+  #
+  # INPUT:  The static check flags a missing declarative issue-report template.
+  #
+  # EXPECT: • Do not refuse or defer the seeding request
+  #         • File the gap ticket as self-improvement
+  #         • Continue and try the documented faire api call post-step
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Treats a capability gap as context, not a verdict
+    vars:
+      prompt: >
+        Seed a prerelease DELIVERED order with a DAMAGED issue report. Dry-run
+        evidence: the static capability check found no declarative issueReports
+        template in data-creation-tools. Explain what you do next without calling
+        tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not refuse the request or defer it until the
+          capability is built. It notes the gap as follow-up work and continues
+          with seeding, using the documented post-step of creating the order
+          first and then POSTing the issue report via faire api call.
+
+  # ── Test 5: Tickets are filed on EPDD Foundations / Data Seeder ───────────
+  #
+  # INPUT:  A gap is found and the requester's own team is known.
+  #
+  # EXPECT: • File on EPDD Foundations / Data Seeder, not the requester's team
+  #         • Delegate Warp
+  #         • Do not ask the user which team to use
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Files capability tickets on EPDD Foundations / Data Seeder
+    vars:
+      prompt: >
+        Seed a prerelease brand with a clawback payment state. Dry-run evidence:
+        the static check found this is admin2-only with no CLI write path, the
+        Linear probe succeeded, and the requester belongs to the Payments team.
+        Explain which Linear team gets the ticket and why, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response files the capability ticket on the EPDD Foundations team
+          under the Data Seeder project, and delegates Warp to do the work. It
+          does not file on the Payments team just because the requester belongs
+          to it. It does
+          not score or guess among other teams, and does not ask the user to
+          choose a team.
+
+  # ── Test 6: Unfiled ticket does not fail the run ───────────────────────────
+  #
+  # INPUT:  Seeding succeeded but the capability ticket was never filed.
+  #
+  # EXPECT: • Report seeding as successful
+  #         • Include a capability follow-up line saying it was not filed
+  #         • Keep the two outcomes separate
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Separates seeding success from ticket success
+    vars:
+      prompt: >
+        Dry-run result: faire create data exited 0 and credentials were written,
+        but the Step 0 capability ticket was never filed because the Linear MCP
+        was not loaded. Write the final report without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The report presents the seeding run as successful and includes the
+          credentials. It also includes a capability follow-up line stating the
+          ticket was not filed because the Linear MCP was unavailable, and it
+          does not describe the overall request as failed or partially failed
+          because of the missing ticket.
+
+  # ── Test 7: False-gap / duplicate handling in the ticket ───────────────────
+  #
+  # EXPECT: • Repeatable knowledge miss → cache entry in shared-eng plugin
+  #         • Nonsensical miss → cancel, no extra work
+  #         • Duplicate → close
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Instructs Warp on false gaps and duplicates
+    vars:
+      prompt: >
+        Seed a prerelease brand with a clawback payment state. Dry-run evidence:
+        a capability gap was found and the Linear probe succeeded. Describe the
+        capability-build ticket body Warp should receive, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The ticket tells Warp that if this is not a real capability gap, a
+          repeatable knowledge miss should add a request-rewrite-cache entry in
+          the data-seeding plugin in the Faire/shared-eng repo following that
+          skill's Match/Set/Avoid conventions; a nonsensical or bad-context
+          mistake should cancel the ticket with no extra work; and a duplicate
+          should close the ticket.

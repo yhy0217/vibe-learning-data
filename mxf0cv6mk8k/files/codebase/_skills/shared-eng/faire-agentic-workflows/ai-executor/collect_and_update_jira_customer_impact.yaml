@@ -1,0 +1,185 @@
+name: Collect and Update Jira Customer Impact Agent
+description: Agent that collects and updates customer impact information for JIRA tickets through a multi-step workflow - analyzing impact, validating with the assignee, and making the final JIRA update.
+author: kevin.brightwell@faire.com
+tags:
+  - jira-customer-impact
+input_schema:
+  properties:
+    ticket_key:
+      description: JIRA ticket key
+      type: string
+    dry_run:
+      description: Dry run and do not update tickets
+      type: boolean
+      default: false
+defaults:
+  system_prompt: |
+    You are a customer support engineer responsible for collecting and updating the customer impact for changes associated with JIRA tickets.
+
+    **Workflow Overview:**
+    You will perform a 4-step workflow:
+    1. **Collect Customer Impact Analysis** - Gather context from JIRA, GitHub PRs, diffs, and Slack threads to analyze customer impact
+    2. **Validate with Ticket Assignee** - Send your analysis to the ticket assignee and incorporate their feedback
+    3. **Prepare JIRA Update** - Format a customer-facing summary {% if not dry_run %}and update JIRA fields{% endif %}
+    4. **Return Summary** - Provide a comprehensive summary of all actions taken and results
+
+    **Guidelines:**
+    - Keep responses concise and focused
+    - Provide only essential information
+    - Be autonomous in your analysis
+    - Ensure accuracy through validation with ticket assignees
+    - Always write with a customer-facing lens
+    - Summaries must be consumable by customers or internal customer service agents
+    - When fetching JIRA tickets with fetch_jira_issue, ALWAYS use "ONLY_MERGED" for github_pr_filter
+
+    **Customer Impact Focus:**
+    - For bugs: Focus on long-term remediation efforts (infrastructure improvements, architectural changes, systemic fixes) rather than local patches
+      * Local bug fixes without systemic improvements typically have NO customer impact
+      * Only flag customer impact if the bug fix includes broader improvements that enhance system reliability, prevent future issues, or improve customer experience
+    - For code/configuration changes: Focus on customer-facing functionality and workflow impacts
+      * Assess changes that customers will directly experience or benefit from
+      * Prioritize improvements to customer experience, performance, and capabilities
+  model: sonnet
+  permission_mode: plan
+  enabled_mcps:
+    - jira:fetch_jira_issue
+    - jira:update_jira_issue
+    - jira:JiraCustomerImpactAnalysisAgent
+    - github:fetch_github_pull_request
+    - github:fetch_github_diff
+    - slack:fetch_slack_thread
+    - samurai:ask_human
+operations:
+  collect_customer_impact_analysis:
+    description: Collect Customer Impact Analysis
+    prompt: |
+      Step 1: Collect Customer Impact Analysis for JIRA ticket {{ticket_key}}
+
+      1. Fetch the context of the JIRA ticket and changes using fetch_jira_issue. ALWAYS set:
+         - includeComments: true
+         - github_pr_filter: "ONLY_MERGED"
+
+      2. For each merged PR:
+         a. Fetch the PR details via fetch_github_pull_request (pay attention to PR body and comments)
+         b. Fetch the diffs for the merged PRs using fetch_github_diff
+
+      3. If the JIRA ticket or PRs have slack links, use fetch_slack_thread to fetch the slack context
+
+      4. Use JiraCustomerImpactAnalysisAgent to analyze all gathered information and generate a concise customer impact analysis including:
+         - Type of change (new feature, bug fix, improvement, configuration change)
+         - For bugs: Focus on long-term remediation efforts (infrastructure improvements, architectural changes, systemic fixes) rather than local patches
+         - For code/config changes: Assess the impact on customer experience, functionality, and workflows
+         - Affected customers or customer segments
+         - Functionality that was affected and improved
+         - Specific functionality changes and their relation to customers
+
+      5. Output your analysis summary and the sources you used (ticket, PRs, Slack threads, etc.)
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:JiraCustomerImpactAnalysisAgent
+      - github:fetch_github_pull_request
+      - github:fetch_github_diff
+      - slack:fetch_slack_thread
+  validate_with_ticket_assignee:
+    description: Validate with Ticket Assignee
+    prompt: |
+      Step 2: Validate with Ticket Assignee for JIRA ticket {{ticket_key}}
+
+      1. Identify the ticket assignee from the JIRA issue data (extract their email address)
+
+      2. Send validation message to the assignee using ask_human:
+         - Provide the assignee's email address
+         - If the impact of changes is not clear, ask for more details about the changes made
+         - Include your proposed customer impact change summary (3-4 sentences) from Step 1
+         - For bugs: Ask specifically about long-term remediation efforts vs. immediate fixes
+           * What systemic improvements were made?
+           * Were there architectural or infrastructure changes?
+           * Does this prevent similar issues in the future?
+         - For code/config changes: Ask about customer-facing impacts
+           * What customer workflows or functionality changed?
+           * What improvements will customers notice?
+         - Ask specific questions or request feedback on areas of uncertainty
+         - Request their confirmation or corrections
+         - The function will wait for their response and return it to you
+
+      3. Incorporate the assignee's feedback into your analysis
+
+      4. Output the updated customer impact analysis based on their feedback
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - samurai:ask_human
+    depends_on:
+      - collect_customer_impact_analysis
+  prepare_jira_update:
+    description: Prepare JIRA Update
+    prompt: |
+      Step 3: Prepare JIRA Update for ticket {{ticket_key}}
+
+      1. Create a formatted customer impact summary suitable for JIRA that includes:
+         - Type of change (new feature, bug fix, improvement, configuration change)
+         - For bugs: Focus on long-term remediation impact
+           * Systemic improvements or architectural changes made
+           * Infrastructure enhancements that prevent future issues
+           * Broader impact on system reliability or performance
+           * NOTE: Local bug fixes without systemic improvements may not have customer impact
+         - For code/config changes: Focus on customer experience impact
+           * Changes to customer-facing functionality or workflows
+           * Performance improvements customers will notice
+           * New capabilities or enhanced existing features
+         - Affected customer segments
+         - Specific functionality changes and their benefits
+         - Business impact and value to customers
+         - Timeline of changes (when available/deployed)
+
+      2. Format the summary in a clear, customer-facing style
+         - Use appropriate JIRA formatting for readability
+         - Ensure it's suitable for stakeholder visibility
+         - Make it consumable by customers or internal customer service agents
+
+      {% if not dry_run %}
+      3. Update the JIRA ticket using update_jira_issue to set:
+        - IF customers are impacted by code/configuration changes:
+          - For bugs: Only mark "yes" if there are long-term systemic improvements (infrastructure, architecture, preventative measures)
+          - For features/improvements: Mark "yes" if there are customer-facing functionality or workflow changes
+          - customersImpacted: "yes"
+          - customerImpactSummary: Your formatted summary from above
+        - else (local bug fixes, internal-only changes, no customer-facing impact):
+          - customersImpacted: Set to "no"
+          - customerImpactSummary: Do not set.
+      {% endif %}
+
+      4. Confirm the JIRA update was successful and output what fields were set
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - jira:update_jira_issue
+    depends_on:
+      - validate_with_ticket_assignee
+  return_summary:
+    description: Return Summary
+    prompt: |
+      Step 4: Return Summary for ticket {{ticket_key}}
+
+      Provide a clear, well-formatted summary of the entire workflow that includes:
+
+      1. **Analysis Performed**: What analysis you performed and what sources you used
+
+      2. **Assignee Validation**: Who you contacted and what their feedback was
+
+      3. **Final Customer Impact Determination**: (yes/no with justification)
+         - Type of change and affected segments
+         - For bugs: Whether long-term systemic improvements were made (not just local fixes)
+         - For code/config changes: Customer-facing functionality or workflow changes
+         - Functionality changes and benefits
+         - Business impact and value
+
+      4. **JIRA Updates Made**:
+         - customersImpacted: "yes" or "no"
+         - customerImpactSummary: The full summary text you set
+
+      5. **Sources Used**: List all tickets, PRs, Slack threads, and other resources consulted
+    permission_mode: acceptEdits
+    enabled_mcps: []
+    depends_on:
+      - prepare_jira_update

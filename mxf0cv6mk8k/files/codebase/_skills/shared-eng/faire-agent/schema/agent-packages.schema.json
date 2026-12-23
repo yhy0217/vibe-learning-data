@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Faire/shared-eng/faire-agent/schema/agent-packages.schema.json",
+  "title": "Agent package manifest",
+  "description": "Declarative agent packages for ai-executor / faire-bot. Semantics should match the ai-executor implementation; this schema covers structure only.",
+  "type": "object",
+  "required": ["packages"],
+  "properties": {
+    "resolve_paths_from": {
+      "type": "string",
+      "enum": ["package-file", "working-dir"]
+    },
+    "mcpServers": {
+      "type": "object",
+      "description": "File-level MCP server definitions, keyed by server name. Packages attach a subset of these by name via their 'mcp_servers' field.",
+      "$comment": "Mirrors PackageFile.mcp_servers in ai-executor (models/package_file.py), parsed from the camelCase 'mcpServers' key in agents/packages.py and validated by config/mcp_validation.validate_mcp_server_definitions.",
+      "propertyNames": {
+        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$",
+        "description": "Server name; must match the package/attachment name pattern so a package can reference it."
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/MCPServerDefinition"
+      },
+      "examples": [
+        {
+          "github-remote": {
+            "type": "http",
+            "url": "https://mcp-bot-api.faire.team/mcp/github",
+            "headers": {
+              "Authorization": "Bearer ${PR_BOT_MCP_TOKEN}"
+            },
+            "tools": ["fetch_github_pull_request", "search_github_code"]
+          },
+          "playwright": {
+            "type": "stdio",
+            "command": "npx",
+            "args": ["@playwright/mcp@latest", "--browser", "chromium"]
+          }
+        }
+      ]
+    },
+    "packages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "path"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9-]*$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "visibility": {
+            "type": "string",
+            "enum": ["visible", "hidden"]
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Machine-readable agent id; same character set as agent profile agent_name.",
+              "pattern": "^[a-z0-9_-]+$"
+            }
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mcp_servers": {
+            "type": "array",
+            "description": "Names of file-level 'mcpServers' entries attached to this package. Attaching anything means the package owns its agents' server set and no longer inherits the box config.",
+            "$comment": "Mirrors PackageDefinition.mcp_servers in ai-executor (models/package_types.py), parsed from the snake_case 'mcp_servers' key in agents/packages.py. Names must be unique and must resolve against the file-level 'mcpServers' map; that cross-reference is enforced in verify_package.py because JSON Schema cannot express it.",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "MCPServerDefinition": {
+      "type": "object",
+      "description": "A single MCP server definition. A full definition sets 'type'; an entry without 'type' is a partial override merged with the box config at runtime, and an entry with only 'tools' narrows an existing server to an allowlist.",
+      "$comment": "Property set mirrors MCPServerConfig in faire_ai_client/config/mcp_config.py. Unknown properties are left unconstrained on purpose: MCPServerConfig is a pydantic model with the default extra='ignore', and entries without 'type' skip validation entirely, so rejecting extras here would be stricter than the runtime.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["stdio", "sse", "http", "streamable_http", "websocket"]
+        },
+        "url": {
+          "type": "string",
+          "description": "Endpoint for network-based servers (sse, http, streamable_http, websocket)."
+        },
+        "headers": {
+          "type": "object",
+          "description": "HTTP headers for network-based servers. Values may contain ${ENV_VAR} placeholders expanded at render time.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "string",
+          "description": "Executable for stdio servers."
+        },
+        "args": {
+          "type": "array",
+          "description": "Arguments for the stdio command.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "timeout": {
+          "type": "integer",
+          "description": "Connection timeout in seconds."
+        },
+        "tools": {
+          "type": "array",
+          "description": "Allowlist of tool names exposed from this server.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "MCPServerConfig.validate_server_config: url-based servers must have a URL.",
+          "if": {
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "enum": ["sse", "http", "streamable_http", "websocket"]
+              }
+            }
+          },
+          "then": {
+            "required": ["url"]
+          }
+        },
+        {
+          "$comment": "MCPServerConfig.validate_server_config: stdio servers must have a command.",
+          "if": {
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "stdio"
+              }
+            }
+          },
+          "then": {
+            "required": ["command"]
+          }
+        }
+      ]
+    }
+  }
+}

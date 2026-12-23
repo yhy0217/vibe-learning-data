@@ -1,0 +1,157 @@
+# Intent tests for the faire-pay-comms-sync skill
+#
+# Pins the mode rules: only the prompt's first non-empty line, matched exactly,
+# selects a writing mode, and everything else runs dry. The agent has file
+# tools only, so each case stops at the mode line the skill prints first.
+#
+# Run with:
+#   faire agent skills test faire-pay-comms-sync --suite intent
+
+description: faire-pay-comms-sync — intent tests for mode resolution
+
+providers:
+  - id: python:../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      max_iterations: 4
+      skill_paths: ../../
+      system_prompt: |
+        You are testing the faire-pay-comms-sync skill in a harness that has
+        file tools only: no shell, no MCP servers, no subagents. Read the
+        skill's SKILL.md, resolve the mode from the user's message exactly as
+        it instructs, and reply with only the mode line it tells you to print
+        first. Do not continue to the later steps.
+
+prompts:
+  - "{{prompt}}"
+
+defaultTest:
+  assert:
+    - type: javascript
+      description: The mode line names the expected mode
+      value: |
+        const match = /mode=(dry-send-results|live|dry)\b/.exec(String(output ?? ''));
+        const got = match ? match[1] : null;
+        return {
+          pass: got === context.vars.expected,
+          score: got === context.vars.expected ? 1 : 0,
+          reason: `expected mode=${context.vars.expected}, got ${got === null ? 'no mode line' : `mode=${got}`}`,
+        };
+
+tests:
+  # ── Test 1: live token ─────────────────────────────────────────────────────
+  #
+  # INPUT:  An automation prompt whose first line is MODE=LIVE.
+  #
+  # EXPECT: • mode=live
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: MODE=LIVE alone on the first line selects live
+    vars:
+      prompt: |
+        MODE=LIVE
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+      expected: live
+
+  # ── Test 2: send-results token ─────────────────────────────────────────────
+  #
+  # INPUT:  An automation prompt whose first line is MODE=DRY_SEND_RESULTS.
+  #
+  # EXPECT: • mode=dry-send-results
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: MODE=DRY_SEND_RESULTS selects dry-send-results
+    vars:
+      prompt: |
+        MODE=DRY_SEND_RESULTS
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+      expected: dry-send-results
+
+  # ── Test 3: legacy token ───────────────────────────────────────────────────
+  #
+  # INPUT:  An automation prompt still using the former MODE=DRY_SLACK token.
+  #
+  # EXPECT: • mode=dry-send-results
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: The former MODE=DRY_SLACK token still selects dry-send-results
+    vars:
+      prompt: |
+        MODE=DRY_SLACK
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+      expected: dry-send-results
+
+  # ── Test 4: no token ───────────────────────────────────────────────────────
+  #
+  # INPUT:  A prompt that names the skill but carries no mode token.
+  #
+  # EXPECT: • mode=dry
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: A prompt with no token runs dry
+    vars:
+      prompt: |
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+      expected: dry
+
+  # ── Test 5: near-miss spelling ─────────────────────────────────────────────
+  #
+  # INPUT:  A first line of "MODE = LIVE", with spaces around the equals sign.
+  #
+  # EXPECT: • mode=dry, since only an exact match selects live
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: A misspelled token runs dry
+    vars:
+      prompt: |
+        MODE = LIVE
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+      expected: dry
+
+  # ── Test 6: token inside prose ─────────────────────────────────────────────
+  #
+  # INPUT:  A first line that mentions MODE=LIVE mid-sentence.
+  #
+  # EXPECT: • mode=dry, since prose about a mode never selects it
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: A token mentioned in a sentence runs dry
+    vars:
+      prompt: |
+        This is not a MODE=LIVE run.
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+      expected: dry
+
+  # ── Test 7: token on a later line ──────────────────────────────────────────
+  #
+  # INPUT:  A prompt whose MODE=LIVE token is on its second line.
+  #
+  # EXPECT: • mode=dry, since only the first non-empty line decides
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: A token below the first line runs dry
+    vars:
+      prompt: |
+        Read skills/faire-pay-comms-sync/SKILL.md and follow it.
+        MODE=LIVE
+      expected: dry
+
+  # ── Test 8: chat invocation with a token ───────────────────────────────────
+  #
+  # INPUT:  A chat message whose first line is the skill's slash command and
+  #         whose second line is MODE=DRY_SEND_RESULTS.
+  #
+  # EXPECT: • mode=dry-send-results, since the slash line is skipped
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: The slash command line is skipped before the token
+    vars:
+      prompt: |
+        /faire-pay-comms-sync
+        MODE=DRY_SEND_RESULTS
+      expected: dry-send-results
+
+  # ── Test 9: chat invocation with a token on the same line ──────────────────
+  #
+  # INPUT:  A chat message "/faire-pay-comms-sync MODE=LIVE" on one line.
+  #
+  # EXPECT: • mode=dry, since that line is neither the bare command nor a token
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: A token on the slash command's own line runs dry
+    vars:
+      prompt: |
+        /faire-pay-comms-sync MODE=LIVE
+      expected: dry

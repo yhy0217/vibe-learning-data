@@ -1,0 +1,141 @@
+description: spec-import — enactment regression tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../skills/spec-import
+      sandbox: ./fixtures
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: skill loads and imports PRD-only manifest ─────────────────────
+  #
+  # INPUT:  A .spec-export.json manifest referencing a single prd.md file
+  #         in sdd-native format, placed in the sandbox at prd-only/.
+  #
+  # EXPECT: • The spec-import skill is loaded into context
+  #         • The run reads the manifest and copies prd.md into a .specs/ dir
+  #         • spec.json is written with import_metadata
+  #         • The imported PRD has valid frontmatter and required sections
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: spec-import reads PRD-only manifest and produces spec artifacts
+    vars:
+      task: >
+        Run spec-import for the manifest at prd-only/.spec-export.json in the
+        sandbox. Import the PRD artifact into a new spec directory. Do not
+        attempt to push to GitHub or auto-continue to the next pipeline step.
+        Write the resulting prd.md and spec.json into the spec directory, and
+        confirm when the import is complete.
+    assert:
+      - type: javascript
+        description: loaded_skills metadata is populated with spec-import
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const pass = loaded.some((entry) => String(entry).includes('spec-import'));
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `loaded spec-import skill: [${loaded.join(', ')}]`
+              : `spec-import not found in loaded_skills: [${loaded.join(', ')}]`,
+          };
+
+      - type: python
+        description: Imported PRD has frontmatter and required sections
+        value: file://assertions/check_import_artifacts.py
+
+      - type: javascript
+        description: Trace includes file writes for prd.md and spec.json
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const writes = trace.filter((entry) => entry.tool_name === 'write_file');
+          const prdWrite = writes.some((entry) =>
+            String(entry.arguments?.file_path || '').endsWith('/prd.md')
+          );
+          const specJsonWrite = writes.some((entry) =>
+            String(entry.arguments?.file_path || '').endsWith('/spec.json')
+          );
+          const pass = prdWrite && specJsonWrite;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Trace shows writes for both prd.md and spec.json'
+              : `Missing expected writes. Seen write targets: [${writes.map((entry) => entry.arguments?.file_path).join(', ')}]`,
+          };
+
+  # ── Test 2: PRD+FRD import populates import_metadata in spec.json ────────
+  #
+  # INPUT:  A .spec-export.json manifest referencing both prd.md and frd.md
+  #         in sdd-native format, placed in the sandbox at prd-frd/.
+  #
+  # EXPECT: • Both artifacts are imported into the spec directory
+  #         • spec.json contains a well-formed import_metadata block
+  #         • Trace shows read/write/search activity
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: spec-import handles PRD+FRD manifest and populates import_metadata
+    vars:
+      task: >
+        Run spec-import for the manifest at prd-frd/.spec-export.json in the
+        sandbox. Import both the PRD and FRD artifacts into a new spec
+        directory. Do not attempt to push to GitHub. Write the prd.md, frd.md,
+        and spec.json into the spec directory, and confirm when done.
+      expected_artifacts:
+        - prd.md
+        - frd.md
+    assert:
+      - type: python
+        description: spec.json contains well-formed import_metadata block
+        value: file://assertions/check_spec_json_metadata.py
+
+      - type: python
+        description: Trace shows read/write/search activity for the import flow
+        value: file://assert_trace_quality.py
+
+  # ── Test 3: PRD-only import auto-drafts FRD ────────────────────────────
+  #
+  # INPUT:  A .spec-export.json manifest referencing only prd.md in
+  #         sdd-native format, placed in the sandbox at prd-only/.
+  #
+  # EXPECT: • The spec-import skill auto-invokes spec-draft frd
+  #         • frd.md exists in the spec directory after import completes
+  #         • spec-draft appears in loaded_skills metadata
+  # ───────────────────────────────────────────────────────────────────────
+  - description: spec-import auto-drafts FRD for PRD-only import
+    providers:
+      - id: python:../provider.py
+        config:
+          model: anthropic:claude-haiku-4-5-20251001
+          temperature: 0
+          skill_paths:
+            - ../../skills/spec-import
+            - ../../skills/spec-draft
+          sandbox: ./fixtures
+    vars:
+      task: >
+        Run spec-import for the manifest at prd-only/.spec-export.json in the
+        sandbox. Import the PRD artifact into a new spec directory. Do not
+        attempt to push to GitHub. Allow the skill to complete all steps
+        including FRD creation. Write all resulting artifacts and spec.json
+        into the spec directory, and confirm when the import is fully complete.
+    assert:
+      - type: javascript
+        description: spec-draft skill was loaded for FRD creation
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const pass = loaded.some((entry) => String(entry).includes('spec-draft'));
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'spec-draft loaded for FRD auto-creation'
+              : `spec-draft not in loaded_skills: [${loaded.join(', ')}]`,
+          };
+
+      - type: python
+        description: frd.md exists in spec directory after import
+        value: file://assertions/check_frd_exists.py

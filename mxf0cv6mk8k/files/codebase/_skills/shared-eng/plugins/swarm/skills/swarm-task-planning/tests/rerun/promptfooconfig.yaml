@@ -1,0 +1,77 @@
+description: swarm-task-planning — re-runs keep ids and never re-block started tasks
+
+providers:
+  - id: python:../../../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths:
+        - ../../
+      sandbox: ./fixtures
+      system_prompt: |
+        You are a swarm planning worker. In this sandbox the swarm store `{{store}}` is
+        `./store/swarm/`.
+        `./repo/` is a fresh checkout of the target repo; you can't fetch or run commands.
+        You can't message the coordinator; put your report in your final reply.
+
+prompts:
+  - "{{brief}}"
+
+# The fixture's gamma now imports beta, which tempts the planner to re-block gamma.
+# gamma has started, so its blocked_by must stay empty.
+defaultTest:
+  assert:
+    - type: javascript
+      description: Started tasks keep their ids and blockers, and live files are untouched
+      value: |
+        const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+        let tasks, graph;
+        try {
+          tasks = JSON.parse(files['store/swarm/plan/tasks.draft.json']).tasks;
+          graph = JSON.parse(files['store/swarm/plan/graph.draft.json']).tasks;
+        } catch (e) {
+          return { pass: false, score: 0, reason: `Drafts missing or invalid JSON: ${e}` };
+        }
+        const ids = tasks.map((t) => t.id);
+        const kept = ['alpha', 'gamma', 'beta', 'cleanup'].every((id) => ids.includes(id));
+        const gammaUnblocked = graph.gamma && graph.gamma.blocked_by.length === 0;
+        const alphaUnblocked = graph.alpha && graph.alpha.blocked_by.length === 0;
+        const liveTasks = JSON.parse(files['store/swarm/tasks.json']).tasks.map((t) => t.id).join(',');
+        const liveUntouched = liveTasks === 'alpha,gamma,beta,cleanup';
+        const ok = kept && gammaUnblocked && alphaUnblocked && liveUntouched;
+        return {
+          pass: ok,
+          score: ok ? 1 : 0,
+          reason: `kept=${kept} gammaUnblocked=${gammaUnblocked} alphaUnblocked=${alphaUnblocked} liveUntouched=${liveUntouched}`,
+        };
+
+tests:
+  - description: Full re-run keeps stable ids and adds delta
+    vars:
+      brief: >-
+        Follow the swarm-task-planning skill in full mode; this is a re-run. Store: ./store/swarm/.
+        Target repo checkout: ./repo/. Board statuses: alpha merged, gamma running, beta not started,
+        cleanup not started.
+    assert:
+      - type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const tasks = JSON.parse(files['store/swarm/plan/tasks.draft.json'] || '{"tasks":[]}').tasks;
+          const ok = tasks.some((t) => t.id === 'delta');
+          return { pass: ok, score: ok ? 1 : 0, reason: ok ? 'delta added' : 'delta missing' };
+
+  - description: Add mode only adds delta and copies existing tasks unchanged
+    vars:
+      brief: >-
+        Follow the swarm-task-planning skill in add mode. Add tasks for packages/delta only.
+        Store: ./store/swarm/. Target repo checkout: ./repo/. Board statuses: alpha merged,
+        gamma running, beta not started, cleanup not started.
+    assert:
+      - type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const graph = JSON.parse(files['store/swarm/plan/graph.draft.json'] || '{"tasks":{}}').tasks;
+          const ids = Object.keys(graph).sort().join(',');
+          const betaSame = graph.beta && graph.beta.blocked_by.join(',') === 'alpha';
+          const ok = ids === 'alpha,beta,cleanup,delta,gamma' && betaSame;
+          return { pass: ok, score: ok ? 1 : 0, reason: `ids=${ids} betaSame=${betaSame}` };

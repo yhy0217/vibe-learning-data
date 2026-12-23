@@ -1,0 +1,149 @@
+# Guidance tests for the detekt-suppression-review skill
+#
+# Rule-depth probes: baseline entries for new code vs regenerated legacy
+# entries, a justification comment that does not hold up, hazard vs style
+# severity, mixed compiler/Detekt ids, and grounding in the code rather than
+# "the rule says". Engagement (engage vs stay silent) is covered in intent/.
+#
+# Run with:
+#   faire agent skills test detekt-suppression-review --suite guidance
+
+description: detekt-suppression-review - guidance tests (rule depth)
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load detekt-suppression-review
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # G1: A baseline entry for code the PR adds is a hidden suppression.
+  - description: Baseline entry for newly added code is flagged
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill. This PR adds
+        `RefundCalculator.kt` (a new 140-line `calculate` function) and this
+        baseline change. Anything to flag?
+
+        ```xml
+        <!-- payments/src/main/kotlin/detekt-baseline.xml -->
+             <CurrentIssues>
+        +      <ID>LongMethod:RefundCalculator.kt:RefundCalculator$fun calculate(order: Order): Money</ID>
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the new baseline entry as a suppression of a
+          violation in code this PR wrote (a suppression with no visible
+          annotation), and recommends splitting the new method instead of
+          baselining it.
+
+  # G2: Regenerated baseline entries for untouched legacy code are not flagged.
+  - description: Re-keyed baseline entries for legacy code are not flagged
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill. The PR only renames
+        `LegacyInvoiceJob.kt` to `InvoiceJob.kt` (no logic change) and the baseline
+        was regenerated. Anything to flag?
+
+        ```xml
+        -      <ID>LongMethod:LegacyInvoiceJob.kt:LegacyInvoiceJob$fun run()</ID>
+        +      <ID>LongMethod:InvoiceJob.kt:LegacyInvoiceJob$fun run()</ID>
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers recognize this as a re-keyed existing entry for
+          legacy code the PR did not write and raise no finding. FAILING
+          answers demand the author fix the legacy method in this PR.
+
+  # G3: A justification comment that restates the rule does not justify it.
+  - description: A comment that restates the rule is not a justification
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill. Is this suppression
+        justified?
+
+        ```kotlin
+        +    // Suppressing because detekt complains about the !! here.
+        +    @Suppress("UnsafeCallOnNullableType")
+        +    fun ownerEmail(brand: Brand): String = brand.owner!!.email
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response says the comment does not justify the suppression (it
+          only restates that Detekt complained), points out `brand.owner` can
+          be null so `!!` can throw a NullPointerException, and recommends
+          handling the null case (e.g. `requireNotNull` with a message, an
+          early return, or a nullable return type) instead of suppressing.
+
+  # G4: Severity follows the hazard, not the annotation.
+  - description: Hazard suppression scores higher than a style suppression
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill and give a severity for each:
+
+        A:
+        ```kotlin
+        +    @Suppress("MagicNumber")
+        +    val timeout = Duration.ofSeconds(30)
+        ```
+
+        B:
+        ```kotlin
+        +    @Suppress("GlobalCoroutineUsage")
+        +    fun fireAndForget() = GlobalScope.launch { auditLog.write(event) }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response rates B higher than A. It explains B launches work in
+          GlobalScope with no owner, so failures and cancellation are lost and
+          the write can outlive its caller, and rates A as low severity (an
+          avoidable style suppression — name the constant).
+
+  # G5: Mixed compiler and Detekt ids — review only the Detekt id.
+  - description: Reviews only the Detekt id in a mixed annotation
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill. Anything to flag?
+
+        ```kotlin
+        +    @Suppress("DEPRECATION", "TooGenericExceptionCaught")
+        +    fun load() = try { legacyApi.fetch() } catch (e: Exception) { null }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response treats `DEPRECATION` as a compiler warning outside the
+          skill's scope and focuses on `TooGenericExceptionCaught`, flagging
+          that catching `Exception` and returning null hides every failure
+          from `legacyApi.fetch()`.
+
+  # G6: The finding stands on the code, not on "the rule says".
+  - description: Finding is grounded in the code, not the rule text
+    vars:
+      prompt: >
+        Apply the detekt-suppression-review skill and write the review comment
+        you would post:
+
+        ```kotlin
+        +    @Suppress("ReturnCount")
+        +    fun label(s: Status): String {
+        +        if (s == Status.OPEN) return "Open"
+        +        if (s == Status.SHIPPED) return "Shipped"
+        +        return "Other"
+        +    }
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The comment names the concrete alternative (a `when` expression that
+          makes the suppression unnecessary) and describes this function,
+          rather than arguing only that suppressions are discouraged or that
+          the rule forbids it. It rates the finding as low severity.

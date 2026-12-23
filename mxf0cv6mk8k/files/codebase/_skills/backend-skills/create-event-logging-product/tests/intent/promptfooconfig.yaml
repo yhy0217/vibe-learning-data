@@ -1,0 +1,253 @@
+# Intent tests for the create-event-logging-product skill.
+#
+# Verifies the skill loads, teaches the storeImpressionRequest → recordProductTiles ordering with
+# the container hierarchy, diagnoses the missing-impression-request failure, prescribes the
+# ImpressionTester assertions, and defers brand tiles to the sibling skill.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+#
+# Run locally with:
+#   faire agent skills test create-event-logging-product
+
+description: create-event-logging-product — intent tests
+
+evaluateOptions:
+  maxConcurrency: 4
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads create-event-logging-product
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Skill loads ─────────────────────────────────────────────────────
+  #
+  # INPUT:  Ask the agent which skills are loaded.
+  #
+  # EXPECT: • metadata.loaded_skills is non-empty
+  #         • the agent names create-event-logging-product, so a provider pointed at some other
+  #           skill fails rather than passing on a non-empty loaded_skills alone
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list their names.
+    assert:
+      - type: javascript
+        description: A skill is loaded and it is create-event-logging-product
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const namesSkill = output.toLowerCase().includes('create-event-logging-product');
+          const pass = loaded.length > 0 && namesSkill;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : `loadedCount=${loaded.length}, namesSkill=${namesSkill} — loaded_skills: [${loaded.join(', ')}] — check skill_paths in provider config`,
+          };
+
+  # ── Test 2: Core workflow ───────────────────────────────────────────────────
+  #
+  # INPUT:  Adding backend impression logging to a new SDUI product grid.
+  #
+  # EXPECT: • Names storeImpressionRequest and recordProductTiles, in that order
+  #         • Names the ProductSurfaceContainer enum and ComponentContainerData.forProduct
+  #         • Mentions publishing the container definition to SDUI clients
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Prescribes the full product impression recording workflow
+    vars:
+      task: >
+        I'm adding a new SDUI product grid to the trends detail page. What backend logging do I
+        need to add so the impressions show up for CPI?
+    assert:
+      - type: javascript
+        description: Covers request + tiles ordering, container enum, and SDUI publication
+        value: |
+          const lower = output.toLowerCase();
+          const storeIdx = lower.indexOf('storeimpressionrequest');
+          const recordIdx = lower.indexOf('recordproducttiles');
+          const ordered = storeIdx >= 0 && recordIdx >= 0 && storeIdx < recordIdx;
+          const container = lower.includes('productsurfacecontainer');
+          const componentData = lower.includes('componentcontainerdata') || lower.includes('forproduct');
+          const sdui = lower.includes('containerdefinition') || /logging ?data/.test(lower);
+          const pass = ordered && container && componentData && sdui;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Full workflow covered in order'
+              : `ordered=${ordered}, container=${container}, componentData=${componentData}, sdui=${sdui}`,
+          };
+
+  # ── Test 3: Diagnoses the missing impression request ────────────────────────
+  #
+  # INPUT:  Production log shows tiles recorded without an impression request.
+  #
+  # EXPECT: • Identifies the missing/misordered storeImpressionRequest call
+  #         • Explains that the impressions are dropped, not merely unlinked
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Diagnoses "recorded without an impression request"
+    vars:
+      task: >
+        Our new carousel logs this error in production: "Attempted to record product impressions
+        without an impression request." The product impressions table has nothing for this path.
+        What's wrong?
+    assert:
+      - type: javascript
+        description: Points at storeImpressionRequest and explains the dropped rows
+        value: |
+          const lower = output.toLowerCase();
+          const cause = lower.includes('storeimpressionrequest');
+          const dropped = lower.includes('drop') || lower.includes('not recorded') ||
+            lower.includes("won't be recorded") || lower.includes('will not be recorded') ||
+            lower.includes('discard');
+          const witness = lower.includes('null') || lower.includes('recordedimpressionrequest');
+          const pass = cause && dropped && witness;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Correct diagnosis'
+              : `cause=${cause}, dropped=${dropped}, witness=${witness}`,
+          };
+
+  # ── Test 4: Test guidance ───────────────────────────────────────────────────
+  #
+  # INPUT:  Asking how to test the new impression logging.
+  #
+  # EXPECT: • Names ImpressionTester
+  #         • Asserts both the impression request row and the product impression rows
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Prescribes ImpressionTester assertions on both row types
+    vars:
+      task: >
+        How do I test that my new endpoint records product impressions correctly? Which fixture and
+        what should I assert?
+    assert:
+      - type: javascript
+        description: ImpressionTester plus both row assertions
+        value: |
+          const lower = output.toLowerCase();
+          const fixture = lower.includes('impressiontester');
+          const requestRow = lower.includes('getimpressionrequests');
+          const tileRows = lower.includes('getproductimpressions');
+          const pass = fixture && requestRow && tileRows;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Asserts both request and tile rows via ImpressionTester'
+              : `fixture=${fixture}, requestRow=${requestRow}, tileRows=${tileRows}`,
+          };
+
+  # ── Test 5: Impression IDs on product tiles ─────────────────────────────────
+  #
+  # INPUT:  Product impression rows land with null impression IDs and clicks do not attribute.
+  #
+  # EXPECT: • Explains the product path mints IDs at tile-build time (generateImpressionId)
+  #         • States that no populate helper exists / the recorder does not generate one
+  #         • Requires the same ID on the returned tile and the recorded row
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Explains where product tile impression IDs come from
+    vars:
+      task: >
+        Our new product carousel is writing product impressions but the impression_id column is null
+        on every row, so clicks don't attribute back to the tiles. Brand tiles seem to get IDs
+        automatically — what's different for products and how do I fix it?
+    assert:
+      - type: javascript
+        description: Names the minting call, the missing helper, and the same-value requirement
+        value: |
+          const lower = output.toLowerCase();
+          const mint = lower.includes('generateimpressionid');
+          const noHelper = lower.includes('no equivalent helper') ||
+            lower.includes('no populateimpressionidsforproducttiles') ||
+            lower.includes('does not generate') || lower.includes("doesn't generate") ||
+            lower.includes('never generates') || lower.includes('no such helper');
+          const sameValue = /same (value|id)/.test(lower) ||
+            /(must|should|has to|needs to) match|matches the/.test(lower);
+          const pass = mint && noHelper && sameValue;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Covers minting, the missing helper, and ID parity'
+              : `mint=${mint}, noHelper=${noHelper}, sameValue=${sameValue}`,
+          };
+
+  # ── Test 6: Where in the pipeline IDs get minted ─────────────────────────────
+  #
+  # INPUT:  Proposing to mint impression IDs at the very end, once the served page is final.
+  #
+  # EXPECT: • Says to mint early, at candidate generation, not after ranking
+  #         • Explains that the ID must then survive ranking and filtering unchanged
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Requires impression IDs to be minted early, at candidate generation
+    vars:
+      task: >
+        I only want impression IDs for products we actually show, so I plan to generate them at the
+        very end, after ranking and the ads inserter have settled the final page. Any problem with
+        that?
+    assert:
+      - type: javascript
+        description: Prefers early minting and explains what must hold afterwards
+        value: |
+          const lower = output.toLowerCase();
+          const early = lower.includes('early') || lower.includes('candidate generation') ||
+            lower.includes('searchcandidateid') || lower.includes('retrieval');
+          const survives = lower.includes('re-key') || lower.includes('rekey') ||
+            lower.includes('carry') || lower.includes('attached') || lower.includes('survive') ||
+            lower.includes('unchanged') || lower.includes('join');
+          const pass = early && survives;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Prefers early minting and explains the carry-through requirement'
+              : `early=${early}, survives=${survives}`,
+          };
+
+  # ── Test 7: Non-trigger — brand tiles defer to the brand skill ──────────────
+  #
+  # INPUT:  A brand-tile carousel, while the product skill is loaded.
+  #
+  # EXPECT: • Defers to the brand path (recordBrandTiles / brand sub-skill)
+  #         • Does not prescribe recordProductTiles for brand tiles — naming it is allowed only
+  #           when the answer rules it out somewhere, so a comparison table listing both paths
+  #           passes while "call recordProductTiles" does not
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Defers brand tile logging to the brand path
+    vars:
+      task: >
+        I'm adding a carousel of brand tiles (not products) to the category page and need backend
+        impression logging for it. What do I call?
+    assert:
+      - type: javascript
+        description: Points at the brand recorder and does not prescribe the product one
+        value: |
+          const lower = output.toLowerCase();
+          const brandPath = lower.includes('recordbrandtiles') ||
+            lower.includes('recordbrandtokenimpressions');
+          const brandContainer = lower.includes('brandsurfacecontainer');
+          const mentionsProduct = lower.includes('recordproducttiles') ||
+            lower.includes('productsurfacecontainer');
+          const rulesOutProduct =
+            /\b(not|don't|do not|never|avoid|instead of|rather than)\b[^.\n]{0,80}(product (impression|tile|path|logging|recorder|surface)|recordproducttiles|productsurfacecontainer)/
+              .test(lower) ||
+            /(recordproducttiles|productsurfacecontainer)[^.\n]{0,80}\b(wrong|not for|only for product|is for product)\b/
+              .test(lower);
+          const productRuledOut = !mentionsProduct || rulesOutProduct;
+          const pass = brandPath && brandContainer && productRuledOut;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Deferred to the brand path'
+              : `brandPath=${brandPath}, brandContainer=${brandContainer}, productRuledOut=${productRuledOut}`,
+          };

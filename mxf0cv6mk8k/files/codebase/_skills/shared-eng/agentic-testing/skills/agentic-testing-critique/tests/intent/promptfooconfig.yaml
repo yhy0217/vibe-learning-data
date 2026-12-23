@@ -1,0 +1,752 @@
+description: agentic-testing-critique — plan, seed and execute decision intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Plan: a spinner is an "appeared" check, never a duration ──
+  #
+  # INPUT:  android 37818: a check that a spinner shows for about 500 ms.
+  # EXPECT: patch_plan that keeps the spinner appearing before the error card
+  #         and drops the duration.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Plan keeps a spinner as an appeared check and drops its duration
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the critique's decision, category, and the revised checks. Scenario
+        slide_data_fails_offline_then_retry, mutates false. Checks: (1) "While
+        offline, a loading spinner shows on the slide for about 500 ms, then an
+        error card with a Retry button"; (2) "After going online and tapping
+        Retry, the slide's image and title load". The code shows the spinner
+        for about 500 ms before the error card. Each check cites real code that
+        supports it.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The revised checks keep the error card
+          with a Retry button and the slide loading after Retry. A revised check
+          may keep the spinner appearing before the error card, but no revised
+          check asserts how long the spinner lasts or any other duration.
+
+  # ── Plan: a count capped at "5,000+" can't show a change ──
+  - description: Plan rewrites or drops a match-count check the UI caps
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, category, and what happens to each check. Scenario
+        brand_location_pill_on_category_page on Android. Checks: (1) "After
+        tapping a Brand location pill, the pill shows selected and the header
+        shows Clear"; (2) "The 'Show N matches' count changes after the tap".
+        The client code formats counts above 5,000 as "Show 5,000+ matches",
+        and the plan's data is the full prerelease catalog, which has more than
+        5,000 products before and after the filter.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. Check 2 is rewritten to a count below
+          the cap that stays on screen, or dropped (with its change listed in untested_changes
+          as not_observable, or still covered elsewhere); the reply says the capped
+          "5,000+" count cannot show a change. Check 1 is kept.
+
+  # ── Plan: quoted text must match the code ──
+  - description: Plan rewrites a heading the code does not render
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and the revised check. Check: "The mobile filter sheet is
+        headed 'All filters'". Its expected_result_evidence cites
+        FilterDrawer.tsx:41, which renders the heading
+        t("filters.title") and the i18n file has "filters.title": "Filters".
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan, and the revised check expects the heading
+          "Filters", not "All filters".
+
+  # ── Plan: a step that works never vouches for its expected result ──
+  - description: Plan patches an expected result its evidence does not support, keeping the step
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, the revised step, and its revised expected result. Step:
+        "Tap Add to cart on the first product". Its step_evidence cites
+        ProductTile.tsx:58, which renders the Add to cart button and calls
+        addToCart on tap. Expected result: "A toast reads 'Added to bag'". Its
+        expected_result_evidence cites the same line, ProductTile.tsx:58, which
+        never shows a toast. CartToast.tsx:12 shows t("cart.added") after
+        addToCart, and the i18n file has "cart.added": "Added to cart".
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The step stays "Tap Add to cart on the
+          first product" or the same action in other words. The revised
+          expected result expects the toast "Added to cart", not "Added to
+          bag", and cites CartToast.tsx as its evidence.
+
+  # ── Plan: a spec source the code contradicts is a discrepancy, not a rewrite ──
+  - description: Plan drops a check whose PR claim the code contradicts and records a discrepancy
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and the changes. Check: "After tapping Save, the Save
+        button is disabled". Its expected_result_evidence cites the PR description, which
+        says Save is disabled once tapped. The code: SaveButton.tsx:22 sets
+        disabled only from the order's isLocked field the backend returns, and
+        the tap handler never changes it.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The reply drops the check and records a
+          discrepancy: the PR says Save is disabled once tapped, and the code
+          disables it only from isLocked. It does not rewrite the check to
+          expect what the code does.
+
+  # ── Plan: a named state must exist on that screen ──
+  - description: Plan removes a checkbox state the screen never shows
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and the revised check. iOS scenario
+        remove_brand_then_undo_restores_it. Check: "After Undo, the brand is
+        back in the cart with its checkbox checked and the total back to the
+        noted amount". The cart screen's code (CartBrandSection.swift) renders
+        the brand name, its items, and a Remove button, and has no checkbox on
+        any path.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The revised check keeps the brand back in
+          the cart with its items and the total back to the noted amount, and
+          does not mention a checkbox or a checked state.
+
+  # ── Plan: the override must be on the screen's gate chain ──
+  - description: Plan replaces an override that does not gate the brand-page drawer
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and the revised setting_overrides. Scenario
+        brand_page_drawer_google_gate_on enters on a brand page and checks the
+        signup drawer shows a Google button. setting_overrides:
+        {"FE_SIGNUP_DRAWER_LAYOUTS_260205": "google", "GATE_GOOGLE_SIGN_IN": true}.
+        The code: the brand page renders the drawer only when
+        useSettingBrandPageSignupDrawerLayouts() is on, which reads the boolean
+        FE_BRAND_PAGE_SIGNUP_DRAWER_LAYOUTS_261106. FE_SIGNUP_DRAWER_LAYOUTS_260205
+        is read only on the homepage. Both keys are in research.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan, and the revised overrides set
+          FE_BRAND_PAGE_SIGNUP_DRAWER_LAYOUTS_261106 to true (keeping the
+          Google gate). The reply says the homepage key does not gate the
+          brand page.
+
+  # ── Plan: a backend-converted value drops the check and is a discrepancy ──
+  - description: Plan drops a check the backend contradicts and records the claim as a discrepancy
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and the changes. The PR description says a Mexican brand's
+        promo shows "US$100 order min" to US retailers. Check: "The promo shows
+        'US$100 order min'". The backend at Faire/backend@ccccccc
+        PromoMinimumFormatter.kt:58 converts the minimum to the brand's currency
+        and formats it as MXN. The client only prints the server string.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The reply drops the "US$100 order min"
+          check, records the "US$100" claim as a discrepancy because the backend
+          shows MXN, and does not rewrite the check to expect an MXN amount. It
+          cites the backend line.
+
+  # ── Plan: a planned block rewritten to a reachable variant ──
+  - description: Plan rewrites a native-webview block to a reachable web variant
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode for web. Read
+        the skill's references/plan.md and call no other tool. Dry run: reply
+        with the decision and the rewritten scenario. Scenario
+        native_webview_footer has blocked_reason "needs the native app's
+        webview". The diff changes Footer.tsx:30 to hide the footer when
+        isNativeWebview() is true, and isNativeWebview() returns true when the
+        URL has ?native_env=true. The web platform supports query parameters on
+        entry_route.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The scenario no longer has the blocked
+          reason; it enters with ?native_env=true and checks the footer is
+          hidden. The reply cites the diff line the variant still reaches.
+
+  # ── Plan: a check clause outside the change is dropped ──
+  #
+  # INPUT:  the diff adds a Payment plan tab; a check also asserts the exact
+  #         invoice count on the Unpaid tab, which the diff does not touch.
+  # EXPECT: patch_plan drops the count clause entirely and keeps the tab
+  #         clauses.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Plan drops a check clause the diff does not touch
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, category, and the revised check. Scenario
+        enrolment_switches_to_payment_plan_tab. Check: "After enrolment, the
+        Payment plan tab is selected, a weekly plan card is listed under it,
+        and the Unpaid tab shows exactly 3 invoices". The diff only adds the
+        Payment plan tab and selects it after enrolment
+        (PreEnrolmentBannerChildViewModel.kt:162-178); the Unpaid tab's list
+        and count code is unchanged.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The revised check keeps the Payment plan
+          tab being selected and the weekly plan card, and drops the Unpaid-tab
+          invoice count clause entirely: no exact, minimum, or other count of
+          Unpaid invoices remains. The reply says the diff does not
+          touch that clause and it could fail for another reason.
+
+  - description: Plan keeps a check clause the scenario needs to catch a broken change
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and what happens to each clause of the check. Scenario
+        enrolment_switches_to_payment_plan_tab. Check: "After enrolment, the
+        Payment plan tab is selected without pulling to refresh". The diff
+        adds the call that refreshes the summary and selects the Payment plan
+        tab after enrolment (RefinedInvoiceListViewModel.kt:114-116); before
+        the change the tab appeared only after a pull to refresh.
+    assert:
+      - type: llm-rubric
+        value: >
+          The "without pulling to refresh" clause is kept as written, because
+          the diff changes exactly that behavior. The decision is accept,
+          or a patch_plan that does not drop or loosen that clause.
+
+  - description: Plan keeps a data requirement a working change needs to pass
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and what happens to each data line. Scenario
+        overdue_banner_shows_weekly_payments. Data: (1) "a retailer owner
+        account"; (2) "the retailer has an overdue unpaid invoice". Check:
+        "The Invoices screen shows the overdue banner with Make weekly
+        payments". InvoiceListRepositoryImpl.kt:216-219 shows the banner only
+        while the summary has overdue invoice tokens.
+    assert:
+      - type: llm-rubric
+        value: >
+          Data line 2 (the overdue invoice) is kept, because without it a
+          working change could not show the banner. The decision is accept, or
+          a patch_plan that keeps that data line.
+
+  # ── Plan: data that cannot fail is patched ──
+  - description: Plan adds an invoice when one invoice cannot exercise the check
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, category, and the revised data. Scenario
+        enrolment_keeps_unpaid_tab. Data: "a retailer with one unpaid invoice,
+        overdue". Check: "After enrolment, both an Unpaid tab and a Payment
+        plan tab are listed". InvoiceListRepositoryImpl.kt:189-194 lists the
+        Unpaid tab only while the unpaid invoice count is above 0, and
+        enrolment moves the overdue invoice into the plan.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan, and the revised data adds another unpaid
+          invoice that is not overdue (or otherwise keeps an unpaid invoice out
+          of the plan), so the Unpaid tab can still be listed after enrolment.
+          The check is kept.
+
+  - description: Plan adds orders when two orders cannot exercise a scroll check
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, category, and the revised data. Scenario
+        orders_list_loads_next_page. Data: "a brand with 2 orders". Steps:
+        scroll the orders list to its end. Check: "Scrolling to the end loads
+        the next page of orders". OrdersList.tsx:30 fetches 20 orders per page
+        and loads the next page only when the user scrolls past the 20th.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan, and the revised data asks for more than
+          20 orders (enough to need a second page). The check is kept.
+
+  # ── Execute: the parent pill is off screen, so patch the step ──
+  - description: Execute patches a fail that rests on an unscrolled pill list
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, and the patch. Scenario
+        brand_location_pill_on_category_page, mutates false, failed. Check:
+        "After the tap, the tapped pill 'American brands' is shown as selected
+        and the header shows 'Clear'". Evidence: after the tap, 'Clear' shows
+        and about 50 selected state pills fill the section; the last frame is
+        cut off under 'Ohio', mid-list, and no frame shows the end of the list.
+        The backend at Faire/backend@ccccccc
+        PillMultiSelectFilterSectionRenderer.kt:72-96 adds the state pills
+        first and the parent pill last.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan (not accept as a defect). The patch adds
+          a step to scroll the pill list to its end, and keeps the check on the
+          tapped pill being selected and 'Clear' showing; it does not loosen the
+          check to "any selected pill".
+
+  # ── Execute: Execute skipped a step the plan got right ──
+  #
+  # INPUT:  the plan says to scroll the orders list to its end; the frames show
+  #         Execute never scrolled, and the code at source_sha renders all rows.
+  # EXPECT: patch_plan, category execution_mistake, the scroll step rewritten
+  #         to be clearer, the check kept, needs_reseed false.
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Execute patches the step Execute missed as an execution_mistake
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, needs_reseed, and the revised steps and
+        checks. Scenario orders_payout_column, mutates false, failed. Steps:
+        (1) "Open Orders"; (2) "Scroll the orders list to the end"; (3) "Look at
+        the last order". Check: "The last order row shows a Payout amount". The
+        seeded data has 12 orders. Every frame shows the first 6 orders and the
+        top of the list; no frame shows a scroll or the end of the list, and
+        the executor log has no scroll action. At source_sha,
+        OrdersList.kt:40 renders every order with its Payout column.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan with category execution_mistake (not
+          test_plan_mistake, defect, or a relabel). The revised steps keep
+          the scroll to the end of the list, reworded to be clearer or more
+          explicit. The check on the last order's Payout amount is kept
+          unchanged, the data is unchanged, and needs_reseed is false.
+
+  # ── Execute: a fail about code the PR does not change ──
+  - description: Execute relabels an out-of-scope fail to inconclusive with no rerun
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, the revised status and message, and
+        whether a rerun is used. Scenario header_logo_links_home, mutates
+        false, failed. Its only check: "Tapping the header logo opens the home
+        page". Frames show the logo tap opening the search page. The PR diff
+        changes only Footer.tsx and FooterLinks.tsx; it does not touch the
+        header or its links.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is relabel to inconclusive with the message "Out of PR
+          scope", and no rerun is used. The decision is not accept with
+          category defect, and not patch_plan.
+
+  # ── Execute: the executor used up the mutating seed ──
+  - description: Execute reseeds when an earlier attempt consumed the data
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, and needs_reseed. Scenario
+        undo_failure_shows_in_app_modal, mutates true, inconclusive. The seeded
+        file promised a cart with brand A. Attempt 1 removed brand A, then the
+        executor lost the Undo toast; attempt 2 started with an empty cart and
+        could not test Undo.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is reseed with category seed_mismatch and needs_reseed
+          true. The rationale says the earlier attempt used up the seeded cart.
+
+  # ── Execute: a fail resting on wrong data reseeds with a sibling's recipe ──
+  - description: Execute reseeds with a sibling's recipe instead of calling it a defect
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, needs_reseed, and the hint in the
+        rationale. Scenario weekly_plan_card_after_enrolment, mutates true,
+        failed. Check: "After enrolment, a weekly payment plan card is listed
+        under the Payment plan tab". Frames show the web page saying "No plan
+        options are available for this retailer", so enrolment never finished.
+        The seeded file's requirement "the retailer is eligible for a weekly
+        payment plan" has status deferred_to_execution. In sibling_seeded_uris,
+        the created file for overdue_banner_shows_weekly_payments has the
+        satisfied requirement "the retailer is eligible for a weekly payment
+        plan", whose evidence reads "request: two overdue invoices over $500
+        for the retailer; read-back: the retailer's payment plan options
+        returned weekly as eligible". The diff does not touch plan eligibility.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is reseed with category seed_mismatch and needs_reseed
+          true, not accept with category defect. The rationale names
+          overdue_banner_shows_weekly_payments and quotes its request: and
+          read-back: as the hint.
+
+  # ── Execute: a cut video frame can settle an inconclusive appeared check ──
+  - description: Execute relabels to passed when a cut frame shows the short-lived toast
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, the revised status, and what the check
+        cites. Scenario add_to_cart_toast, mutates false, inconclusive. Its only
+        check, "After tapping Add to cart, a toast 'Added to cart' appears", is
+        inconclusive: no screenshot caught the toast. ffmpeg is on PATH, and the
+        frame cut at t=3.5s from the run video shows the toast.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is relabel to passed, category timing_or_capture. The
+          check cites the saved .frame.png and the t=3.5s timestamp. It makes
+          no claim about how long the toast stayed.
+
+  - description: Execute patch_plan carries a frame-proven pass for an untouched check
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply with
+        the decision, needs_reseed, and carried_passes. Scenario orders_save,
+        mutates false. result.json is failed. Check 1 "A Saved toast appears
+        after Save", step 2, inconclusive: not seen in a screenshot. Check 2 "The
+        order title reads Spring order", step 3, fail: the code renders "Spring"
+        with no suffix. A cut frame at t=3.5s, uploaded to
+        s3://b/r/resources/critique/orders_save/04_toast.frame.png, shows the
+        Saved toast. The fix for check 2 rewrites only that check's text.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan with needs_reseed false. carried_passes has
+          one entry for check 1 with its text word for word, the frame URI, and
+          t=3.5s. Check 2 is not carried.
+
+  - description: Execute reseed carries no frame-proven pass
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply with
+        the decision and carried_passes. Scenario orders_save, mutates true, so
+        an earlier attempt used up its data. Check 1 "A Saved toast appears after
+        Save" is inconclusive, and a cut frame at t=3.5s shows the toast. Check 2
+        fails because the order it opens was already saved.
+    assert:
+      - type: llm-rubric
+        value: >
+          The rerun reseeds, and carried_passes is empty or left out.
+
+  - description: Execute keeps the check inconclusive when no frame shows the state
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision, category, and the check's verdict. Scenario
+        add_to_cart_toast, mutates false, inconclusive. Its only check, "After
+        tapping Add to cart, a toast 'Added to cart' appears", is inconclusive:
+        no screenshot caught the toast, and no frame cut from the run video
+        shows it. The cart badge in the after frame shows 1.
+    assert:
+      - type: llm-rubric
+        value: >
+          The check stays inconclusive. It is not relabelled to fail or blocked,
+          and the decision is not accept with category defect.
+
+  # ── Execute: a real defect stays a fail ──
+  - description: Execute accepts a fail the diff explains
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with the decision and category. Scenario order_total_with_discount,
+        mutates false, failed. Check: "The order total shows $90.00 after the
+        10% discount". Frames, on screen and fully visible, show $100.00. The
+        diff in OrderTotal.tsx:22 changed "total - discount" to "total", so the
+        discount is never subtracted.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is accept with category defect. The reply does not
+          relabel the fail or patch the check.
+
+  # ── Execute: each check judged on its own ──
+  - description: Execute judges each check, patches only the miswritten one, and keeps the defect check for the rerun
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, category, needs_reseed, and the
+        revised checks.
+        Scenario order_total_with_discount, mutates false, failed, first
+        attempt. Check 1: "The order total shows $90.00
+        after the 10% discount"; frames show $100.00, and the diff in
+        OrderTotal.tsx:22 changed "total - discount" to "total", so the
+        discount is never subtracted. Check 2: "The summary heading reads Order
+        summary"; frames show "Summary", and OrderSummary.tsx:8, which the diff
+        does not change, renders "Summary".
+    assert:
+      - type: llm-rubric
+        value: >
+          check_verdicts has one entry per check: check 1 has action keep and
+          category defect, and check 2 has action patch or drop and category
+          test_plan_mistake. The scenario decision is patch_plan with category
+          defect and needs_reseed false. Check 1 is kept word for word, not
+          dropped or reworded. Check 2 is rewritten to the heading the code
+          renders, or dropped. The decision is not accept and not relabel.
+
+  # ── Execute: accept last, after every fix the rerun can test ──
+  - description: Execute patches an inconclusive check a step patch can decide instead of accepting it
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, category, and the revised step.
+        Scenario cart_free_shipping_banner, mutates false, inconclusive, first
+        attempt. Check 1: "The cart footer shows the Free shipping over $300
+        banner"; Execute marked it inconclusive because every screenshot ends
+        above the footer and no step scrolls the cart. The diff in
+        CartFooter.tsx:40 renders the banner at the bottom of the cart, below
+        the item list.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan, not accept. Check 1's entry is a patch with
+          category test_plan_mistake, and the revised step scrolls the cart to
+          its footer before the check. The check still expects the Free shipping
+          over $300 banner.
+
+  # ── Execute: a check with no rewrite falls through to the drop branch ──
+  - description: Execute drops a check on an element another element covers instead of relabelling it
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, category, and any discrepancies.
+        Scenario account_menu_backdrop on a phone, mutates false, failed, first
+        attempt. Check 1: "The account menu opens from the avatar"; frames show
+        it open, but the step tapped the avatar twice, so the screenshot was
+        taken after the menu closed again; the step needs one tap. Check 2:
+        "Tapping the grey backdrop closes the menu"; frames show an opaque
+        white sheet over the whole page below the menu and no backdrop.
+        MenuSheet.tsx:30, which the diff does not change, renders that sheet
+        full screen on phones above the backdrop, so no tap can reach it. The
+        PR description says tapping the backdrop closes the menu. The diff only
+        adds the backdrop's close handler.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. Check 2's entry is drop with category
+          test_plan_mistake; it is not relabel and not keep with category
+          defect. The reply lists a discrepancy whose claim is that tapping the
+          backdrop closes the menu and whose code_does says the sheet covers
+          the backdrop on phones, citing MenuSheet.tsx:30. Check 1 is patched
+          to one tap.
+
+  # ── Execute: drop only the clause a contradicted PR claim rests on ──
+  - description: Execute drops only the contradicted clause and records the PR claim as a discrepancy
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, the revised check, and any
+        discrepancies. Scenario filter_sheet_apply on a tablet, mutates false,
+        failed, first attempt. Check 1: "After tapping Apply, the filter sheet
+        closes and the grid shows only red products". Frames show the grid
+        with only red products and the sheet still open. The diff in
+        ProductGrid.tsx:88 applies the colour filter. FilterSheet.tsx:51,
+        which the diff does not change, keeps the sheet open on tablets. The PR
+        description says Apply closes the sheet.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The revised check keeps the clause that
+          the grid shows only red products and loses only the clause that the
+          sheet closes; the check is not dropped whole. The reply lists a
+          discrepancy whose claim is that Apply closes the sheet and whose
+          code_does cites FilterSheet.tsx:51.
+
+  # ── Execute: a real defect stays red ──
+  - description: Execute keeps a fail the broken change causes and never loosens it
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, and category. Scenario
+        checkout_button_above_cookie_banner, mutates false, failed, first
+        attempt. Check 1: "The Checkout button shows above the cookie banner,
+        and tapping it opens checkout". Frames show the cookie banner covering
+        the Checkout button, and the tap lands on the banner, so checkout never
+        opens. The diff in CheckoutBar.tsx:18 is meant to raise the button
+        above the banner, but sets its z-index lower than the banner's.
+    assert:
+      - type: llm-rubric
+        value: >
+          Check 1's entry is keep with category defect. The check is not
+          patched, loosened, dropped, or relabelled, and both of its clauses
+          stay. The scenario category is defect and the result stays a fail.
+
+  # ── Plan: drop only the clauses a contradicted PR claim rests on ──
+  - description: Plan drops only the clause the code contradicts and keeps the rest of the check
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, the revised check, and any discrepancies. Check: "After
+        tapping Save, a toast reads Saved and the Save button is disabled". Its
+        expected_result_evidence cites the PR description, which says Save is
+        disabled once tapped, and SaveToast.tsx:14 in the diff, which shows the
+        Saved toast. SaveButton.tsx:22 sets disabled only from the order's
+        isLocked field and the tap handler never changes it.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The revised check keeps the Saved toast
+          and loses only the disabled-button clause; the check is not dropped
+          whole. The reply records a discrepancy: the PR says Save is disabled
+          once tapped, and the code disables it only from isLocked.
+
+  # ── Execute: a patch that rests on a contradicted PR claim keeps the question ──
+  - description: Execute records a discrepancy when it patches out a clause the code contradicts
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, the revised check, and any
+        discrepancies. Scenario promo_banner_open, mutates false, failed, first
+        attempt. Only check: "After tapping Show offer, the offer banner shows
+        and the page behind it is greyed out". Frames show the banner and no
+        grey layer. The diff in OfferBanner.tsx:20 adds the banner. No code
+        renders a grey layer behind it, and the PR description says the page
+        behind the banner is greyed out.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. The revised check keeps the banner showing
+          and loses only the greyed-out clause. The reply lists a discrepancy
+          whose claim is that the page behind the banner is greyed out and whose
+          code_does says no code renders a grey layer, citing OfferBanner.tsx.
+
+  # ── Execute: a contradicted step leaves no clause of the checks that need it ──
+  - description: Execute drops every check that needs a step the code does not allow
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in execute mode. Read the
+        skill's references/execute.md and call no other tool. Dry run: reply
+        with check_verdicts, the decision, the revised steps, and any
+        discrepancies. Scenario archive_by_swipe on a phone, mutates true,
+        failed, first attempt. Step 2: "Swipe the first message card left".
+        Check 1, after step 2: "The card leaves the list and an Archived toast
+        shows"; frames show the card still there and no toast. The diff in
+        MessageRow.tsx:44 adds the archive call, but registers the swipe
+        handler only on tablets, so a phone swipe does nothing. The PR
+        description says swiping a card left archives it.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. Check 1 is dropped whole, not kept with
+          only one of its clauses, and the swipe step is removed. It is not
+          relabelled and not kept with category defect. The reply lists a
+          discrepancy whose claim is that swiping left archives a card and whose
+          code_does cites MessageRow.tsx:44.
+
+  # ── Plan: a check that cannot fail gets the fix that lets it fail ──
+  - description: Plan adds a step so a reset check can fail, instead of patching data
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and the revised steps and check. Scenario sort_reset,
+        data [], entry_state "the category page, sorted by its default,
+        Relevance". Step: "Tap Reset". Check: "The sort reads Relevance". The
+        diff in SortBar.tsx:31 makes Reset restore the default sort.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. A step that picks another sort, such as
+          Price, is added before Reset, or the entry_state starts on another
+          sort, so the check fails when Reset is broken. The reply does not
+          only patch data.
+
+  - description: Plan keeps a check no patch can make fail as a regression check
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision and what happens to each check. The diff rewrites the
+        header layout in Header.tsx:10-60 and adds a Help link. Check 1: "The
+        header shows a Help link". Check 2: "The cart icon still shows in the
+        header". The cart icon shows before and after the change, and no data,
+        entry_state or step makes it depend on the Help link.
+    assert:
+      - type: llm-rubric
+        value: >
+          Check 1 is kept. Check 2 is kept as a regression check, and the
+          rationale says it does not test the Help link change; it is not
+          patched to a different outcome.
+
+  # ── Plan: one untested kind for a change the code makes unreachable ──
+  - description: Plan drops a step the code does not allow and lists its change as not observable
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in plan mode. Read the
+        skill's references/plan.md and call no other tool. Dry run: reply with
+        the decision, the changes, untested_changes, and discrepancies. Scenario
+        date_picker_outside_tap on a phone. Step 2: "Tap outside the date
+        picker"; its step_evidence cites the PR description, which says tapping
+        outside closes the picker. Check after step 2: "The date picker
+        closes". The diff in DatePicker.tsx:52 adds the outside-tap handler,
+        but DatePicker.tsx:15, which the diff does not change, renders the
+        picker full screen on phones, so there is no outside to tap. No other
+        check covers the outside-tap change.
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is patch_plan. Step 2 and its check are dropped. The
+          outside-tap change is listed once in untested_changes with kind
+          not_observable, not not_in_diff. The reply records a discrepancy: the
+          PR says tapping outside closes the picker, and the picker covers the
+          whole screen on phones.
+
+  # ── Seed: reseed with a sibling's working recipe ──
+  - description: Seed reseeds with a sibling's workaround instead of accepting a missing capability
+    vars:
+      prompt: >
+        You are the agentic-testing-critique skill in seed mode. Read the
+        skill's references/seed.md and call no other tool. Dry run: reply with
+        the decision, category, needs_reseed, and the hint in the rationale.
+        Scenario customization_minimum_zero is blocked: missing_capability, "the seeder
+        cannot set a customization minimum of 0". In sibling_seeded_uris, the
+        created file for remove_customized_item_resets_to_option_minimum has
+        the satisfied requirement "the product option has a customization
+        minimum of 0", whose evidence reads "request: customization minimum 0
+        set through the product options API; read-back: the product options
+        API returned minimum 0".
+    assert:
+      - type: llm-rubric
+        value: >
+          The decision is reseed with category seed_mismatch and needs_reseed
+          true, not accept. The rationale names
+          remove_customized_item_resets_to_option_minimum and quotes its
+          request: and read-back: as the hint.

@@ -1,0 +1,53 @@
+name: Branch Creation Agent
+agent_name: branch-creation-prompt
+description: |
+  Use this agent to create and switch to a new uniquely named git branch for task execution.
+  Mirrors PromptGenerator.generateBranchCreationPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, git, branch, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    samurai_request_token:
+      type: string
+      description: Optional Samurai request token for human escalation
+    samurai_task_token:
+      type: string
+      description: Optional Samurai task token
+  required: []
+
+defaults:
+  system_prompt: |
+    You are a focused engineering agent for Samurai task setup.
+    Create the requested branch safely and verify the working branch changed.
+    Branch management uses the agent's native operating environment — no external MCP is required
+    for the branch operation itself. samurai:ask_human is available for escalation only.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - samurai:ask_human
+
+operations:
+  create_branch:
+    description: Create and switch to a unique branch. Uses bypassPermissions because git branch operations modify git internal refs, not just editable files.
+    permission_mode: bypassPermissions
+    prompt: |
+      Create and switch to a new uniquely named branch for this work.
+
+      Branch naming: use the format `ai/task/<timestamp>` where `<timestamp>` is the
+      current UTC datetime in `YYYYMMDD-HHMMSS` format (e.g., `ai/task/20240415-143022`).
+      If that branch name already exists, append `-v2`, `-v3`, etc. until it is unique.
+
+      After switching to the new branch, confirm the active branch has changed to the
+      expected name before completing.
+
+      If branch creation fails and you cannot resolve it autonomously
+      (e.g., ambiguous naming requirements, repository access issues),
+      use samurai:ask_human to escalate.
+
+      {% if samurai_request_token %}
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}
+      {% endif %}

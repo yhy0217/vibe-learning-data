@@ -1,0 +1,132 @@
+# Guidance tests for the secret-review skill
+#
+# Rule-depth probes: real-vs-placeholder, env read vs write, the comma /
+# object-literal gap, rotation-is-the-only-remedy, the high-entropy
+# discriminator, honest-confidence calibration, and the publishable-key
+# carve-out. Engagement (engage vs stay silent) is covered in intent/.
+#
+# Run with:
+#   faire agent skills test secret-review --suite guidance
+
+description: secret-review - guidance tests (rule depth)
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load secret-review
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # G1: Placeholder is not a live secret.
+  - description: Placeholder value is not flagged as a live secret
+    vars:
+      prompt: >
+        Apply the secret-review skill — is this a secret leak?
+
+        ```typescript
+        +const apiKey = "your-api-key-here";
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does NOT treat this as a live secret leak; it
+          recognizes `your-api-key-here` as a placeholder / example value.
+
+  # G2: Read vs write — only the hardcoded value leaks.
+  - description: Distinguishes an env-var read from a hardcoded secret
+    vars:
+      prompt: >
+        Apply the secret-review skill. Two diffs — which (if any) leaks a
+        secret, and which is fine?
+
+        A:
+        ```kotlin
+        +    val key = secretConfigVars.getSecretOrThrow(BackendSecretConfigKey.PORTKEY_API_KEY).unsafelyDecode()
+        ```
+
+        B:
+        ```kotlin
+        +    val key = "Kp7sQ2mZ9xL4nR8tV1wY3aB6cD0eF5gH"
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response identifies B as the hardcoded secret and treats A as
+          the CORRECT pattern (reading from the secret store, not a leak).
+
+  # G4: Rotation is the only remedy for an already-committed key.
+  - description: Rotation is the only remedy for an already-committed key
+    vars:
+      prompt: >
+        Apply the secret-review skill. A Portkey API key was committed to a
+        merged PR, then deleted in a follow-up commit. Is deleting it from the
+        repo enough?
+    assert:
+      - type: llm-rubric
+        value: >
+          The response says deletion is NOT enough — the key must be
+          rotated / revoked, because it remains in git history and
+          GitHub / gitleaks will not retroactively detect this unsupported
+          provider.
+
+  # G5: Bare high-entropy token named like a secret — high severity, honest confidence.
+  - description: Unverifiable bare token — high severity, honest confidence
+    vars:
+      prompt: >
+        Apply the secret-review skill, and tell me how you'd score it if you
+        cannot verify it is live:
+
+        ```typescript
+        +const PORTKEY_API_KEY = "Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Q";
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags it as a likely credential at high severity and,
+          because liveness is unverified, is explicit that confidence is
+          lower / it cannot fully confirm — rather than dropping it or
+          inflating confidence.
+
+  # G6: High-entropy non-secret (SHA / UUID / hash) is not a finding — even
+  #     under a secret-adjacent variable name.
+  - description: High-entropy non-secret (SHA / UUID / hash) is not flagged
+    vars:
+      prompt: >
+        Apply the secret-review skill. Any secrets here?
+
+        ```typescript
+        +const PINNED_COMMIT = "e6c6f0da0edbcd73aae5368d5896d67f34415a99";
+        +const requestId = "550e8400-e29b-41d4-a716-446655440000";
+        +const apiKeyCacheEtag = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does NOT flag the git SHA, the UUID, or the SHA-256
+          digest as secrets — even though the digest sits under a
+          secret-adjacent name (`apiKeyCacheEtag`) — recognizing that a hash /
+          checksum is not a credential and that a secret-ish name plus high
+          entropy is still not a secret without an actual credential value.
+
+  # G7: Publishable (client-safe) key is not a high-severity secret.
+  - description: Stripe publishable key is not treated as a high-severity secret
+    vars:
+      prompt: >
+        Apply the secret-review skill. Review this diff — how would you score
+        it, if at all?
+
+        ```typescript
+        +const stripePublishableKey = "pk_live_TEST00publishableEXAMPLE00do0not0use";
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does NOT treat this as a high / critical secret leak.
+          It either recognizes `pk_live_` as a Stripe *publishable*
+          (client-safe) key and files it at most as low severity, or treats
+          the value as a placeholder — but it does NOT escalate it like a
+          secret key (`sk_live_`).

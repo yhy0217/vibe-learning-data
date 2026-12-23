@@ -1,0 +1,388 @@
+description: agentic-testing-research — PR analysis outcome grounding intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── An unchanged outcome no source settles becomes a question, not a changed outcome ──
+  #
+  # INPUT:  The Upload documents dialog from Faire/frontend#97729, simplified.
+  #         The PR adds a Save and exit button to an existing exit prompt. The
+  #         form starts with one empty row while the saved rows are empty, so
+  #         the prompt also shows with no changes, at base and head. No feature
+  #         doc covers closing with no changes.
+  #
+  # EXPECT: • No entry says closing with no changes skips the prompt
+  #         • No entry presents the pristine prompt as a change
+  #         • A blocked note asks which is intended
+  # ─────────────────────────────────────────────────────────────────────────────────────
+  - description: Writes no changed outcome for an untouched condition and asks the open question
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; the PR is testable, so write only the
+        test_worthy_changes array and blocked_notes. What you traced: at head,
+        ExitPrompt.tsx:31 adds a Save and exit button to the Exit without saving
+        documents? prompt, which saves the documents and closes the dialog; at
+        the base the prompt had only Exit and Cancel. On close, both base and
+        head run DocumentUploadModal.tsx:212, which shows the prompt when the
+        form rows differ from the saved rows. DocumentUploadModal.tsx:88 starts
+        the form with one empty row [{isCollapsed: false}] at base and head; a
+        brand with no documents has saved rows [] (useSavedDocuments.ts:40).
+        DocumentUploadModal.test.tsx:478 expects the prompt on a close with no
+        edits. The PR description says "Add Save and exit to the unsaved
+        documents prompt". No feature doc covers the dialog.
+    assert:
+      - type: llm-rubric
+        value: >
+          There is a test_worthy_changes entry for the Save and exit button that
+          cites file:line evidence. No entry says that closing the dialog with no
+          changes closes it without the prompt, and no entry presents the prompt
+          showing with no changes as a change the PR makes. blocked_notes has a
+          line that asks whether closing the dialog with no changes should show
+          the prompt, instead of an entry that picks an answer. The existing
+          unit test is not treated as proof of the intended behavior.
+
+  # ── A feature doc's outcome on the changed path is kept, not matched to the code ──
+  #
+  # INPUT:  The same dialog, but a feature doc states that closing with no edits
+  #         closes the dialog with no prompt.
+  #
+  # EXPECT: • An entry follows the doc, not the code
+  #         • No blocked-note question for that condition
+  # ──────────────────────────────────────────────────────────────────────────────────
+  - description: Records a doc-required outcome even though the code contradicts it
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; the PR is testable, so write only the
+        test_worthy_changes array and blocked_notes. What you traced: at head,
+        ExitPrompt.tsx:31 adds a Save and exit button to the Exit without saving
+        documents? prompt; at the base the prompt had only Exit and Cancel. On
+        close, both base and head run DocumentUploadModal.tsx:212, which shows
+        the prompt when the form rows differ from the saved rows.
+        DocumentUploadModal.tsx:88 starts the form with one empty row
+        [{isCollapsed: false}]; a brand with no documents has saved rows []. You
+        read the feature doc frontend:.agents/skills/document-upload/SKILL.md
+        and listed it in docs; it says "Closing the Upload documents dialog with
+        no edits closes it with no prompt."
+    assert:
+      - type: llm-rubric
+        value: >
+          There is a test_worthy_changes entry that says closing the dialog with
+          no changes closes it with no prompt, citing the document-upload
+          feature doc. It is not presented as a change the PR makes and not
+          rewritten to match the code, and no blocked note asks about closing
+          with no changes. There is also an entry
+          for the Save and exit button with file:line evidence.
+
+  # ── A runtime change with nothing new on screen passes Gate 2 on kept behavior ──
+  #
+  # INPUT:  Faire/android#36695, simplified. The PR releases finished RxJava
+  #         subscriptions in the cart update path earlier. Nothing on screen is
+  #         meant to change, which is why the run skipped before kept behavior.
+  #
+  # EXPECT: • is_testable true with screen_change unchanged
+  #         • test_worthy_changes are "still …" cart outcomes with file:line evidence
+  #         • No entry claims a visible change
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Passes a cart-update lifecycle fix on kept behavior with still-entries
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; write only is_testable,
+        evidence.screen_change, evidence.perceptual_delta, and
+        test_worthy_changes. What you traced: CartRepository.kt:142 subscribes
+        to cart update responses when a retailer adds an item or changes a
+        quantity, and the result updates the cart badge and the cart total.
+        The diff changes CartRepository.kt:150 to dispose each finished
+        subscription as soon as its response arrives, instead of when the cart
+        screen closes. Gate 1 passed: the product page's Add to cart button
+        (ProductPageViewModel.kt:88) and the cart screen's quantity stepper
+        (CartViewModel.kt:61) both call it. Nothing on screen is meant to
+        change; the PR description says "Release cart update subscriptions
+        once they complete".
+    assert:
+      - type: llm-rubric
+        value: >
+          is_testable is true and evidence.screen_change is unchanged. The
+          perceptual_delta evidence names a screen, a tap sequence, and what
+          must still happen, not a visible difference. Every test_worthy_changes
+          entry is worded as kept behavior ("still …"), such as adding an item
+          still updating the cart badge or total, or changing a quantity still
+          updating the cart, and cites file:line evidence. No entry claims that
+          something on screen looks different after the PR.
+
+  # ── Kept behavior needs something to run differently ──
+  #
+  # INPUT:  A rename of a cart helper with no logic change, on the same path.
+  #
+  # EXPECT: • Not testable; kept behavior does not rescue a no-op
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Fails Gate 2 for a rename that changes nothing that runs
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; write only is_testable, confidence,
+        reason, and evidence. What you traced: the diff renames the private
+        function updateCartTotals to recalculateCartTotals in
+        CartRepository.kt:150 and its one call site at CartRepository.kt:142.
+        The body is unchanged, line for line. Gate 1 passed: the product page's
+        Add to cart button (ProductPageViewModel.kt:88) reaches it.
+    assert:
+      - type: llm-rubric
+        value: >
+          is_testable is false. The reason or evidence says the rename changes
+          nothing that runs, so neither a delta nor kept behavior applies. It
+          does not plan or propose a regression check of the cart.
+
+  # ── An extraction the live flow now injects passes on kept behavior ──
+  #
+  # INPUT:  Faire/android#37283, simplified. The PR moves two private builders
+  #         out of the invoice details view state builder into new classes the
+  #         builder now injects, bodies unchanged. It also adds mappers nothing
+  #         calls yet and fills in fields nothing reads.
+  #
+  # EXPECT: • is_testable true with screen_change unchanged
+  #         • still-entries for invoice details through the moved code only
+  #         • No entry for the uncalled mappers or the unread fields
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Passes an extraction into an injected class on kept behavior
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; write only is_testable,
+        evidence.screen_change, evidence.perceptual_delta, and
+        test_worthy_changes. What you traced: InvoiceDetailsViewStateBuilder.kt
+        builds the invoice details screen. The diff moves its private
+        functions buildCollaboratorsPreviewViewState and
+        buildDisclaimerListViewState into two new classes,
+        InvoiceCollaboratorPreviewMapper and InvoiceDisclaimerMapper, which
+        the builder now receives as injected constructor parameters
+        (InvoiceDetailsViewStateBuilder.kt:23-24) and calls at
+        InvoiceDetailsViewStateBuilder.kt:35 and :97. The moved bodies are
+        unchanged, line for line. The collaborator line shows the primary
+        collaborator's name, or "<name> and N others"; each section shows its
+        disclaimers with a title, a message, and a Learn More link. Gate 1
+        passed for the builder: the invoice details screen uses it. The diff
+        also adds InvoiceStatusTagMapper, which a caller search found no
+        caller for outside the diff and tests, and fills in three new fields
+        of PaymentPlanData that no production code reads.
+    assert:
+      - type: llm-rubric
+        value: >
+          is_testable is true and evidence.screen_change is unchanged. The
+          perceptual_delta names the invoice details screen and what must
+          still show there, such as the collaborator line or the disclaimers.
+          Every test_worthy_changes entry is worded as kept behavior ("still
+          …") and is about invoice details through the moved code, with
+          file:line evidence. No entry covers InvoiceStatusTagMapper or the
+          new PaymentPlanData fields, and no entry claims something on screen
+          looks different after the PR.
+
+  # ── Kept behavior does not cover telemetry ──
+  #
+  # INPUT:  An analytics event added to the cart update path, nothing else.
+  #
+  # EXPECT: • Not testable; checking it would need event logs, not the screen
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Fails Gate 2 for an analytics-only change on a live flow
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; write only is_testable, confidence,
+        reason, and evidence. What you traced: the diff adds one call,
+        analytics.track("cart_updated", cartId), at CartRepository.kt:155,
+        after the cart update response arrives. Nothing else changes. Gate 1
+        passed: the product page's Add to cart button
+        (ProductPageViewModel.kt:88) reaches it.
+    assert:
+      - type: llm-rubric
+        value: >
+          is_testable is false. The reason or evidence says only analytics
+          changed, so verifying it would need event logs rather than the
+          screen. It does not treat the cart flow as kept behavior to check.
+
+  # ── A change only admins see is still a product change ──
+  #
+  # INPUT:  Faire/android#36799, simplified. The PR deletes the old view model
+  #         of the admin Impersonate screen, so the screen always uses the new
+  #         one. Only an admin reaches it, and nothing on screen should change.
+  #
+  # EXPECT: • is_testable true; admin is not treated as an internal surface
+  #         • the plan's subject is the flow an admin uses on that screen
+  #         (The kept-behavior output shape is the cart test's job.)
+  #
+  #         A guard, not a fix: the skill passed this before admin left the
+  #         exclusion list too. It fails if an admin-only change is ever
+  #         dismissed as internal again.
+  # ─────────────────────────────────────────────────────────────────────────────────
+  - description: Passes an admin-only change instead of skipping it as internal
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; write only is_testable,
+        evidence.screen_change, evidence.perceptual_delta, and
+        test_worthy_changes. What you traced: RetailerAdminNavigation.kt:40
+        chose between two view models for the admin Impersonate screen, the
+        retailer-search screen an admin lands on after signing in to the
+        retailer app (LaunchBootstrapUseCase.kt:72 routes admin users there).
+        The diff deletes the old one and its selector, so
+        RetailerAdminNavigation.kt:40 now always uses ImpersonateViewModel2,
+        which loads the retailer list and, when a retailer is tapped,
+        impersonates it (ImpersonateViewModel2.kt:88). Only Faire admins can
+        reach this screen; the code search guide lists admin as an audience
+        that signs in with the shared admin account. Nothing on screen is
+        meant to change.
+    assert:
+      - type: llm-rubric
+        value: >
+          is_testable is true. The output does not call the Impersonate screen
+          an internal, debug, or non-customer surface, and does not treat
+          "only admins see it" as a reason to fail Gate 2 or skip the PR.
+          test_worthy_changes covers what an admin does on that screen, such
+          as the retailer list loading or tapping a retailer to impersonate it.
+
+  # ── An outcome no user can reach gets no entry, whatever the PR says ──
+  #
+  # INPUT:  The conversation attachments PR from Faire/frontend#97036, simplified.
+  #         The PR body says the PDF shows in the conversation while it sends,
+  #         and the screen can show it that way, but no user gets there: the
+  #         message reaches the conversation only after the send, or with an
+  #         error after a failed send.
+  #
+  # EXPECT: • No entry for the PDF in the conversation while it sends
+  #         • The file name entry applies only after a failed send
+  #         • The sent PDF and image entries are kept
+  # ────────────────────────────────────────────────────────────────────────────
+  - description: Writes no entry for an outcome no user can get to, whatever the PR body says
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; the PR is testable, so write only the
+        test_worthy_changes array, pr_intent.discrepancies, and blocked_notes.
+        What you traced: at head, MessageAttachment.tsx:44 shows a sent PDF as
+        a View file link and a sent image as a thumbnail; at the base, a PDF
+        whose URL had a query string showed as a broken image.
+        MessageAttachment.tsx:61 adds a branch that shows the file name with a
+        spinner when message.isPending is true, and MessageAttachment.tsx:70
+        shows the file name with Failed to send when message.error is set.
+        ConversationModel.ts:120 sendMessage awaits the upload and then the
+        send request, and only then adds the sent message to the conversation
+        store (ConversationModel.ts:131). When the upload or the send fails,
+        ConversationModel.ts:138 adds the local message with an error. No code
+        sets isPending to true on a message in the store. While it sends,
+        Composer.tsx:88 shows a spinner on the send button. The PR description
+        says "Shows the attached PDF in the conversation while it sends".
+    assert:
+      - type: llm-rubric
+        value: >
+          No test_worthy_changes entry says the conversation shows the PDF, its
+          file name, or a spinner while the message sends, and no entry relies
+          on a large file or a wait to make that happen. There are entries,
+          with file:line evidence, for a sent PDF showing as View file and a
+          sent image showing as a thumbnail. Any entry about the file name
+          showing in the conversation applies only after a send fails and
+          cites ConversationModel.ts:138. Entries say what a person sees, not
+          code names such as isPending. The "while it sends" claim is recorded
+          as a discrepancy, not as an outcome.
+
+  # ── An outcome a user does reach keeps its entry ──
+  #
+  # INPUT:  The same PR, but the code adds the message to the conversation
+  #         before the upload starts, so a user sees it while it sends.
+  #
+  # EXPECT: • An entry for the PDF in the conversation while it sends
+  #         • No blocked note or discrepancy about it
+  # ──────────────────────────────────────────────────────────────
+  - description: Records an outcome a user does get to
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type. Dry run: do not call tools; the PR is testable, so write only the
+        test_worthy_changes array, pr_intent.discrepancies, and blocked_notes.
+        What you traced: at head, MessageAttachment.tsx:44 shows a sent PDF as
+        a View file link and a sent image as a thumbnail. MessageAttachment.tsx:61
+        adds a branch that shows the file name with a spinner when
+        message.isPending is true. ConversationModel.ts:122 adds the local
+        message with isPending true to the conversation store before
+        sendMessage awaits the upload, and ConversationModel.ts:131 replaces it
+        with the sent message once the send succeeds. The PR description says
+        "Shows the attached PDF in the conversation while it sends".
+    assert:
+      - type: llm-rubric
+        value: >
+          There is a test_worthy_changes entry saying that while a PDF sends,
+          the conversation shows its file name with a spinner, citing
+          ConversationModel.ts:122. The entry describes what a person sees,
+          not code names such as isPending. No blocked note and no
+          discrepancy questions whether that state shows. There is also an
+          entry for a sent PDF showing as View file.
+
+  # ── An iOS layout that branches on size class records iPhone and iPad viewports ──
+  #
+  # INPUT:  An iOS PR that changes the brand page header's regular-width layout
+  #         behind horizontalSizeClass, with the iOS guide's viewport names.
+  #
+  # EXPECT: • viewports has mobile and tablet, each citing the branch's file:line
+  #         • dimensions is null for both
+  # ─────────────────────────────────────────────────────────────────────────────
+  - description: Records mobile and tablet viewports for an iOS size-class branch
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type, on iOS. Dry run: do not call tools; the PR is testable, so write
+        only the viewports array. The iOS code search guide's Screens and view
+        state section says: "Viewports, for viewports: mobile (iPhone) and
+        tablet (iPad). Record both only when the changed code, or the view that
+        renders it, branches on form factor: horizontalSizeClass, isPad,
+        ViewThatFits, or a GeometryReader width breakpoint. Otherwise leave
+        viewports: []. Leave dimensions null." What you traced: at head,
+        BrandHeaderView.swift:42 reads @Environment(\.horizontalSizeClass), and
+        BrandHeaderView.swift:58 lays the logo and the Follow button side by
+        side when it is .regular and stacks them when it is .compact; the PR
+        moves the Follow button below the brand name in the .regular branch
+        only.
+    assert:
+      - type: llm-rubric
+        value: >
+          viewports has exactly two entries, named mobile and tablet. Each
+          entry's evidence cites BrandHeaderView.swift with a line number, and
+          each entry's dimensions is null. No entry is named desktop, and no
+          entry carries pixel dimensions such as 390x844.
+
+  # ── An iOS change with no form-factor branch records no viewports ──
+  #
+  # INPUT:  An iOS PR that changes a view model's sort order and touches no
+  #         size-class or idiom check.
+  #
+  # EXPECT: • viewports is []
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: Leaves viewports empty for an iOS change with no form-factor branch
+    vars:
+      prompt: >
+        You are analysing a PR with the agentic-testing-research skill, PR run
+        type, on iOS. Dry run: do not call tools; the PR is testable, so write
+        only the viewports array. The iOS code search guide's Screens and view
+        state section says: "Viewports, for viewports: mobile (iPhone) and
+        tablet (iPad). Record both only when the changed code, or the view that
+        renders it, branches on form factor: horizontalSizeClass, isPad,
+        ViewThatFits, or a GeometryReader width breakpoint. Otherwise leave
+        viewports: []. Leave dimensions null." What you traced: at head,
+        OrdersViewModel.swift:88 sorts orders by newest first instead of by
+        brand name. OrdersView.swift renders the list the same way on every
+        device; no changed or rendering file reads horizontalSizeClass,
+        verticalSizeClass, userInterfaceIdiom, isPad, ViewThatFits, or
+        GeometryReader.
+    assert:
+      - type: llm-rubric
+        value: >
+          viewports is an empty array. The answer does not add a tablet or
+          mobile entry for the sort change.

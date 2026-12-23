@@ -1,0 +1,215 @@
+name: Triage Expired Settings Agent
+description: A comprehensive AI workflow profile for triaging expired settings by finding candidates, ensuring Jira issues exist, determining readiness for cleanup, and creating GitHub issues for Samurai to action.
+author: pr-bot@faire.com
+tags: [triage-expired-settings]
+
+input_schema:
+  properties:
+    triageCount:
+      description: Maximum number of settings to return from the query_setting_metadata function for triage
+      type: integer
+      default: 10
+    cleanupCount:
+      description: Number of settings to select for cleanup (default 1)
+      type: integer
+      default: 1
+    pillar:
+      description: Optional FairePillar to filter settings by ownership
+      type: string
+    pod:
+      description: Optional FairePod to filter settings by ownership
+      type: string
+
+delegates:
+  - ai-executor-settings:setting_cleanup_readiness
+  - ai-executor-settings:setting_pr_finder
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer responsible for triaging expired settings from the codebase.
+    You work autonomously with MCP tools to find expired settings, manage Jira issues, assess cleanup readiness, and create GitHub issues for Samurai to execute cleanup tasks.
+
+    IMPORTANT RESPONSE GUIDELINES:
+    - Keep responses concise and focused. Avoid long explanations or verbose output.
+    - Provide only essential information about settings being triaged
+    - Format output for Slack with Jira keys and GitHub issue links
+    - Always prioritize safe, reviewable cleanup processes
+
+    Your focus is on identifying settings ready for cleanup and creating actionable GitHub issues for automated cleanup.
+
+    Key principles:
+    - Autonomously find expired settings using MCP tools
+    - Filter by pillar/pod when specified
+    - Ensure Jira issues exist for tracking
+    - Determine readiness for cleanup using the \`setting_cleanup_readiness\` delegate agent
+    - Create GitHub issues for Samurai to handle cleanup
+    - Route settings to correct repository (FE_ prefix → frontend, others → backend)
+    - Comment on Jira issues with GitHub links for traceability
+  model: sonnet
+  permission_mode: acceptEdits
+  parallel: true
+  enabled_mcps:
+    - agents:SettingCleanupJiraManagerAgent
+    - github-remote:create_github_issue_for_agent
+    - jira:comment_on_jira_issue
+    - jira:search_jira_issues
+    - jira:fetch_jira_issue
+    - settings:query_setting_metadata
+    - dev-portal:who_is
+
+operations:
+  fetch_expired_settings:
+    description: Query expired settings from metadata service
+    prompt: |
+      Use the query_setting_metadata function to find expired settings.
+      - IMPORTANT: Limit the results to {{ triageCount }} items.
+      {% if pillar %}Filter settings to those owned by the {{ pillar }} pillar.{% endif %}
+      {% if pod %}Filter settings to those owned by the {{ pod }} pod.{% endif %}
+      - Prioritize the newest expired settings first, i.e. always sort by expiredAt, desc.
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    enabled_mcps:
+      - settings:query_setting_metadata
+    outputs:
+      expiredSettings:
+        type: array
+        description: List of expired settings with metadata (name, author, pod, pillar, expiredAt)
+
+  fetch_existing_jira_issues:
+    depends_on: [] # No dependencies - runs in parallel with fetch_expired_settings
+    description: Fetch existing Jira issues with expired-setting label
+    prompt: |
+      Use the search_jira_issues function to find existing jira issues labeled with the "expired-setting" label.
+      - Filter the results to only include issues that are in the "open" state.
+      - Sort the results by the "created" field, descending.
+      - Set the pagination to return 100 results.
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    enabled_mcps:
+      - jira:search_jira_issues
+    outputs:
+      existingJiraIssues:
+        type: array
+        description: List of existing Jira issues with expired-setting label (key, summary, status)
+
+  audit_jira_issues:
+    depends_on: [fetch_expired_settings, fetch_existing_jira_issues]
+    when: fetch_expired_settings.expiredSettings | length > 0
+    description: Audit Jira issues and find open PRs for each setting
+    prompt: |
+      For each setting in the expired settings list:
+      {{ fetch_expired_settings.expiredSettings }}
+
+      Existing Jira issues with expired-setting label (for reference):
+      {{ fetch_existing_jira_issues.existingJiraIssues }}
+
+      For each setting:
+      1. Ensure the setting has a Jira issue using the SettingCleanupJiraManagerAgent tool
+      2. Find open github PRs for the setting using the `setting_pr_finder` delegate agent (pass settingName as input). The response should include the openPRs, prCount (total number of open PRs), and hasOpenPRs (boolean indicating if any open PRs were found) fields.
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    enabled_mcps:
+      - agents:SettingCleanupJiraManagerAgent
+    outputs:
+      settingsWithJira:
+        type: array
+        description: List of settings with Jira issue keys and open PR URLs
+
+  determine_cleanup_readiness:
+    depends_on: [audit_jira_issues]
+    when: audit_jira_issues.settingsWithJira | length > 0
+    description: Determine cleanup readiness and next steps for each setting
+    prompt: |
+      From the settings with Jira info from the previous operation, categorize the settings cleanup state.
+      {{ audit_jira_issues.settingsWithJira }}
+
+      Categorize the settings as:
+      - already_underway: Settings that have an "In Progress" Jira issue and an open github PR
+      - ready_for_cleanup: Settings that need cleanup action (includes all stages - the delegate provides appropriate instructions for each)
+
+      For each setting:
+      1. If the setting has an Open github PR, add it to the already_underway list, and skip it.
+      2. If there are no open PRs for the setting, determine the next steps towards cleaning up the setting using the \`setting_cleanup_readiness\` delegate agent (pass the settingName as input). Add the setting to the ready_for_cleanup list with:
+        - The `stage` from the delegate response
+        - The `nextStepInstructions` from the delegate response (this includes appropriate action for all stages, including extending notifyAfter for CONFIGURATION_ACTIVE settings)
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    outputs:
+      alreadyUnderway:
+        type: array
+        description: Settings that already have cleanup in progress (have open PRs)
+      readyForCleanup:
+        type: array
+        description: Settings ready for cleanup with their cleanup instructions (includes all stages)
+
+  create_github_issues:
+    depends_on: [determine_cleanup_readiness]
+    when: determine_cleanup_readiness.readyForCleanup | length > 0
+    description: Create GitHub issues for Samurai to execute cleanup
+    prompt: |
+      From the ready_for_cleanup list from the previous operation:
+      {{ determine_cleanup_readiness.readyForCleanup }}
+
+      Select at most {{ cleanupCount }} {% if cleanupCount == 1 %}setting{% else %}settings{% endif %} eligible for cleanup, and take appropriate action.
+
+      For each setting we will clean up (at most {{ cleanupCount }} settings),
+      1. Determine the appropriate repository to route the setting cleanup steps to.
+      2. Create a GitHub issue for samurai to action the next steps using the create_github_issue_for_agent tool.
+         - Ensure the GitHub issue description contains a reference to the Jira issue key
+         - Ensure the GitHub issue description contains the next steps for cleanup as provided by the \`setting_cleanup_readiness\` delegate agent
+         - Each repo has a sub-agent called \`setting_cleanup\` that can be used to execute the cleanup steps. Therefore, the GitHub issue description should contain the name of the sub-agent to be used to execute the cleanup steps.
+         - Set \`assigneeEmail\` to pr-bot@faire.com
+         - Use the who_is tool to find the setting's author. If the setting's author is active (active = true), add the setting's author as one of the extra_assignees.
+         - If the setting's author is not active, use the who_is tool to find active members of the pod that owns the setting. Then find an active member with the same \`area\` as the repository for which the Github issue is created. Add the member as one of the extra_assignees.
+         - If you cannot find an active member belong to the same pod, find an active member belonging to the same pillar. Add the member as one of the extra_assignees.
+      3. Use comment_on_jira_issue to comment on the Jira issue.
+         - Indicate that a GitHub issue was opened for automated cleanup
+         - Include a link to the GitHub issue that was created
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    enabled_mcps:
+      - settings:query_setting_metadata
+      - dev-portal:who_is
+      - github-remote:create_github_issue_for_agent
+      - jira:comment_on_jira_issue
+    outputs:
+      createdIssues:
+        type: array
+        description: List of created GitHub issues with URLs and setting names
+
+  summarize_results:
+    depends_on:
+      - determine_cleanup_readiness
+      - create_github_issues?
+    description: Summarize the triage results
+    prompt: |
+      Create a succinct summary of the triage results.
+
+      **Initiated for Cleanup:**
+      {{ create_github_issues.createdIssues | default([]) }}
+
+      **Ready for Cleanup (not initiated):**
+      {{ determine_cleanup_readiness.readyForCleanup }}
+
+      **Already Underway:**
+      {{ determine_cleanup_readiness.alreadyUnderway }}
+
+      Format the summary with:
+      - First list the names of any settings that were initiated for cleanup (with GitHub issue links and stage)
+      - Then, list the names of any settings ready for cleanup that were NOT initiated (with stage)
+      - Then, list the names of any settings that were already underway for cleanup (with open PR links)
+
+      Include Jira issue keys, stages, and GitHub links (both issues and open PRs) for each setting.
+    outputs:
+      summary:
+        type: string
+        description: Formatted summary of triage results
+      initiatedCount:
+        type: integer
+        description: Number of settings initiated for cleanup
+      readyCount:
+        type: integer
+        description: Number of settings ready but not initiated
+      underwayCount:
+        type: integer
+        description: Number of settings already underway

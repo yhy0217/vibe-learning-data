@@ -1,0 +1,111 @@
+# Skill Lint Rules
+#
+# These rules enforce content quality standards for Agent Skills.
+# Severity levels:
+#   - error: Blocks PR from merging
+#   - warning: Shows warning but doesn't block
+
+rules:
+  # Body content rules
+  - id: body-not-empty
+    description: SKILL.md body should have meaningful content
+    severity: error
+    check: body_min_length
+    params:
+      min_length: 50
+
+  - id: body-not-too-long
+    description: SKILL.md body must not exceed 500 lines (Claude's recommended skill length limit)
+    severity: error
+    check: body_max_lines
+    params:
+      max_lines: 500
+
+  # Description rules
+  - id: description-not-empty
+    description: Description field should not be empty
+    severity: error
+    check: description_min_length
+    params:
+      min_length: 10
+
+  # Link validation
+  # Note: Only internal (relative) links are validated.
+  # External URLs are NOT checked (most require auth).
+  - id: internal-links
+    description: Internal links (relative paths) must point to existing files
+    severity: error
+    check: internal_links
+    params: {}
+
+  # Directory naming
+  - id: directory-name-matches
+    description: Skill directory name must match the 'name' field in frontmatter (prevents nested paths like ai/mode-dashboard instead of ai-mode-dashboard)
+    severity: error
+    check: directory_name_matches
+    params: {}
+
+  # Metadata requirements
+  - id: metadata-product-area-required
+    description: Skills must specify a product area in metadata.product_area (free-form string for internal ownership)
+    severity: error
+    check: metadata_product_area
+    params: {}
+    # Note: product_area values are NOT validated against the backend ProductArea enum.
+    # This is consistent with how .productarea.yml files work across the codebase.
+
+  # Skill identity and versioning
+  - id: metadata-id-required
+    description: Skills must have a stable UUID in metadata.id for event attribution and catalog joins
+    severity: error
+    check: metadata_skill_id
+    params: {}
+
+  - id: metadata-version-required
+    description: Skills must have a version integer in metadata.version (start at 1, increment on meaningful changes)
+    severity: error
+    check: metadata_skill_version
+    params: {}
+
+  # Faire Review settings
+  - id: subject-reviewer-block-shape
+    description: metadata.subject-reviewer must be a mapping of known Faire Review fields with the expected value types
+    severity: error
+    check: subject_reviewer_block_shape
+    params: {}
+
+  - id: subject-reviewer-required-fields
+    description: A metadata.subject-reviewer block needs a short subject, and a review_owner_group GitHub team when its rubric allows expert-review findings
+    severity: error
+    check: subject_reviewer_required_fields
+    params:
+      max_subject_words: 3
+      max_subject_chars: 30
+
+  - id: no-legacy-review-fields
+    description: Faire Review fields (always_review, file_review_triggers, include_summary, ...) belong under metadata.subject-reviewer, not at the top level (hidden and use_in_faire_review stay top-level only)
+    # Warning until every calling repo has its own allowlist of existing skills;
+    # then flip to error.
+    severity: warning
+    check: no_legacy_review_fields
+    params:
+      # Relative to the root of the repo that holds the skill. Lists skills that
+      # predate metadata.subject-reviewer, one name per line. Kept under .agents/
+      # because calling repos sparse-check-out only .agents/ in CI.
+      allowlist: .agents/legacy-review-fields.txt
+
+  # Eval artifact hygiene
+  - id: no-eval-artifacts
+    description: evals/evals.json must not be committed — delete it after converting to a promptfoo test suite
+    severity: error
+    check: no_eval_artifacts
+    params: {}
+
+  # Directory structure rules
+  - id: flat-skills-structure
+    description: Skills inside a skills/ folder must be direct children (no nesting allowed)
+    severity: error
+    check: flat_skills_structure
+    params: {}
+    # Skills must live exactly one level deep under their parent skills/ directory.
+    # e.g. skills/my-skill/SKILL.md is valid; skills/category/my-skill/SKILL.md is not.

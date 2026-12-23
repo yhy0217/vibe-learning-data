@@ -1,0 +1,57 @@
+# E2E-ops Eval Script Tests
+#
+# Runs the e2e-ops pytest suite — the Samurai regression-eval scripts
+# (compare_run_outcome / summarize_run_outcome / capture_test_cases) plus the
+# rest of e2e-ops/scripts. Deterministic and offline: no network, credentials,
+# or model. Nothing in shared-eng CI runs these today, so a change could break
+# the comparator or the outcome contract unnoticed; this gates that.
+#
+# The paths filter scopes this to faire-agentic-workflows/e2e-ops changes.
+
+name: Test E2E-ops Eval Scripts
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - faire-agentic-workflows/e2e-ops/**
+      - .github/workflows/test-e2e-ops-eval.yml
+    types: [opened, synchronize, ready_for_review]
+
+  push:
+    branches: [main]
+    paths:
+      - faire-agentic-workflows/e2e-ops/**
+      - .github/workflows/test-e2e-ops-eval.yml
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test E2E-ops Eval Scripts
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.13"
+
+      - name: Install dependencies
+        working-directory: faire-agentic-workflows
+        run: uv sync
+
+      - name: Run tests
+        working-directory: faire-agentic-workflows
+        run: uv run pytest e2e-ops/scripts/tests/ -q

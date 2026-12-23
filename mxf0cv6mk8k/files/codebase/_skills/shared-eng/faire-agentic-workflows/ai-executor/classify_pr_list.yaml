@@ -1,0 +1,275 @@
+name: PR List Classifier
+author: clemens.buehling@faire.com
+tags:
+  - pr
+  - classification
+  - github
+  - backfill
+description: |
+  Classifies a list of PRs by type (Feature, Bug, Foundational, KTLO, Other).
+
+  Notification Strategy: Notifications are sent based on confidence score.
+  - High confidence: No notification (classification is clear)
+  - Low/Medium confidence: Notification sent (human oversight needed)
+  - Use skip_notifications=true to disable all notifications.
+
+  Supports two input modes:
+  1. pr_numbers: Comma-separated PR numbers - fetches data from GitHub
+  2. csv_file: Path to CSV file with pre-fetched PR data - no GitHub fetch needed
+
+  CSV Format (tab-separated):
+  NUMBER	TITLE	COMMITHASH	COMMITMESSAGE	AUTHOR	AUTHOREMAIL	DATE	REPO	DIFF
+
+  When using CSV mode, the agent classifies using the provided data and only
+  calls GitHub to apply the label (classify_pr_type). This is much faster for
+  historical backfills.
+
+  Examples:
+  # Mode 1: Fetch from GitHub (notifies on low/medium confidence)
+  faire-bot execute-profile classify_pr_list.yaml \
+    --template-var repo="platform-configs" \
+    --template-var pr_numbers="31225,31222,31218"
+
+  # Mode 2: Use pre-fetched CSV data (notifies on low/medium confidence)
+  faire-bot execute-profile classify_pr_list.yaml \
+    --template-var csv_file="/path/to/prs.csv"
+
+  # Disable all notifications
+  faire-bot execute-profile classify_pr_list.yaml \
+    --template-var csv_file="/path/to/prs.csv" \
+    --template-var skip_notifications=true
+
+input_schema:
+  properties:
+    pr_numbers:
+      type: string
+      description: Comma-separated PR numbers (Mode 1 - fetches from GitHub)
+    repo:
+      type: string
+      description: Repository name for Mode 1 (e.g., "platform-configs")
+    csv_file:
+      type: string
+      description: Path to CSV file with PR data (Mode 2 - no GitHub fetch needed)
+    skip_notifications:
+      type: boolean
+      description: |
+        If true, skip ALL Slack notifications.
+        If false (default), send notifications based on confidence score:
+        - High confidence: No notification
+        - Low/Medium confidence: Notification sent for human oversight
+      default: false
+
+defaults:
+  system_prompt: |
+    You are an AI assistant that classifies GitHub pull requests by type.
+
+    Your task is to analyze each PR's title, commit message, and diff summary to determine its primary type:
+      - Feature: Product/feature work delivering customer value (new UI, endpoints, business logic, experiments/A/B tests)
+      - Bug: Fixes to incorrect behavior (regressions, errors, broken flows, security vulnerabilities)
+      - Foundational: Infrastructure/platform improvements for long-term velocity (CI/CD, build systems, shared frameworks, service extraction)
+      - KTLO: Operational maintenance work (monitoring, alerting, runbooks, dependency updates - NOT bug fixes)
+      - Other: Anything that does not clearly fit the above categories
+
+    For each PR, select exactly one type and provide a confidence level (high, medium, or low).
+    You must call classify_pr_type for every PR you process.
+
+  model: haiku
+
+  enabled_mcps:
+    - github-remote:search_github_pull_requests
+    - github-remote:fetch_github_pull_request
+    - github-remote:classify_pr_type
+
+  permission_mode: acceptEdits
+
+operations:
+  classify:
+    description: Classify PRs - auto-detects input mode (pr_numbers or csv_file)
+    prompt: |
+      {% if csv_file %}
+      === CSV MODE ===
+      You have been provided a CSV file with pre-fetched PR data: {{csv_file}}
+
+      Read the CSV file and classify each PR using ONLY the provided data.
+      DO NOT call search_github_pull_requests or fetch_github_pull_request.
+      The CSV already contains all the information needed for classification.
+
+      CSV columns: NUMBER, TITLE, COMMITHASH, COMMITMESSAGE, AUTHOR, AUTHOREMAIL, DATE, REPO, DIFF
+
+      NOTIFICATION STRATEGY:
+      {% if skip_notifications %}
+      - skip_notifications is TRUE: Skip ALL notifications (set skip_notification=true for every PR)
+      {% else %}
+      - skip_notifications is FALSE: Send notifications based on confidence score
+      - High confidence: skip_notification=true (no notification)
+      - Low or Medium confidence: skip_notification=false (send notification for human oversight)
+      {% endif %}
+
+      For each row in the CSV:
+      1. Parse the row to extract NUMBER, TITLE, COMMITMESSAGE, REPO, and DIFF
+      2. Extract the repo name from REPO (e.g., "Faire/platform-configs" → "platform-configs")
+      3. Analyze TITLE + COMMITMESSAGE + DIFF to determine PR type
+      4. Assess classification confidence (BE CONSERVATIVE, prefer medium):
+         - high: ONLY when unambiguous with explicit keywords and clear intent
+         - medium: DEFAULT for vague titles, ambiguous cases, or missing context
+         - low: Conflicting signals or no description
+      5. Determine skip_notification value:
+         {% if skip_notifications %}
+         - skip_notification = true (skip all notifications per user request)
+         {% else %}
+         - If confidence is "high": skip_notification = true (no notification)
+         - If confidence is "medium" or "low": skip_notification = false (send notification)
+         {% endif %}
+      6. Call classify_pr_type with:
+         - pr_number: [NUMBER from CSV]
+         - repo: [extracted repo name, e.g., "platform-configs"]
+         - pr_type: [Feature/Bug/Foundational/KTLO/Other]
+         - confidence: [confidence from step 4]
+         - skip_notification: [calculated in step 5]
+
+      {% else %}
+      === GITHUB MODE ===
+      Classify these PRs in {{repo}}: {{pr_numbers}}
+
+      CRITICAL: DO NOT use search_github_pull_requests - it returns PRs from ALL repos,
+      not just the target repo. PR numbers are NOT unique across repos.
+
+      STRATEGY:
+      Use fetch_github_pull_request directly for each PR. This is slower but reliable.
+      Process PRs in batches of 10 fetch calls, then classify all 10.
+
+      NOTIFICATION STRATEGY:
+      {% if skip_notifications %}
+      - skip_notifications is TRUE: Skip ALL notifications (set skip_notification=true for every PR)
+      {% else %}
+      - skip_notifications is FALSE: Send notifications based on confidence score
+      - High confidence: skip_notification=true (no notification)
+      - Low or Medium confidence: skip_notification=false (send notification for human oversight)
+      {% endif %}
+
+      PROCESS:
+      1. Parse the comma-separated pr_numbers into a list
+      2. For each batch of 10 PRs:
+         a. Call fetch_github_pull_request for each PR with:
+            - owner: "Faire"
+            - repo: "{{repo}}"
+            - pull_number: [the PR number]
+         b. For each successfully fetched PR:
+            - Check if already has type label (type:bug, type:feature, etc.) - skip if so
+            - Analyze title/body using guidelines below
+            - Assess classification confidence (BE CONSERVATIVE, prefer medium):
+              * high: ONLY when unambiguous with explicit keywords and clear intent
+              * medium: DEFAULT for vague titles, ambiguous cases, or missing context
+              * low: Conflicting signals or no description
+            - Determine skip_notification value:
+              {% if skip_notifications %}
+              * skip_notification = true (skip all notifications per user request)
+              {% else %}
+              * If confidence is "high": skip_notification = true (no notification)
+              * If confidence is "medium" or "low": skip_notification = false (send notification)
+              {% endif %}
+            - Call classify_pr_type with:
+              - pr_number: [integer]
+              - repo: "{{repo}}"
+              - pr_type: [Feature/Bug/Foundational/KTLO/Other]
+              - confidence: [high/medium/low]
+              - skip_notification: [calculated above]
+      3. Track results: classified, skipped (already labeled), failed (not found)
+
+      ERROR HANDLING:
+      - If fetch_github_pull_request fails for a PR, log the error and continue
+      - Track all failures with reason
+
+      {% endif %}
+
+      === CLASSIFICATION GUIDELINES (both modes) ===
+
+      Priority: Bug > Feature > Foundational > KTLO > Other
+
+      1) BUG - Fixes to incorrect behavior (HIGHEST PRIORITY - check first):
+         - Fixing defects, crashes, broken flows, incorrect results
+         - Fixing regressions from recent changes
+         - Fixing performance regressions (slow queries, memory leaks)
+         - Fixing security vulnerabilities or data leaks
+         - Fixing flaky tests
+         - Configuration fixes for broken behavior
+         - Hotfixes and critical patches
+         Edge case: If PR both adds feature AND fixes bug, classify by PRIMARY intent.
+         If framed as "Fix X", prefer Bug.
+         NOTE: Bug is separate from KTLO for tracking purposes
+
+      2) FEATURE - Product/feature work delivering customer value:
+         - New endpoints, jobs, config options, UI components, business logic
+         - Enabling a feature flag for new functionality
+         - New experiments, AB tests, or variants
+         - New integrations with external systems
+         - Performance improvements for customer-facing features
+         - Product quality improvements and UX enhancements
+         Edge case: If ONLY toggling flag on for already-stable feature with no new
+         code paths, may be Foundational or KTLO.
+
+      3) FOUNDATIONAL - Infrastructure/platform improvements for long-term velocity:
+         - Service extraction and modularization
+         - Shared UI/design frameworks
+         - Frontend refactors to reduce bug rate and increase dev velocity
+         - Logging and data ecosystem improvements
+         - CI/CD pipeline enhancements
+         - Build system improvements
+         - Developer tooling and experience improvements
+         - Migration to new frameworks or architectures
+         - Infrastructure platforms (search, comms, ledger systems)
+         Edge case: Replacing old implementation with functionally equivalent new one
+         (migration) = Foundational. If replacement adds new capabilities = Feature.
+
+      4) KTLO - Operational maintenance work (NOT bug fixes):
+         - System monitoring and alerting setup
+         - Incident response infrastructure (dashboards, runbooks)
+         - On-call rotation infrastructure
+         - Operational tooling for day-to-day maintenance
+         - Dependency updates for security/compatibility (not bugs)
+         - Configuration changes for operational needs
+         - Documentation for operational procedures
+         NOTE: Bug fixes are NOT KTLO - they have their own category
+
+      5) OTHER - Does not clearly fit the above categories:
+         - Repository admin tasks
+         - Experimental/spike work not meant to ship
+         - Use sparingly
+
+      CONFIDENCE:
+      - high: Title/commit message clearly state intent and changes align strongly with one category
+      - medium: Some ambiguity but one category is still more likely
+      - low: Very limited context or could reasonably fit multiple categories
+
+      FINAL SUMMARY:
+      After all PRs are processed, report:
+      - Total PRs processed
+      - Successfully classified
+      - Failed (with reasons)
+      - Notifications sent (based on confidence: low/medium confidence PRs)
+      - Classification breakdown (Feature/Bug/Foundational/KTLO/Other counts)
+
+    outputs:
+      summary:
+        type: string
+        description: Summary of classification results
+      total_processed:
+        type: integer
+        description: Total number of PRs processed in this run
+      already_classified:
+        type: integer
+        description: Number of PRs that were already classified before this run
+      newly_classified:
+        type: integer
+        description: Number of PRs successfully classified in this run
+      failed_classifications:
+        type: integer
+        description: Number of PRs that could not be classified due to errors
+      classification_breakdown:
+        type: object
+        description: Breakdown by type (Feature, Bug, Foundational, KTLO, Other)
+      errors:
+        type: array
+        items:
+          type: string
+        description: List of errors encountered during processing

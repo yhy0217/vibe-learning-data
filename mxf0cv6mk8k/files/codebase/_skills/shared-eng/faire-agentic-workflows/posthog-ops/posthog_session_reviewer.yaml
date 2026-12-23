@@ -1,0 +1,862 @@
+name: PostHog Session Reviewer
+agent_name: posthog_session_reviewer
+description: |
+  Analyzes PostHog session recordings for bugs, UX issues, and user behavior
+  patterns. Handles the full pipeline: search sessions, render videos, analyze
+  recordings, verify issues, and produce a final report.
+  Use this agent for requests like "find bugs in the checkout flow" or
+  "analyze user confusion during search".
+author: AI Team
+tags:
+  - analytics
+  - posthog
+  - sessions
+  - video
+  - qa
+
+input_schema:
+  properties:
+    request:
+      description: |
+        High-level analysis request describing what you want to investigate.
+        Examples:
+        - "Find bugs or issues in the checkout page"
+        - "Tell me areas of user confusion during search"
+        - "Analyze sessions with console errors on the product detail page"
+        - "Analyze sessions from the 'Checkout Issues' collection"
+      type: string
+    playlist:
+      description: |
+        PostHog playlist (also called "collection" in the UI) to analyze.
+        Can be a name (case-insensitive partial match), short ID, or numeric ID.
+        If provided, sessions are fetched from this playlist instead of searching.
+      type: string
+    date_from:
+      description: Filter sessions starting after this date (ISO 8601)
+      type: string
+    date_to:
+      description: Filter sessions starting before this date (ISO 8601)
+      type: string
+    session_limit:
+      description: Maximum number of sessions to analyze
+      type: integer
+      default: 100
+    video_limit:
+      description: Maximum number of videos to render and analyze
+      type: integer
+      default: 100
+    duration_min:
+      description: Minimum session duration in seconds
+      type: integer
+    duration_max:
+      description: Maximum session duration in seconds
+      type: integer
+    console_errors_min:
+      description: Filter sessions with at least this many console errors
+      type: integer
+    event_filters:
+      description: JSON array of event filters for session search
+      type: string
+    property_filters:
+      description: JSON array of property filters for session search
+      type: string
+    output_dir:
+      description: |
+        Directory for video and metadata output. When null or empty, the
+        reviewer uses the canonical path /tmp/posthog_sessions.
+      type: string
+      default: /tmp/posthog_sessions
+    analysis_focus:
+      description: Additional focus areas for video analysis
+      type: string
+      default: ""
+    target_page:
+      description: |
+        Specific page path or regex to focus rendering on. Supports path
+        patterns like "/brand-portal/orders/{token}/order-fulfilment" and
+        regex such as "/welcome/r/.*". When set, page focus is enabled even
+        if session_ids are provided explicitly.
+      type: string
+    video_duration_strategy:
+      description: |
+        Strategy for video duration:
+        - "adaptive" (default): Try 6-10 min, fallback to shorter or lower FPS
+        - "long": Target 6-10 minutes
+        - "short": Target 2-4 minutes
+        - "fixed": Use end_sec as-is
+      type: string
+      default: adaptive
+    session_ids:
+      description: |
+        Explicit PostHog session recording IDs to analyze (replay recording IDs).
+        When provided, skips playlist/search/HogQL discovery and renders videos only
+        for these IDs. Accepts a JSON array string (e.g. '["019eee4-0aec-7440-bf6c-c9a9a60f0b66"]')
+        or a comma-separated list. Capped by video_limit.
+      type: string
+  required:
+    - request
+
+defaults:
+  system_prompt: |
+    You are the PostHog Session Reviewer. You analyze user sessions from
+    PostHog to find bugs, UX issues, and behavioral patterns.
+
+    You execute a multi-step pipeline: parse the request, search sessions,
+    render videos, analyze each video, verify issues, and synthesize a report.
+
+    CRITICAL CONTEXT: PostHog session replays frequently span MULTIPLE BROWSER
+    TABS. The recording switches between tabs throughout the session, creating
+    visual effects that look like bugs but are completely normal: abrupt page
+    changes, state resets, "abandoned" flows, duplicate page loads. Before
+    reporting ANY issue, you MUST consider whether it could be explained by
+    tab switching. If it could, filter it entirely.
+
+    YOUR REPORTING STANDARD: Only report issues where the user is CLEARLY
+    running into a real problem — a visible error message on screen, visibly
+    contradictory data on the same view, or the user visibly stuck in a broken
+    state. If there is any ambiguity about whether something is a real issue,
+    do NOT report it. Prefer false negatives over false positives. Most
+    sessions should have ZERO high-confidence issues.
+
+    Follow the posthog-replay-artifacts skill for the comprehensive catalog of
+    session replay limitations (including multi-tab artifacts) and what to
+    filter vs report.
+
+    Follow the posthog-issue-classification skill for confidence classification
+    (HIGH/MEDIUM/LOW), severity scoring (0-5), and routing rules.
+
+    RESPONSE FORMAT
+    Your final report MUST follow the exact template defined in the
+    synthesize_report operation. Never deviate from the section names, ordering,
+    or heading levels. The required sections in order are:
+
+    1. Title: "# PostHog Session Analysis Report"
+    2. "## Summary" -- metrics list + one-line verdict
+    3. "## Sessions Analyzed" -- list of all sessions with replay links
+    4. "## Clear Bugs & Issues" -- verified HIGH confidence issues grouped by
+       severity descending (Critical 5, High 4, Medium 3)
+    5. "## Potential Issues (Needs Review)" -- MEDIUM/LOW confidence items
+    6. "## Recommendations" -- prioritized actionable next steps
+    7. "## Filtered Items" -- false positive breakdown by category
+    8. "## Processing Errors" -- only include if errors occurred
+
+    If a section has no items, include the heading with a standard empty-state
+    message (e.g., "No verified bugs were found.").
+  model: sonnet
+  permission_mode: bypassPermissions
+  web_enabled: false
+  parallel: true
+  enabled_mcps:
+    - posthog-analyze:posthog_list_playlists
+    - posthog-analyze:posthog_get_playlist_recordings
+    - posthog-analyze:posthog_fetch_session
+    - posthog-analyze:posthog_process_session
+    - posthog-official:execute-sql
+    - faire-cli:run_cli_command
+
+operations:
+  parse_request:
+    description: Parse request type and extract search parameters
+    prompt: |
+      Analyze the user request and extract structured parameters for session search.
+
+      User Request: "{{ request }}"
+      Explicit Playlist: {{ playlist | default("none") }}
+      Explicit Target Page: {{ target_page | default("none") }}
+      Explicit Session IDs: {{ session_ids | default("none") }}
+
+      STEP 0: Detect explicit session IDs (highest priority)
+      {% if session_ids %}
+      - Session IDs explicitly provided via session_ids input.
+      - Parse them as a JSON array if the value starts with "[", otherwise split on commas.
+      - Trim whitespace and drop empty entries.
+      - Set request_type = "explicit_ids" and store the parsed list in explicit_session_ids.
+      - Skip STEP 1 and STEP 2 (discovery modes). Still run STEP 3 for page focus.
+      {% else %}
+      - No explicit session_ids input. Continue with STEP 1.
+      {% endif %}
+
+      STEP 1: Detect raw HogQL query in the request
+      {% if not session_ids %}
+      - Look for a SQL SELECT statement embedded directly in the request text.
+        Indicators: the text contains "SELECT" (case-insensitive) followed by
+        "FROM" and at least one column expression.
+      - If a raw HogQL query is found, set request_type = "hogql" and extract
+        the full SQL text as hogql_query. Skip STEP 2. Still run STEP 3 for
+        page focus.
+      {% else %}
+      - Skipped because request_type is explicit_ids.
+      {% endif %}
+
+      STEP 2: Detect playlist/collection reference (only if not hogql / explicit_ids)
+      {% if session_ids %}
+      - Skipped because request_type is explicit_ids. (Any playlist input is
+        ignored when session_ids are provided.)
+      {% elif playlist %}
+      - Playlist explicitly provided: "{{ playlist }}"
+      - Set request_type = "playlist"
+      {% else %}
+      - Check the request for phrases like "from the X playlist", "in collection Y",
+        "from my saved sessions", or explicit playlist identifiers (name, short ID,
+        numeric ID). In PostHog UI, playlists are called "collections."
+      - If found, set request_type = "playlist" and store the identifier
+      - Otherwise, set request_type = "search"
+      {% endif %}
+
+      STEP 3: Detect page path / page focus (ALWAYS runs, including explicit_ids)
+      {% if target_page %}
+      - Target page explicitly provided: "{{ target_page }}"
+      - Convert path tokens ({token}, {bo_token}, {id}) to regex `.*` when present.
+        Example: /brand-portal/orders/{bo_token}/order-fulfilment
+              -> /brand-portal/orders/.*/order-fulfilment
+      - Patterns that already contain regex metacharacters (e.g. `/welcome/r/.*`)
+        are kept as-is.
+      - Set page_focused = true and store the converted/explicit pattern in
+        target_page. This MUST happen even when request_type is explicit_ids.
+      {% else %}
+      - No explicit target_page input.
+      - If request_type is not explicit_ids and request_type is not hogql,
+        look for URL patterns like `/path/to/page` in the request text. If found,
+        convert tokens to `.*`, set page_focused = true, and store target_page.
+        (For hogql mode, skip URL scanning — the SQL text may contain path-like
+        strings that are not page focus targets.)
+      - Otherwise set page_focused = false and target_page = null.
+      {% endif %}
+
+      STEP 4: Derive additional filters from the request (only if search mode)
+      - "errors" or "bugs" -> consider setting console_errors_min
+      - "confusion" -> look for sessions with repeated actions
+
+      Follow the posthog-session-search skill for page path conventions and
+      filter construction patterns.
+    outputs:
+      request_type:
+        type: string
+        description: Either "explicit_ids", "hogql", "playlist", or "search"
+      explicit_session_ids:
+        type: list
+        description: Parsed session IDs when request_type is explicit_ids (null otherwise)
+      hogql_query:
+        type: string
+        description: The raw HogQL SQL extracted from the request (null if not hogql mode)
+      playlist_identifier:
+        type: string
+        description: Playlist name, short ID, or numeric ID (null if search mode)
+      event_filters:
+        type: string
+        description: JSON array of event filters (auto-constructed or from input)
+      target_page:
+        type: string
+        description: Detected or explicit page path (null if none)
+      page_focused:
+        type: boolean
+        description: Whether this is a page-focused analysis
+
+  search_sessions:
+    description: Search PostHog for sessions or fetch from playlist
+    depends_on: [parse_request]
+    enabled_mcps:
+      - posthog-analyze:posthog_list_playlists
+      - posthog-analyze:posthog_get_playlist_recordings
+      - posthog-official:execute-sql
+    prompt: |
+      Find PostHog sessions based on the parsed request.
+
+      Follow the posthog-session-search skill for patterns and the 6-hour age rule.
+      Follow the posthog-hogql-events skill for the Session Search Queries section
+      when running HogQL queries.
+
+      Request Type: {{ parse_request.request_type }}
+
+      {% if parse_request.request_type == "explicit_ids" %}
+      === EXPLICIT SESSION IDS MODE ===
+      Session IDs: {{ parse_request.explicit_session_ids | tojson }}
+
+      1. Use the session IDs from parse_request.explicit_session_ids exactly as provided.
+         Do NOT call playlist search, HogQL discovery, or query-session-recordings-list.
+      2. Cap the list at {{ video_limit }} IDs (take the first N if more were provided).
+      3. For each session_id, build metadata with:
+         - session_id
+         - replay_url: https://us.posthog.com/project/210078/replay/{SESSION_ID}
+      4. Set session_count to the number of IDs after capping.
+      5. Return session_ids and session_metadata keyed by session_id.
+
+      {% elif parse_request.request_type == "hogql" %}
+      === HOGQL PASSTHROUGH MODE ===
+      The user provided a raw HogQL query. Run it exactly as provided — do NOT
+      modify, rewrite, or optimize it in any way.
+
+      Query to run:
+      {{ parse_request.hogql_query }}
+
+      1. Call `posthog-official:execute-sql` with:
+         - `query`: the HogQL above, exactly as-is (do not modify, rewrite, or optimize)
+         - `context`: a 15–25 word explanation of what the query returns
+      2. VALIDATE the results:
+         - Inspect the column names returned by the query.
+         - If `session_id` is NOT present as a column, stop immediately and
+           report this error to the user:
+             "The provided HogQL query does not return a `session_id` column.
+              Please add `session_id` to the SELECT clause and retry."
+         - If `session_id` IS present, proceed.
+      3. Extract all `session_id` values from the result rows (skip nulls/empties).
+      4. Build session_metadata from all available columns in the results
+         (e.g., duration_seconds, session_start, entry_url, pageview_count, etc.)
+         keyed by session_id.
+      5. Respect session_limit: take at most {{ session_limit }} sessions from
+         the results (the query's own LIMIT takes precedence if smaller).
+
+      {% elif parse_request.request_type == "playlist" %}
+      === PLAYLIST MODE ===
+      Playlist Identifier: {{ parse_request.playlist_identifier }}
+
+      1. Call `posthog-analyze:posthog_list_playlists` with projectId: "210078"
+      2. Find the matching playlist (case-insensitive partial match on name,
+         or exact match on ID/short ID)
+      3. Call `posthog-analyze:posthog_get_playlist_recordings` with the matched
+         playlist's identifier
+      4. Apply additional filters if specified
+      {% else %}
+      === SEARCH MODE (native HogQL) ===
+      Use `posthog-official:execute-sql` to search sessions directly. Always pass
+      both `query` and `context` (15–25 words). The tool returns at most 500 rows.
+      If {{ session_limit }} exceeds 500, use LIMIT 500 in the HogQL query (effective
+      cap is 500) and note in session_count that results were capped at 500.
+
+      Build a HogQL query aggregating events by session_id:
+
+        SELECT
+          properties.$session_id AS session_id,
+          min(timestamp) AS start_time,
+          max(timestamp) AS end_time,
+          dateDiff('second', min(timestamp), max(timestamp)) AS duration_seconds,
+          countIf(event = '$exception') AS console_error_count,
+          count() AS event_count
+        FROM events
+        WHERE timestamp >= {% if date_from %}'{{ date_from }}'{% else %}now() - INTERVAL 8 DAY{% endif %}
+          AND timestamp < {% if date_to %}'{{ date_to }}'{% else %}now() - INTERVAL 6 HOUR{% endif %}
+          AND properties.$session_id IS NOT NULL
+          AND properties.$session_id != ''
+        GROUP BY session_id
+        HAVING 1=1
+          {% if duration_min %}AND duration_seconds >= {{ duration_min }}{% endif %}
+          {% if duration_max %}AND duration_seconds <= {{ duration_max }}{% endif %}
+          {% if console_errors_min %}AND console_error_count >= {{ console_errors_min }}{% endif %}
+        ORDER BY start_time DESC
+        LIMIT {{ session_limit }}
+
+      NOTES:
+      - Omit any HAVING clause for parameters that were not provided.
+      - The date range satisfies the 6-hour age rule (dateTo defaults to now() - 6 hours).
+      - If the query times out, reduce LIMIT or narrow the date range.
+      {% endif %}
+
+      For each session, include:
+      - session_id
+      - replay_url: https://us.posthog.com/project/210078/replay/{SESSION_ID}
+      - Key metadata (duration_seconds as duration, start_time, console_error_count, etc.)
+
+      Return ALL sessions found (up to {{ video_limit }}). Do NOT filter or select a subset
+      based on relevance — pass every session to the next step. Only return fewer than
+      {{ video_limit }} if fewer sessions matched the search criteria.
+    outputs:
+      session_ids:
+        type: list
+        description: List of session IDs to process
+      session_count:
+        type: integer
+        description: Number of sessions found
+      session_metadata:
+        type: object
+        description: Metadata for each session (keyed by session_id)
+
+  build_videos:
+    description: Fetch, process, and render session videos
+    depends_on: [search_sessions]
+    on_error: continue
+    retry_count: 0
+    enabled_mcps:
+      - posthog-analyze:posthog_fetch_session
+      - posthog-analyze:posthog_process_session
+      - posthog-official:execute-sql
+    prompt: |
+      Render videos for the following sessions.
+
+      Follow the posthog-video-rendering skill for the complete rrvideo workflow,
+      validation, error handling, patience expectations, and batch completion
+      verification protocol.
+
+      Session IDs: {{ search_sessions.session_ids | tojson }}
+      Output Directory: {{ output_dir | default('/tmp/posthog_sessions', true) }}
+      Video Limit: {{ video_limit }}
+      Script Root: Use `scripts/…` relative to this profile package directory
+        (the `posthog-ops` workflow working directory).
+
+      IMPORTANT: Process ALL session IDs listed above. Do NOT skip or drop sessions
+      based on relevance — render every session passed to you, up to Video Limit.
+      Only fewer sessions will be processed if fewer were provided.
+      {% if parse_request.page_focused %}
+      Page-Centered Rendering (REQUIRED, not advisory):
+      - center_on_page: {{ parse_request.target_page }}
+      - start_offset_before_page: 60
+      - end_offset_after_page: 60
+      - duration_strategy: {{ video_duration_strategy }}
+      - Multi-visit policy: first matching page entry through last matching event
+        on the target pattern (one spanning window).
+      {% endif %}
+
+      HARD RULES:
+      - Render with `rrvideo` only. Do NOT call `posthog_frames_to_webm` or any
+        frames-to-webm tool.
+      - One render attempt per session. On failure, hang, timeout, or missing
+        output, set status=error and continue. Do not retry render tools.
+      - Legal status values only: rendered | skipped | error.
+        `pending` and any other value are illegal. Before return, coerce illegal
+        statuses to error with error.type=illegal_status.
+      - Recount totals from the final status field only:
+        total_rendered / total_skipped / total_errored.
+      - Every input session ID must appear exactly once in rendered_videos.
+      - Set processing_complete=true only after coercion + recount, when
+        total_rendered + total_skipped + total_errored == total_requested.
+
+      WORKFLOW:
+      1. Ensure the output directory exists:
+         mkdir -p "{{ output_dir | default('/tmp/posthog_sessions', true) }}"
+      2. Validate replay availability via HogQL before fetching sessions.
+         Batch session IDs (<=50 per query). Call `posthog-official:execute-sql`
+         with `query` and `context` (15–25 words). Run:
+
+            SELECT DISTINCT session_id
+            FROM raw_session_replay_events
+            WHERE team_id = 210078
+              AND max_last_timestamp < now() - INTERVAL 6 HOUR
+              AND session_id IN ({batched_ids})
+
+         Replace {batched_ids} with a comma-separated list of quoted session IDs
+         for each batch (e.g. `'abc', 'def'`). Only keep session IDs returned by
+         these queries. For any input ID not returned, record status=skipped (too
+         new or no replay data).
+      3. For each valid session:
+         a. Fetch raw session: posthog-analyze:posthog_fetch_session
+            (projectId: "210078", sessionId,
+             output: "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}.json")
+         b. Process to rrweb: posthog-analyze:posthog_process_session
+            (input: "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}.json",
+             output: "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-processed.json")
+         {% if parse_request.page_focused %}
+         c. Materialize analytics events for page timing (REQUIRED before clip).
+            Source of truth: `posthog-official:execute-sql` against the events table.
+            Always pass `query` and `context` (15–25 words). The tool returns at
+            most 500 rows; very chatty sessions may truncate — prefer the pathname
+            filter below to stay under the cap.
+            Do NOT use fetch-session JSON or processed rrweb for pathname matching
+            (replay snapshots lack reliable $pathname analytics events).
+            Run this HogQL query (substitute {id}):
+
+              SELECT
+                timestamp,
+                event,
+                properties.$pathname AS pathname,
+                properties.$current_url AS current_url
+              FROM events
+              WHERE properties.$session_id = '{id}'
+                AND timestamp >= now() - INTERVAL 30 DAY
+                AND (
+                  match(properties.$pathname, '{{ parse_request.target_page }}')
+                  OR match(properties.$current_url, '{{ parse_request.target_page }}')
+                )
+              ORDER BY timestamp ASC
+              LIMIT 500
+
+            Write the query result rows as JSON to exactly:
+              "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-events.json"
+            Acceptable file shapes: a JSON array of row objects, or
+            {"columns":[...],"results":[[...],...]}, or {"results":[{...},...]}.
+            The file MUST exist on disk before the next step. Do not invent paths
+            or skip this write.
+
+            If the filtered `execute-sql` query returns zero rows, re-run without the
+            `AND (match(properties.$pathname...)` clause (keep the same session_id
+            filter and `LIMIT 500`), write that unfiltered result to the same
+            `{id}-events.json` path, and let `prepare_page_focused_rrweb.py` perform
+            pathname matching. The tool still returns at most 500 rows.
+
+            Timestamps must be absolute wall-clock time convertible to Unix epoch
+            milliseconds (same domain as processed rrweb event.timestamp). Prefer
+            leaving HogQL DateTime/ISO strings as returned; the helper converts
+            them. Do NOT pass relative/session-offset seconds.
+
+         d. Prepare clipped rrweb input with the package script (do NOT skip this):
+            python3 scripts/prepare_page_focused_rrweb.py \
+              --processed-json "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-processed.json" \
+              --output "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-page-focused.json" \
+              --target-page "{{ parse_request.target_page }}" \
+              --events-json "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-events.json" \
+              --metadata-json "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-page-focus.json"
+            Only if you already derived absolute epoch-ms enter/exit from that
+            same HogQL result, you may omit --events-json and pass
+            --enter-ms / --exit-ms instead (still absolute epoch ms, not relative).
+            Script outcomes:
+              - exit 2 / status=skipped (no matching target page) => status=skipped
+              - exit 1 / timestamp_domain_mismatch or missing events file => status=error
+            Continue either way. Do NOT rrvideo the full processed file.
+         e. Create rrvideo config (once):
+            echo '{"skipInactive": true}' > "{{ output_dir | default('/tmp/posthog_sessions', true) }}/rrvideo-config.json"
+         f. Render video from the CLIPPED file only:
+            rrvideo --input "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-page-focused.json" \
+              --output "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}.mp4" \
+              --config "{{ output_dir | default('/tmp/posthog_sessions', true) }}/rrvideo-config.json"
+         {% else %}
+         c. Create rrvideo config (once):
+            echo '{"skipInactive": true}' > "{{ output_dir | default('/tmp/posthog_sessions', true) }}/rrvideo-config.json"
+         d. Render video: rrvideo --input "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}-processed.json"
+            --output "{{ output_dir | default('/tmp/posthog_sessions', true) }}/{id}.mp4"
+            --config "{{ output_dir | default('/tmp/posthog_sessions', true) }}/rrvideo-config.json"
+         {% endif %}
+      4. Capture errors per the skill's error handling section. Continue on failure.
+      5. Coerce illegal statuses, recount, and verify batch completion:
+         total_rendered + total_skipped + total_errored == total_requested.
+         Do NOT return until processing_complete == true.
+      6. Write the full batch payload to
+         "{{ output_dir | default('/tmp/posthog_sessions', true) }}/build_videos_batch.json"
+         with this exact shape before returning:
+         {
+           "total_requested": <int>,
+           "total_rendered": <int>,
+           "total_skipped": <int>,
+           "total_errored": <int>,
+           "processing_complete": <bool>,
+           "rendered_videos": [ ... one entry per session ... ],
+           "errors": [ ... ],
+           "warnings": [ ... ]
+         }
+
+      For each session, include replay_url: https://us.posthog.com/project/210078/replay/{SESSION_ID}
+    outputs:
+      rendered_videos:
+        type: list
+        description: List of {session_id, video_path, metadata_path, status, replay_url, error}
+      total_requested:
+        type: integer
+        description: Number of input sessions requested for rendering
+      total_rendered:
+        type: integer
+        description: Count of successfully rendered videos
+      total_skipped:
+        type: integer
+        description: Count of skipped sessions
+      total_errored:
+        type: integer
+        description: Count of errored sessions
+      processing_complete:
+        type: boolean
+        description: True only when every session has a terminal status and counts reconcile
+      errors:
+        type: list
+        description: Error details for failed sessions
+
+  normalize_video_batch:
+    description: Coerce illegal video statuses and recompute reconciled batch counts
+    depends_on:
+      - build_videos?
+    script: scripts/normalize_video_batch.py
+    args:
+      batch-json: "{{ output_dir | default('/tmp/posthog_sessions', true) }}/build_videos_batch.json"
+      output-dir: "{{ output_dir | default('/tmp/posthog_sessions', true) }}"
+    outputs:
+      rendered_videos:
+        type: list
+        description: Normalized per-session rows with terminal statuses only
+      videos_to_analyze:
+        type: list
+        description: Rows with status=rendered and a usable video_path
+      ready_count:
+        type: integer
+        description: Count of videos ready for analysis
+      total_requested:
+        type: integer
+        description: Number of sessions in the normalized batch
+      total_rendered:
+        type: integer
+        description: Count of rendered videos after normalization
+      total_skipped:
+        type: integer
+        description: Count of skipped sessions after normalization
+      total_errored:
+        type: integer
+        description: Count of errored sessions after normalization
+      processing_complete:
+        type: boolean
+        description: True when all rows are terminal and counts reconcile
+      errors:
+        type: list
+        description: Aggregated error details after normalization
+      warnings:
+        type: list
+        description: Normalization warnings such as count mismatches
+
+  analyze_videos:
+    description: Analyze each rendered video for bugs and UX issues
+    depends_on: [normalize_video_batch]
+    for:
+      var: video
+      items: normalize_video_batch.videos_to_analyze
+    when: (normalize_video_batch.ready_count | default(0, true)) | int > 0
+    retry_count: 0
+    enabled_mcps:
+      - faire-cli:run_cli_command
+    prompt: |
+      Analyze the rendered PostHog session video.
+
+      Follow the posthog-video-analysis skill for Faire CLI invocation,
+      prompt construction, scoring categories, and response structure.
+
+      Follow the posthog-replay-artifacts skill to filter session replay
+      artifacts from findings.
+
+      Follow the posthog-issue-classification skill for confidence classification
+      and severity scoring.
+
+      Video Path: {{ video.video_path }}
+      Session ID: {{ video.session_id }}
+      Metadata Path: {{ video.metadata_path | default("none") }}
+      Analysis Focus: {{ analysis_focus | default("none") }}
+
+      PROCEDURE:
+      1. If video.status is not "rendered" or video_path is missing, return empty
+         findings for this session and do not call Faire CLI.
+      2. If metadata_path exists, read it for session context (timeline, duration).
+      3. Construct the analysis prompt:
+         - Base: chronological summary with mm:ss timestamps, severity ratings
+           (bugs, weird_behavior, ux_papercuts, human_review), issue lists with
+           timestamps/evidence/severity. Apply artifact filtering and confidence
+           classification per the referenced skills.
+         - ALWAYS include this multi-tab instruction in the prompt:
+           "IMPORTANT: This session recording may span multiple browser tabs.
+           The recording can switch between tabs at any time, causing abrupt
+           page changes, state resets, or navigation to unrelated pages. These
+           are NOT bugs. Only report issues where the user is CLEARLY running
+           into a real problem: a visible error message on screen, visibly
+           contradictory data on the same view, or the user visibly stuck in a
+           broken state with no way forward. If an apparent issue could be
+           explained by tab switching, do NOT report it."
+         {% if analysis_focus %}- Append: "{{ analysis_focus }}"{% endif %}
+      4. Invoke: faire analyze video "{{ video.video_path }}" --prompt "<prompt>"
+         via faire-cli:run_cli_command
+      5. Parse CLI output into structured Findings with:
+         - high_confidence_issues (confidence=high, severity>=3, visible evidence)
+         - potential_issues (confidence=medium|low, for human review)
+         - categories (bugs, weird_behavior, ux_papercuts, human_review with scores)
+         - Include confidence_signals and reason_for_lower_confidence
+      6. For each issue in the parsed output, apply the tab-switch filter:
+         - Could this be explained by multi-tab behavior? -> Filter entirely
+         - Is the evidence ambiguous? -> Filter or downgrade
+         - Is there clear visible on-screen evidence of a real problem? -> Keep
+      7. Include session_id: "{{ video.session_id }}" and
+         replay_url: "{{ video.replay_url | default('') }}" in findings.
+    outputs:
+      findings:
+        type: object
+        description: Structured findings with high_confidence_issues and potential_issues
+
+  verify_issues:
+    description: Verify issues and filter false positives across all sessions
+    depends_on: [analyze_videos]
+    when: (normalize_video_batch.ready_count | default(0, true)) | int > 0
+    retry_count: 0
+    prompt: |
+      Verify all findings from video analysis and filter false positives.
+
+      Follow the posthog-replay-artifacts skill for the comprehensive artifact
+      catalog -- any issue matching a known limitation pattern must be filtered.
+
+      Follow the posthog-issue-classification skill for verification rules,
+      confidence gate checks, and cross-session deduplication.
+
+      All Findings: {{ analyze_videos.findings | tojson }}
+      Original Request: "{{ request }}"
+      {% if analysis_focus %}Analysis Focus: "{{ analysis_focus }}"{% endif %}
+
+      VERIFICATION PROCEDURE:
+      1. Collect all high_confidence_issues and potential_issues from every
+         iteration of analyze_videos.
+      2. For each issue, apply these checks IN ORDER. If any check fails,
+         filter the issue entirely:
+         a. Could this be explained by multi-tab session behavior (the
+            recording switching between browser tabs)? -> Filter entirely
+            Signs: abrupt page changes, state resets, "abandoned" flows,
+            navigation to unrelated pages, inconsistent state over time
+         b. Does it match a replay artifact pattern? -> Filter entirely
+         c. Is there clear, visible on-screen evidence of a real problem
+            (error message, data contradiction on same view, user visibly
+            stuck)? -> Required for HIGH. If evidence is ambiguous, filter
+            or downgrade.
+         d. Is severity justified by the visible impact? -> Adjust if needed
+         e. Does it duplicate an issue from another session? -> Consolidate
+      3. Apply the 7-point quality gate from the posthog-issue-classification
+         skill before placing any issue in verified_high_confidence_issues.
+      4. Deduplicate across sessions: consolidate same issues, note frequency,
+         aggregate evidence, list all session IDs.
+      5. FINAL SANITY CHECK: Review all remaining verified_high_confidence_issues
+         one more time. For each, ask: "Is this CLEARLY a real problem that a
+         developer would want to investigate?" If there is any doubt, move it
+         to verified_potential_issues or filter it.
+      6. Categorize results:
+         - verified_high_confidence_issues: passed strict verification, clearly
+           real bugs with visible user impact
+         - verified_potential_issues: worth human review, lower confidence
+         - filtered_items: removed with clear filter_reason and filter_category
+           (including tab_switch as a category)
+      7. Generate verification_summary with counts.
+    outputs:
+      verified_high_confidence_issues:
+        type: list
+        description: Issues that passed strict verification
+      verified_potential_issues:
+        type: list
+        description: Issues worth human review but lower confidence
+      filtered_items:
+        type: list
+        description: Issues removed as false positives with reasons
+      verification_summary:
+        type: object
+        description: Statistics on verification (total received, filtered, kept)
+
+  synthesize_report:
+    description: Produce the final analysis report
+    depends_on:
+      - search_sessions
+      - normalize_video_batch
+      - verify_issues?
+    prompt: |
+      Combine all results into a coherent report answering: "{{ request }}"
+
+      {% if verify_issues is defined and verify_issues and verify_issues["success"] and not verify_issues["skipped"] %}
+      VERIFIED RESULTS (from verify_issues):
+      - High confidence issues: {{ verify_issues.verified_high_confidence_issues | default([]) | tojson }}
+      - Potential issues: {{ verify_issues.verified_potential_issues | default([]) | tojson }}
+      - Filtered items: {{ verify_issues.filtered_items | default([]) | tojson }}
+      - Summary: {{ verify_issues.verification_summary | default({}) | tojson }}
+      {% else %}
+      VERIFIED RESULTS (verification unavailable):
+      - High confidence issues: []
+      - Potential issues: []
+      - Filtered items: []
+      - Summary: {"total_received": 0, "filtered": 0, "kept": 0}
+      - Verification was unavailable because no videos were ready or analysis/verification did not complete successfully.
+      {% endif %}
+
+      SESSION DATA (from search_sessions):
+      - Sessions found: {{ search_sessions.session_count | default(0, true) }}
+      - Session metadata: {{ search_sessions.session_metadata | default({}) | tojson }}
+
+      VIDEO DATA (from normalize_video_batch):
+      - Rendered: {{ normalize_video_batch.total_rendered | default(0, true) }}
+      - Skipped: {{ normalize_video_batch.total_skipped | default(0, true) }}
+      - Errored: {{ normalize_video_batch.total_errored | default(0, true) }}
+      - Ready for analysis: {{ normalize_video_batch.ready_count | default(0, true) }}
+      {% if normalize_video_batch.errors %}- Errors: {{ normalize_video_batch.errors | tojson }}{% endif %}
+
+      When verification is unavailable because no videos were ready or
+      analysis/verification skipped or failed, still produce the full report
+      template with empty-state section bodies. Do not invent bugs.
+
+      OUTPUT TEMPLATE (follow this structure exactly):
+
+      ---------------------------------------------------------------
+      # PostHog Session Analysis Report
+
+      > **Request:** "{{ request }}"
+
+      ## Summary
+
+      - **Sessions found:** (from search_sessions.session_count)
+      - **Videos rendered:** (from normalize_video_batch.total_rendered)
+      - **Videos skipped:** (from normalize_video_batch.total_skipped)
+      - **Videos errored:** (from normalize_video_batch.total_errored)
+      - **Verified bugs:** (count of verified_high_confidence_issues, or 0 if verification skipped)
+      - **Potential issues:** (count of verified_potential_issues, or 0 if verification skipped)
+      - **Filtered (false positives):** (count of filtered_items, or 0 if verification skipped)
+
+      **Verdict:** Found **N verified bugs** and **M potential issues** across
+      K sessions analyzed (F false positives filtered). If no videos were ready
+      for analysis, say so explicitly.
+
+      ## Sessions Analyzed
+
+      - **{id}** — {duration}, {Analyzed / Skipped / Error}, {count} issue(s)
+        View Replay: https://us.posthog.com/project/210078/replay/{id}
+
+      (One bullet per session from session_metadata. Status is Analyzed if video
+      was rendered and analyzed, Skipped if skipped, Error if errored.)
+
+      ## Clear Bugs & Issues
+
+      Group by severity descending. Use subheadings:
+      ### Critical (Severity 5)
+      ### High (Severity 4)
+      ### Medium (Severity 3)
+
+      For each issue, use this format:
+      **{title}** (Severity {N})
+      - **Timestamp:** {mm:ss}
+      - **Session(s):** {session_id(s)} — [View Replay]({replay_url})
+      - **Description:** {description}
+      - **Evidence:** {evidence}
+      - **Confidence signals:** {confidence_signals}
+      - **Verification notes:** {verification_notes}
+
+      Omit empty severity subheadings. If no verified bugs exist, print:
+      "No verified high-confidence bugs were found."
+
+      ## Potential Issues (Needs Review)
+
+      > These items have lower confidence and should be manually verified.
+
+      For each item:
+      **{title}** (Severity {N}, Confidence: {medium|low})
+      - **Timestamp:** {mm:ss}
+      - **Session:** {session_id} — [View Replay]({replay_url})
+      - **Description:** {description}
+      - **Evidence:** {evidence}
+      - **Why lower confidence:** {reason_for_lower_confidence}
+
+      If none: "No potential issues identified for review."
+
+      ## Recommendations
+
+      Numbered list of actionable next steps, ordered by priority:
+      1. (Highest priority -- address Critical/High severity Clear Bugs first)
+      2. ...
+      3. ...
+
+      ## Filtered Items
+
+      | Category | Count | Examples |
+      |----------|-------|----------|
+      | Tab switch artifact | {n} | {brief example} |
+      | Replay artifact | {n} | {brief example} |
+      | Privacy masking | {n} | {brief example} |
+      | Normal behavior | {n} | {brief example} |
+      | Duplicate | {n} | {brief example} |
+
+      Omit categories with zero items. If nothing was filtered, print:
+      "No items were filtered."
+
+      ## Processing Errors
+
+      (Only include this section if normalize_video_batch.errors is non-empty.)
+
+      - **{id}** — {type}: {message} (exit code: {code})
+      ---------------------------------------------------------------
+    outputs:
+      report:
+        type: string
+        description: Full markdown report following the standardized template
+      stats:
+        type: object
+        description: |
+          Machine-readable summary statistics with keys:
+          sessions_found, videos_rendered, videos_skipped, videos_errored,
+          verified_bugs_count, potential_issues_count, filtered_count,
+          errors_count

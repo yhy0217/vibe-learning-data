@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faire.com/sdd/spec-export.schema.json",
+  "title": ".spec-export.json",
+  "description": "Contract for the .spec-export.json manifest that upstream tools produce alongside artifact files. Consumed by the spec-import skill to ingest external artifacts into the SDD pipeline.",
+  "type": "object",
+  "required": ["source", "version", "artifacts"],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Name of the tool that produced this export (e.g. 'sdd-product', 'watson', 'pm-ai-toolkit')."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+$",
+      "description": "Manifest format version (semver major.minor, e.g. '1.0')."
+    },
+    "artifacts": {
+      "type": "object",
+      "description": "Mapping of artifact types to their file and format info. Keys are artifact type names (e.g. 'prd', 'frd').",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(prd|frd|edd|tasks)$": {
+          "$ref": "#/$defs/artifact_entry"
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Optional tool-specific metadata passed through to spec.json import_metadata.",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "artifact_entry": {
+      "type": "object",
+      "required": ["files", "format"],
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "array",
+          "description": "One or more relative file paths (resolved from the manifest's parent directory). Some formats may use multiple source files together to generate one target artifact.",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "format": {
+          "type": "string",
+          "enum": ["sdd-native", "watson-blueprint-v1"],
+          "description": "Artifact format. 'sdd-native' artifacts are copied as-is; 'watson-blueprint-v1' may require reading multiple source files together during normalization (not yet supported)."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "source": "sdd-product",
+      "version": "1.0",
+      "artifacts": {
+        "prd": {
+          "files": ["prd.md"],
+          "format": "sdd-native"
+        }
+      }
+    },
+    {
+      "source": "sdd-product",
+      "version": "1.0",
+      "artifacts": {
+        "prd": {
+          "files": ["prd.md"],
+          "format": "sdd-native"
+        },
+        "frd": {
+          "files": ["frd.md"],
+          "format": "sdd-native"
+        }
+      },
+      "metadata": {
+        "exported_by": "pm-ai-toolkit",
+        "project": "retailer-reorder-reminders"
+      }
+    },
+    {
+      "source": "watson",
+      "version": "1.0",
+      "artifacts": {
+        "frd": {
+          "files": ["overview.md", "entities.md", "flows.md"],
+          "format": "watson-blueprint-v1"
+        }
+      }
+    }
+  ]
+}

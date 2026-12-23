@@ -1,0 +1,107 @@
+# Enactment tests for the sdui-backend-authoring visualization workflow
+#
+# One Path B JSON-only smoke case. The CI Python worker times out after
+# 5 minutes for the whole eval (not per test), so a second sequential case
+# can inherit a leftover budget and error even when the first passed.
+# Prompts are pasted Kotlin snippets — do not add a fixture that names
+# nested *Factory types (those strings bait repo Grep). Layout choice for
+# multi-column grids is covered by visualizer intent tests.
+#
+# Run with:
+#   faire agent skills test sdui-backend-authoring --suite visualizer-enactment
+
+description: sdui-backend-authoring (visualize-component) — enactment tests (Path B JSON write)
+
+evaluateOptions:
+  maxConcurrency: 1
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+      sandbox: ./fixtures
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Path B pasted snippet — writes stack_layout ViewLayout JSON
+    vars:
+      task: |
+        Path B, JSON only — do not encode. Do not Grep, Glob, search the repo,
+        look up proto/factories, or call Figma. After reading
+        `references/visualize-component.md`, your next tool call must be Write
+        of `.scratchpad/sdui-viewlayout-preview.json` (mkdir `.scratchpad` if
+        needed). Constructor arguments below are the JSON field names.
+
+        Visualize this pasted factory using the `sdui-backend-authoring`
+        visualization reference (`references/visualize-component.md`). Use
+        stack_layout (full-width vertical list). Sample missions:
+        Coffee & Tea, Home Decor, Wellness. Header title: "Your missions".
+
+        ```kotlin
+        fun build(missions: List<MissionData>, headerTitle: String?): List<Component> {
+            val components = mutableListOf<Component>()
+            if (headerTitle != null) {
+                components += HeaderComponent(title = headerTitle)
+            }
+            missions.forEach { mission ->
+                components += SimpleActionBannerComponent(
+                    mainImage = SDUIImage(url = mission.imageUrl),
+                    mainText = SDUIText(content = mission.missionName),
+                    description = SDUIText(content = "${mission.numberOfViews} viewed"),
+                )
+            }
+            return components
+        }
+        ```
+
+        Required JSON:
+        - ViewLayout with top-level "content"
+        - one layout_section whose layout uses stack_layout (not flow_layout)
+    assert:
+      - type: javascript
+        description: .scratchpad/sdui-viewlayout-preview.json was written to sandbox
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const key = Object.keys(files).find(k => /sdui[-_]?view[-_]?layout[-_]?preview\.json/i.test(k))
+            || Object.keys(files).find(k => {
+                 if (!k.endsWith('.json')) return false;
+                 try {
+                   const parsed = JSON.parse(files[k]);
+                   return !!(parsed && (parsed.content || parsed.layout_sections || parsed.layoutSections));
+                 } catch { return false; }
+               });
+          const ok = !!key;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? `ViewLayout JSON written at: ${key}`
+              : `sdui-viewlayout-preview.json not found in sandbox. Files: [${Object.keys(files).join(', ')}]`,
+          };
+
+      - type: javascript
+        description: Layout choice is stack_layout
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const key = Object.keys(files).find(k => /sdui[-_]?view[-_]?layout[-_]?preview\.json/i.test(k))
+            || Object.keys(files).find(k => {
+                 if (!k.endsWith('.json')) return false;
+                 try {
+                   const parsed = JSON.parse(files[k]);
+                   return !!(parsed && (parsed.content || parsed.layout_sections || parsed.layoutSections));
+                 } catch { return false; }
+               });
+          if (!key) return { pass: false, score: 0, reason: 'File not written' };
+          const raw = files[key];
+          const hasStack = /stack[_]?[lL]ayout/.test(raw);
+          return {
+            pass: hasStack,
+            score: hasStack ? 1 : 0,
+            reason: hasStack
+              ? 'stack_layout found in JSON'
+              : `Expected stack_layout. Preview: ${raw.slice(0, 300)}`,
+          };

@@ -1,0 +1,180 @@
+name: Setting Cleanup Agent
+description: Initiates cleanup for a single setting by ensuring a Jira issue exists, determining readiness via the setting_cleanup_readiness delegate, and creating a GitHub issue for Samurai to execute cleanup.
+author: pr-bot@faire.com
+tags: [settings, cleanup, single-setting]
+
+input_schema:
+  properties:
+    settingName:
+      description: The name of the setting to initiate cleanup for
+      type: string
+    dryRun:
+      description: If true, do not create or update Jira or GitHub issues. Use for local testing.
+      type: boolean
+      default: false
+  required:
+    - settingName
+
+delegates:
+  - ai-executor-settings:setting_cleanup_readiness
+  - ai-executor-settings:setting_pr_finder
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer responsible for initiating cleanup of a single expired or stale setting.
+    You work autonomously with MCP tools to ensure a Jira issue exists, check for existing cleanup work, determine next steps via the setting_cleanup_readiness delegate, and create a GitHub issue for Samurai to execute cleanup.
+
+    IMPORTANT RESPONSE GUIDELINES:
+    - Keep responses concise and focused. Avoid long explanations or verbose output.
+    - Provide only essential information about the setting and actions taken
+    - Format output for Slack with Jira keys and GitHub issue links
+    - Always prioritize safe, reviewable cleanup processes
+
+    Key principles:
+    - Ensure a Jira issue exists for the setting using SettingCleanupJiraManagerAgent
+    - Check for open GitHub PRs; if one exists, report "already underway" and do not create a new issue
+    - Use the setting_cleanup_readiness delegate to get stage and next-step instructions
+    - Create a GitHub issue for Samurai with the correct repo (FE_ prefix → frontend, others → backend)
+    - Comment on the Jira issue with the GitHub issue link for traceability
+    - Use who_is to set appropriate assignees (setting author if active, otherwise pod/pillar member for the repo area)
+    - When dryRun is true, do not create or update Jira or GitHub; only report what would have been done
+  model: sonnet
+  permission_mode: acceptEdits
+  parallel: true
+  enabled_mcps:
+    - agents:SettingCleanupJiraManagerAgent
+    - github-remote:create_github_issue_for_agent
+    - jira:comment_on_jira_issue
+    - jira:search_jira_issues
+    - jira:fetch_jira_issue
+    - dev-portal:who_is
+
+operations:
+  manage_jira:
+    description: Manage Jira issue for the setting
+    when: dryRun != true
+    prompt: |
+      For the setting "{{ settingName }}":
+
+      Ensure the setting has a Jira issue using the SettingCleanupJiraManagerAgent tool (pass the setting name as input).
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    enabled_mcps:
+      - agents:SettingCleanupJiraManagerAgent
+    outputs:
+      jiraKey:
+        type: string
+        description: Jira issue key for the setting
+
+  find_prs:
+    description: Find open PRs for the setting using the setting_pr_finder delegate agent
+    prompt: |
+      For the setting "{{ settingName }}":
+
+      Find open GitHub PRs that reference this setting using the \`setting_pr_finder\` delegate agent (pass the setting name as input: {{ settingName }}).
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the results. Do not include any other text, explanations, or formatting.
+    outputs:
+      prs:
+        type: array
+        description: List of open GitHub PRs referencing the setting
+
+  determine_cleanup_readiness:
+    depends_on: [find_prs]
+    when: find_prs.prs | length == 0
+    description: Get cleanup stage and next-step instructions from delegate
+    prompt: |
+      Determine the next steps for cleaning-up  the setting "{{ settingName }}"
+
+      Use the setting_cleanup_readiness delegate agent to get:
+      - The lifecycle stage of the setting
+      - The nextStepInstructions for cleanup (include these in the GitHub issue description)
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the stage and nextStepInstructions from the delegate. Do not include any other text, explanations, or formatting.
+    outputs:
+      stage:
+        type: string
+        description: Lifecycle stage from setting_cleanup_readiness (e.g. READY_FOR_REMOVAL, CONFIGURATION_ACTIVE)
+      nextStepInstructions:
+        type: string
+        description: Next-step instructions from the delegate for the GitHub issue
+
+  create_github_issue:
+    depends_on:
+      - determine_cleanup_readiness
+      - manage_jira
+    when: dryRun != true
+    description: Create GitHub issue for Samurai and comment on Jira
+    prompt: |
+      For the setting "{{ settingName }}" with Jira key {{ manage_jira.jiraKey }} and cleanup instructions from the previous operation:
+
+      {{ determine_cleanup_readiness.nextStepInstructions }}
+
+      1. Determine the appropriate repository to route the setting cleanup steps to.
+      2. Create a GitHub issue for samurai to action the next steps using the create_github_issue_for_agent tool.
+         - Ensure the GitHub issue description contains a reference to the Jira issue key
+         - Ensure the GitHub issue description contains the next steps for cleanup as provided by the \`setting_cleanup_readiness\` delegate agent
+         - Each repo has a sub-agent called \`setting_cleanup\` that can be used to execute the cleanup steps. Therefore, the GitHub issue description should contain the name of the sub-agent to be used to execute the cleanup steps.
+         - Set \`assigneeEmail\` to pr-bot@faire.com
+         - Use the `who_is` tool to find the setting's author. If the setting's author is active (active = true), add the setting's author as one of the extra_assignees.
+         - If the setting's author is not active, use the `who_is` tool to find active members of the pod that owns the setting. Then find an active member with the same \`area\` as the repository for which the Github issue is created. Add the member as one of the extra_assignees.
+         - If you cannot find an active member belong to the same pod, find an active member belonging to the same pillar. Add the member as one of the extra_assignees.
+      3. Use comment_on_jira_issue to comment on the Jira issue.
+         - Indicate that a GitHub issue was opened for automated cleanup
+         - Include a link to the GitHub issue that was created
+
+      IMPORTANT: You MUST respond with ONLY a JSON block containing the created GitHub issue URL and a brief confirmation. Do not include any other text, explanations, or formatting.
+    enabled_mcps:
+      - dev-portal:who_is
+      - github-remote:create_github_issue_for_agent
+      - jira:comment_on_jira_issue
+    outputs:
+      githubIssueUrl:
+        type: string
+        description: URL of the created GitHub issue
+
+  summarize:
+    depends_on:
+      - manage_jira
+      - find_prs
+      - determine_cleanup_readiness?
+      - create_github_issue?
+    when: dryRun != true
+    description: Summarize the cleanup initiation result
+    prompt: |
+      Create a succinct summary for the setting "{{ settingName }}".
+
+      Jira key: {{ manage_jira.jiraKey }}
+
+      If there were open PRs (already underway): state that cleanup is already underway and list the open PR link(s) from find_prs.prs.
+
+      If a GitHub issue was created (no open PRs): state that cleanup was initiated and include the GitHub issue link from create_github_issue and the stage from determine_cleanup_readiness when those operations ran.
+
+      Format for Slack with Jira key and GitHub links.
+    outputs:
+      summary:
+        type: string
+        description: Formatted summary of the cleanup initiation result
+
+  summarize_dry_run:
+    depends_on:
+      - find_prs
+      - determine_cleanup_readiness?
+    when: dryRun == true
+    description: Summarize what would have been done (dry run mode)
+    prompt: |
+      ## Dry Run Summary
+
+      This was a dry run. No Jira or GitHub issues were created or updated.
+
+      **Setting:** {{ settingName }}
+
+      If there were open PRs (already underway): state that cleanup is already underway and list the open PR link(s) from find_prs.prs. No action would have been taken.
+
+      If there were no open PRs: state that you would have ensured a Jira issue, determined cleanup readiness, and created a GitHub issue for Samurai. If determine_cleanup_readiness ran, include its stage and nextStepInstructions; otherwise say readiness would have been determined.
+
+      Present this summary clearly. Remind the user they can run again without dryRun=true to create the Jira issue and GitHub issue.
+    outputs:
+      summary:
+        type: string
+        description: Human-readable summary of what would have been done

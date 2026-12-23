@@ -1,0 +1,212 @@
+# Faire Review on ReviewBench — advisory score of a shared-eng change
+#
+# Runs faire-agentic-workflows/pr-ops/reviewbench/ci.sh on ReviewBench's
+# 25-PR test set or 219-PR full set: builds the Faire Review image from the
+# checkout, reviews each benchmark PR in a container that reaches only
+# api.anthropic.com, judges the findings with Claude Sonnet 5, and writes
+# report.md (compare.py).
+#
+# Triggers:
+# - A `/reviewbench` (test set) or `/reviewbench full` comment on a shared-eng
+#   PR, by a person with write access, on a PR from this repo (not a fork).
+#   Reviews with the PR head and posts the report on the PR, against the last
+#   baseline run of the same set. One comment per PR, updated in place.
+# - Weekly on main, Monday 09:00 UTC (5 AM EDT, 4 AM EST), before working
+#   hours, on the test set.
+# - Manual, on the chosen branch, with the `set` input: test (default) or full.
+# - A PR that changes the reviewbench folder runs only its unit tests.
+#
+# Baseline runs: the scheduled and manual runs on main. Their scores are the
+# baseline for PR runs of the same set (artifact `reviewbench-baseline-<set>`,
+# kept 90 days), and go to Datadog as faire_review.reviewbench.* metrics for
+# the timeline. A PR run is never a baseline run.
+#
+# Concurrency: each PR has one queue (the `concurrency` group is the workflow
+# and the PR number), and a run never cancels another run.
+#
+# Advisory only: it never fails a PR check. The test set is small and the judge
+# is an LLM, so a few points of change can be noise. A test-set run costs about
+# $25 in reviewer calls plus the judge; a full-set run about $210.
+#
+# Secrets: FAIRE_REVIEW_EVAL_ANTHROPIC_API_KEY (the Buildkite
+# faire-review-eval key, synced by platform-configs git-repo-shared-eng) for
+# the reviewer and the judge; FAIRE_REVIEW_APP_ID / FAIRE_REVIEW_APP_PRIVATE_KEY
+# (the faire-review GitHub App) to download faire-agent from Faire/ai-executor;
+# DATADOG_GITHUB_API_KEY (platform-configs misc) for the baseline metrics.
+#
+# GitHub always runs `issue_comment` from the default branch, so the comment
+# works only after this file is on main.
+
+name: Faire Review ReviewBench
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  issue_comment:
+    types: [created]
+
+  schedule:
+    - cron: 0 9 * * 1
+
+  workflow_dispatch:
+    inputs:
+      # trunk-ignore(checkov/CKV_GHA_7): a choice of two fixed values.
+      set:
+        description: ReviewBench set (full costs about $210)
+        type: choice
+        options: [test, full]
+        default: test
+
+  pull_request:
+    paths:
+      - faire-agentic-workflows/pr-ops/reviewbench/**
+      - .github/workflows/faire-review-reviewbench.yml
+
+concurrency:
+  # Every PR comment starts this workflow. Only a /reviewbench comment joins the
+  # PR's group, so another comment cannot replace a queued request.
+  group: >-
+    ${{ github.workflow }}-${{
+      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/reviewbench'))
+      && (github.event.issue.number || github.ref)
+      || format('ignored-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: ReviewBench script tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.13"
+
+      - name: Run tests
+        run: uv run --no-project --with pytest python -m pytest faire-agentic-workflows/pr-ops/reviewbench/tests -q
+
+  bench:
+    name: ReviewBench
+    if: |
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       startsWith(github.event.comment.body, '/reviewbench') &&
+       github.event.comment.user.type != 'Bot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_SH: faire-agentic-workflows/pr-ops/reviewbench/github.sh
+      RUN_DIR: /tmp/rb-run
+      # A PR comment sets SET in the "Accept the request" step.
+      SET: ${{ inputs.set || 'test' }}
+      BASELINE_RUN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+
+    steps:
+      # Checks the commenter and the PR before any code of the PR runs. The
+      # sparse checkout has its own folder: in the workspace it would stay sparse
+      # through the PR checkout below, and leave out ci.sh.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'issue_comment'
+        with:
+          path: request-check
+          sparse-checkout: faire-agentic-workflows/pr-ops/reviewbench/github.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Accept the request
+        id: pr
+        if: github.event_name == 'issue_comment'
+        env:
+          PR: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          request="$("request-check/$GITHUB_SH" accept-request "$PR" "$COMMENTER" "$COMMENT_ID" "$COMMENT")"
+          read -r sha set_name <<<"$request"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "SET=$set_name" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha || github.sha }}
+
+      - name: Mint the faire-review App token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.FAIRE_REVIEW_APP_ID }}
+          private-key: ${{ secrets.FAIRE_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ai-executor
+
+      - name: Install faire-agent
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: '"$GITHUB_SH" install-faire-agent "$RUNNER_TEMP/faire-agent" >> "$GITHUB_PATH"'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Fetch the baseline
+        if: github.event_name == 'issue_comment'
+        run: echo "BASELINE=$("$GITHUB_SH" fetch-baseline "$SET" "$RUNNER_TEMP/baseline")" >> "$GITHUB_ENV"
+
+      - name: Run ReviewBench
+        timeout-minutes: ${{ env.SET == 'full' && 280 || 160 }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.FAIRE_REVIEW_EVAL_ANTHROPIC_API_KEY }}
+          TITLE: ReviewBench ${{ env.SET }} set, shared-eng ${{ steps.pr.outputs.sha || github.sha }}
+          WORKERS: ${{ env.SET == 'full' && 8 || 4 }}
+        run: |
+          faire-agentic-workflows/pr-ops/reviewbench/ci.sh "$RUN_DIR" --set "$SET" --title "$TITLE" ${BASELINE:+--baseline "$BASELINE"}
+          cat "$RUN_DIR/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post the report on the PR
+        if: always() && steps.pr.outputs.sha
+        env:
+          PR: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: '"$GITHUB_SH" post-report "$PR" "$RUN_DIR/report.md" "$RUN_URL"'
+
+      - uses: actions/upload-artifact@v4
+        # Only a successful baseline run uploads the baseline for PR runs; other runs keep theirs for debugging.
+        if: always()
+        with:
+          name: ${{ format(env.BASELINE_RUN == 'true' && job.status == 'success' && 'reviewbench-baseline-{0}' || 'reviewbench-{0}', env.SET) }}
+          path: |
+            ${{ env.RUN_DIR }}/report.md
+            ${{ env.RUN_DIR }}/scoring/results.json
+            ${{ env.RUN_DIR }}/scoring/results.details.json
+            ${{ env.RUN_DIR }}/findings/
+            ${{ env.RUN_DIR }}/logs/
+            ${{ env.RUN_DIR }}/egress.log
+            ${{ env.RUN_DIR }}/work/*/out/*/run.json
+            ${{ env.RUN_DIR }}/work/*/failed-*/
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Send the scores to Datadog
+        if: env.BASELINE_RUN == 'true'
+        # A failed send must not fail the run, or the run would no longer count as the baseline.
+        continue-on-error: true
+        env:
+          DD_API_KEY: ${{ secrets.DATADOG_GITHUB_API_KEY }}
+        run: >-
+          python3 faire-agentic-workflows/pr-ops/reviewbench/send_metrics.py "$RUN_DIR"
+          --tag repo:shared-eng --tag workflow:faire-review-reviewbench
+          --tag "set:$SET" --tag "event:$GITHUB_EVENT_NAME"
+          --tag "commit:${GITHUB_SHA:0:7}" --tag "run_id:$GITHUB_RUN_ID"

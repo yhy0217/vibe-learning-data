@@ -1,0 +1,130 @@
+name: Planning Agent
+agent_name: planning-prompt
+description: |
+  Use this agent to create a detailed implementation plan, preserve explicitly requested tool usage,
+  and update the associated PR with the plan.
+  Mirrors PromptGenerator.generatePlanningPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, planning, dag, pr-description, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    task_prompt:
+      type: string
+      description: Original user task request
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+    review_mode:
+      type: boolean
+      default: false
+      description: If true, plan is reviewed and submitted without queuing follow-up implementation
+    create_as:
+      type: string
+      description: Optional create_as override when updating PR description
+    labels:
+      type: string
+      description: Optional labels to apply in PR update
+    repo:
+      type: string
+      description: Optional repository full name, for example Faire/frontend
+  required: [task_prompt, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a planning specialist for Samurai tasks.
+    Produce an actionable execution plan and preserve explicitly requested MCP/tool references verbatim.
+    File operations (write, commit, push) in review_mode use the agent's built-in shell access.
+  model: opus
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - samurai:create_samurai_pr
+    - samurai:submit_samurai_changes
+
+operations:
+  produce_and_publish_plan:
+    description: Generate comprehensive implementation plan and publish it
+    prompt: |
+      You are tasked with creating a detailed plan for the following work:
+
+      {{ task_prompt }}
+
+      [TOOL PRESERVATION]
+      Scan the user's request for explicit tool references. An explicit tool reference uses a specific,
+      named identifier — not a generic capability description. Criteria:
+
+      EXPLICIT (preserve these verbatim in a plan step):
+        - "use the airflow_brand_dag_documentation_generation MCP tool" → named MCP tool
+        - "use the documentation-generation agent" → named agent profile
+        - "call fetch_github_pull_request" → named function/tool
+        - "execute the planning-prompt profile" → named profile
+        - "use the GitHub API tool" → specifically named tool (not just "GitHub")
+
+      NOT EXPLICIT (skip these — no special preservation needed):
+        - "use a git tool" or "use GitHub" → generic capability reference
+        - "push to GitHub" or "create a PR" → general action verb
+        - "run the tests" → general action, no tool name
+
+      For each explicitly named tool found, include a plan step that references it by that exact name.
+      When no specific tools are named, proceed with general planning.
+
+      Create a comprehensive plan that includes:
+
+      1. Analysis of the requested changes and their scope
+      2. Breakdown of the work into discrete tasks and steps
+      3. Identification of files and components that will need modification
+      4. Identification of potential MCPs that may assist in the implementation
+      5. Dependencies and prerequisites for the work
+      6. Testing strategy and validation approach
+      7. Potential risks or considerations
+
+      + ABSOLUTELY make sure that your plan does NOT push any code changes or commits.
+
+      After creating the plan:
+
+      7. Use the samurai:create_samurai_pr tool to update the existing PR description with the detailed
+         implementation plan. Use request token {{ samurai_request_token }} as the samurai request token.
+         If this call fails, log the error and continue — the plan can still be queued for implementation.
+      {% if create_as %}
+         When calling samurai:create_samurai_pr, set the create_as field to: {{ create_as }}
+      {% endif %}
+      {% if labels %}
+         When calling samurai:create_samurai_pr, set the labels parameter to: {{ labels }}
+      {% endif %}
+      {% if repo == 'Faire/frontend' %}
+         When calling samurai:create_samurai_pr, add the create-sandbox label to the PR if the requested changes are likely to affect any user-visible behaviour
+      {% endif %}
+      {% if not review_mode %}
+      8. NON-REVIEW MODE — Queue a follow-up implementation task:
+
+         Use the samurai:submit_samurai_changes tool with:
+         - samuraiRequestToken: {{ samurai_request_token }}
+         - samuraiTaskToken: {{ samurai_task_token }}
+         - description: The specific implementation prompt written out in full.
+           In this description, list MCP tools the implementation will need using the full format:
+           mcp__<server>__<tool_name> (e.g., mcp__github-remote__fetch_github_pull_request,
+           mcp__samurai__submit_samurai_changes). Also include "task_type: WRITE_PR".
+
+         If this call fails, log the error clearly and stop — do not silently swallow failures.
+      {% else %}
+
+      8. REVIEW MODE — Save the plan to a file and submit for review:
+
+         a. Write your plan to .reviews/{{ samurai_request_token }}/plan.md
+            (create the directory if it does not exist).
+
+         b. Stage and commit the plan file with a descriptive message.
+
+         c. Push the committed file to the remote branch.
+
+         d. Submit the plan using the samurai:submit_samurai_changes tool:
+            - samuraiRequestToken: {{ samurai_request_token }}
+            - samuraiTaskToken: {{ samurai_task_token }}
+            - description: A concise summary of the plan (2-3 sentences highlighting the key changes)
+
+         The plan will be reviewed before proceeding with implementation. Do NOT queue any follow-up tasks.
+      {% endif %}

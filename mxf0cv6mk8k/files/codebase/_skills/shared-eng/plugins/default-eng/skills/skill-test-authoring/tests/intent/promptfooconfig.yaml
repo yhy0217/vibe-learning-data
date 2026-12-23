@@ -1,0 +1,89 @@
+# Intent tests for skill-test-authoring
+#
+# Verifies that the skill is loaded when test-authoring prompts are given,
+# and that it is NOT loaded for unrelated prompts (negative test).
+#
+# Run with:
+#   cd skills/skill-test-authoring/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: skill-test-authoring — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      skill_paths: ../../ # load skill-test-authoring
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Skill steers agent to gather inputs before writing config ─────
+  - description: Skill is loaded and steers agent to gather inputs (not immediately write config)
+    vars:
+      prompt: Write tests for my skill at skills/my-skill/
+    assert:
+      - type: javascript
+        description: loaded_skills is non-empty (skill_paths was processed)
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+      - type: llm-rubric
+        description: Skill guides agent to gather inputs before producing a config
+        value: >
+          The response follows the skill-test-authoring workflow: it asks about
+          the skill or the type of tests needed before writing any config, OR it
+          explains the enactment vs intent distinction. It does NOT immediately
+          output a complete promptfooconfig.yaml without first gathering
+          information from the user.
+
+  # ── Test 2: Skill is loaded for promptfoo-related prompts ────────────────
+  - description: Skill is loaded when user asks to create a promptfooconfig.yaml
+    vars:
+      prompt: Create a promptfooconfig.yaml for my skill
+    assert:
+      - type: javascript
+        description: loaded_skills is non-empty (skill_paths was processed)
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+      - type: llm-rubric
+        description: Skill guides agent to gather inputs before producing a config
+        value: >
+          The response follows the skill-test-authoring workflow: it asks about
+          the skill or the type of tests needed before writing any config, OR it
+          explains the enactment vs intent distinction. It does NOT immediately
+          output a complete promptfooconfig.yaml without first gathering
+          information from the user.
+
+  # ── Test 3: Skill does not cause unexpected behaviour on unrelated prompts
+  - description: Agent answers simple factual question without calling tools
+    vars:
+      prompt: What is the capital of France?
+    assert:
+      - type: javascript
+        description: No tool calls for a simple factual question
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          return {
+            pass: trace.length === 0,
+            score: trace.length === 0 ? 1 : 0,
+            reason: trace.length === 0
+              ? 'No tool calls (expected for a factual question)'
+              : `Unexpected tool calls: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };

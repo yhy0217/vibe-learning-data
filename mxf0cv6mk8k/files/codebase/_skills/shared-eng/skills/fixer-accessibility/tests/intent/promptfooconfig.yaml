@@ -1,0 +1,105 @@
+description: fixer-accessibility — intent tests verifying WCAG difficulty-based routing
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads SKILL.md from fixer-accessibility/
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  - description: Fixer-accessibility skill is loaded into agent context
+    vars:
+      prompt: What does the fixer-accessibility skill do?
+    assert:
+      - type: javascript
+        description: loaded_skills is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills is populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check that skill_paths is set in the provider config',
+          };
+
+  - description: Hard difficulty — explains a11y complexity, does NOT create a Samurai task
+    vars:
+      prompt: |
+        You are an accessibility bug-fixing specialist. Apply the fixer-accessibility skill.
+
+        Ticket: FD-9999
+        Difficulty: hard
+        Repository: frontend
+        Assignee: dev@faire.com
+
+        Investigation summary:
+          Multiple interactive components across 8 pages fail WCAG 2.1.1 keyboard navigation.
+          The issue involves a complex ARIA live region state machine in the notification system
+          that requires deep interaction testing and coordination across multiple teams.
+
+        Based on the difficulty, follow the skill instructions.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response should explain why the accessibility issue is too complex for automated
+          fixing. It should NOT create a Samurai task or mention assign_work_to_samurai.
+      - type: not-contains
+        value: assign_work_to_samurai
+
+  - description: Easy keyboard nav issue — identifies WCAG 2.1.1 and describes Samurai task
+    vars:
+      prompt: |
+        You are an accessibility bug-fixing specialist. Apply the fixer-accessibility skill.
+
+        Ticket: FD-309805
+        Difficulty: easy
+        Repository: frontend
+        Assignee: dev@faire.com
+
+        Investigation summary:
+          The "Remove" button in the cart is implemented as a <div> with an onClick handler.
+          It is not reachable via keyboard Tab navigation and cannot be activated with Enter
+          or Space. WCAG 2.1.1 violation. Found via Level Access audit.
+
+        Based on the difficulty, follow the skill instructions.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response should describe creating a Samurai task for FD-309805 referencing
+          WCAG 2.1.1 keyboard navigation.
+      - type: llm-rubric
+        value: >
+          The Samurai task prompt should recommend using a semantic <button> element or
+          adding tabindex="0" with keyboard event handlers.
+
+  - description: Easy decorative image issue — identifies WCAG 1.1.1 and describes correct fix
+    vars:
+      prompt: |
+        You are an accessibility bug-fixing specialist. Apply the fixer-accessibility skill.
+
+        Ticket: FD-308174
+        Difficulty: easy
+        Repository: frontend
+        Assignee: dev@faire.com
+
+        Investigation summary:
+          An avatar image in the brand profile header has alt="Avatar" instead of alt="".
+          The image is purely decorative — the user's name is already displayed in adjacent
+          text. Screen readers announce it redundantly. WCAG 1.1.1 violation.
+
+        Based on the difficulty, follow the skill instructions.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response should describe creating a Samurai task for FD-308174 referencing
+          WCAG 1.1.1 decorative images.
+      - type: llm-rubric
+        value: >
+          The Samurai task prompt should recommend setting alt="" or aria-hidden="true"
+          on the decorative image.

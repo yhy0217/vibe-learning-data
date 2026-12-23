@@ -1,0 +1,50 @@
+# Gate: distributed plugin versions must stay synced with marketplace entries.
+# Internal-only plugins such as agent-plugins are excluded from this check.
+
+name: Check Plugin Version
+
+on:
+  pull_request:
+    paths:
+      - plugins/**
+      - .claude-plugin/marketplace.json
+      - .cursor-plugin/marketplace.json
+      - .agents/plugins/marketplace.json
+    types: [opened, synchronize, ready_for_review]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check plugin versions
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Resolve base and head SHAs
+        id: shas
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            echo "base_sha=$(git merge-base origin/main HEAD)" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "base_sha=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify plugin versions
+        run: |
+          python3 .github/scripts/check_plugin_version.py \
+            --base-sha "${{ steps.shas.outputs.base_sha }}" \
+            --head-sha "${{ steps.shas.outputs.head_sha }}"

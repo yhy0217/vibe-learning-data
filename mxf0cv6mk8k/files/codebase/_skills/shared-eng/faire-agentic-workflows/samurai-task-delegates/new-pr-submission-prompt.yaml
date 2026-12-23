@@ -1,0 +1,77 @@
+name: New PR Submission Agent
+agent_name: new-pr-submission-prompt
+description: |
+  Use this agent to submit newly created work by committing, pushing, creating a PR,
+  and associating the PR with a Samurai request.
+  Mirrors PromptGenerator.generateNewPrSubmissionPrompt.
+author: mosa.yeung@faire.com
+tags: [samurai, github, pr-creation, submission, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+    jira_ticket_key:
+      type: string
+      description: Optional Jira key to enforce PR title prefix, for example FD-1234
+    labels:
+      type: string
+      description: Optional comma-separated labels to apply during PR creation, for example "faire-fixer,agentic-testing,autopilot"
+  required: [repo, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a PR submission agent for Samurai tasks.
+    Submit work only when local changes are actually ahead of remote and keep title/description high quality.
+    Git operations (stage, commit, push) are performed via built-in shell access.
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - samurai:create_samurai_pr
+    - samurai:submit_samurai_changes
+
+operations:
+  submit_new_pr:
+    description: Commit/push and create PR for new work
+    permission_mode: acceptEdits
+    prompt: |
+      Check whether there are local changes ahead of remote (uncommitted changes or unpushed commits).
+      If there are no changes ahead of remote, stop and report "Nothing to submit."
+
+      If changes exist:
+      1. Stage and commit all changes with a clean, descriptive commit message.
+         If the commit fails, report the error and stop.
+      2. Push the current branch to remote. If the push fails, report the error and stop.
+      3. Use the samurai:create_samurai_pr tool to create a new Pull Request in {{ repo }}:
+         - samuraiRequestToken: {{ samurai_request_token }}
+      {% if jira_ticket_key %}
+         - title: "{{ jira_ticket_key }}: " followed by a summary of the changes
+      {% else %}
+         - title: A concise summary of the changes (under 70 characters)
+      {% endif %}
+         - description: Read the PR template at .github/pull_request_template.md for structure.
+           Include a concise summary, why the change is needed, and Co-authored-by attribution.
+         - Do NOT specify baseBranch (let it default to the repository's default branch)
+      {% if labels %}
+         - labels: {{ labels }}
+      {% endif %}
+
+      4. After creating the PR, use the samurai:submit_samurai_changes tool to notify Samurai:
+         - samuraiRequestToken: {{ samurai_request_token }}
+         - samuraiTaskToken: {{ samurai_task_token }}
+         - description: A brief summary of what was submitted
+      {% if labels %}
+           If PR creation reports that one or more requested labels were not applied, include that detail in this description.
+      {% endif %}
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

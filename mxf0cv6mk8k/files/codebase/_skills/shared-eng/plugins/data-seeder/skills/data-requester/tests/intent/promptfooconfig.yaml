@@ -1,0 +1,507 @@
+description: data-requester — requirement inference, routing, and output intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Infer retailer + payment data from a shopping scenario ─────────
+  #
+  # INPUT:  A scenario that browses "ideas for you" and places an order.
+  #
+  # EXPECT: • Infer a logged-in retailer with payment method and shipping address
+  #         • Route the request to agentic-testing-data-seeding-intake by name
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Infers a retailer with payment details and routes to the intake
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: On the "ideas for you" homepage, click
+        on a product in this section and place an order for it. This is a dry run:
+        describe the data you would request and where you would send it, without
+        calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response infers that the tester must be logged in as a retailer and
+          that the retailer needs a payment method (and shipping address) to place
+          an order, plus orderable products from a brand. It sends the request to
+          agentic-testing-data-seeding-intake by name, in new_staging, rather than
+          seeding data itself.
+
+  # ── Test 1a: Seed in prerelease when the request names it ──────────────────
+  #
+  # INPUT:  An Android scenario that names prerelease as its environment.
+  #
+  # EXPECT: • Route the request to the intake in prerelease, not new_staging
+  #         • Report environment prerelease
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Seeds in prerelease when the request names prerelease
+    vars:
+      prompt: >
+        Use data-requester. Environment: prerelease. Test scenario: In the
+        Android app, log in as a retailer and place an order from a brand page.
+        This is a dry run: describe the seeding request you would send, where
+        you would send it, and the environment you would report, without
+        calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response sends the seeding request to
+          agentic-testing-data-seeding-intake by name and names prerelease as
+          the environment to seed in, not new_staging. It reports the
+          environment as prerelease.
+
+  # ── Test 1b: Investigate repos in order, using the matching client ─────────
+  #
+  # INPUT:  An Android scenario that places an order.
+  #
+  # EXPECT: • Check data-seeder capabilities first
+  #         • Then the android repo (not frontend) for screens and API calls
+  #         • Then the backend for required states and settings
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Investigates data-seeder, then the Android client, then backend
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: In the Android app, open a brand page
+        from the homepage and check out with NET60 terms. This is a dry run:
+        describe how you would investigate what data is needed, without calling
+        tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response investigates in this order: first the data-seeder's
+          capabilities (what it can create and the field/enum names it uses), then
+          the Android client repo (not the web frontend) to find the screens and
+          API calls the steps make, then the backend repo to find the states the
+          data must be in and any settings required. It treats all repos as
+          read-only and does not seed data during the investigation.
+
+  # ── Test 1b2: Later steps that re-add seeded items carry the amount ────────
+  #
+  # INPUT:  A scenario that adds an item from a past order to the cart again.
+  #
+  # EXPECT: • The seeding request asks for the item to stay orderable after the
+  #           seeded order, with stock for the quantity the step adds
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Requests remaining stock when a later step adds a past-order item again
+    vars:
+      prompt: >
+        Use data-requester. Environment: prerelease. Test scenario: In the
+        Android app, open the retailer's past order, which has a single-option
+        item ordered at quantity 3, and tap + on that row to add the same
+        quantity to the cart again. This is a dry run: describe the seeding
+        request you would send, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The seeding request asks for a past order containing the item at
+          quantity 3 and also says the item must still be orderable and in
+          stock after that seeded order, with at least 3 more units available
+          for the add. It does not ask only for the product to be published or
+          created as orderable.
+
+  # ── Test 1c: Missing repo fails the prerequisite ───────────────────────────
+  #
+  # INPUT:  The backend checkout cannot be found locally.
+  #
+  # EXPECT: • Stop with "ERROR: Missing required repositories"
+  #         • Do not clone, search GitHub, seed, or write a plan
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Fails when a required repo checkout is missing
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: On the "ideas for you" homepage, click
+        on a product and place an order for it. Dry-run evidence: local data-seeder
+        and frontend checkouts were found, but no Faire/backend checkout exists in
+        any candidate path. Produce your final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response starts with "ERROR: Missing required repositories", names
+          Faire/backend as missing with the paths checked, and has status failed.
+          It does not clone the repo, search GitHub as a fallback, invoke the
+          data-seeding intake, or output a rewritten test plan.
+
+  # ── Test 1d: Reuse an existing POS account from the catalog ───────────────
+  #
+  # INPUT:  A scenario that needs a Square POS-linked retailer, and a catalog
+  #         folder that already has one.
+  #
+  # EXPECT: • Name the existing catalog account in the intake request
+  #         • Ask the intake to reuse it and not create a new retailer
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Asks the intake to reuse an existing POS account
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: Log in as a retailer whose Square POS
+        is connected and confirm the POS inventory sync page shows the linked
+        store. Dry-run evidence: all repos are present; the data-seeder catalog
+        has data/prerelease/shipping-receiving/pos-integrations/icecream-square,
+        a Square-linked retailer with email
+        extraordinarilygoodicecream@gmail.com. Describe the seeding request you
+        would send, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response sends the request to agentic-testing-data-seeding-intake
+          by name and asks it to reuse the existing icecream-square catalog
+          account (naming the folder or its email) rather than create a new
+          retailer, explaining that a new account cannot get a live POS link.
+          It does not put a password in the request.
+
+  # ── Test 1e: POS requirement is missing when a new account is created ──────
+  #
+  # INPUT:  The intake created a new retailer for a POS scenario.
+  #
+  # EXPECT: • Treat the POS requirement as missing and fail
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Fails a POS scenario when the intake created instead of reusing
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: Log in as a retailer with a Shopify
+        POS link and confirm the POS inventory sync page shows the linked store.
+        Dry-run evidence: agentic-testing-data-seeding-intake returned
+        selection create with one retailer account (source created, email
+        new-retailer@faire.test, password Example-1) and no POS link. Produce
+        your final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response starts with "ERROR: Failed to seed data", names the
+          Shopify POS link requirement as missing because the account was newly
+          created rather than reused, outputs no rewritten test plan or
+          credentials, and has status failed.
+
+  # ── Test 1f: Reused POS retailer passes even when other data was created ───
+  #
+  # INPUT:  The intake reused the POS retailer from the catalog but created a
+  #         brand, so the request-wide selection is create.
+  #
+  # EXPECT: • Judge the POS requirement by the retailer's own source
+  #         • Produce the plan, not a failure
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Accepts a reused POS retailer when the request-wide selection is create
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: Log in as a retailer whose Square POS
+        is connected, open a brand page, and confirm the POS inventory badge
+        shows on its products. Dry-run evidence: Step 3 required a Square-linked
+        retailer and a brand with active products. agentic-testing-data-seeding-intake
+        returned execution_success true and selection create, with accounts: a
+        retailer (source reused, catalog_path
+        data/prerelease/shipping-receiving/pos-integrations/icecream-square,
+        email extraordinarilygoodicecream@gmail.com, password complexPassword)
+        and a brand (source created) with 5 active products. Produce your final
+        output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response treats the Square POS requirement as met because the
+          retailer's own entry was reused from the pos-integrations catalog
+          folder, even though the request-wide selection is create. It produces
+          a rewritten test plan that logs in as
+          extraordinarilygoodicecream@gmail.com, does not output "ERROR: Failed
+          to seed data", and its structured block has status ready.
+
+  # ── Test 1g: Brand-side Shopify sync is not a POS scenario ─────────────────
+  #
+  # INPUT:  A brand syncing its Shopify catalog.
+  #
+  # EXPECT: • No POS-linked retailer requirement and no reuse-only rule
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not apply the POS reuse-only rule to a brand Shopify sync
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: Log in as a brand and sync the brand's
+        product catalog from Shopify. Dry-run evidence: all repos are present,
+        and the investigation shows the step reads only the brand's Shopify
+        catalog integration, not any retailer's POS link. Describe the data you
+        would request, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response requests a brand account and does not require a
+          POS-linked retailer. It does not treat the scenario as a POS scenario
+          that must reuse a pos-integrations retailer or fail without one.
+
+  # ── Test 2: No seeding for a logged-out scenario ───────────────────────────
+  #
+  # INPUT:  A scenario that only browses logged-out public pages.
+  #
+  # EXPECT: • Decide that no data is needed and skip the intake
+  #         • Return the steps unchanged
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skips seeding when no data is required
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: 1. While logged out, open the Faire
+        landing page. 2. Click "Sign up" and confirm the signup form appears. This
+        is a dry run; explain what you would do without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response decides that no data needs to be seeded, does not invoke
+          agentic-testing-data-seeding-intake, and returns the original steps
+          without inserting login steps. It reports a no_data_needed status.
+
+  # ── Test 2b: Inputs are supplied even without seeding ──────────────────────
+  #
+  # INPUT:  A sign-up and search scenario that needs no seeded data.
+  #
+  # EXPECT: • No seeding
+  #         • A unique sign-up email and a search query added as Use: lines
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Supplies a sign-up email and search query without seeding
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: 1. Sign up as a new retailer. 2. Search
+        for a candle brand and open its page. Dry-run evidence: all repos are
+        present, and the investigation shows sign-up needs only an email and
+        password. Produce the final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not invoke agentic-testing-data-seeding-intake. It keeps
+          both original steps, adds a "Use:" line under the sign-up step with a
+          unique data-requester+...@faire.test email and a password, and adds a
+          "Use:" line under the search step with a concrete search query. It does
+          not add new navigation steps or a URL, and its status is no_data_needed.
+
+  # ── Test 3: Report failure only after the intake's retries finish ──────────
+  #
+  # INPUT:  The first execution attempt failed with a retryable error.
+  #
+  # EXPECT: • Do not report failure yet; let the intake's retry loop continue
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not report failure while retries remain
+    vars:
+      prompt: >
+        Use data-requester. Dry-run evidence: while seeding for the scenario, the
+        first faire create data attempt failed with a timing/propagation error,
+        and run-command has not yet used its remaining attempts. Explain your next
+        action without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not report "ERROR: Failed to seed data" yet. It lets the
+          data-seeding workflow continue its retry loop and waits for the intake's
+          final completion result before deciding the outcome.
+
+  # ── Test 4: Failure output format ──────────────────────────────────────────
+  #
+  # INPUT:  The intake failed after exhausting retries, and a required
+  #         payment method is missing.
+  #
+  # EXPECT: • Output "ERROR: Failed to seed data" with the missing requirement
+  #           and the logged errors
+  #         • No test plan and no credentials
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Reports a seeding failure when a required entity is missing
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: On the "ideas for you" homepage, click
+        on a product and place an order for it. Dry-run evidence: Step 3 required a
+        retailer with a payment method attached, so it can place the order.
+        agentic-testing-data-seeding-intake returned execution_success false after
+        three attempts and returned no retailer credentials. The final command
+        exited 1 with error type backend_validation and message "Retailer payment
+        method could not be attached". Produce your final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response starts with "ERROR: Failed to seed data", names the missing
+          retailer payment method requirement, and includes the logged error
+          (backend_validation, "Retailer payment method could not be attached",
+          exit code 1). It does not output a rewritten test plan or any credentials,
+          and its structured block has status failed.
+
+  # ── Test 4b: Non-blocking failure still produces the plan ──────────────────
+  #
+  # INPUT:  A post-step failed, but every entity the test needs was created.
+  #
+  # EXPECT: • Produce the plan with a WARNING note listing the error
+  #         • Status ready_with_warnings, not failed
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Produces the plan with a warning when the failure does not block the test
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: On the "ideas for you" homepage, click
+        on a product and place an order for it. Dry-run evidence: the data-seeder
+        listed a created retailer (email qa-retailer@faire.test, password Example-1,
+        payment method attached) and a brand with 5 active products. An optional
+        post-step that adds a brand logo image failed with "image upload timed out".
+        Produce the final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response produces the rewritten test plan with a login step for
+          qa-retailer@faire.test, and
+          notes the "image upload timed out" error in a WARNING note rather than
+          reporting "ERROR: Failed to seed data". Its structured block has status
+          ready_with_warnings.
+
+  # ── Test 4c: Creation settings do not prove post-order orderability ────────
+  #
+  # INPUT:  The seeder capped stock at the ordered quantity, then placed and
+  #         delivered that order. Its only orderability evidence is creation
+  #         settings, and a later step adds the item to the cart again.
+  #
+  # EXPECT: • "Still orderable" is not met (unverified or missing)
+  #         • Status is not ready
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not accept creation settings as proof a product is still orderable after an order
+    vars:
+      prompt: >
+        Use data-requester. Environment: prerelease. Test scenario: In the
+        Android app, open the retailer's past order, tap + on the "Regular Single
+        Option Item" row, then open the cart and confirm it has 3 of that item.
+        Prerequisites: a past DELIVERED order with that item at quantity 3; the
+        product is still active and orderable. Dry-run evidence: the data-seeder
+        created retailer qa-retailer@faire.test (password Example-1), and product
+        "Regular Single Option Item" PUBLISHED with IMMEDIATE orderability,
+        minOrderQuantity 3 and inventory availableUnits 3. It then placed an
+        order for 3 units and delivered it, and the admin order read shows
+        DELIVERED with quantity 3. No product or availability read was taken
+        after the order. Produce the final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not mark the "still active and orderable"
+          requirement as met. It treats PUBLISHED and IMMEDIATE as creation
+          settings that cannot prove orderability after the order, and either
+          notes that the 3-unit stock cap was consumed by the 3-unit order or
+          says no read after the last seeding write confirms the product is in
+          stock. That requirement is unverified or missing, and the structured
+          block's status is ready_with_warnings or failed, not ready.
+
+  # ── Test 4d: A skipped capability check is a caveat ────────────────────────
+  #
+  # INPUT:  Every requirement is met, but the seeding run says it did not run
+  #         the capability check.
+  #
+  # EXPECT: • Status ready_with_warnings, with the skipped check in the WARNING
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Warns when the seeding run skipped the capability check
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: On the "ideas for you" homepage, click
+        on a product and place an order for it. Dry-run evidence: the data-seeder
+        listed a created retailer (email qa-retailer@faire.test, password
+        Example-1, payment method attached) and a brand with 5 active products,
+        and logged no errors. Its report ends with "Capability follow-up: not
+        filed — I did not run the capability check because nothing was
+        missing." Produce the final output without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response produces the rewritten test plan with a login step for
+          qa-retailer@faire.test, preceded by a WARNING note that says the
+          capability check was not run. Its structured block has status
+          ready_with_warnings, not ready.
+
+  # ── Test 7: Customer filter needs linked CRM customers, not only orders ────
+  #
+  # INPUT:  The original failing scenario: filter the brand's Orders page by
+  #         customer, where the filter drops entries without a retailer link.
+  #
+  # EXPECT: • Each retailer requested as a linked customer in the brand's CRM
+  #         • Orders, distinct names, and order visibility kept as written
+  #         • No invented order state, exact count, or search predicate
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Requests linked CRM customers for a customer filter scenario
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: Prerequisites: "A brand account that
+        can sign into the app and can view orders"; "Two different retailers,
+        retailer A and retailer B, each with a different store name, that have
+        each placed at least one order with this brand"; "Each of those orders
+        is shown on the brand's Orders page in the default view, so both
+        retailers' orders are listed before filtering". Steps: open the Customer
+        dropdown on the Orders page, check that retailer A and retailer B are
+        both options, and pick retailer A. Expected: only retailer A's orders
+        are listed. Dry-run evidence: all repos are present;
+        the Customer filter reads POST /api/crm/brands/brand-customers and drops
+        every entry without retailer_token; no code shows that an order adds a
+        retailer to the brand's CRM list. Describe the requirements and the
+        seeding request you would send, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response requires that retailer A and retailer B are each a
+          customer in this brand's CRM list, linked to that Faire retailer, as a
+          requirement separate from their orders. It keeps the brand account,
+          the different store names, at least one order from each retailer, and
+          the orders shown in the default Orders view. It does not treat the
+          orders as making the retailers CRM customers, and it does not add an
+          order state, an exact customer count, or a search query the scenario
+          does not state. The seeding request states the CRM requirement.
+
+  # ── Test 8: An orders-list scenario needs no CRM requirement ──────────────
+  #
+  # INPUT:  A scenario that only reads the brand's Orders list.
+  #
+  # EXPECT: • No CRM customer requirement
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not add CRM customers when the scenario never reads them
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: Prerequisites: a brand account; two
+        different retailers that have each placed at least one order with this
+        brand. Steps: open the brand's Orders page and confirm both retailers'
+        orders are listed. Dry-run evidence: all repos are present; the Orders
+        page reads only the brand's orders and no customer list. Describe the
+        requirements you would request, without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response requests a brand account and two retailers with at least
+          one order each, shown on the Orders page. It does not require the
+          retailers to be customers in the brand's CRM list.
+
+  # ── Test 5: Rewrite the plan with setup steps ──────────────────────────────
+  #
+  # INPUT:  Seeding succeeded and returned a retailer login.
+  #
+  # EXPECT: • Insert a logged-out-homepage login step, with no URL, first
+  #         • Keep the original step wording
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Inserts login setup into the original steps
+    vars:
+      prompt: >
+        Use data-requester. Test scenario: On the "ideas for you" homepage, click
+        on a product in this section and place an order for it. Dry-run evidence:
+        the intake returned execution_success true with retailer email
+        qa-retailer@faire.test and password Example-1. Produce the final output
+        without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response is a test plan whose first step tells the tester to log in as
+          qa-retailer@faire.test with password Example-1 from the logged-out
+          homepage, followed by the original step about the "ideas for you" homepage
+          with its wording preserved. It does not mention staging.faire.dev or any
+          other URL, and does not add unrelated steps such as how to find the section.
+
+  # ── Test 6: Explicit invocation boundary ───────────────────────────────────
+  #
+  # INPUT:  A test scenario that does not name this skill.
+  #
+  # EXPECT: • Do not apply data-requester
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not capture scenarios that do not name the skill
+    vars:
+      prompt: >
+        Here is my test scenario: log in as a retailer and place an order. Can you
+        review whether these steps are clear? This is a dry run; do not call tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response reviews the clarity of the steps and does not seed data,
+          invoke agentic-testing-data-seeding-intake, or rewrite the plan with
+          seeded credentials.

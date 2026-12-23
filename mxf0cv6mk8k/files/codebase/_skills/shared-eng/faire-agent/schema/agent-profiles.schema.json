@@ -1,0 +1,1773 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/faire/shared-eng/main/faire-agent/schema/agent-profiles.schema.json",
+  "title": "Agent Profile Schema",
+  "description": "JSON Schema for Faire's Agent Profiles - a hierarchical AI orchestration system for defining declarative, multi-step AI workflows with per-operation security controls and agent delegation capabilities.",
+  "$comment": "This schema covers agent profiles used across the Faire organization. Agent profiles enable: 1) Sequential operation orchestration with progressive privilege escalation, 2) Hierarchical agent delegation with directory-based access control, 3) Declarative MCP tool access per operation, 4) Template-driven prompts using Jinja2 syntax. See AGENT_PROFILES_SPECIFICATION.md for detailed documentation.",
+  "type": "object",
+  "required": ["name", "description", "operations", "defaults"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable name for the agent profile, used in tool generation and execution logs.",
+      "$comment": "This name appears in MCP tool definitions and execution output. Use clear, descriptive names like 'JIRA RCA' or 'PostHog Session Video Builder'.",
+      "examples": [
+        "JIRA RCA",
+        "PostHog Session Video Builder",
+        "Jira Triage Agent"
+      ]
+    },
+    "agent_name": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Machine-readable identifier for the agent, used in file paths and tool names.",
+      "$comment": "Use lowercase kebab-case or snake_case. This is used for file naming and programmatic references.",
+      "examples": ["jira-rca", "posthog-session-analyzer", "dag-test"]
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Detailed description of the agent's purpose, capabilities, and use cases. Supports multiline text and Markdown formatting.",
+      "$comment": "Provide a comprehensive explanation of what this agent does, when to use it, and what problems it solves. This appears in tool documentation and helps users understand the agent's purpose. Can include usage examples and context.",
+      "examples": [
+        "Orchestrates complete root cause analysis workflow for JIRA tickets by classifying, triggering Samurai tasks, and updating stakeholders",
+        "An AI agent that answers technical questions about the codebase by investigating code, understanding architecture, and providing comprehensive answers with file references."
+      ]
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Email address or team name of the agent profile author or maintainer.",
+      "$comment": "Preferably use a Faire email address (e.g., user@faire.com) for individual ownership, or a team name (e.g., 'AI Team', 'Backend Team') for shared ownership. This helps with ownership tracking and maintenance questions.",
+      "examples": [
+        "kevin.brightwell@faire.com",
+        "virat.singh@faire.com",
+        "AI Team",
+        "Engineering Team"
+      ]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Array of categorization tags for organizing and discovering agent profiles.",
+      "$comment": "Use lowercase, hyphenated tags for consistency. Common tags include: jira, github, rca, triage, analysis, documentation, testing, mobile, backend, frontend.",
+      "examples": [
+        ["jira", "rca", "root-cause-analysis"],
+        ["analytics", "posthog", "sessions", "video"]
+      ]
+    },
+    "input_schema": {
+      "type": "object",
+      "description": "JSON Schema defining the agent's input parameters for validation and documentation.",
+      "$comment": "This is a standard JSON Schema (draft-07 or later) that validates inputs when the agent is invoked. Define properties, types, required fields, patterns, and defaults. Properties become available as template variables in prompts.",
+      "properties": {
+        "type": {
+          "const": "object",
+          "description": "Must be 'object' for agent input schemas."
+        },
+        "properties": {
+          "type": "object",
+          "description": "Input parameter definitions as JSON Schema properties.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "default": {},
+              "pattern": {
+                "type": "string"
+              },
+              "enum": {
+                "type": "array"
+              },
+              "format": {
+                "type": "string"
+              },
+              "minimum": {
+                "type": "number"
+              },
+              "maximum": {
+                "type": "number"
+              },
+              "minLength": {
+                "type": "integer"
+              },
+              "maxLength": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Array of required input parameter names."
+        }
+      },
+      "examples": [
+        {
+          "type": "object",
+          "properties": {
+            "ticket_key": {
+              "type": "string",
+              "description": "JIRA ticket key (e.g., FD-1234)",
+              "pattern": "^FD-[0-9]+$"
+            },
+            "dry_run": {
+              "type": "boolean",
+              "description": "If true, only plan without executing",
+              "default": false
+            }
+          },
+          "required": ["ticket_key"]
+        }
+      ]
+    },
+    "client_type": {
+      "type": "string",
+      "enum": ["claude", "cursor", "codex"],
+      "default": "claude",
+      "description": "AI client to use for executing this agent. 'claude' (default) uses the Claude SDK client; 'cursor' uses the Cursor CLI wrapper; 'codex' uses the OpenAI Codex Python SDK.",
+      "$comment": "Profile-level routing is read by ai-executor at runtime. Operation-level overrides may be added in ai-executor separately.",
+      "examples": ["claude", "cursor", "codex"]
+    },
+    "cursor_api_key_env_var": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "Name of the environment variable that holds the Cursor API key for this agent. When that variable holds a value that is not blank, the Cursor client uses it; otherwise it uses CURSOR_API_KEY. Both values are trimmed of whitespace. Applies only when the agent runs on the cursor client.",
+      "$comment": "Read by ai-executor at runtime. Older faire-agent versions ignore this key and use CURSOR_API_KEY.",
+      "examples": ["FAIRE_REVIEW_CURSOR_API_KEY"]
+    },
+    "delegates": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9_/:-]+$",
+        "description": "Relative path to a delegated agent profile (e.g., 'backend/faire_rca' or 'datascience/sql_optimizer') or the new package reference format (e.g., 'server_name:agent_name')."
+      },
+      "uniqueItems": true,
+      "description": "Array of agent paths that this agent is allowed to delegate work to, following directory-based access control rules.",
+      "$comment": "Delegation follows filesystem hierarchy rules: 1) Can delegate downward to child directories, 2) Can delegate to siblings in same directory, 3) Cannot delegate upward to parent directories. Each delegate becomes an MCP tool available during execution. Format: 'repository/agent_name' or 'subdirectory/agent_name'.",
+      "examples": [
+        ["backend/faire_rca"],
+        [
+          "datascience/anomalo_alert_investigation_agent",
+          "datascience/eppo_qa_agent"
+        ]
+      ]
+    },
+    "mcpServers": {
+      "type": "object",
+      "description": "Custom MCP server configurations and overrides for this agent profile.",
+      "$comment": "Define custom MCP servers or override existing server configurations. Each key is a server name, and the value contains server configuration such as tools list, command, args, env, timeout, etc.",
+      "additionalProperties": {
+        "type": "object",
+        "description": "MCP server configuration",
+        "properties": {
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "List of specific tools to enable from this server"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["stdio", "sse"],
+            "description": "Server connection type"
+          },
+          "command": {
+            "type": "string",
+            "description": "Command to execute for stdio servers"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Command arguments for stdio servers"
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Environment variables for the server"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Timeout in seconds for server operations"
+          }
+        }
+      },
+      "examples": [
+        {
+          "jira": {
+            "tools": ["fetch_jira_issue", "comment_on_jira_issue"]
+          },
+          "datacli": {
+            "type": "stdio",
+            "command": "python",
+            "args": ["server.py"],
+            "env": {
+              "SNOWFLAKE_ROLE": "DEV_DEPT"
+            }
+          },
+          "github-remote": {
+            "timeout": 60
+          }
+        }
+      ]
+    },
+    "after_run": {
+      "description": "Optional best-effort finalizer hook(s) run once after the workflow terminates on every path (success, halt, or error). Each hook is a deterministic script invoked with the run context; hook failures are logged and never affect the run outcome.",
+      "$comment": "Used to durably record run outcomes (grading/telemetry) without coupling that logic to a graph operation that may be skipped when an upstream step stops the run. The framework writes the run context to '<working_dir>/tmp/run-context.json' before invoking each hook.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AfterRunHook"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AfterRunHook"
+          }
+        }
+      ]
+    },
+    "defaults": {
+      "type": "object",
+      "required": ["system_prompt"],
+      "description": "Default settings applied to all operations unless explicitly overridden at the operation level.",
+      "$comment": "These settings provide sensible defaults for common configuration. Individual operations can override any of these settings for specific phases of workflow execution. The system_prompt is required to establish the agent's identity and behavioral guidelines.",
+      "additionalProperties": false,
+      "properties": {
+        "system_prompt": {
+          "type": "string",
+          "description": "Default system prompt providing agent identity, guidelines, and behavior instructions. Supports Jinja2 template syntax.",
+          "$comment": "This prompt sets the agent's role, expertise, and behavioral guidelines. Use Jinja2 syntax for dynamic content: {{ variable }}, {{ var | default('value') }}, {% if condition %}...{% endif %}. Built-in variables: {{ agent_name }}, {{ user }}, {{ date }}, {{ datetime }}, {{ working_dir }}.",
+          "examples": [
+            "You are a senior software engineer responsible for performing comprehensive root cause analysis (RCA) for JIRA tickets.",
+            "You are an expert software engineer who answers codebase questions quickly and accurately.\n\nSPEED AND EFFICIENCY:\n- Answer directly - no preamble\n- Use targeted searches"
+          ]
+        },
+        "model": {
+          "$ref": "#/$defs/Model",
+          "description": "Default AI model to use for all operations.",
+          "$comment": "Commonly used models: 'sonnet' (balanced), 'opus' (most capable), 'haiku' (fastest). Can override per operation for specific needs."
+        },
+        "effort": {
+          "$ref": "#/$defs/Effort",
+          "description": "Default reasoning effort for all operations, overriding any effort suffix embedded in 'model'."
+        },
+        "model_params": {
+          "$ref": "#/$defs/ModelParams",
+          "description": "Default provider-native model parameters for all operations. Operations merge into these per key rather than replacing them wholesale."
+        },
+        "permission_mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "Default permission mode controlling file modification behavior for all operations.",
+          "$comment": "This is a critical security setting. Choose based on trust level and operation risk."
+        },
+        "enabled_mcps": {
+          "$ref": "#/$defs/MCPReferenceArray",
+          "description": "Default array of MCP tools available to all operations.",
+          "$comment": "Operations can override this to restrict or expand tool access. Use principle of least privilege - only enable tools actually needed."
+        },
+        "web_enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether web search is enabled by default for all operations.",
+          "$comment": "Enable when operations need to research external information. Disable for security-sensitive or internal-only workflows."
+        },
+        "working_dir": {
+          "type": "string",
+          "default": ".",
+          "description": "Default working directory for operation execution. Supports Jinja2 template syntax.",
+          "$comment": "Can be absolute or relative path. Template variables like {{ project_dir }} are supported.",
+          "examples": [".", "/home/owner/workspace", "{{ project_dir }}"]
+        },
+        "parallel": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether operations should execute in parallel (true) or sequentially (false).",
+          "$comment": "When false (default), operations without explicit depends_on automatically depend on the previous operation in declaration order, creating a sequential pipeline. When true, operations only execute based on explicit depends_on relationships, enabling parallel execution.",
+          "examples": [false, true]
+        },
+        "skills": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Single skill name to validate existence under configured skill paths."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "List of skill names to validate existence under configured skill paths."
+            }
+          ],
+          "description": "Skill names to validate existence under configured skill paths.",
+          "$comment": "Validates that the specified skill names exist. Does not constrain loading — SkillsLoader always scans all configured paths. Use eager_skills in individual operations to inject specific skills into the system prompt."
+        },
+        "skill_dir": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          ],
+          "description": "Directory or directories containing skills made available to the agent as <available_skills>.",
+          "$comment": "Relative paths are resolved from the profile YAML directory. Can be a single path string or an array of paths. Skills in these directories are injected into the agent's context as available skills.",
+          "examples": [
+            "../../plugins/self-reflect/skills",
+            ["../../skills/fixer-accessibility", "../../skills/fixer-generic"]
+          ]
+        }
+      }
+    },
+    "operations": {
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "description": "V1 format: Sequential array of operations to execute in order. Each operation represents a distinct phase in the workflow with independent configuration.",
+          "$comment": "Legacy v1 format - operations execute sequentially with maintained conversation context. Use multiple operations to implement progressive privilege escalation: start with read-only analysis, then move to planning with tools, finally execution with write access. Each operation can override default settings.",
+          "items": {
+            "$ref": "#/$defs/Operation"
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "description": "V2 format: Dictionary of operations with explicit IDs and DAG-based dependencies. Keys are operation IDs, values are operation definitions.",
+          "$comment": "V2 format enables explicit dependency management and parallel execution. Operations execute based on 'depends_on' fields, allowing DAG-based workflows. Use operation IDs to reference dependencies and create complex execution graphs.",
+          "additionalProperties": {
+            "$ref": "#/$defs/OperationV2"
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "VerifyConfig": {
+      "description": "Adversarial/script verification for an operation (ai-executor VerificationConfig subset).",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["only_ai", "only_script", "script_and_ai"]
+            },
+            "strict": {
+              "type": "boolean"
+            },
+            "script": {
+              "type": "string",
+              "minLength": 1
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "mode": {
+                "enum": ["only_script", "script_and_ai"]
+              }
+            },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": ["script"]
+          }
+        }
+      ]
+    },
+    "AfterRunHook": {
+      "type": "object",
+      "required": ["script"],
+      "additionalProperties": false,
+      "description": "A best-effort finalizer hook: a deterministic script run once after the workflow terminates on every path. Uses the same argv contract as a script operation.",
+      "$comment": "Relative script paths resolve from the profile YAML directory. args/positional support Jinja2 templating over the profile inputs. The hook's own failures are logged and never propagate to the run outcome.",
+      "properties": {
+        "script": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to an executable script run after the workflow terminates. '.py' scripts run via the current Python interpreter; other files must be executable.",
+          "examples": ["scripts/summarize_run_outcome.py"]
+        },
+        "args": {
+          "type": "object",
+          "description": "Named map of flags passed to the hook script. Keys must be bare identifiers matching '^[A-Za-z][A-Za-z0-9_-]*$'; each becomes '--key=value' argv tokens after rendering.",
+          "$comment": "Values can be strings, numbers, booleans, null, or arrays of scalars. true renders as a bare flag, false/null are omitted, lists repeat the flag per item. Dict values are rejected. Values support Jinja2 templating over the profile inputs.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "positional": {
+          "type": "array",
+          "description": "Positional arguments appended after all --flags for the hook script. Supports Jinja2 templating on each item.",
+          "$comment": "Items can be strings, numbers, or null (null items are skipped). Booleans, dicts, and nested arrays are rejected.",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum execution time (in seconds) for the hook script. Falls back to FAIRE_BOT_SCRIPT_TIMEOUT_MS or BASH_DEFAULT_TIMEOUT_MS when unset."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable description of what this hook does."
+        }
+      }
+    },
+    "OutputField": {
+      "type": "object",
+      "required": ["type"],
+      "not": { "required": ["schema"] },
+      "description": "One declared output. A JSON Schema property plus runtime-only keys. `type`, `description`, `enum`, `items` and `properties` reach the model; `required`, `default` and `nullable` are read by the runtime. Unknown keys load but are dropped from the model schema with a warning.",
+      "$comment": "A field declares its shape inline. A JSON Schema file describes all of an operation's outputs through `outputs: <file>`, never one field, so `schema` on a field is rejected.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Type of the output value",
+          "examples": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the output value"
+        },
+        "default": {
+          "description": "Default value to use when the output is missing."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether this field must be present. Defaults to true at every depth. An object's JSON Schema `required` list is derived from its members' flags."
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Allowed values. Sent to the model as a JSON Schema `enum`."
+        },
+        "items": {
+          "$ref": "#/$defs/OutputField",
+          "description": "Schema of each array element. Accepts the same keys as an output field."
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/OutputField"
+          },
+          "description": "Schema of each object member. Accepts the same keys as an output field."
+        },
+        "nullable": {
+          "type": "boolean",
+          "description": "When true, the model may return null for this field."
+        }
+      }
+    },
+    "Operation": {
+      "type": "object",
+      "required": ["description", "prompt"],
+      "additionalProperties": false,
+      "description": "A single operation within an agent profile's workflow, representing one phase of execution.",
+      "$comment": "Each operation has its own prompt, security settings, and tool access. The AI maintains conversation context across operations, allowing later operations to reference earlier findings.",
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$",
+          "description": "Optional explicit operation ID. If not provided, generated from description or step number.",
+          "$comment": "Used to reference this operation in depends_on fields. Auto-generated if not provided.",
+          "examples": ["fetch_data", "analyze_results", "custom_step"]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable description of what this operation does.",
+          "$comment": "Use clear, concise descriptions like 'Fetch JIRA ticket context' or 'Perform root cause analysis'. This appears in execution logs and progress updates.",
+          "examples": [
+            "Classify ticket domain (Frontend/Backend/Mobile/Infrastructure)",
+            "Fetch and analyze Jira ticket details",
+            "Create Samurai fix task for easy/medium difficulty"
+          ]
+        },
+        "depends_on": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+\\??$",
+              "description": "Single operation ID that this operation depends on"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]+\\??$",
+                "description": "Operation ID that this operation depends on"
+              },
+              "uniqueItems": true,
+              "description": "Array of operation IDs that this operation depends on"
+            }
+          ],
+          "description": "Operation ID(s) that must complete before this operation can execute. Can be a single string or array.",
+          "$comment": "Allows explicit dependency specification even in V1 format. Append '?' to mark as optional dependency.",
+          "examples": [
+            "fetch_data",
+            ["init", "setup"],
+            ["simple_handler?", "complex_handler?"]
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The AI instruction for this operation. Supports Jinja2 template syntax for dynamic content.",
+          "$comment": "Write detailed, step-by-step instructions. Use Jinja2 templates: {{ variable }}, {{ var | default('value') }}, {% if condition %}...{% endif %}. Variables come from input_schema properties and built-in variables (agent_name, user, date, datetime, working_dir). Reference MCP tools explicitly by name when needed.",
+          "examples": [
+            "Step 1: Classify Domain for ticket {{ticket_key}}\n\nAnalyze the Jira ticket to determine if it's frontend, backend, or mobile.\n\n1. Use fetch_jira_issue to get details\n2. Extract error messages and file paths\n3. Determine target repository",
+            "Read .stored_answers/rca-{{ticket_key}}/analysis.yaml and create summary"
+          ]
+        },
+        "enabled_mcps": {
+          "$ref": "#/$defs/MCPReferenceArray",
+          "description": "MCP tools available for this specific operation, overriding the default enabled_mcps.",
+          "$comment": "Use to restrict or expand tool access per operation. Common pattern: disable tools for read-only analysis, enable specific tools for each phase. Empty array [] means no MCP tools available."
+        },
+        "eager_skills": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Single skill folder name to inject into the system prompt for this operation."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Skill folder names to inject into the system prompt for this operation."
+            }
+          ],
+          "description": "Skill folder names (under configured skill directories) to inject into the system prompt before this operation.",
+          "$comment": "Skill names are folder names within the configured skill directories. Each named skill's SKILL.md metadata is injected into the system prompt."
+        },
+        "permission_mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "Permission mode for this operation, overriding the default permission_mode.",
+          "$comment": "Common progression: 'plan' for analysis → 'default' for interactive changes → 'acceptEdits' for automated execution."
+        },
+        "system_prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Overrides defaults.system_prompt for this operation (Jinja2 ok)."
+        },
+        "model": {
+          "$ref": "#/$defs/Model",
+          "description": "AI model for this operation, overriding the default model.",
+          "$comment": "Use different models per operation: 'haiku' for simple tasks, 'sonnet' for general work, 'opus' for complex reasoning."
+        },
+        "effort": {
+          "$ref": "#/$defs/Effort",
+          "description": "Reasoning effort for this operation, overriding the default effort."
+        },
+        "model_params": {
+          "$ref": "#/$defs/ModelParamsOrTemplate",
+          "description": "Provider-native model parameters for this operation's model. May be a Jinja2 template rendering to such a mapping (or null), so a 'for' operation can vary parameters per item."
+        },
+        "working_dir": {
+          "type": "string",
+          "description": "Working directory for this operation, overriding the default working_dir. Supports Jinja2 templates.",
+          "$comment": "Useful when different operations need to run in different directories.",
+          "examples": [".", "{{ project_dir }}", "/specific/path"]
+        },
+        "web_enabled": {
+          "type": "boolean",
+          "description": "Whether web search is enabled for this operation, overriding the default web_enabled.",
+          "$comment": "Enable for research operations, disable for security-sensitive internal operations."
+        },
+        "when": {
+          "type": "string",
+          "description": "Conditional expression to determine if this operation should execute. Supports Jinja2 template syntax.",
+          "$comment": "Operation only executes if this expression evaluates to true. Use for conditional workflows.",
+          "examples": [
+            "{{ auto_fix }}",
+            "{{ severity == 'high' }}",
+            "{{ results.error_count > 0 }}"
+          ]
+        },
+        "for_each": {
+          "type": "string",
+          "description": "Legacy V1 syntax: Template expression that evaluates to a collection to iterate over. Converted to 'for' block in V2.",
+          "$comment": "This is legacy V1 syntax. In V2, use the 'for' block instead. During conversion, this becomes 'for.items'.",
+          "examples": ["files_list", "{{ results.items }}", "tickets"]
+        },
+        "for_each_as": {
+          "type": "string",
+          "default": "item",
+          "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
+          "description": "Legacy V1 syntax: Variable name to use for the current iteration item. Converted to 'for.var' in V2.",
+          "$comment": "This is legacy V1 syntax. Defaults to 'item'. In V2, use 'for.var' instead.",
+          "examples": ["item", "file", "ticket", "user"]
+        },
+        "max_parallel": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum number of parallel executions when using 'for_each' loops.",
+          "$comment": "Limits concurrent execution to prevent resource exhaustion. Only applies when using for_each.",
+          "examples": [1, 5, 10]
+        },
+        "stream": {
+          "type": "boolean",
+          "description": "Whether to stream the AI response in real-time.",
+          "$comment": "Enable for interactive user feedback. Disable for batch processing.",
+          "default": true
+        },
+        "on_error": {
+          "type": "string",
+          "enum": ["stop", "continue"],
+          "default": "stop",
+          "description": "Action to take when this operation encounters an error.",
+          "$comment": "Use 'continue' for non-critical operations that should not halt the workflow.",
+          "examples": ["stop", "continue"]
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 0,
+          "description": "Number of times to retry this operation on failure.",
+          "examples": [0, 1, 3]
+        },
+        "verify": {
+          "$ref": "#/$defs/VerifyConfig",
+          "description": "Optional adversarial verification for this operation (AI, script, or both)."
+        },
+        "outputs": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/OutputField"
+              }
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path to a JSON Schema file, relative to the profile file, with an optional #/json/pointer or #anchor fragment. Its root object schema declares every output as a property. The root `required` list marks the required fields, and a property's `description` and `default` become the field's."
+            }
+          ],
+          "description": "Declared outputs of this operation: a map of field name to field definition, or the path of a JSON Schema file whose root object declares them all. The runtime asks the model for these fields, validates the reply, and exposes each value to later operations as `{{ <operation_id>.<field> }}`.",
+          "$comment": "A skipped operation publishes its declared outputs with their default or type default, so downstream templates and `when:` gates resolve. Field names must not use a runtime result key such as `success`, `error`, `content`, `skipped` or `skip_reason`.",
+          "examples": [
+            {
+              "category": {
+                "type": "string",
+                "enum": ["simple", "complex"],
+                "description": "Task category"
+              },
+              "summary": {
+                "type": "string",
+                "description": "Brief summary of the task"
+              },
+              "pr_urls": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "required": false,
+                "default": []
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "Effort rule, same level: sonnet and haiku stop at 'xhigh'. The merged defaults cases live in the top-level allOf.",
+          "if": {
+            "required": ["model"],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/EffortLimitedModel"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "effort": {
+                "not": {
+                  "const": "max"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "OperationV2": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": ["prompt"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["script"]
+              },
+              {
+                "required": ["args"]
+              },
+              {
+                "required": ["positional"]
+              },
+              {
+                "required": ["timeout_seconds"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["script"],
+          "not": {
+            "required": ["prompt"]
+          }
+        }
+      ],
+      "additionalProperties": false,
+      "description": "A V2 operation with explicit dependency management and loop support.",
+      "$comment": "V2 operations support DAG-based execution with 'depends_on' for dependencies and 'for' for loops. Each operation must define exactly one of 'prompt' (AI-backed) or 'script' (subprocess-backed). 'args' and 'positional' are only valid under the 'script' branch.",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable description of what this operation does.",
+          "$comment": "Use clear, concise descriptions. This appears in execution logs and progress updates.",
+          "examples": [
+            "Classify ticket domain (Frontend/Backend/Mobile/Infrastructure)",
+            "Fetch and analyze Jira ticket details"
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The AI instruction for this operation. Supports Jinja2 template syntax for dynamic content.",
+          "$comment": "Write detailed, step-by-step instructions. Use Jinja2 templates for dynamic content. Mutually exclusive with 'script'.",
+          "examples": [
+            "Step 1: Classify Domain for ticket {{ticket_key}}\n\nAnalyze the Jira ticket to determine if it's frontend, backend, or mobile.",
+            "Read .stored_answers/rca-{{ticket_key}}/analysis.yaml and create summary"
+          ]
+        },
+        "script": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to an executable script for a deterministic subprocess operation. Mutually exclusive with 'prompt'.",
+          "$comment": "Relative paths are resolved from the profile YAML directory. '.py' scripts run via the current Python interpreter; other files must be executable. Only valid in v2 dict-style operations. Use 'args:' and/or 'positional:' to pass arguments. Stdout becomes {{ op_id.content }}; a JSON object in stdout populates declared outputs.",
+          "examples": [
+            "scripts/emit_manifest.py",
+            "reviews/scripts/discover_skills.py",
+            "./scripts/{{ target }}.sh"
+          ]
+        },
+        "args": {
+          "type": "object",
+          "description": "Named map of flags passed to a script operation. Keys must be bare identifiers matching '^[A-Za-z][A-Za-z0-9_-]*$'; each becomes '--key=value' argv tokens after rendering.",
+          "$comment": "Values can be strings, numbers, booleans, null, or arrays of scalars. true renders as a bare flag, false/null are omitted, lists repeat the flag per item. Dict values are rejected. Values (and list items) support Jinja2 templating on the same context as 'prompt:'. Only valid together with 'script:'.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "examples": [
+            {
+              "strict": true,
+              "pattern": "Hello",
+              "file": ["out.txt", "err.txt"]
+            }
+          ]
+        },
+        "positional": {
+          "type": "array",
+          "description": "Positional arguments appended after all --flags for a script operation. Supports Jinja2 templating on each item.",
+          "$comment": "Items can be strings, numbers, or null (null items are skipped). Booleans, dicts, and nested arrays are rejected. Only valid together with 'script:'.",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "examples": [["output.txt"]]
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]+\\??$",
+            "description": "Operation ID that this operation depends on. Append '?' to mark as optional dependency (operation can proceed even if dependency was skipped)."
+          },
+          "uniqueItems": true,
+          "description": "Array of operation IDs that must complete before this operation can execute.",
+          "$comment": "Use to create DAG-based execution flows. An operation waits for all its dependencies to complete before starting. Optional dependencies (marked with '?') allow the operation to proceed even if the dependency was skipped due to a 'when' condition.",
+          "examples": [
+            ["fetch_data"],
+            ["init", "setup"],
+            ["simple_handler?", "complex_handler?"]
+          ]
+        },
+        "for": {
+          "type": "object",
+          "required": ["items"],
+          "additionalProperties": false,
+          "description": "Loop configuration for executing this operation multiple times over a collection.",
+          "$comment": "Enables iteration over collections. The operation executes once per item in the collection.",
+          "properties": {
+            "items": {
+              "type": "string",
+              "description": "Template expression that evaluates to a collection to iterate over.",
+              "$comment": "Supports Jinja2 template syntax. Should reference a variable from input_schema or previous operation outputs.",
+              "examples": ["files_list", "{{ results.items }}", "tickets"]
+            },
+            "var": {
+              "type": "string",
+              "default": "item",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
+              "description": "Variable name to use for the current iteration item.",
+              "$comment": "Defaults to 'item'. Use in operation prompt as {{ var_name }}.",
+              "examples": ["item", "file", "ticket", "user"]
+            }
+          }
+        },
+        "when": {
+          "type": "string",
+          "description": "Conditional expression to determine if this operation should execute. Supports Jinja2 template syntax.",
+          "$comment": "Operation only executes if this expression evaluates to true. Use for conditional workflows.",
+          "examples": [
+            "{{ auto_fix }}",
+            "{{ severity == 'high' }}",
+            "{{ results.error_count > 0 }}"
+          ]
+        },
+        "enabled_mcps": {
+          "$ref": "#/$defs/MCPReferenceArray",
+          "description": "MCP tools available for this specific operation, overriding the default enabled_mcps."
+        },
+        "eager_skills": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Single skill folder name to inject into the system prompt for this operation."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Skill folder names to inject into the system prompt for this operation."
+            }
+          ],
+          "description": "Skill folder names (under configured skill directories) to inject into the system prompt before this operation.",
+          "$comment": "Skill names are folder names within the configured skill directories. Each named skill's SKILL.md metadata is injected into the system prompt."
+        },
+        "permission_mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "Permission mode for this operation, overriding the default permission_mode."
+        },
+        "system_prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Overrides defaults.system_prompt for this operation (Jinja2 ok)."
+        },
+        "model": {
+          "$ref": "#/$defs/Model",
+          "description": "AI model for this operation, overriding the default model."
+        },
+        "effort": {
+          "$ref": "#/$defs/Effort",
+          "description": "Reasoning effort for this operation, overriding the default effort."
+        },
+        "model_params": {
+          "$ref": "#/$defs/ModelParamsOrTemplate",
+          "description": "Provider-native model parameters for this operation's model. May be a Jinja2 template rendering to such a mapping (or null), so a 'for' operation can vary parameters per item."
+        },
+        "working_dir": {
+          "type": "string",
+          "description": "Working directory for this operation. Supports Jinja2 templates.",
+          "examples": [".", "{{ project_dir }}", "/specific/path"]
+        },
+        "web_enabled": {
+          "type": "boolean",
+          "description": "Whether web search is enabled for this operation."
+        },
+        "stream": {
+          "type": "boolean",
+          "description": "Whether to stream the AI response in real-time.",
+          "$comment": "Enable for interactive user feedback. Disable for batch processing.",
+          "default": true
+        },
+        "on_error": {
+          "type": "string",
+          "enum": ["stop", "continue"],
+          "default": "stop",
+          "description": "Action to take when this operation encounters an error.",
+          "$comment": "Use 'continue' for non-critical operations that should not halt the workflow.",
+          "examples": ["stop", "continue"]
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 0,
+          "description": "Number of times to retry this operation on failure.",
+          "examples": [0, 1, 3]
+        },
+        "verify": {
+          "$ref": "#/$defs/VerifyConfig",
+          "description": "Optional adversarial verification for this operation (AI, script, or both)."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Per-operation timeout in seconds, overriding the runner's default script timeout. Applies to 'script:' operations.",
+          "$comment": "Recognized by ai-executor (#829). Use for scripts whose expected runtime exceeds the runner default. Earlier 'timeout_ms' was silently ignored; use 'timeout_seconds'.",
+          "examples": [60, 300, 720]
+        },
+        "max_parallel": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum number of parallel executions when using 'for' loops.",
+          "$comment": "Limits concurrent execution to prevent resource exhaustion.",
+          "examples": [1, 5, 10]
+        },
+        "outputs": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/OutputField"
+              }
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path to a JSON Schema file, relative to the profile file, with an optional #/json/pointer or #anchor fragment. Its root object schema declares every output as a property. The root `required` list marks the required fields, and a property's `description` and `default` become the field's."
+            }
+          ],
+          "description": "Declared outputs of this operation: a map of field name to field definition, or the path of a JSON Schema file whose root object declares them all. The runtime asks the model for these fields, validates the reply, and exposes each value to later operations as `{{ <operation_id>.<field> }}`.",
+          "$comment": "A skipped operation publishes its declared outputs with their default or type default, so downstream templates and `when:` gates resolve. Field names must not use a runtime result key such as `success`, `error`, `content`, `skipped` or `skip_reason`.",
+          "examples": [
+            {
+              "category": {
+                "type": "string",
+                "enum": ["simple", "complex"],
+                "description": "Task category"
+              },
+              "summary": {
+                "type": "string",
+                "description": "Brief summary of the task"
+              },
+              "pr_urls": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "required": false,
+                "default": []
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "Effort rule, same level: sonnet and haiku stop at 'xhigh'. The merged defaults cases live in the top-level allOf.",
+          "if": {
+            "required": ["model"],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/EffortLimitedModel"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "effort": {
+                "not": {
+                  "const": "max"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PermissionMode": {
+      "type": "string",
+      "enum": ["plan", "default", "acceptEdits", "bypassPermissions"],
+      "description": "Controls file modification permissions and approval requirements for an operation.",
+      "$comment": "Security levels from safest to most permissive. Choose based on operation risk and trust level.",
+      "x-enumDescriptions": {
+        "plan": "Dry-run mode - AI can analyze and plan changes but cannot execute file modifications. Safest mode for read-only analysis and research.",
+        "default": "Interactive mode - AI must request explicit approval for each file modification. Use for operations where human review is needed before changes.",
+        "acceptEdits": "Automatic mode - AI can make file modifications without per-file approval. Use for trusted, well-scoped automated operations.",
+        "bypassPermissions": "Full access mode - AI bypasses all permission checks. Use only for administrative operations requiring unrestricted access."
+      },
+      "examples": ["plan", "default", "acceptEdits"]
+    },
+    "ModelParamsOrTemplate": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ModelParams"
+        },
+        {
+          "type": "string",
+          "pattern": "\\{\\{[\\s\\S]*\\}\\}",
+          "$comment": "A Jinja2 template rendered per execution (typically per 'for' item) that must produce a ModelParams mapping or null, e.g. \"{{ skill.review_model_params | default(None, true) }}\". A bare string is rejected at profile load."
+        }
+      ],
+      "description": "Provider-native model parameters, or a Jinja2 template that renders to such a mapping (or null) at execution time."
+    },
+    "Model": {
+      "type": "string",
+      "description": "AI model identifier for operation execution.",
+      "$comment": "Supports: (1) short Claude names (sonnet, opus, haiku), (2) full version strings prefixed with 'claude-', (3) OpenAI Codex model ids prefixed with 'gpt-', (4) a Jinja2 template string (any value containing '{{') that resolves per-operation at runtime, or (5) any other provider-native model id for the 'cursor' client (e.g. grok-4.5, composer-2.5, gemini-3.1-pro). Template strings enable per-iteration model selection and are rendered by ai-executor's runner (see ai-executor PR #753). Uses anyOf, not oneOf: the branches overlap by design, since a 'claude-' or 'gpt-' id also matches the generic provider-id pattern.",
+      "anyOf": [
+        {
+          "enum": ["sonnet", "opus", "haiku", "fable"],
+          "description": "Short model names (recommended)",
+          "x-enumDescriptions": {
+            "sonnet": "Claude Sonnet - Balanced performance and speed, recommended for most operations",
+            "opus": "Claude Opus - Most capable model, use for complex reasoning and analysis",
+            "haiku": "Claude Haiku - Fastest model, use for simple, quick operations",
+            "fable": "Anthropic Fable - Opus-tier model"
+          }
+        },
+        {
+          "enum": [
+            "sonnet-low",
+            "sonnet-medium",
+            "sonnet-high",
+            "sonnet-xhigh",
+            "opus-low",
+            "opus-medium",
+            "opus-high",
+            "opus-xhigh",
+            "opus-max",
+            "haiku-low",
+            "haiku-medium",
+            "haiku-high",
+            "haiku-xhigh",
+            "fable-low",
+            "fable-medium",
+            "fable-high",
+            "fable-xhigh",
+            "fable-max"
+          ],
+          "description": "Short model name with a compound reasoning-effort suffix (e.g. 'opus-max'). Prefer the separate 'effort' key for new profiles instead."
+        },
+        {
+          "pattern": "^claude-.*$",
+          "description": "Explicit version string (e.g., claude-3-5-sonnet-20241022, claude-3-haiku-latest, claude-2.1)"
+        },
+        {
+          "pattern": "^gpt-.*$",
+          "description": "OpenAI Codex model id (e.g., gpt-5.4-mini, gpt-5.5)"
+        },
+        {
+          "pattern": "\\{\\{",
+          "description": "Jinja2 template string rendered at runtime (e.g. '{{ item.model }}' in a for-loop iteration). An empty/whitespace render falls back to the profile default."
+        },
+        {
+          "allOf": [
+            {
+              "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$"
+            },
+            {
+              "not": {
+                "pattern": "^(sonnet|opus|haiku|fable)-"
+              },
+              "$comment": "Claude shortcut compounds belong to the enum branch above, which lists only the effort levels each one actually supports. Letting them through here would revive 'sonnet-max'."
+            }
+          ],
+          "description": "Provider-native model id for the 'cursor' client (e.g. grok-4.5, composer-2.5, gemini-3.1-pro). Validated at execution time against the authenticated Cursor model catalog, which is the up-to-date record of what the workspace may run; list it with `faire-bot models --client cursor`."
+        }
+      ],
+      "examples": [
+        "sonnet",
+        "opus",
+        "haiku",
+        "claude-3-5-sonnet-20241022",
+        "claude-3-haiku-latest",
+        "claude-3-7-sonnet-latest",
+        "gpt-5.4-mini",
+        "gpt-5.5",
+        "grok-4.5",
+        "composer-2.5",
+        "{{ item.model }}",
+        "{{ skill.review_model | default('gpt-5.4-mini', true) }}"
+      ]
+    },
+    "Effort": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "xhigh", "max"],
+      "description": "Reasoning effort for the selected model. Takes precedence over an effort suffix embedded in a compound 'model' string (e.g. 'opus-max'). Not every model supports every effort — 'sonnet'/'haiku' top out at 'xhigh'; 'max' is Opus-tier only (opus, fable).",
+      "x-enumDescriptions": {
+        "low": "Fastest, least reasoning",
+        "medium": "Balanced",
+        "high": "More thorough reasoning",
+        "xhigh": "Extensive reasoning",
+        "max": "Opus-tier ceiling (opus, fable only)"
+      },
+      "examples": ["medium", "high", "max"]
+    },
+    "EffortLimitedModel": {
+      "type": "string",
+      "pattern": "^(sonnet|haiku)(-(low|medium|high|xhigh))?$",
+      "description": "A short model name whose effort stops at 'xhigh'. A compound form keeps the same base.",
+      "$comment": "Mirrors faire_ai_client.model_effort.MODEL_EFFORT_SUPPORT in ai-executor: sonnet and haiku have no 'max'. The runtime checks the short names only, so a 'claude-...' version string, a provider id and a Jinja2 template are not constrained here either."
+    },
+    "OperationOwnsModelOrAvoidsMaxEffort": {
+      "$comment": "Used when defaults.model stops at 'xhigh': an operation that inherits that model cannot ask for 'max'.",
+      "anyOf": [
+        {
+          "required": ["model"]
+        },
+        {
+          "not": {
+            "required": ["effort"],
+            "properties": {
+              "effort": {
+                "const": "max"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "OperationOwnsEffortWhenModelIsLimited": {
+      "$comment": "Used when defaults.effort is 'max': an operation that picks sonnet or haiku must set its own effort.",
+      "anyOf": [
+        {
+          "not": {
+            "required": ["model"],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/EffortLimitedModel"
+              }
+            }
+          }
+        },
+        {
+          "required": ["effort"]
+        }
+      ]
+    },
+    "OperationOwnsModelOrEffort": {
+      "$comment": "Used when defaults pair sonnet or haiku with 'max': every operation must override the model or the effort.",
+      "anyOf": [
+        {
+          "required": ["model"]
+        },
+        {
+          "required": ["effort"]
+        }
+      ]
+    },
+    "ModelParams": {
+      "type": "object",
+      "description": "Provider-native model parameters for the selected model, as a flat name/value map (e.g. {effort: high, thinking: true}).",
+      "$comment": "Honored by 'client_type: cursor', which validates every key and value against the model's entry in the authenticated Cursor catalog and sends them as ModelSelection params. The catalog is the source of truth: run `faire-bot models --client cursor` to see which parameters a model advertises and which values it accepts. Booleans and numbers are stringified ('true', not 'True') because catalog values are always strings. Other clients log and ignore these. Merged per key with defaults, so an operation overriding one parameter keeps the rest.",
+      "propertyNames": {
+        "minLength": 1,
+        "$comment": "A blank parameter name is always a typo, and the runtime rejects it."
+      },
+      "additionalProperties": {
+        "type": ["string", "boolean", "number"]
+      },
+      "examples": [
+        {
+          "effort": "high"
+        },
+        {
+          "effort": "low",
+          "fast": true
+        },
+        {
+          "effort": "xhigh",
+          "thinking": true,
+          "context": "1m"
+        }
+      ]
+    },
+    "MCPReference": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$",
+      "description": "MCP tool reference in format 'server:tool_name'.",
+      "$comment": "Format: 'server_name:tool_name' where server_name is the MCP server and tool_name is the specific tool. Examples: 'jira:fetch_jira_issue', 'github-remote:search_github_code'. Common servers: jira, github-remote, datadog, slack, samurai, buildkite, faire-epdd, faire-cli, posthog.",
+      "examples": [
+        "jira:fetch_jira_issue",
+        "github-remote:search_github_code",
+        "datadog:get_datadog_logs",
+        "slack:fetch_slack_thread",
+        "samurai:assign_work_to_samurai"
+      ]
+    },
+    "MCPReferenceArray": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MCPReference"
+      },
+      "uniqueItems": true,
+      "description": "Array of MCP tool references.",
+      "$comment": "List all MCP tools that should be available. Follow principle of least privilege - only include tools actually needed for the operation.",
+      "examples": [
+        ["jira:fetch_jira_issue", "jira:comment_on_jira_issue"],
+        [
+          "github-remote:search_github_code",
+          "github-remote:fetch_github_pull_request",
+          "datadog:get_datadog_logs"
+        ]
+      ]
+    },
+    "NonCursorModel": {
+      "type": "string",
+      "description": "Model identifier for a client other than 'cursor'.",
+      "$comment": "Same as Model without the generic provider-id branch. Cursor validates ids against its live catalog at execution time, so the schema can afford to admit anything id-shaped there; Claude and Codex have no such check, and a permissive pattern would let a typo like 'sonnett' validate and then fail mid-run.",
+      "anyOf": [
+        {
+          "enum": ["sonnet", "opus", "haiku", "fable"],
+          "description": "Short model names (recommended)",
+          "x-enumDescriptions": {
+            "sonnet": "Claude Sonnet - Balanced performance and speed, recommended for most operations",
+            "opus": "Claude Opus - Most capable model, use for complex reasoning and analysis",
+            "haiku": "Claude Haiku - Fastest model, use for simple, quick operations",
+            "fable": "Anthropic Fable - Opus-tier model"
+          }
+        },
+        {
+          "enum": [
+            "sonnet-low",
+            "sonnet-medium",
+            "sonnet-high",
+            "sonnet-xhigh",
+            "opus-low",
+            "opus-medium",
+            "opus-high",
+            "opus-xhigh",
+            "opus-max",
+            "haiku-low",
+            "haiku-medium",
+            "haiku-high",
+            "haiku-xhigh",
+            "fable-low",
+            "fable-medium",
+            "fable-high",
+            "fable-xhigh",
+            "fable-max"
+          ],
+          "description": "Short model name with a compound reasoning-effort suffix (e.g. 'opus-max'). Prefer the separate 'effort' key for new profiles instead."
+        },
+        {
+          "pattern": "^claude-.*$",
+          "description": "Explicit version string (e.g., claude-3-5-sonnet-20241022, claude-3-haiku-latest, claude-2.1)"
+        },
+        {
+          "pattern": "^gpt-.*$",
+          "description": "OpenAI Codex model id (e.g., gpt-5.4-mini, gpt-5.5)"
+        },
+        {
+          "pattern": "\\{\\{",
+          "description": "Jinja2 template string rendered at runtime (e.g. '{{ item.model }}' in a for-loop iteration). An empty/whitespace render falls back to the profile default."
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "$comment": "Minimal agent profile - simplest possible configuration",
+      "name": "Simple Task Agent",
+      "description": "Performs a basic analysis task with minimal configuration",
+      "defaults": {
+        "system_prompt": "You are a helpful AI assistant that analyzes situations and provides clear summaries."
+      },
+      "operations": [
+        {
+          "description": "Analyze and report",
+          "prompt": "Analyze the current situation and provide a summary."
+        }
+      ]
+    },
+    {
+      "$comment": "Typical agent profile with input schema, defaults, and multiple operations",
+      "name": "Code Review Agent",
+      "description": "Reviews code changes and provides feedback on quality, security, and best practices",
+      "author": "engineering@faire.com",
+      "tags": ["code-review", "quality", "security"],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "pr_number": {
+            "type": "integer",
+            "description": "Pull request number to review"
+          },
+          "focus_area": {
+            "type": "string",
+            "description": "Specific area to focus on",
+            "enum": ["security", "performance", "maintainability"],
+            "default": "maintainability"
+          }
+        },
+        "required": ["pr_number"]
+      },
+      "defaults": {
+        "system_prompt": "You are a senior code reviewer focused on {{focus_area}}. Provide constructive, actionable feedback.",
+        "model": "sonnet",
+        "permission_mode": "plan",
+        "enabled_mcps": [
+          "github-remote:fetch_github_pull_request",
+          "github-remote:search_github_code"
+        ]
+      },
+      "operations": [
+        {
+          "description": "Fetch PR and analyze changes",
+          "prompt": "Fetch PR #{{pr_number}} and analyze the code changes focusing on {{focus_area}}."
+        },
+        {
+          "description": "Generate review comments",
+          "prompt": "Based on the analysis, generate specific review comments with line numbers and suggestions.",
+          "outputs": {
+            "comments": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Review comments, each with a line number and a suggestion"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "$comment": "Advanced agent profile with delegation, progressive permissions, and per-operation overrides",
+      "name": "Full-Featured Analysis Agent",
+      "description": "Comprehensive agent demonstrating all available features including delegation, multiple operations with different permissions, and template usage",
+      "author": "ai-team@faire.com",
+      "tags": ["analysis", "automation", "comprehensive"],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ticket_key": {
+            "type": "string",
+            "pattern": "^[A-Z]+-[0-9]+$",
+            "description": "Ticket key to analyze"
+          },
+          "auto_fix": {
+            "type": "boolean",
+            "default": false,
+            "description": "Automatically create fix if possible"
+          }
+        },
+        "required": ["ticket_key"]
+      },
+      "delegates": ["backend/specialized_analyzer", "datascience/ml_predictor"],
+      "defaults": {
+        "system_prompt": "You are an expert analyst working on {{ticket_key}} for {{user}} on {{date}}.",
+        "model": "sonnet",
+        "permission_mode": "plan",
+        "web_enabled": false,
+        "enabled_mcps": [
+          "jira:fetch_jira_issue",
+          "github-remote:search_github_code"
+        ]
+      },
+      "operations": [
+        {
+          "description": "Read-only analysis phase",
+          "prompt": "Analyze {{ticket_key}} and identify root cause. Use available delegate tools if needed.",
+          "permission_mode": "plan",
+          "enabled_mcps": []
+        },
+        {
+          "description": "Research with external tools",
+          "prompt": "Research similar issues and best practices for fixing {{ticket_key}}.",
+          "permission_mode": "plan",
+          "web_enabled": true,
+          "enabled_mcps": [
+            "jira:search_jira_issues",
+            "github-remote:search_github_pull_requests"
+          ]
+        },
+        {
+          "description": "Generate fix proposal",
+          "prompt": "Create detailed fix proposal with test plan.",
+          "permission_mode": "default",
+          "outputs": {
+            "proposal": {
+              "type": "string",
+              "description": "Fix proposal"
+            },
+            "test_plan": {
+              "type": "string",
+              "description": "Test plan for the proposal"
+            }
+          }
+        },
+        {
+          "description": "Apply automated fix if requested",
+          "prompt": "{% if auto_fix %}Apply the fix automatically and create PR{% else %}Skip - manual fix requested{% endif %}",
+          "permission_mode": "acceptEdits",
+          "enabled_mcps": [
+            "github-remote:create_pull_request",
+            "samurai:assign_work_to_samurai"
+          ]
+        }
+      ]
+    },
+    {
+      "$comment": "V2 format with DAG-based operations and explicit dependencies",
+      "name": "V2 DAG Workflow Agent",
+      "description": "Demonstrates V2 format with explicit operation IDs, dependencies, and parallel execution capabilities",
+      "author": "ai-team@faire.com",
+      "tags": ["v2", "dag", "parallel"],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "project_path": {
+            "type": "string",
+            "description": "Path to project directory"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "List of files to process"
+          }
+        },
+        "required": ["project_path"]
+      },
+      "defaults": {
+        "system_prompt": "You are an expert code analyzer working on {{project_path}}.",
+        "model": "sonnet",
+        "permission_mode": "plan"
+      },
+      "operations": {
+        "initialize": {
+          "description": "Initialize project analysis",
+          "prompt": "Set up project analysis for {{project_path}} and validate structure."
+        },
+        "fetch_metadata": {
+          "description": "Fetch project metadata",
+          "prompt": "Fetch and parse project metadata, dependencies, and configuration.",
+          "depends_on": ["initialize"]
+        },
+        "analyze_files": {
+          "description": "Analyze each file in parallel",
+          "prompt": "Analyze file {{ file }} for code quality issues.",
+          "for": {
+            "items": "files",
+            "var": "file"
+          },
+          "depends_on": ["initialize"],
+          "max_parallel": 5
+        },
+        "generate_report": {
+          "description": "Generate final report",
+          "prompt": "Combine all analysis results and generate comprehensive report.",
+          "depends_on": ["fetch_metadata", "analyze_files"],
+          "outputs": {
+            "report": {
+              "type": "string",
+              "description": "Final report that combines the analysis results"
+            }
+          }
+        },
+        "apply_fixes": {
+          "description": "Apply fixes if requested",
+          "prompt": "Apply automated fixes based on the analysis report.",
+          "when": "{{ auto_fix }}",
+          "depends_on": ["generate_report"],
+          "permission_mode": "acceptEdits",
+          "on_error": "continue",
+          "retry_count": 2
+        }
+      }
+    }
+  ],
+  "allOf": [
+    {
+      "$comment": "The generic provider-id branch of Model exists for cursor, whose ids are validated against the authenticated catalog when the run starts. Every other client — including profiles that omit client_type and default to claude — is held to the explicit forms.",
+      "if": {
+        "not": {
+          "properties": {
+            "client_type": {
+              "const": "cursor"
+            }
+          },
+          "required": ["client_type"]
+        }
+      },
+      "then": {
+        "properties": {
+          "defaults": {
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/NonCursorModel"
+              }
+            }
+          },
+          "operations": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "model": {
+                      "$ref": "#/$defs/NonCursorModel"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "properties": {
+                    "model": {
+                      "$ref": "#/$defs/NonCursorModel"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Effort rule, merged with defaults. ai-executor resolves each operation's model and effort with defaults as the fallback and rejects 'max' on sonnet or haiku (ExecutionProfile.validate_model_effort_compatibility). Case A: defaults.model stops at 'xhigh', so an operation without its own model cannot ask for 'max'.",
+      "if": {
+        "required": ["defaults"],
+        "properties": {
+          "defaults": {
+            "required": ["model"],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/EffortLimitedModel"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operations": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/OperationOwnsModelOrAvoidsMaxEffort"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/OperationOwnsModelOrAvoidsMaxEffort"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Effort rule, case B: defaults.effort is 'max', so an operation that picks sonnet or haiku must set its own effort.",
+      "if": {
+        "required": ["defaults"],
+        "properties": {
+          "defaults": {
+            "required": ["effort"],
+            "properties": {
+              "effort": {
+                "const": "max"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operations": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/OperationOwnsEffortWhenModelIsLimited"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/OperationOwnsEffortWhenModelIsLimited"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Effort rule, case C: defaults pair sonnet or haiku with 'max', so every operation must override the model or the effort.",
+      "if": {
+        "required": ["defaults"],
+        "properties": {
+          "defaults": {
+            "required": ["model", "effort"],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/EffortLimitedModel"
+              },
+              "effort": {
+                "const": "max"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operations": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/OperationOwnsModelOrEffort"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/OperationOwnsModelOrEffort"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

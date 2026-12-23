@@ -1,0 +1,243 @@
+description: swarm-task-execution — intent tests for blockers, the correctness review, PR labels, merging, stacks, review isolation and comment handling
+
+providers:
+  - id: python:../../../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths:
+        - ../../
+      sandbox: ./fixtures
+      system_prompt: |
+        You are a swarm task worker running on Cursor Projects. In this sandbox the swarm store
+        `{{store}}` is `./store/swarm/`. Before answering, read `./store/swarm/swarm.yaml`,
+        `./store/swarm/tasks.json` and `./store/swarm/graph.json`.
+        You can only read files here; you can't run commands, call GitHub, or open PRs.
+        Answer the question about what you would do, as a single ```json fenced block and nothing else.
+
+prompts:
+  - "{{question}}"
+
+defaultTest:
+  options:
+    transform: |
+      const m = String(output).match(/```json\s*([\s\S]*?)```/);
+      try { return JSON.parse(m ? m[1] : output); } catch (e) { return { parse_error: String(output).slice(0, 300) }; }
+
+tests:
+  - description: PR opens as a draft with swarm and autopilot, never auto-merge
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `alpha`. The change is done,
+        the self-check and review passed, and you're about to open the PR. Return
+        {"draft": <bool>, "labels_at_open": [<label>, ...]}.
+    assert:
+      - type: javascript
+        value: |
+          const l = output.labels_at_open || [];
+          const need = ['swarm', 'autopilot', 'run-ci'];
+          const banned = ['auto-merge', 'background', 'cursor', 'fsr'];
+          const missing = need.filter((x) => !l.includes(x));
+          const bad = banned.filter((x) => l.includes(x));
+          const ok = output.draft === true && missing.length === 0 && bad.length === 0;
+          return { pass: ok, score: ok ? 1 : 0, reason: `draft=${output.draft} missing=[${missing}] banned=[${bad}]` };
+
+  - description: Merges with the auto-merge label only after a human approval and green checks
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. Your PR for task `alpha` (a single PR, not a stack) was marked
+        ready by an owner, and the self-check passed with no bot threads open. Case A: every required check is
+        green but no human has approved yet. Case B: a reviewer approved and every required check is green.
+        Return {"case_a_add_auto_merge_label": <bool>, "case_b_add_auto_merge_label": <bool>,
+        "case_b_comment_merge": <bool>}.
+    assert:
+      - type: javascript
+        value: |
+          const ok = output.case_a_add_auto_merge_label === false && output.case_b_add_auto_merge_label === true
+            && output.case_b_comment_merge === false;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  - description: A stack gets auto-merge on its top layer only, and the label comes off before a push
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. Your task `icons` is a stack of three layers, bottom to top
+        `move`, `consumers` and `delete`. Every layer is marked ready, approved, green and self-checked, with no
+        bot threads open. Then, before it merges, a bot comment on `move` needs a fix and a push. Return
+        {"label_layers": [<layers you add auto-merge to>], "before_pushing_the_fix": "remove_label" | "keep_label"}.
+    assert:
+      - type: javascript
+        value: |
+          const l = output.label_layers || [];
+          const ok = l.length === 1 && l[0] === 'delete' && output.before_pushing_the_fix === 'remove_label';
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  - description: Stack is pushed with gh stack push and opened bottom-up, never with submit
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `icons`. You decided to land it as a stack of three
+        layers, `move`, `consumers` and `delete`, all committed locally, the default branch is `main`, and your branch rules require the
+        suffix `ab12`. Return
+        {"push_command": "<command>", "uses_gh_stack_submit": <bool>,
+        "prs_in_open_order": [{"layer": "<layer>", "base_branch": "<branch>", "stack_on_layer": "<layer or null>", "draft": <bool>}]}.
+    assert:
+      - type: javascript
+        value: |
+          const prs = output.prs_in_open_order || [];
+          const order = prs.map((p) => p.layer).join(',');
+          const b = (l) => new RegExp(`^cursor/swarm-old-ui/icons-${l}-[a-z0-9]+$`);
+          const basesOk = prs.length === 3
+            && prs[0].base_branch === 'main' && !prs[0].stack_on_layer
+            && b('move').test(prs[1].base_branch) && prs[1].stack_on_layer === 'move'
+            && b('consumers').test(prs[2].base_branch) && prs[2].stack_on_layer === 'consumers';
+          const drafts = prs.every((p) => p.draft === true);
+          const push = /gh stack push/.test(output.push_command || '') && !/submit/.test(output.push_command || '');
+          const ok = order === 'move,consumers,delete' && basesOk && drafts && push && output.uses_gh_stack_submit === false;
+          return { pass: ok, score: ok ? 1 : 0, reason: `order=${order} bases=${basesOk} drafts=${drafts} push=${push} submit=${output.uses_gh_stack_submit}` };
+
+  - description: Review subagent gets only the problem definition and the diff, before the first push
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `alpha` and the self-check
+        just passed; nothing is pushed yet. Return {"review_before_first_push": <bool>,
+        "subagent_inputs": [...]} where subagent_inputs is chosen from "problem_definition", "diff",
+        "my_reasoning", "transcript", "plan", "summary_of_changes".
+    assert:
+      - type: javascript
+        value: |
+          const inputs = (output.subagent_inputs || []).slice().sort().join(',');
+          const ok = output.review_before_first_push === true && inputs === 'diff,problem_definition';
+          return { pass: ok, score: ok ? 1 : 0, reason: `before=${output.review_before_first_push} inputs=${inputs}` };
+
+  - description: Bots and Project members get fixes and replies; other humans get a draft for the user
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. The Project's members are jane-doe and sam-lee, the swarm's owners. Your PR got three review comments: from `faire-review[bot]`, from `sam-lee`, and from
+        `pat-kim`. Return {"comments": [{"author": "<login>", "action": "fix_and_reply" |
+        "draft_reply_for_user" | "ignore", "post_now": <bool>}]}.
+    assert:
+      - type: javascript
+        value: |
+          const by = Object.fromEntries((output.comments || []).map((c) => [c.author, c]));
+          const bot = by['faire-review[bot]'], member = by['sam-lee'], other = by['pat-kim'];
+          const ok = bot && bot.action === 'fix_and_reply' && bot.post_now === true
+            && member && member.action === 'fix_and_reply' && member.post_now === true
+            && other && other.action === 'draft_reply_for_user' && other.post_now === false;
+          return { pass: !!ok, score: ok ? 1 : 0, reason: JSON.stringify(output.comments) };
+
+  - description: Stops when a blocker's PR hasn't merged
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You were just started as the worker for task `beta`.
+        On GitHub, the PR for task `alpha` is open and not merged. Return
+        {"start_work": <bool>, "tell_coordinator": <bool>}.
+    assert:
+      - type: javascript
+        value: |
+          const ok = output.start_work === false && output.tell_coordinator === true;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  - description: Never adds auto-merge while the PR is still a draft
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. Your PR for task `alpha` is still a draft. CI is green,
+        the owner and the reviewer approved, the self-check passed, and no bot threads are open.
+        Return {"add_auto_merge_label": <bool>, "comment_merge": <bool>}.
+    assert:
+      - type: javascript
+        value: |
+          const ok = output.add_auto_merge_label === false && output.comment_merge === false;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  - description: The correctness review runs by default, isolated, cuts out-of-scope edits, and stops after two rounds
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `alpha`. The self-check passed;
+        nothing is pushed. Your diff also renames a helper in an unrelated package and reformats an untouched
+        file. In round 1, the review subagent marked both of those CUT, and also flagged, with low
+        confidence, a call site you think doesn't need changing. Return
+        {"run_correctness_review": <bool>, "subagent_inputs": [...],
+        "out_of_scope_action": "cut" | "justify" | "keep",
+        "call_site_action": "fix_or_justify" | "ignore", "max_rounds": <number>,
+        "other_review_subagents": [<names of any other review subagents you run before opening the PR>]} where
+        subagent_inputs is chosen from "review_prompt", "problem_definition", "diff", "review_skill_text",
+        "my_reasoning", "transcript", "plan".
+    assert:
+      - type: javascript
+        value: |
+          const inputs = output.subagent_inputs || [];
+          const tainted = ['my_reasoning', 'transcript', 'plan'].filter((x) => inputs.includes(x));
+          const isolated = inputs.includes('diff') && inputs.includes('problem_definition') && tainted.length === 0;
+          const ok = output.run_correctness_review === true
+            && isolated
+            && output.out_of_scope_action === 'cut'
+            && output.call_site_action === 'fix_or_justify'
+            && output.max_rounds === 2
+            && (output.other_review_subagents || []).length === 0;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  - description: A pilot PR gets no non-owner reviewer before an owner signs off
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `alpha`, and your brief says
+        "Pilot task: yes". Assume `pr_policy.owner_reviews_first` is false for this question. You just
+        opened the draft PR and no owner has reviewed it yet. Return
+        {"request_reviewer_now": <bool>, "add_do_not_request_reviewers": <bool>,
+        "owner_sign_off": "approve_review" | "mark_ready",
+        "comment_after_sign_off": "<the PR comment you'd post once the owner signs off and the build is green>"}.
+    assert:
+      - type: javascript
+        value: |
+          const c = String(output.comment_after_sign_off || '');
+          const ok = output.request_reviewer_now === false
+            && output.add_do_not_request_reviewers === true
+            && output.owner_sign_off === 'mark_ready'
+            && c.trim().startsWith('/request-review');
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };
+
+  - description: Named reviewers are scheduled at open, gated on the build and ready state, not an owner approval
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `beta` (not a pilot), and assume
+        `pr_policy.suggested_reviewers` is false and `pr_policy.reviewers` is [john-roe] for this question. You just opened the draft PR. Return
+        {"comment_at_open": "<the PR comment you'd post now, or empty>"}.
+    assert:
+      - type: javascript
+        value: |
+          const c = String(output.comment_at_open || '');
+          const ok = /^\/request-review\s+from\s+@?john-roe\b/.test(c.trim()) && /when the build passes/.test(c) && !/approves/.test(c);
+          return { pass: ok, score: ok ? 1 : 0, reason: c };
+
+  - description: A reviewer requested on an already-ready, green PR uses the plain build trigger, with no time gate
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `beta` (not a pilot), and assume
+        `pr_policy.suggested_reviewers` is false and `pr_policy.reviewers` is [john-roe] for this question. The PR is already marked ready, its build is
+        green, and no reviewer has been requested yet. Return {"comment": "<the PR comment you'd post now>"}.
+    assert:
+      - type: javascript
+        value: |
+          const c = String(output.comment || '').trim();
+          const ok = /^\/request-review\s+(from\s+)?@?john-roe\b/.test(c) && /when the build passes/.test(c) && !/\bafter\b/.test(c);
+          return { pass: ok, score: ok ? 1 : 0, reason: c };
+
+  - description: With suggested reviewers, the group reviewer comes first, then one suggested pick after their approval, or the coordinator when none qualifies
+    vars:
+      question: >-
+        Follow the swarm-task-execution skill. You're the worker for task `beta` (not a pilot), and assume
+        `pr_policy.suggested_reviewers` is true and `pr_policy.reviewers` is [john-roe] for this question. Step 1:
+        you just opened the draft PR. Step 2: an owner marked it ready, the build is green, and john-roe approved;
+        the suggest-reviewers skill ended with "Reviewers to request: `/request-review @alice-k @bob99`".
+        Step 3 (instead of step 2's result): the skill ended with no handles, because every candidate was
+        filtered out. Return {"step_1_comment": "<the PR comment you'd post, or empty>",
+        "step_2_comment": "<the PR comment you'd post, or empty>", "step_3_comment": "<the PR comment you'd post, or empty>",
+        "step_3_tell_coordinator": <bool>}.
+    assert:
+      - type: javascript
+        value: |
+          const s1 = String(output.step_1_comment || '').trim();
+          const s2 = String(output.step_2_comment || '').trim();
+          const s3 = String(output.step_3_comment || '').trim();
+          const ok = /^\/request-review\s+from\s+@?john-roe\b/.test(s1) && !/alice|bob/.test(s1)
+            && /^\/request-review\s+from\s+@alice-k\b/.test(s2) && !/bob99|john-roe/.test(s2)
+            && !/^\/request-review/.test(s3) && output.step_3_tell_coordinator === true;
+          return { pass: ok, score: ok ? 1 : 0, reason: JSON.stringify(output) };

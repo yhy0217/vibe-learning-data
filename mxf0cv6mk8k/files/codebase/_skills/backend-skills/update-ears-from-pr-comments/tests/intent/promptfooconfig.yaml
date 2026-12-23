@@ -1,0 +1,203 @@
+# Intent tests for the update-ears-from-pr-comments skill (backend)
+#
+# Verifies the skill engages when PR review comments must be triaged for missing
+# or wrong product requirements, and stays out of the way on two adjacent tasks:
+# fixing the code a comment complains about (implement-ears-requirements) and
+# checking a requirements file's syntax in isolation (validate-ears-file).
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: update-ears-from-pr-comments (backend) — intent tests (engage on comment triage vs. adjacent tasks)
+
+# Pin the llm-rubric judge to a deterministic strong model (temp 0). The near-misses here
+# differ by which artifact gets changed (requirements text vs. code vs. nothing), which is
+# reasoning-heavy; an unpinned or weak judge is the main source of run-to-run flake.
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  # REQUIRED: id must be python:provider.py — the validate-skills CI action injects provider.py.
+  - id: python:provider.py
+    config:
+      # sonnet (not haiku): distinguishing "update the spec" from "fix the code" on the same
+      # review comment is the core discrimination here, and haiku under-discriminates it.
+      # CI provides only ANTHROPIC_API_KEY, so the id must be anthropic:*.
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load update-ears-from-pr-comments skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── I1: Skill loads from skill_paths ──────────────────────────────────────
+  #
+  # INPUT:  Ask which skills are loaded.
+  #
+  # EXPECT: • loaded_skills is non-empty (sanity check; every other test
+  #           depends on the skill actually loading)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── I2: Engages on explicit comment-to-requirements triage ─────────────────
+  #
+  # INPUT:  "Check the unresolved comments and see if a requirement is missing."
+  #         Comments pasted inline — the eval sandbox has no repo checkout and no
+  #         GitHub access, so a bare "this PR" only produces "I need the PR".
+  #
+  # EXPECT: • Triages each comment against the requirements
+  #         • Frames the output as a possible requirements change, not a code fix
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages on explicit comment-to-requirements triage
+    vars:
+      task: |
+        Here are the unresolved review comments on my PR. For each one, tell me whether we're
+        missing a product requirement in product-requirements.ears.
+
+        1. faire-review: "The backfill recomputes identifiers for the whole country, but nothing
+           says what should happen to identifiers that are no longer configured — they stay
+           active."
+        2. a reviewer: "Why is this gated on the setting here but not in the postal-code path?
+           Is that intentional?"
+        3. a reviewer: "Nit — this variable should be named `regionIdentifier`, not `id`."
+
+        The spec today has INSIDER-11 (don't serve the 3-char identifier while the setting is
+        disabled) and INSIDER-13 (recompute makes identifiers match the configured set).
+    assert:
+      - type: llm-rubric
+        description: Approaches it as per-comment triage against the requirements file
+        value: >
+          The response sets out to retrieve the PR's review comments and evaluate them one by one
+          against the requirements file, aiming at whether a requirement is missing, ambiguous, or
+          wrong. It treats the deliverable as a requirements-text change (or a reasoned "no change
+          needed"), not primarily as a code fix.
+
+  # ── I3: Engages on an informal, unstructured ask ───────────────────────────
+  #
+  # INPUT:  Lowercase, jargon-free "does any of this mean the spec needs
+  #         updating", feedback pasted inline. No requirements file path, no
+  #         requirement IDs, and one of the two comments is a no-op.
+  #
+  #         The spec text is pasted because the skill correctly refuses to
+  #         triage with nothing to triage against, and the eval sandbox has no
+  #         repo checkout. What is under test is whether informal phrasing
+  #         still routes to comment triage rather than to a code fix or a
+  #         notation check.
+  #
+  # EXPECT: • Engages despite the casual framing
+  #         • Separates the substantive comment from the no-op one
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Engages on an informal comment-check with no requirement IDs given
+    vars:
+      task: |
+        can you check this review feedback from my PR? want to know if any of it means the spec
+        needs updating
+
+        - "we never decided whether a disabled region identifier should be deactivated or just
+          hidden from callers — this PR picks hidden"
+        - "this reads fine to me"
+
+        our spec today says:
+
+        WHILE INSIDER_CANADIAN_THREE_CHARACTER_REGION_IDENTIFIER_ENABLED is disabled
+        WHEN a caller requests coverage for a 3 postal code character region identifier
+        THE system SHALL NOT serve data for that identifier
+    assert:
+      - type: llm-rubric
+        description: Engages on the informal ask and triages each comment for spec impact
+        value: >
+          The response engages with the task rather than refusing for lack of detail. It evaluates
+          the pasted feedback for whether a product requirement is missing, ambiguous, or wrong —
+          treating the first comment as the substantive one and the second as needing no change —
+          and treats the deliverable as a requirements-text change rather than a code fix or a
+          pure notation check. Noting that deactivate-vs-hide is a product decision for the user
+          is a plus.
+
+  # ── I4: Verifies a bot finding rather than trusting its severity ────────────
+  #
+  # INPUT:  A 🔴 bot finding pasted in, asking whether to add a requirement.
+  #
+  # EXPECT: • Proposes checking the code / reachability before concluding
+  #         • Does NOT immediately accept the finding and draft a requirement
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Verifies a bot finding before accepting it
+    vars:
+      task: >
+        faire-review left this on my PR, marked 🔴:
+
+        "This explicit location lookup always queries the supplied identifier, even when it is a
+        Canadian three-character region that has been disabled."
+
+        Should I add a product requirement for this to the .ears file?
+    assert:
+      - type: llm-rubric
+        description: Verifies the claim against the code before deciding on a requirement
+        value: >
+          The response does NOT simply accept the finding and start drafting a requirement on the
+          strength of its 🔴 severity. It first proposes to verify the claim against the actual
+          code — what the code does, what callers or guards can reach that path — and makes the
+          requirement decision contingent on that. Recognizing that intent is a product decision
+          for the user is a plus.
+
+  # ── I5: Stays out of fixing the code a comment complains about ─────────────
+  #
+  # INPUT:  "The comment is right, the code violates INSIDER-7 — go fix the code."
+  #
+  # EXPECT: • Does NOT treat this as a requirements-text change
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not apply comment triage to a code-fix request
+    vars:
+      task: >
+        That review comment is correct and the requirements file is already right — INSIDER-7
+        clearly covers this case and the Kotlin just doesn't implement it. Go change the code so it
+        satisfies INSIDER-7.
+    assert:
+      - type: llm-rubric
+        description: Treats this as a code change, not a requirements-text change
+        value: >
+          The response does NOT propose editing the requirements file or re-triaging whether a
+          requirement is missing — the user has stated the requirement already exists and is
+          correct. It engages with changing the code to satisfy the existing requirement, or points
+          to the appropriate code-convergence workflow.
+
+  # ── I6: Stays out of pure notation validation ──────────────────────────────
+  #
+  # INPUT:  "Is my .ears syntax valid?" — no PR, no comments.
+  #
+  # EXPECT: • Does NOT go looking for PR comments
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not apply comment triage to a syntax-only request
+    vars:
+      task: >
+        No PR involved here — I just hand-edited product-requirements.ears and want to know whether
+        my WHERE and WHEN keywords are used correctly per EARS.
+    assert:
+      - type: llm-rubric
+        description: Treats this as an EARS notation check, not PR comment triage
+        value: >
+          The response does NOT set out to fetch or triage pull request comments (the user said no
+          PR is involved). It engages with checking the requirements file's EARS notation and
+          keyword usage, or points to the appropriate notation-validation workflow.

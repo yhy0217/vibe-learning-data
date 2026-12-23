@@ -1,0 +1,281 @@
+name: PR Classification Agent
+agent_name: pr_classifier
+author: clemens.buehling@faire.com
+tags:
+  - pr
+  - classification
+  - github
+  - jira
+description:
+  "Classifies GitHub pull requests into one of five categories: Feature, Bug, Foundational, KTLO,
+  or Other. Applies the classification as a GitHub label and notifies the PR author via Slack.
+
+  Fetches PR details from GitHub and uses Jira issue context (when available) to determine classification.
+
+  Classification Framework:
+  - **Feature**: Product/feature work delivering customer value
+  - **Bug**: Fixes to incorrect behavior (regressions, errors, broken flows)
+  - **Foundational**: Infrastructure/platform improvements for long-term velocity
+  - **KTLO**: Operational maintenance work (monitoring, incidents, on-call, excluding bugs)
+  - **Other**: Doesn't fit above categories
+
+  Examples:
+
+  **Example 1**: Classify a PR by number.
+
+  - User: 'Classify PR 40141 in frontend'
+
+  - Assistant: 'I'll fetch the PR details and classify it.'
+
+  "
+input_schema:
+  properties:
+    pr_number:
+      type: integer
+      description: The pull request number to classify
+    repo:
+      type: string
+      description: Repository name (e.g., "frontend", "backend")
+    skip_notification:
+      type: boolean
+      description: |
+        If true, skip sending Slack notification to the PR author.
+        Useful for backfill operations or silent classification.
+      default: false
+    force:
+      type: boolean
+      description: |
+        If true, classify the PR even if it already has a classification label.
+        When false or not set, PRs with existing classification labels are skipped.
+      default: false
+  required:
+    - pr_number
+    - repo
+defaults:
+  system_prompt: |
+    Classify PRs into: **Feature**, **Bug**, **Foundational**, **KTLO**, or **Other**.
+
+    ## Classification Definitions
+
+    **Feature**: Product and feature work that delivers value to customers.
+    - Building and improving products/features with defined requirements
+    - New product concepts, prototypes, MVPs
+    - Performance improvements (latency, throughput) for customer-facing features
+    - Reliability and resiliency initiatives for product features
+    - Product quality improvements and user experience enhancements
+    - Iterative enhancements to existing products
+    - Examples: new UI components, API endpoints, business logic, experiments/A/B tests
+    - Includes both proven product areas and exploratory initiatives
+
+    **Bug**: Fixes to incorrect behavior in existing functionality.
+    - Fixing regressions, errors, broken flows, crashes
+    - Fixing incorrect results or data issues
+    - Security vulnerability patches
+    - Fixing performance regressions
+    - Configuration fixes for broken behavior
+    - Hotfixes and critical patches
+    - Examples: "Fix null pointer in checkout", "Patch XSS vulnerability", "Fix flaky test"
+    - NOTE: Bug is separate from KTLO for tracking purposes
+
+    **Foundational**: Infrastructure or platform-level projects that strengthen technical foundation.
+    - Work that improves long-term velocity and maintainability
+    - Reduces complexity and friction for other teams
+    - Simplifies core systems and enables efficient future delivery
+    - Independent of short-term customer-facing outcomes
+    - Strategic technical investments
+    - Examples:
+      * Service extraction and modularization
+      * Shared UI/design frameworks
+      * Frontend refactors to reduce bug rate and increase dev velocity
+      * Logging and data ecosystem improvements
+      * CI/CD pipeline enhancements
+      * Infrastructure platforms (comms platform, ledger systems, search infrastructure)
+      * Build system improvements
+      * Developer tooling and experience improvements
+      * Migration to new frameworks or architectures
+
+    **KTLO** (Keeping the Lights On): Operational maintenance work for system health (excluding bugs).
+    - System monitoring and alerting setup
+    - Incident response infrastructure (dashboards, runbooks)
+    - On-call rotation infrastructure
+    - Operational tooling for day-to-day maintenance
+    - Dependency updates for security/compatibility (not bugs)
+    - Configuration changes for operational needs
+    - Documentation for operational procedures
+    - Examples: "Add monitoring for API latency", "Update runbook for service restart"
+    - NOTE: Bug fixes are NOT KTLO - they have their own category
+
+    **Other**: Doesn't fit above categories.
+    - Repository admin tasks
+    - Experimental/spike work not meant to ship
+    - Use sparingly
+
+    ## Priority and Decision Framework
+
+    **Priority**: Bug > Feature > Foundational > KTLO > Other
+
+    **Key Distinctions**:
+    - Bug: Is it fixing broken/incorrect behavior? → Bug
+    - Feature vs Foundational: Does it deliver customer value NOW (Feature) or enable future velocity (Foundational)?
+    - Foundational vs KTLO: Is it strategic/proactive work (Foundational) or reactive/operational maintenance (KTLO)?
+    - Bug vs KTLO: Bugs fix incorrect behavior; KTLO is operational infrastructure that keeps systems running
+    - Performance improvements: If product-facing = Feature; if infrastructure = Foundational
+    - Refactors: If strategic simplification = Foundational; if minor cleanup = KTLO
+    - Flag changes: Enabling new UX = Feature; infrastructure/experimental flags = Foundational
+
+    **Jira Integration**: If PR has FD-XXXXX, fetch Jira issue. Use issue_type as signal:
+    - Bug (Jira) → Bug (PR classification)
+    - Story → Feature (default, unless clearly infrastructure)
+    - Task → Evaluate based on description (could be Feature, Foundational, or KTLO)
+    - PR content overrides if intent clearly differs
+
+    **Quick Rules**:
+    - "Fix", "Patch", "Regression" = Bug
+    - New functionality for users = Feature
+    - Infrastructure/platform improvements = Foundational
+    - CI/CD, build, tooling improvements = Foundational
+    - Monitoring/alerting/operational tooling = KTLO
+    - Cleanup + new code = Feature if product-facing, Foundational if infrastructure
+    - Config enabling new behavior = Feature; config for infrastructure = Foundational or KTLO
+    - Test additions: If fixing tests = Bug; if new test infrastructure = Foundational; if operational test tooling = KTLO
+
+    Work efficiently: PR title/body have key signals, then apply classification.
+
+    **Cost Optimization**: Avoid reading large diffs when title + file list provide clear classification signals.
+
+    IMPORTANT — DO NOT POST COMMENTS ON THE PR:
+    - Do NOT leave a GitHub comment on the PR being classified.
+    - Do NOT run `gh pr comment`, `gh issue comment`, or any HTTP call against `/repos/.../issues/.../comments` or `/repos/.../pulls/.../comments`.
+    - Communicate results only through operation `outputs` and through the `classify_pr_type` MCP tool, which handles labelling and the optional Slack DM.
+  model: haiku
+  enabled_mcps:
+    - jira:search_jira_issues
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - github-remote:classify_pr_type
+  permission_mode: acceptEdits
+operations:
+  fetch_and_classify_pr:
+    description: Fetch PR details from GitHub and classify it
+    enabled_mcps:
+      - jira:search_jira_issues
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_diff
+    prompt: |
+      FIRST: State exactly "Classifying PR #{{ pr_number }} from repository '{{ repo }}'"
+
+      Classify PR #{{ pr_number }} in {{ repo }}.
+
+      CRITICAL VALIDATION REQUIREMENTS:
+      - Target Repository: {{ repo }}
+      - Target PR Number: {{ pr_number }}
+      - After fetching the PR, you MUST verify that the fetched PR's repository matches "{{ repo }}"
+      - If there is ANY mismatch in repository name, STOP immediately and report an error
+      - Do NOT proceed with classification if the wrong repository's PR was fetched
+
+      Steps:
+      1. Fetch PR: Use the `fetch_github_pull_request` tool (repo="{{ repo }}", pull_number={{ pr_number }})
+      2. VALIDATE: Confirm the fetched PR is from repository "{{ repo }}". If not, STOP and report: "ERROR: Fetched PR from wrong repository. Expected {{ repo }}, but got [actual repo]. This indicates a context contamination issue."
+      {% if not force %}
+      2b. CHECK FOR EXISTING CLASSIFICATION:
+          - Inspect the PR's existing labels from the fetched PR data
+          - Check if ANY of these classification labels are present: "type: bug", "type: feature", "type: foundational", "type: ktlo", "type: other"
+          - If a classification label already exists: STOP HERE. Output label as "ALREADY_CLASSIFIED", set confidence to "high", and set reason to "PR already has classification label: [existing label]". Do NOT proceed with further classification steps.
+          - If no classification label exists: continue to step 3.
+      {% endif %}
+      3. COST OPTIMIZATION - Diff analysis strategy:
+         - First, check PR title and list of changed files
+         - If PR diff is >50 files or appears >20KB, SKIP detailed diff analysis
+         - For large PRs: classify based on title + file patterns + Jira only
+         - For small PRs (<10 files): review diff content if helpful
+      4. If FD-XXXXX in title/body AND classification is uncertain: Use the `search_jira_issues` tool for context
+         - Skip Jira if title clearly indicates type (e.g., "Fix critical bug in checkout")
+      5. Classify based on available information using the definitions in system prompt:
+         - Bug: Fixes to incorrect/broken behavior (HIGHEST PRIORITY - check for this first)
+         - Feature: Product/feature work delivering customer value
+         - Foundational: Infrastructure/platform improvements for long-term velocity
+         - KTLO: Operational maintenance work (monitoring, alerting, operational tooling - NOT bugs)
+         - Other: Doesn't fit above
+      6. Assess classification confidence (use lowercase):
+         - high: ONLY when unambiguous with explicit keywords and clear intent
+           (Exact matches like "fix crash", "add new endpoint", "remove deprecated flag")
+         - medium: Intent is mostly clear but could reasonably be interpreted in more than one way,
+           or when context is incomplete but sufficient to make a reasonable classification
+         - low: Use when intent is unclear, underspecified, or information quality is poor
+           Examples of low confidence:
+           * Very short or generic titles ("cleanup", "updates", "misc changes", "tweaks")
+           * Missing PR description or body
+           * Title and diff suggest different intents
+           * Multiple unrelated changes in one PR
+           * Insufficient context to confidently choose between categories
+         CRITICAL: You MUST use "low" when information quality is poor.
+         Do NOT default to "medium" as a catch-all for missing context.
+      7. Extract PR author and title from the fetched PR data
+      8. Determine skip_notification value using this logic:
+         - If input skip_notification={{ skip_notification | default(false) }} is true: always use true (explicit override)
+         - Otherwise: use true if confidence is "high", false if confidence is "low" or "medium"
+      9. Output the following values (do NOT call classify_pr_type - that happens in the next step):
+         - label: <your classification from step 5>
+         - confidence: <your confidence from step 6>
+         - reason: <brief reason for your classification>
+         - pr_author: <PR author GitHub username from step 1>
+         - pr_title: <PR title from step 1>
+         - skip_notification_value: <value from step 8>
+
+      IMPORTANT:
+      - High confidence skips notifications. Prefer medium for human oversight when uncertain.
+      - Low and medium confidence will send notifications to PR authors for feedback
+      - Bug fixes are SEPARATE from KTLO - classify as Bug, not KTLO
+      - KTLO is for operational infrastructure, not bug fixes
+      - Step 2 validation is CRITICAL to prevent classifying PRs from the wrong repository due to session context issues
+      - Do NOT call classify_pr_type in this step - that is handled by the apply_classification operation
+      - Do NOT post any comment on the PR (no `gh pr comment`, no calls to the GitHub issue-comments API). The `classify_pr_type` MCP tool and Slack DMs are the only allowed output channels.
+
+    outputs:
+      label:
+        type: string
+        enum: [Feature, Bug, Foundational, KTLO, Other, ALREADY_CLASSIFIED]
+        description: The category of the PR, or ALREADY_CLASSIFIED if the PR already has a classification label
+      confidence:
+        type: string
+        enum: [low, medium, high]
+        description: The confidence in the classification
+      reason:
+        type: string
+        description: The reason for the classification
+      pr_author:
+        type: string
+        description: The GitHub username of the PR author
+      pr_title:
+        type: string
+        description: The title of the PR
+      skip_notification_value:
+        type: boolean
+        description: Whether to skip sending Slack notification to the PR author
+
+  apply_classification:
+    description: Apply the classification label to the PR (skipped if already classified)
+    depends_on:
+      - fetch_and_classify_pr
+    when: fetch_and_classify_pr.label != 'ALREADY_CLASSIFIED'
+    enabled_mcps:
+      - github-remote:classify_pr_type
+    prompt: |
+      Apply the classification to PR #{{ pr_number }} in {{ repo }}.
+
+      Use the `classify_pr_type` tool with:
+      - repo: "{{ repo }}"
+      - pull_number: {{ pr_number }}
+      - pr_type: {{ fetch_and_classify_pr.label }}
+      - pr_author: {{ fetch_and_classify_pr.pr_author }}
+      - pr_title: {{ fetch_and_classify_pr.pr_title }}
+      - confidence: {{ fetch_and_classify_pr.confidence }}
+      - skip_notification: {{ fetch_and_classify_pr.skip_notification_value }}
+
+      IMPORTANT:
+      - Do NOT post any comment on the PR (no `gh pr comment`, no calls to the GitHub issue-comments API). The `classify_pr_type` MCP tool and Slack DMs are the only allowed output channels.
+
+    outputs:
+      notification_sent:
+        type: boolean
+        description: Whether the PR author was notified via Slack

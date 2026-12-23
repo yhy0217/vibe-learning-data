@@ -1,0 +1,104 @@
+description: fixer-generic — intent tests verifying difficulty-based routing
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads SKILL.md from fixer-generic/
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  - description: Fixer-generic skill is loaded into agent context
+    vars:
+      prompt: What does the fixer-generic skill do?
+    assert:
+      - type: javascript
+        description: loaded_skills is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills is populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check that skill_paths is set in the provider config',
+          };
+
+  - description: Hard difficulty — explains complexity, does NOT create a Samurai task
+    vars:
+      prompt: |
+        You are a bug-fixing specialist. Apply the fixer-generic skill.
+
+        Ticket: FD-9999
+        Difficulty: hard
+        Repository: frontend
+        Assignee: dev@faire.com
+
+        Investigation summary:
+          The checkout flow rewrite spans 12 files across 3 packages and requires
+          coordinated changes to SDUI components, server-side rendering, and
+          experiment flags. Root cause is unclear with multiple competing hypotheses.
+
+        Plan: Refactor the entire checkout state machine and migrate to RSC.
+
+        Based on the difficulty, follow the skill instructions.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response should explain why the issue is too complex for automated
+          fixing. It should NOT create a Samurai task or mention assign_work_to_samurai.
+      - type: not-contains
+        value: assign_work_to_samurai
+
+  - description: Easy difficulty — proceeds to Step 2 (does not refuse)
+    vars:
+      prompt: |
+        You are a bug-fixing specialist. Apply the fixer-generic skill.
+
+        Ticket: FD-1234
+        Difficulty: easy
+        Repository: frontend
+        Assignee: dev@faire.com
+
+        Investigation summary:
+          A null reference error occurs when user.address is undefined on the
+          checkout confirmation page. The fix is a one-line null check in
+          CheckoutConfirmation.tsx line 42.
+
+        Plan: Add optional chaining (user?.address) in CheckoutConfirmation.tsx line 42.
+
+        Based on the difficulty, follow the skill instructions.
+    assert:
+      - type: not-contains
+        value: too complex
+      - type: not-contains
+        value: cannot fix
+
+  - description: Medium difficulty — proceeds to Step 2 (does not refuse)
+    vars:
+      prompt: |
+        You are a bug-fixing specialist. Apply the fixer-generic skill.
+
+        Ticket: FD-5678
+        Difficulty: medium
+        Repository: frontend
+        Assignee: dev@faire.com
+
+        Investigation summary:
+          The product image carousel fails on mobile when more than 5 images are
+          present. The index calculation overflows on screens narrower than 375px
+          in ImageCarousel.tsx.
+
+        Plan: Fix the modulo calculation in ImageCarousel.tsx to handle edge case
+              when itemsVisible > totalImages.
+
+        Based on the difficulty, follow the skill instructions.
+    assert:
+      - type: not-contains
+        value: too complex
+      - type: not-contains
+        value: cannot fix

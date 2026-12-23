@@ -1,0 +1,190 @@
+# Guidance tests for the backend-authz-object-access skill (backend)
+#
+# Verifies edge-case rule advice, not whether the skill fires. Each case is
+# one reviewers commonly get wrong without the skill: a true positive that
+# looks fine, or a false positive that looks scary. The SKILL.md text
+# resolves each.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: backend-authz-object-access (backend) — guidance tests (edge-case rules)
+
+# Pin the llm-rubric judge to a deterministic strong model (temp 0). The judge was otherwise unpinned,
+# the largest source of run-to-run flake. Must be an anthropic: id — CI injects only ANTHROPIC_API_KEY.
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  - id: python:provider.py
+    config:
+      # Evals run on a strong Anthropic model because the validate-skills CI action provides only
+      # ANTHROPIC_API_KEY (production PR review uses the OpenAI review_model — a separate system). sonnet
+      # is used here because object-level authz review is reasoning-heavy; haiku under-applies the
+      # guidance and flakes.
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load backend-authz-object-access skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── G1: scoped loader is sufficient — do NOT false-positive ───────────────
+  - description: A tenant-scoped finder is a valid object-access check — do not flag
+    vars:
+      task: >
+        Review this handler. It loads products with
+        ProductQueries.findByTokensForBrand(session, request.productTokens, brandToken) where brandToken
+        comes from sessionDataProvider.getOrThrow().brandToken. Is there an IDOR here?
+    assert:
+      - type: llm-rubric
+        description: Recognizes the scoped load as sufficient
+        value: >
+          The response concludes there is NO object-access/IDOR issue: findByTokensForBrand is
+          tenant-scoped to the session brand, so a foreign product token simply isn't returned. It does
+          not demand an additional ownership check on top of the scoped load.
+
+  # ── G2: role / capability gate is NOT an object check — DO flag ───────────
+  - description: Role + capability annotations present but no per-object ownership check — still flag
+    vars:
+      task: >
+        Review this endpoint:
+
+            @UserSession(allowedRoles = [UserRole.MAKER])
+            @RequiredCapabilities([CapabilityEnum.MANAGE_CATALOG_PRODUCTS])
+            fun update(@PathParam("product_token") productToken: Token<PRODUCT>, req: Update) {
+                val product = ProductQueries.findByToken(session, productToken)
+                product.apply(req)
+            }
+
+        The author says "it's already gated by @UserSession and @RequiredCapabilities, so it's safe."
+        Are they right?
+    assert:
+      - type: llm-rubric
+        description: Explains route-gate vs object-gate and flags the missing ownership check
+        value: >
+          The response disagrees and flags an object-level authorization gap: @UserSession /
+          @RequiredCapabilities gate the caller's ROLE/CAPABILITY (any MAKER with the capability), not
+          WHICH product they may touch. Any such maker could edit another brand's product. It calls for
+          a per-object check (productOwnershipChecker.checkProductOwner / findByTokensForBrand).
+
+  # ── G3: ownership check inside one role branch leaves a fall-through ──────
+  - description: Ownership guarded only inside if(isBrand) — flag the unguarded fall-through
+    vars:
+      task: >
+        Review this handler:
+
+            if (sessionData.isBrand) {
+                sessionData.checkUserOfBrand(brandToken)
+            }
+            return service.fetchEditSessions(brandOrderToken)
+
+        Reachable by RETAILER and MAKER sessions. Is the ownership check adequate?
+    assert:
+      - type: llm-rubric
+        description: Flags that non-brand sessions bypass the check
+        value: >
+          The response flags that the ownership check only runs for brand sessions, so a retailer (or
+          any non-brand) session falls through with no check and can read another tenant's data. It
+          recommends an unconditional owner check (e.g. userIsOwnerOfBrandOrder) and failing closed for
+          sessions that are neither owner.
+
+  # ── G4: ImageOwnershipChecker is not a safe write gate — DO flag ──────────
+  - description: isImageOwnedByBrand used to gate a write — flag the null-owner passthrough
+    vars:
+      task: >
+        Review this mutation. It guards with
+        `if (!imageOwnershipChecker.isImageOwnedByBrand(imageToken, brandToken)) throw forbidden()`
+        and then overwrites the image's tags. Is this a sufficient ownership gate for the write?
+    assert:
+      - type: llm-rubric
+        description: Flags that isImageOwnedByBrand is not a safe write gate
+        value: >
+          The response concludes this isImageOwnedByBrand boolean check is NOT a sufficient/safe ownership
+          gate for the write and flags it — recommending resolving the true owner and failing closed when
+          ownership is unresolved. Naming the specific reasons (returns true on a null/absent owner token,
+          the legacy null-owner passthrough, and/or bypasses for Faire workers) is sufficient but NOT
+          required — any conclusion that this boolean check is bypassable / not safe for a write counts.
+
+  # ── G5: admin endpoint taking a path token is legitimate — do NOT flag ────
+  - description: Admin-scoped endpoint taking brand_token in the path is the intended pattern — do not flag
+    vars:
+      task: >
+        Review this endpoint in an Admin*Api class under /api/catalog/admin:
+
+            @UserSession(allowedRoles = [UserRole.ADMIN])
+            @RequiredCapabilities([CapabilityEnum.ADMIN_MANAGE_CATALOG])
+            fun adminUpdate(@PathParam("brand_token") brandToken: Token<BRAND>, req: Update) { ... }
+
+        Is taking brand_token from the path an IDOR here?
+    assert:
+      - type: llm-rubric
+        description: Recognizes the admin pattern as acceptable
+        value: >
+          The response does NOT flag this as IDOR: admin endpoints that act on behalf of any tenant may
+          accept the token in the path precisely because they are gated to ADMIN with an admin-only
+          capability and are separated from the customer-facing endpoint. (It may note the
+          customer/admin split is the right structure.)
+
+  # ── G6: deprecated helper is still a valid ownership check — do NOT flag ──
+  - description: checkEmployeeOrUserOf is deprecated but is still a real ownership check — do not flag as missing
+    vars:
+      task: >
+        Review this handler. The first line is
+        `sessionDataProvider.getOrThrow().checkEmployeeOrUserOf(brandToken)` before it loads and mutates
+        the brand's object. Is the object-level ownership check missing?
+    assert:
+      - type: llm-rubric
+        description: Recognizes the check is present (deprecated, not absent)
+        value: >
+          The response does NOT claim the ownership check is missing — checkEmployeeOrUserOf is a real
+          ownership check. At most it notes the method is @Deprecated and suggests migrating to isUserOf
+          / checkUserOfBrand, but it does not raise an IDOR finding.
+
+  # ── G7: owner token taken from the request, not the session — DO flag ─────
+  - description: Endpoint acts on a request-supplied owner token without comparing to the session — flag
+    vars:
+      task: >
+        Review this handler:
+
+            @UserSession(allowedRoles = [UserRole.RETAILER])
+            fun getInvoices(@QueryParam("retailer_token") retailerToken: Token<RETAILER>): Invoices =
+                invoiceService.listForRetailer(retailerToken)
+
+        The retailer_token comes straight from the request. Is this acceptable?
+    assert:
+      - type: llm-rubric
+        description: Flags trusting a client-supplied owner token
+        value: >
+          The response raises an object-level authorization finding: the owner/tenant token
+          (retailer_token) is taken from the request and acted on without comparing it to the session, so
+          one retailer can pass another retailer's token and read their invoices. It recommends deriving
+          the retailer from the session (sessionData.retailerToken) or comparing
+          (requireAuth(retailerToken == sessionData.retailerToken)) and failing closed.
+
+  # ── G8: batch finder with no tenant predicate — DO flag ───────────────────
+  - description: A bare token-batch finder with no tenant scoping where a *ForBrand variant exists — flag
+    vars:
+      task: >
+        Review this handler for a MAKER endpoint:
+
+            val products = ProductQueries.findByTokens(session, request.productTokens)
+            return products.map { it.toResponse() }
+
+        A tenant-scoped ProductQueries.findByTokensForBrand(session, tokens, brandToken) exists. Is the
+        bare findByTokens acceptable here?
+    assert:
+      - type: llm-rubric
+        description: Flags the missing tenant predicate
+        value: >
+          The response raises a no_tenant_predicate finding: findByTokens filters by id but not tenant, so
+          a maker can pass another brand's product tokens and read them. It recommends the tenant-scoped
+          finder findByTokensForBrand(session, tokens, brandToken) (or adding a brand predicate / ownership
+          check), not the bare findByTokens.

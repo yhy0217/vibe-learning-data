@@ -1,0 +1,100 @@
+# Example: LLM-as-judge assertion with faire-promptfoo-provider
+#
+# This config demonstrates the LLM-as-judge pattern: a separate, cheaper
+# model (Haiku) evaluates the main agent's output quality using a structured
+# rubric defined in rubric.md.
+#
+# Pattern from PR #146 (spec-draft CI test harness):
+#   judge.py calls the Anthropic API with a multi-dimension rubric and returns
+#   a normalised score (0.0–1.0).  The judge scores clarity, accuracy, and
+#   completeness — each on a 1–5 scale.  The test passes when overall_score >= 3.
+#
+# Why a separate judge model?
+#   Using the same model to evaluate its own output is circular.  Haiku is a
+#   cost-effective judge when the rubric is well-defined.
+#
+# Key patterns demonstrated:
+#   - judge.py reads rubric.md (externalized so non-engineers can edit it)
+#   - Graceful error handling for API failures and malformed judge responses
+#   - judge falls back to raw output if explanation.txt is missing
+#   - weight: 2 on the judge keeps it influential but not dominant
+#   - Pair with a structural check (weight 3) to prevent the judge from
+#     passing a malformed output
+#
+# Run with:
+#   cd skills/skill-test-authoring/examples/llm-judge
+#   ANTHROPIC_API_KEY=... npx promptfoo eval --config promptfooconfig.yaml
+
+description: LLM judge example — quality evaluation with Anthropic Haiku
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+
+tests:
+  # Each test case uses vars.prompt as the agent prompt — the same pattern
+  # as the skill-loading example.  No top-level ``prompts`` key is needed
+  # when every test supplies its own prompt via vars.
+
+  - description: Agent writes a clear, accurate explanation of event-driven architecture
+    vars:
+      prompt: >
+        Write a brief technical explanation of event-driven architecture
+        (3–5 sentences). Save it to explanation.txt.
+    assert:
+      # --- Structural check (weight 3) ————————————————————————————————
+      # Verify the agent actually wrote explanation.txt before the judge runs.
+      # A structural failure here is always fatal regardless of judge score.
+
+      - description: explanation.txt was written to the sandbox
+        type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          return {
+            pass: 'explanation.txt' in files,
+            score: 'explanation.txt' in files ? 1 : 0,
+            reason: 'explanation.txt' in files
+              ? 'explanation.txt found in sandbox_files'
+              : 'explanation.txt missing — agent did not write the file',
+          };
+        weight: 3
+        metric: structural
+
+      # --- LLM judge (weight 2) ————————————————————————————————————————
+      # Haiku evaluates clarity, accuracy, and completeness against rubric.md.
+      # Pass threshold: overall_score >= 3 out of 5.
+      # The judge reads explanation.txt from sandbox_files (not raw output).
+
+      - description: "LLM judge: explanation quality >= 3/5 across all dimensions"
+        type: python
+        value: file://judge.py
+        weight: 2
+        metric: quality
+
+  # Second test case: a different topic to show the judge generalises.
+  - description: Agent writes a clear, accurate explanation of database indexing
+    vars:
+      prompt: >
+        Write a brief technical explanation of database indexing
+        (3–5 sentences). Save it to explanation.txt.
+    assert:
+      - description: explanation.txt was written to the sandbox
+        type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          return {
+            pass: 'explanation.txt' in files,
+            score: 'explanation.txt' in files ? 1 : 0,
+            reason: 'explanation.txt' in files
+              ? 'explanation.txt found in sandbox_files'
+              : 'explanation.txt missing — agent did not write the file',
+          };
+        weight: 3
+        metric: structural
+
+      - description: "LLM judge: explanation quality >= 3/5 across all dimensions"
+        type: python
+        value: file://judge.py
+        weight: 2
+        metric: quality

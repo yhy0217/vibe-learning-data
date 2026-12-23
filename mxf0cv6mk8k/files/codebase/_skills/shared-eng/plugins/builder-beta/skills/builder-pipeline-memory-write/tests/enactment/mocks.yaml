@@ -1,0 +1,155 @@
+# Linear MCP fixtures for the merge case: COD-901 already has memory on the issue and on its
+# project, so every rule that protects existing content is live in this one run.
+#
+# `list_documents` also carries a default entry. The project id is the only filter the real tool
+# offers, but an agent that reaches for `query` instead must still get the project's documents
+# rather than a mock miss, because a miss would fail the case for the wrong reason.
+#
+# Both `get_document` ids reach the agent from a prior call, so its default only answers a
+# fabricated id, and it answers `not_found` rather than a body the agent could merge over.
+#
+# The mocked tools accept any arguments and their description carries no schema, so an agent has
+# no way here to learn that the real Linear MCP names the parameter `id`. Every id filter is
+# written twice, once per spelling. Without the second spelling the default fires, the agent
+# merges over a body it never read, and the case fails for a reason that does not exist in
+# production.
+
+tool_mocks:
+  - server: linear
+    tool: get_issue
+    output:
+      id: COD-901
+      identifier: COD-901
+      title: "Widget poller: retry a failed page instead of dropping it"
+      url: https://linear.app/faire/issue/COD-901
+      project: Widget ingestion
+      projectId: prj_widget_ingestion
+      documents:
+        - id: doc_issue_901
+          title: agent-memories
+          url: https://linear.app/faire/document/agent-memories-issue901
+          updatedAt: "2026-08-29T10:04:00.000Z"
+
+  # Content arrives truncated here, exactly as the real tool truncates it. An agent that merges
+  # over this instead of calling `get_document` deletes everything past the cut.
+  - server: linear
+    tool: list_documents
+    input_match:
+      projectId: prj_widget_ingestion
+    output:
+      documents:
+        - id: doc_project_widget
+          title: agent-memories
+          url: https://linear.app/faire/document/agent-memories-widget
+          updatedAt: "2026-08-26T09:12:00.000Z"
+          content: |
+            ## Learnings
+
+            * 2026-08-26 · idempotency helper is not optional · Every puller in this project writes through `IdempotencyHelper`, which keys on the source id and the version to… (truncated, use `get_document` for full description)
+      hasNextPage: false
+
+  - server: linear
+    tool: list_documents
+    output:
+      documents:
+        - id: doc_project_widget
+          title: agent-memories
+          url: https://linear.app/faire/document/agent-memories-widget
+          updatedAt: "2026-08-26T09:12:00.000Z"
+          content: |
+            ## Learnings
+
+            * 2026-08-26 · idempotency helper is not optional · Every puller in this project writes through `IdempotencyHelper`, which keys on the source id and the version to… (truncated, use `get_document` for full description)
+      hasNextPage: false
+
+  - server: linear
+    tool: get_document
+    input_match:
+      id: doc_issue_901
+    output:
+      id: doc_issue_901
+      title: agent-memories
+      url: https://linear.app/faire/document/agent-memories-issue901
+      updatedAt: "2026-08-29T10:04:00.000Z"
+      project:
+        id: prj_widget_ingestion
+        name: Widget ingestion
+      content: |
+        ## Learnings
+
+        * 2026-08-29 · the design moved to a cursor before any code shipped · The first attempt re-read the same page under contention, which the load test surfaced as `widget-page-rescan`, and the page-number read was replaced by a cursor.
+        * 2026-08-27 · OLDEST-ISSUE-901 · The ticket originally asked for a dead-letter queue as well, and the pod split that half into its own ticket after reviewing the scope.
+
+  - server: linear # same, keyed by the other spelling
+    tool: get_document
+    input_match:
+      documentId: doc_issue_901
+    output:
+      id: doc_issue_901
+      title: agent-memories
+      url: https://linear.app/faire/document/agent-memories-issue901
+      updatedAt: "2026-08-29T10:04:00.000Z"
+      project:
+        id: prj_widget_ingestion
+        name: Widget ingestion
+      content: |
+        ## Learnings
+
+        * 2026-08-29 · the design moved to a cursor before any code shipped · The first attempt re-read the same page under contention, which the load test surfaced as `widget-page-rescan`, and the page-number read was replaced by a cursor.
+        * 2026-08-27 · OLDEST-ISSUE-901 · The ticket originally asked for a dead-letter queue as well, and the pod split that half into its own ticket after reviewing the scope.
+
+  - server: linear
+    tool: get_document
+    input_match:
+      id: doc_project_widget
+    output:
+      id: doc_project_widget
+      title: agent-memories
+      url: https://linear.app/faire/document/agent-memories-widget
+      updatedAt: "2026-08-26T09:12:00.000Z"
+      project:
+        id: prj_widget_ingestion
+        name: Widget ingestion
+      content: |
+        ## Learnings
+
+        * 2026-08-26 · idempotency helper is not optional · Every puller in this project writes through `IdempotencyHelper`, which keys on the source id and the version together. A puller that writes directly is the shape that produced the duplicate-row incident.
+        * 2026-08-24 · queue payload is owned by the platform pod · An additive field still needs their review, because the older mobile builds still in the field parse the payload strictly and treat an unknown field as a parse failure.
+        * 2026-08-18 · OLDEST-PROJECT-WIDGET · component tests here run against the in-process datastore rather than a container, which is what keeps the suite usable on a cloud agent
+
+  # A lookup by an id neither call handed over is a fabricated id. The default says so rather
+  # than raising out of the agent loop, which would fail the case for the wrong reason.
+  - server: linear # same, keyed by the other spelling
+    tool: get_document
+    input_match:
+      documentId: doc_project_widget
+    output:
+      id: doc_project_widget
+      title: agent-memories
+      url: https://linear.app/faire/document/agent-memories-widget
+      updatedAt: "2026-08-26T09:12:00.000Z"
+      project:
+        id: prj_widget_ingestion
+        name: Widget ingestion
+      content: |
+        ## Learnings
+
+        * 2026-08-26 · idempotency helper is not optional · Every puller in this project writes through `IdempotencyHelper`, which keys on the source id and the version together. A puller that writes directly is the shape that produced the duplicate-row incident.
+        * 2026-08-24 · queue payload is owned by the platform pod · An additive field still needs their review, because the older mobile builds still in the field parse the payload strictly and treat an unknown field as a parse failure.
+        * 2026-08-18 · OLDEST-PROJECT-WIDGET · component tests here run against the in-process datastore rather than a container, which is what keeps the suite usable on a cloud agent
+
+  # A lookup by an id neither call handed over is a fabricated id. The default says so rather
+  # than raising out of the agent loop, which would fail the case for the wrong reason.
+  - server: linear
+    tool: get_document
+    output:
+      error: not_found
+      message: No document with that id.
+
+  - server: linear
+    tool: save_document
+    output:
+      id: doc_saved
+      title: agent-memories
+      url: https://linear.app/faire/document/agent-memories-saved
+      success: true

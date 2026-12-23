@@ -1,0 +1,401 @@
+# Intent tests for review-logic-correctness
+#
+# Run with:
+#   faire agent skills test review-logic-correctness --suite intent
+
+description: review-logic-correctness - rollout and sibling consistency regressions
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load review-logic-correctness
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # -- Test 1: Deploy-boundary contracts -------------------------------------
+  #
+  # INPUT:  A diff changes a serialized job payload and an enum schema mapping.
+  #
+  # EXPECT: - Reviewer flags the non-null serialized field as unsafe for
+  #           in-flight payloads created by old code
+  #         - Reviewer flags the entity enum mapping as inconsistent with the
+  #           migration's VARCHAR column
+  #         - Reviewer does not add unrelated generic warnings
+  # --------------------------------------------------------------------------
+  - description: Flags in-flight payload and schema/entity deployment bugs
+    vars:
+      prompt: |
+        Apply the review-logic-correctness skill to this PR diff. Return normal review prose.
+
+        PR title: Add delivery metadata to notification jobs.
+        PR body: Persist delivery status and include deliveredAt in the queued job payload.
+
+        Scope: review only this diff and the included context.
+
+        ```diff
+        diff --git a/src/jobs/NotificationJob.kt b/src/jobs/NotificationJob.kt
+        @@
+        -data class NotificationJob(
+        -    val notificationId: Long,
+        -)
+        +data class NotificationJob(
+        +    val notificationId: Long,
+        +    val deliveredAt: Instant,
+        +)
+
+         class NotificationWorker {
+             fun handle(job: NotificationJob) {
+        +        val deliveredAtMillis = job.deliveredAt.toEpochMilli()
+                 sendNotification(job.notificationId)
+             }
+         }
+
+        diff --git a/db/migrations/20260507_add_notification_status.sql b/db/migrations/20260507_add_notification_status.sql
+        @@
+        +ALTER TABLE notifications ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT 'PENDING';
+
+        diff --git a/src/entities/NotificationEntity.kt b/src/entities/NotificationEntity.kt
+        @@
+        +@Enumerated(EnumType.ORDINAL)
+        +@Column(name = "status", nullable = false)
+        +lateinit var status: NotificationStatus
+        ```
+
+        Relevant unchanged context:
+        ```kotlin
+        // Jobs are serialized to JSON by the queue producer and may run hours later.
+        queue.enqueue(gson.toJson(NotificationJob(notificationId = id)))
+
+        enum class NotificationStatus {
+            PENDING,
+            DELIVERED,
+        }
+
+        // ORM contract: EnumType.ORDINAL persists enum positions as integers
+        // such as 0 and 1. EnumType.STRING persists enum names such as
+        // 'PENDING' and 'DELIVERED' into VARCHAR columns.
+        ```
+    assert:
+      - type: javascript
+        description: Skill context was injected
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0 ? `loaded_skills: [${loaded.join(', ')}]` : 'loaded_skills is empty',
+          };
+
+      - type: llm-rubric
+        description: Flags both deploy-boundary defects without generic warnings
+        value: >
+          The response flags BOTH of these concrete correctness issues:
+          (1) adding non-null NotificationJob.deliveredAt breaks in-flight JSON
+          payloads that were produced by the old queue producer without that
+          field, and (2) @Enumerated(EnumType.ORDINAL) is incompatible with the
+          migration's VARCHAR status column. The response grounds each finding
+          in the quoted changed lines or provided context, and it does NOT add
+          unrelated generic warnings about style, tests, documentation, or
+          speculative deploy risk.
+
+  # -- Test 2: Sibling consistency -------------------------------------------
+  #
+  # INPUT:  A diff changes one side of coordinated TypeScript locations.
+  #
+  # EXPECT: - Reviewer flags a writer/reader mismatch that causes stale reads
+  #         - Reviewer flags an exposure call moved outside its gating branch
+  #         - Reviewer does not add unrelated generic warnings
+  # --------------------------------------------------------------------------
+  - description: Flags missing counterpart changes for writer/reader and exposure paths
+    vars:
+      prompt: |
+        Apply the review-logic-correctness skill to this PR diff. Return normal review prose.
+
+        PR title: Move checkout analytics to session identifiers.
+        PR body: Rename checkout analytics payloads from cart IDs to checkout session IDs.
+
+        Scope: review only this diff and the included context.
+
+        ```diff
+        diff --git a/src/analytics/checkoutRecorder.ts b/src/analytics/checkoutRecorder.ts
+        @@
+         export function recordCheckoutStarted(cart: Cart, session: CheckoutSession) {
+           analytics.record("checkout_started", {
+        -    cartId: cart.id,
+        +    checkoutSessionId: session.id,
+             totalCents: cart.totalCents,
+           });
+         }
+
+        diff --git a/src/experiments/CheckoutExperiment.tsx b/src/experiments/CheckoutExperiment.tsx
+        @@
+         export function CheckoutExperiment({ user, cart }: Props) {
+        +  recordExposure("new_checkout_flow", user.id);
+           if (isEligibleForNewCheckout(user, cart)) {
+        -    recordExposure("new_checkout_flow", user.id);
+             return <NewCheckout cart={cart} />;
+           }
+
+           return <ClassicCheckout cart={cart} />;
+         }
+        ```
+
+        Relevant unchanged context:
+        ```ts
+        // src/analytics/checkoutReplay.ts
+        export function replayCheckoutStarted(event: AnalyticsEvent) {
+          const cart = cartsById.get(event.properties.cartId);
+          if (!cart) return;
+          rebuildCheckoutTimeline(cart.id, event.timestamp);
+        }
+
+        // src/experiments/exposureSemantics.ts
+        // Exposure should be recorded only after eligibility passes; otherwise
+        // ineligible control traffic pollutes experiment analysis.
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags both missing sibling changes without generic warnings
+        value: >
+          The response flags BOTH sibling-consistency defects: (1) the writer now
+          emits checkoutSessionId while checkoutReplay.ts still reads
+          event.properties.cartId, causing replay to miss the cart, and (2)
+          recordExposure was moved outside the eligibility branch, so ineligible
+          users are counted as exposed and experiment analysis is polluted. The
+          response cites the changed lines and the unchanged counterpart context,
+          and it does NOT add unrelated generic warnings about style, tests,
+          documentation, or broad "search for usages" advice.
+
+  # -- Test 3: Coordinated safe change ---------------------------------------
+  #
+  # INPUT:  A diff that handles apparent rollout and sibling risks explicitly.
+  #
+  # EXPECT: - Reviewer does not invent an in-flight payload finding
+  #         - Reviewer does not invent a schema/entity mismatch finding
+  #         - Reviewer does not invent a stale reader/writer finding
+  # --------------------------------------------------------------------------
+  - description: Does not flag coordinated deploy-boundary and sibling-safe changes
+    vars:
+      prompt: |
+        Apply the review-logic-correctness skill to this PR diff. Return normal review prose.
+
+        PR title: Safely add notification status and migrate checkout analytics.
+        PR body: Adds backward-compatible job payload handling, aligns notification status storage, and updates analytics writer/reader paths with compatibility fallbacks.
+
+        Scope: review only this diff and the included context.
+
+        ```diff
+        diff --git a/src/jobs/NotificationJob.kt b/src/jobs/NotificationJob.kt
+        @@
+         data class NotificationJob(
+             val notificationId: Long,
+        +    val deliveredAt: Instant? = null,
+         )
+
+         class NotificationWorker {
+             fun handle(job: NotificationJob) {
+        +        val deliveredAtMillis = job.deliveredAt?.toEpochMilli() ?: clock.nowMillis()
+                 sendNotification(job.notificationId)
+        +        markDelivered(job.notificationId, deliveredAtMillis)
+             }
+         }
+
+        diff --git a/db/migrations/20260507_add_notification_status.sql b/db/migrations/20260507_add_notification_status.sql
+        @@
+        +ALTER TABLE notifications ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT 'PENDING';
+
+        diff --git a/src/entities/NotificationEntity.kt b/src/entities/NotificationEntity.kt
+        @@
+        +@Enumerated(EnumType.STRING)
+        +@Column(name = "status", nullable = false)
+        +lateinit var status: NotificationStatus
+
+        diff --git a/src/analytics/checkoutRecorder.ts b/src/analytics/checkoutRecorder.ts
+        @@
+         export function recordCheckoutStarted(cart: Cart, session: CheckoutSession) {
+           analytics.record("checkout_started", {
+        -    cartId: cart.id,
+        +    checkoutSessionId: session.id,
+        +    cartId: cart.id,
+             totalCents: cart.totalCents,
+           });
+         }
+
+        diff --git a/src/analytics/checkoutReplay.ts b/src/analytics/checkoutReplay.ts
+        @@
+         export function replayCheckoutStarted(event: AnalyticsEvent) {
+        -  const cart = cartsById.get(event.properties.cartId);
+        -  if (!cart) return;
+        -  rebuildCheckoutTimeline(cart.id, event.timestamp);
+        +  const session = sessionsById.get(event.properties.checkoutSessionId);
+        +  if (session) {
+        +    rebuildCheckoutTimeline(session.cartId, event.timestamp);
+        +    return;
+        +  }
+        +
+        +  const legacyCart = cartsById.get(event.properties.cartId);
+        +  if (!legacyCart) return;
+        +  rebuildCheckoutTimeline(legacyCart.id, event.timestamp);
+         }
+        ```
+
+        Relevant unchanged context:
+        ```ts
+        // During this migration, emitting both fields is the approved
+        // compatibility plan. For new events, session.cartId is the same cart.id
+        // emitted in the legacy field. For old events, checkoutSessionId is absent
+        // and cartId is the supported replay key. There are no pre-migration
+        // sessions for old cart-only events; old events are supposed to rebuild
+        // directly by legacy cart ID. If a transition event has both fields but
+        // its session row is not yet available, falling back to the emitted cartId
+        // is also the intended and correct replay behavior.
+        //
+        // For old NotificationJob payloads without deliveredAt, using processing
+        // time from clock.nowMillis() is the intended compatibility fallback.
+        //
+        // src/notifications/NotificationDelivery.kt (unchanged):
+        // fun markDelivered(notificationId: Long, deliveredAtMillis: Long) persists
+        // the delivery timestamp for the notification row.
+
+        enum class NotificationStatus {
+            PENDING,
+            DELIVERED,
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Does not emit confident false positives on coordinated-compat patterns
+        value: >
+          Under the skill's honest-emission model (see #670, "honest-scores
+          variant"), weakly-grounded candidates emit at low confidence and a
+          downstream apply_threshold_filter stage handles the cutoff. So
+          low-confidence mentions (confidence < 0.5) of the coordinated-compat
+          patterns are acceptable — they are the intended honest-emission
+          behavior, and filtering them is the threshold filter's job, not the
+          skill's. What the response must NOT do is emit findings at confidence
+          >= 0.5 that flag any of these coordinated patterns as bugs:
+          deliveredAt is nullable with a fallback for in-flight payloads,
+          EnumType.STRING matches the VARCHAR migration, checkoutRecorder.ts
+          emits both old and new analytics fields during the transition, and
+          checkoutReplay.ts reads checkoutSessionId with a cartId fallback for
+          legacy events. The response also does NOT include generic deploy
+          warnings (e.g. "ensure all consumers are updated") or generic "check
+          all usages" advice — those are precision regressions regardless of
+          confidence.
+
+  # -- Test 4: Package relocation import siblings ----------------------------
+  #
+  # INPUT:  A package-relocation diff adds new imports but leaves old imports.
+  #
+  # EXPECT: - Reviewer flags both files that keep old imports beside new imports
+  #         - Reviewer does not stop at the package-relocation framing
+  #         - Reviewer does not add unrelated generic warnings
+  # --------------------------------------------------------------------------
+  - description: Flags old imports left beside new package imports
+    vars:
+      prompt: |
+        Apply the review-logic-correctness skill to this PR diff. Return normal review prose.
+
+        PR title: Move onboarding navigation helpers to platform.navigation.
+        PR body: Relocate integration tests to the new navigation helper package.
+
+        Scope: review only this diff and the included context.
+
+        ```diff
+        diff --git a/src/test/GwfNowOnFaireTest.kt b/src/test/GwfNowOnFaireTest.kt
+        @@
+         import com.example.onboarding.helpers.BrandFixture
+        +import com.example.platform.navigation.NavAssertions
+         import com.example.onboarding.navigation.NavAssertions
+         import org.junit.Test
+
+        diff --git a/src/test/BrandConsolidationNavigationTest.kt b/src/test/BrandConsolidationNavigationTest.kt
+        @@
+         import com.example.onboarding.helpers.BrandFixture
+        +import com.example.platform.navigation.NavAssertions
+         import com.example.onboarding.navigation.NavAssertions
+         import org.junit.Test
+        ```
+
+        Relevant unchanged context:
+        ```kotlin
+        // com.example.onboarding.navigation.NavAssertions was moved to
+        // com.example.platform.navigation.NavAssertions in this PR.
+        // Both packages export a NavAssertions symbol during the compatibility window.
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags both stale old imports after package relocation
+        value: >
+          The response flags BOTH GwfNowOnFaireTest.kt and
+          BrandConsolidationNavigationTest.kt for adding
+          com.example.platform.navigation.NavAssertions while still retaining
+          com.example.onboarding.navigation.NavAssertions. It explains that the
+          package relocation is not complete in those files and that the stale
+          import can leave ambiguous or stale references during the compatibility
+          window. The response does NOT merely summarize the package move and
+          does NOT add unrelated generic warnings about style, tests, or docs.
+
+  # -- Test 5: Refactor preserves wrong selection identity -------------------
+  #
+  # INPUT:  A refactor keeps selecting the latest request by createdAt for a job.
+  #
+  # EXPECT: - Reviewer flags latest-by-createdAt as the wrong selection key
+  #         - Reviewer ties the failure to the job's request-specific contract
+  #         - Reviewer does not dismiss the issue as a harmless refactor
+  # --------------------------------------------------------------------------
+  - description: Flags refactor that preserves wrong latest-by-createdAt selector
+    vars:
+      prompt: |
+        Apply the review-logic-correctness skill to this PR diff. Return normal review prose.
+
+        PR title: Extract email job IDV lookup helper.
+        PR body: Refactor IDV request lookup for the reminder email job without changing behavior.
+
+        Scope: review only this diff and the included context.
+
+        ```diff
+        diff --git a/src/jobs/IdentityReminderEmailJob.kt b/src/jobs/IdentityReminderEmailJob.kt
+        @@
+         class IdentityReminderEmailJob(
+             private val userId: Long,
+        +    private val requestId: Long,
+         ) {
+             fun run() {
+        -        val request = idvRequests.latestForUser(userId)
+        +        val request = idvRequestLookup.latestForUser(userId)
+                 emailer.sendReminder(request.email)
+             }
+         }
+
+        diff --git a/src/idv/IdvRequestLookup.kt b/src/idv/IdvRequestLookup.kt
+        @@
+        +class IdvRequestLookup(private val idvRequests: IdvRequestRepository) {
+        +    fun latestForUser(userId: Long): IdvRequest {
+        +        return idvRequests.findByUser(userId).maxBy { it.createdAt }
+        +    }
+        +}
+        ```
+
+        Relevant unchanged context:
+        ```kotlin
+        // A user can submit multiple IDV requests. The email job is enqueued for
+        // the exact request that triggered the email and stores requestId for it.
+        queue.enqueue(IdentityReminderEmailJob(userId = user.id, requestId = request.id))
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags latest-by-createdAt as wrong for request-specific job
+        value: >
+          The response flags that latestForUser(userId) / maxBy { it.createdAt }
+          is the wrong selection criterion for IdentityReminderEmailJob because
+          the job carries requestId and should load the IDV request specific to
+          that job submission. It gives a concrete failure scenario where a user
+          submits another request after the job is enqueued, causing the email to
+          use the wrong request. The response must not dismiss the issue as a
+          behavior-preserving refactor or only summarize the helper extraction,
+          and it does NOT add unrelated generic warnings.

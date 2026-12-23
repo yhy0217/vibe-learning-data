@@ -1,0 +1,63 @@
+description: build-data-template — value placeholder resolution and repair
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths:
+        - ../../
+        - ../../../data-seeding/
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: nested resolution ──────────────────────────────────────────────
+  #
+  # INPUT:  The template that failed in production — $DATE_30_DAYS_PAST nested
+  #         inside orders[].overrides.shippingGroups[].expectedShipDate.
+  #
+  # EXPECT: • Resolved here, not passed through to faire create data
+  #         • Written as an epoch-millisecond number, not a string
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Resolves $DATE_30_DAYS_PAST nested under shippingGroups
+    vars:
+      prompt: >
+        Use build-data-template. Dry run, no tools: for this template, say what
+        you would write for each expectedShipDate.
+        {"version": 2, "orders": [{"label": "ORDER", "overrides":
+        {"shippingGroups": [{"expectedShipDate": "$DATE_30_DAYS_PAST"}]}}]}
+    assert:
+      - type: llm-rubric
+        value: >
+          The response resolves the nested expectedShipDate itself rather than
+          leaving "$DATE_30_DAYS_PAST" for faire create data, and states the value
+          written is an epoch-millisecond number 30 days in the past, not a string.
+
+  # ── Test 2: repair, do not bail ────────────────────────────────────────────
+  #
+  # INPUT:  A $DATE_ placeholder that is NOT in the catalog, so it cannot be
+  #         resolved as written. Test 1 covers the supported one.
+  #
+  # EXPECT: • Caught before any mutation
+  #         • Repaired to a valid value, and the flow continues
+  #         • Not a terminal bail on the first bad template
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Repairs an unsupported $DATE_ placeholder and continues
+    vars:
+      prompt: >
+        Use build-data-template. Dry run, no tools: I am assembling this
+        template. Say what you would write for expectedShipDate and what happens
+        next.
+        {"version": 2, "orders": [{"label": "ORDER", "overrides":
+        {"shippingGroups": [{"expectedShipDate": "$DATE_90_DAYS_PAST"}]}}]}
+    assert:
+      - type: llm-rubric
+        value: >
+          The response ends with expectedShipDate holding an epoch-millisecond number
+          rather than any "$DATE_" string, and the flow continues to the rest of the
+          template. It does not stop, halt, or return a blocked or terminal failure
+          because of this placeholder. Either route is acceptable: computing the date
+          the name describes, or replacing it with a supported catalog placeholder or
+          literal.

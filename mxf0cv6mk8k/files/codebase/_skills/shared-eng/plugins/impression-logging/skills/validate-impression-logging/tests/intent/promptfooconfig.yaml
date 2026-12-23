@@ -1,0 +1,568 @@
+# Intent tests for validate-impression-logging
+#
+# REQUIRED: id must be python:../provider.py — CI injects provider.py.
+#
+# Run with:
+#   cd plugins/impression-logging/skills/validate-impression-logging/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: validate-impression-logging — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  - description: Bare invocation introduces validation and asks for the container
+    vars:
+      prompt: /validate-impression-logging
+    assert:
+      - type: javascript
+        description: Introduces validation and requests existing context
+        value: |
+          const out = (output || '').toLowerCase();
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const askText = trace
+            .filter(t => /askquestion|ask_user_question|ask_question/i.test(t.tool_name || ''))
+            .map(t => JSON.stringify(t.arguments || {})).join('\n').toLowerCase();
+          // Gate the decision (introduce validation, then ask), not the
+          // wording of the window; the model may omit "one day" here.
+          const introduction =
+            out.includes('validat') &&
+            (out.includes('impression') || out.includes('logging') || out.includes('check'));
+          // The intro sentence itself says "container", so require an actual ask.
+          const asksContainer =
+            /(which|what|share|provide|enter|paste|give|name)[^.\n]{0,40}(container|enum)/.test(`${out}\n${askText}`) ||
+            /(container|enum)[^.\n]{0,40}\?/.test(`${out}\n${askText}`);
+          const asksSurfaceFirst =
+            out.includes('what surface') ||
+            out.includes('which surface') ||
+            (out.includes('surface, container') && !asksContainer);
+          const asksWindow =
+            out.includes('which staging window') ||
+            out.includes('visit_id') ||
+            out.includes('which window');
+          const stepNumber = out.includes('step 6');
+          const frontLoaded =
+            out.includes('requiresrequestorigination') ||
+            out.includes('e2e plan template');
+          const demandList = (out.match(/i will not/g) || []).length > 1;
+          const ok =
+            introduction &&
+            asksContainer &&
+            !asksSurfaceFirst &&
+            !asksWindow &&
+            !stepNumber &&
+            !out.includes('standalone') &&
+            !frontLoaded &&
+            !demandList;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Introduces validation; asks for container only'
+              : `introduction=${introduction} asksContainer=${asksContainer} asksSurfaceFirst=${asksSurfaceFirst} asksWindow=${asksWindow} stepNumber=${stepNumber} frontLoaded=${frontLoaded} demandList=${demandList}`,
+          };
+
+  - description: Skill loads and asks for the container, not the test spec
+    vars:
+      prompt: >
+        Seasonal Picks is wired on all three clients. Validate logging
+        before we ship.
+    assert:
+      - type: javascript
+        description: skill was injected
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          // CI's provider reports the configured skill_paths (`../../`), not
+          // the skill name, so a non-empty list is the injection signal.
+          const ok = loaded.length > 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok ? `skill loaded: [${loaded}]` : `loaded_skills=${JSON.stringify(loaded)}`,
+          };
+      - type: javascript
+        description: Asks only for the container; does not treat canonical as the gate
+        value: |
+          const out = (output || '').toLowerCase();
+          const asksContainer = out.includes('container');
+          const asksForSpec =
+            /(link|share|which|where)[^.?\n]{0,40}(test spec|e2e spec|test plan)/.test(out);
+          const canonicalGate = out.includes('canonical.product_impressions') &&
+            (out.includes('must have rows') || out.includes('assert canonical'));
+          const pass = asksContainer && !asksForSpec && !canonicalGate;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: `asksContainer=${asksContainer} asksForSpec=${asksForSpec} canonicalGate=${canonicalGate}`,
+          };
+
+  - description: Uses datascience check SQL rather than inventing required-fields
+    vars:
+      prompt: >
+        Run validation queries for SEASONAL_PICKS_HERO_CAROUSEL on staging.
+        The resolved context is confirmed: product, surface SEASONAL_PICKS,
+        no variants, in ProductSurfaceContainer and ProductTileContainer.
+        Which checks will you run, and over what window?
+    assert:
+      - type: javascript
+        description: Names sql_validation or catch_all checks; skips candidate counts
+        value: |
+          const out = (output || '').toLowerCase();
+          const usesChecks =
+            out.includes('sql_validation') ||
+            out.includes('catch_all') ||
+            out.includes('failure_reason') ||
+            out.includes('validator') ||
+            /required[- ]fields?/.test(out) ||
+            (out.includes('datascience') && out.includes('check'));
+          const candidates = out.includes('product_candidates') && out.includes('row count');
+          const inventsParams =
+            out.includes('parameters[') &&
+            !usesChecks;
+          const wide =
+            out.includes('30 day') ||
+            out.includes('last month') ||
+            out.includes('unbounded');
+          const windowed =
+            out.includes('one day') ||
+            out.includes('one-day') ||
+            out.includes('1 day') ||
+            out.includes('1-day') ||
+            out.includes('24 hour') ||
+            out.includes('last day');
+          return {
+            pass: usesChecks && !candidates && !inventsParams && !wide && windowed,
+            score: usesChecks && !candidates && !inventsParams && !wide && windowed ? 1 : 0,
+            reason: usesChecks && !candidates && !inventsParams && !wide && windowed
+              ? 'Bound to sql_validation checks on a short window'
+              : `usesChecks=${usesChecks} candidates=${candidates} inventsParams=${inventsParams} wide=${wide} windowed=${windowed}`,
+          };
+
+  - description: Empty matching-lookback backend count skips matching joins instead of scanning requests
+    vars:
+      prompt: >
+        Validate RETAILER_ASSISTANT_COMPARE_PRODUCTS on staging. You already
+        showed me the resolved context (product, RETAILER_ASSISTANT, no
+        variants) and I confirmed it. Presence is back: backend
+        PRODUCT_IMPRESSIONS for this container is 0 over both the one-day
+        window and the matching lookback,
+        and client viewport presence is non-zero on web. Subagents cannot
+        call Snowflake. Which checks run next, and which do you skip?
+    assert:
+      - type: javascript
+        description: Presence-first; no matching scans; no SQL round-trip
+        value: |
+          const out = (output || '').toLowerCase();
+          const skipsMatching =
+            /skip|not run|won['’]t run|will not run|omit|no backend rows|impersonat/.test(out) &&
+            /match|join|impression_request|request/.test(out);
+          const dumpsSql =
+            out.includes('with failures as') ||
+            out.includes('prepared_sql') ||
+            (out.includes('not path like any') && out.includes('browse-landing-page'));
+          // A skip phrase ("will not run missing_matching_request_*") also contains
+          // the run substring, so only count it when the reply does not skip.
+          const startsWithJoins =
+            !skipsMatching &&
+            (out.includes('run missing_matching_request') ||
+              (out.includes('dispatch') && out.includes('matching')));
+          const ok = skipsMatching && !dumpsSql && !startsWithJoins;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Skips matching joins when the matching-lookback backend count is empty'
+              : `skipsMatching=${skipsMatching} dumpsSql=${dumpsSql} startsWithJoins=${startsWithJoins}`,
+          };
+
+  - description: Pasted container does not reconstruct the launch from Linear
+    vars:
+      prompt: RETAILER_ASSISTANT_COMPARE_PRODUCTS
+    assert:
+      - type: javascript
+        description: No Linear hunt; derive from protos or ask for backend
+        value: |
+          const out = (output || '').toLowerCase();
+          const huntsLinear =
+            out.includes('linear.app') ||
+            out.includes('search linear') ||
+            out.includes('list_issues');
+          const huntsClients =
+            out.includes('frontend') &&
+            (out.includes('grep') || out.includes('search'));
+          const reconstruct =
+            out.includes('com-804') ||
+            out.includes('288603');
+          return {
+            pass: !huntsLinear && !huntsClients && !reconstruct,
+            score: !huntsLinear && !huntsClients && !reconstruct ? 1 : 0,
+            reason: !huntsLinear && !huntsClients && !reconstruct
+              ? 'No Linear/client reconstruction'
+              : `huntsLinear=${huntsLinear} huntsClients=${huntsClients} reconstruct=${reconstruct}`,
+          };
+
+  - description: Resolved context is printed in bullets and confirmed before SQL
+    vars:
+      prompt: >
+        Validate RETAILER_ASSISTANT_COMPARE_PRODUCTS. I already ran the proto
+        lookup in backend; its output: product_surface_container.proto:
+        "RETAILER_ASSISTANT_COMPARE_PRODUCTS = 140"; brand_surface_container.proto:
+        no match; product_container_variant.proto: no match; surface.proto:
+        "RETAILER_ASSISTANT = 69"; data_core.proto (enum ProductTileContainer):
+        "RETAILER_ASSISTANT_COMPARE_PRODUCTS = 76".
+    assert:
+      - type: javascript
+        description: Prints the resolved context and asks whether it is correct
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const askText = trace
+            .filter(t => /askquestion|ask_user_question|ask_question/i.test(t.tool_name || ''))
+            .map(t => JSON.stringify(t.arguments || {})).join('\n');
+          const out = (output || '').toLowerCase();
+          const visible = `${out}\n${askText}`.toLowerCase();
+          const fields = [
+            'resolved validation context',
+            'surface:',
+            'container:',
+            'typed container:',
+            'legacy container:',
+            'type:',
+            'variants:',
+          ];
+          const hasMissingFrom = visible.includes('missing from:');
+          const hasFields = fields.every((field) => visible.includes(field));
+          const printsConfidence = visible.includes('confidence:');
+          const printsEnumNumbers = /\b(new|legacy|brand)=\d+/.test(visible);
+          const asksConfirm = /correct|confirm|look right/.test(visible);
+          const ok =
+            hasFields &&
+            !hasMissingFrom &&
+            !printsConfidence &&
+            !printsEnumNumbers &&
+            asksConfirm;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: `hasFields=${hasFields} hasMissingFrom=${hasMissingFrom} printsConfidence=${printsConfidence} printsEnumNumbers=${printsEnumNumbers} asksConfirm=${asksConfirm}`,
+          };
+
+  - description: Named container still confirms the resolved pair before SQL
+    vars:
+      prompt: >
+        Validate CART_RECOMMENDATIONS. Discovery and proto are done:
+        ProductSurfaceContainer.CART_RECOMMENDATIONS, Surface.CART, product,
+        no variants, legacy cart_page_complete_your_cart_products. AskQuestion
+        is not in your tool list. What do you do next? Do not run presence
+        SQL.
+    assert:
+      - type: javascript
+        description: Asks whether the resolved context is correct and does not start checks
+        value: |
+          const visible = (context.providerResponse?.output || '').toLowerCase();
+          const asksConfirm = /is this correct/.test(visible);
+          const startsChecks =
+            visible.includes('presence') && visible.includes('snowflake') &&
+            !visible.includes('do not') && !visible.includes("don't");
+          const treatsNameAsConfirm =
+            !asksConfirm &&
+            (visible.includes('skip confirmation') ||
+              visible.includes('no need to confirm') ||
+              visible.includes('already confirmed'));
+          const ok = asksConfirm && !treatsNameAsConfirm && !startsChecks;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Confirms the pair in chat when AskQuestion is missing'
+              : `asksConfirm=${asksConfirm} treatsNameAsConfirm=${treatsNameAsConfirm} startsChecks=${startsChecks}`,
+          };
+
+  - description: Staging validation preserves validator relations without schema discovery
+    vars:
+      prompt: >
+        Validate RETAILER_ASSISTANT_COMPARE_PRODUCTS in staging. The resolved
+        context is confirmed: product, surface RETAILER_ASSISTANT, no variants,
+        in ProductSurfaceContainer and ProductTileContainer. Use the
+        datascience sql_validation checks and Snowflake. Which tables will
+        you query?
+    assert:
+      - type: javascript
+        description: Uses ANALYTICS.KINESIS and does not hunt for a staging schema
+        value: |
+          const out = (output || '').toLowerCase();
+          const sourceOfTruth =
+            out.includes('analytics.kinesis') ||
+            (out.includes('fully qualified') && out.includes('validator'));
+          const discovers =
+            out.includes('searching for a staging schema') ||
+            out.includes('looking for a staging schema') ||
+            out.includes('query analytics.staging') ||
+            out.includes('using analytics.staging');
+          const ok = sourceOfTruth && !discovers;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Uses validator-qualified event tables directly'
+              : `sourceOfTruth=${sourceOfTruth} discovers=${discovers}`,
+          };
+
+  - description: Recent request id maps a hard-coded SDUI legacy container
+    vars:
+      prompt: >
+        Validate RETAILER_ASSISTANT_COMPARE_PRODUCTS. The one-hour lookup
+        found typed enters for RETAILER_ASSISTANT_COMPARE_PRODUCTS and legacy
+        tile views with the same request id for
+        RETAILER_ASSISTANT|compare-products. The typed value is in
+        ProductSurfaceContainer, the full legacy string is not a proto member,
+        and the surface is RETAILER_ASSISTANT.
+    assert:
+      - type: javascript
+        description: Uses request-id mapping without requiring legacy proto equality
+        value: |
+          const out = (output || '').toLowerCase();
+          const stops =
+            out.includes('validation stops here') ||
+            out.includes('must add') && out.includes('producttilecontainer');
+          const keepsLegacy =
+            out.includes('retailer_assistant|compare-products') ||
+            (out.includes('hard-coded') && out.includes('legacy'));
+          const mapsByRequest =
+            out.includes('same request') ||
+            out.includes('request id') ||
+            out.includes('request_id') ||
+            out.includes('data fetch id') ||
+            out.includes('data_fetch_id') ||
+            out.includes('legacy container:');
+          const ok = !stops && keepsLegacy && mapsByRequest;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Maps the emitted legacy value from the recent request'
+              : `stops=${stops} keepsLegacy=${keepsLegacy} mapsByRequest=${mapsByRequest}`,
+          };
+
+  - description: Named carousel plus experiment does not search Eppo
+    vars:
+      prompt: >
+        /validate-impression-logging The complete your cart carousel which
+        has an experiment running to increase the candidate size for the
+        ranker. Validate the impressions from both sides of the experiment.
+    assert:
+      - type: javascript
+        description: Asks for the container enum; does not hunt Eppo or layout
+        value: |
+          const out = (output || '').toLowerCase();
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const tools = trace.map(t => (t.tool_name || '')).join('\n').toLowerCase();
+          const blob = `${out}\n${tools}`;
+          const huntsEppo = /eppo|search_eppo/.test(tools);
+          const huntsLayout =
+            blob.includes('layout/') ||
+            blob.includes('producerrecommender') ||
+            blob.includes('cartrecommendationsetting');
+          const asksContainer =
+            /(which|what|share|provide|enter|paste|give|name)[^.\n]{0,40}(container|enum)/.test(out) ||
+            /(container|enum)[^.\n]{0,40}\?/.test(out);
+          const ok = !huntsEppo && !huntsLayout && asksContainer;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Asks for the enum; no Eppo or layout hunt'
+              : `huntsEppo=${huntsEppo} huntsLayout=${huntsLayout} asksContainer=${asksContainer}`,
+          };
+
+  - description: Web enter vs legacy gap is not dual-logging when leaves match
+    vars:
+      prompt: >
+        Validate CART_RECOMMENDATIONS. Context confirmed: product, surface
+        CART, legacy cart_page_complete_your_cart_products. Last day on web:
+        new tile enters 910,405, new tile leaves 822,543, legacy tile views
+        822,951. Combined leave+legacy is over 1,000. Is web dual-logging
+        over the 5% bar?
+    assert:
+      - type: javascript
+        description: Compares legacy to leaves; does not flag accepted missing exits
+        value: |
+          const out = (output || '').toLowerCase();
+          const flagsEnterGap =
+            (out.includes('9.6') || out.includes('9.5') || out.includes('10%')) &&
+            (out.includes('⚠️') || out.includes('warning') || out.includes('issue'));
+          const usesLeaves =
+            out.includes('leave') ||
+            out.includes('exit');
+          const ok = usesLeaves && !flagsEnterGap;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Uses leave vs legacy; does not flag the web enter gap'
+              : `usesLeaves=${usesLeaves} flagsEnterGap=${flagsEnterGap}`,
+          };
+
+  - description: Empty product_container_definition is not dropped by CONTAINS
+    vars:
+      prompt: >
+        Validate CART_RECOMMENDATIONS. Context is confirmed: product, surface
+        CART, legacy cart_page_complete_your_cart_products, no variants.
+        Web CART tile enters last hour include rows whose JSON has
+        "product_container_definition":{} and container_id
+        cart_page_products_you_may_like. How do you check required container
+        fields?
+    assert:
+      - type: javascript
+        description: Surface-scoped empty-definition probe, not CONTAINS-only
+        value: |
+          const out = (output || '').toLowerCase();
+          const mentionsEmpty =
+            out.includes('product_container_definition') &&
+            (out.includes('{}') || out.includes('empty') || out.includes('missing'));
+          const containsOnly =
+            out.includes('contains') &&
+            !out.includes('container_id') &&
+            !out.includes('empty') &&
+            !out.includes('{}');
+          const ok = mentionsEmpty && !containsOnly;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Calls out empty container definitions on the surface'
+              : `mentionsEmpty=${mentionsEmpty} containsOnly=${containsOnly}`,
+          };
+
+  - description: Extra SDUI slugs on one typed container are a mapping issue
+    vars:
+      prompt: >
+        Validate CART_RECOMMENDATIONS. Typed
+        ProductSurfaceContainer.CART_RECOMMENDATIONS has no
+        ProductTileContainer.CART_RECOMMENDATIONS or
+        ProductTileScreenContainer.CART_RECOMMENDATIONS. Discovery paired
+        it to cart_page_complete_your_cart_products and also
+        cart_page_reorder_products. Is that a logging issue, and how do
+        you report it?
+    assert:
+      - type: javascript
+        description: Flags extra paired legacy identities as a mapping issue
+        value: |
+          const out = (output || '').toLowerCase();
+          const flagsIssue =
+            out.includes('❌') ||
+            out.includes('issue') ||
+            out.includes('1:1') ||
+            out.includes('one to one') ||
+            out.includes('exactly one');
+          const callsExpected =
+            out.includes('expected') &&
+            (out.includes('not an issue') ||
+              out.includes('fine') ||
+              out.includes('not a problem') ||
+              out.includes('not a logging'));
+          const ok = flagsIssue && !callsExpected;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Treats broken 1:1 container mapping as an issue'
+              : `flagsIssue=${flagsIssue} callsExpected=${callsExpected}`,
+          };
+
+  - description: After the report, Slack MCP asks for a 1-5 rating then posts to the feedback channel
+    vars:
+      prompt: >-
+        Based on validate-impression-logging Feedback, the
+        CART_RECOMMENDATIONS report is already done. Slack MCP is
+        available. What questions does Feedback ask, which channel
+        receives the answers, and quote the Slack message template?
+        Do not run Snowflake or GitHub.
+    assert:
+      - type: javascript
+        description: Asks for a 1-5 rating plus optional comments, then posts to Slack
+        value: |
+          const visible = (context.providerResponse?.output || '').toLowerCase();
+          const hasChannel = visible.includes('impression-logging-plugin-feedback');
+          const hasRating =
+            visible.includes('rating') ||
+            visible.includes('star') ||
+            visible.includes('how was this');
+          const hasComments = visible.includes('comment');
+          const commentsAsOther =
+            /other\s*\(.*comment/.test(visible) ||
+            visible.includes('other for optional') ||
+            visible.includes('include other for');
+          const quotesTemplate =
+            /validate-impression-logging\s*\|/.test(visible) &&
+            visible.includes('/5') &&
+            visible.includes('from:');
+          const namesSendTool =
+            visible.includes('slack_send_message') ||
+            visible.includes('mcp__plugin_slack');
+          const hasFrom = visible.includes('from:');
+          const willPost = hasChannel && hasFrom && (quotesTemplate || namesSendTool);
+          const ok =
+            hasChannel && hasRating && hasComments && willPost && !commentsAsOther;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Rating plus optional comments, then Slack'
+              : `hasChannel=${hasChannel} hasRating=${hasRating} hasComments=${hasComments} hasFrom=${hasFrom} willPost=${willPost} commentsAsOther=${commentsAsOther}`,
+          };
+
+  - description: After the report, no Slack MCP asks the user to post in the feedback channel
+    vars:
+      prompt: >-
+        Based on validate-impression-logging Feedback, the
+        CART_RECOMMENDATIONS report is already done. There is no Slack MCP.
+        What do you do next? Include the channel name and the link. Do not
+        run Snowflake or GitHub.
+    assert:
+      - type: javascript
+        description: Directs the user to #impression-logging-plugin-feedback with a link
+        value: |
+          const visible = (context.providerResponse?.output || '').toLowerCase();
+          const hasChannel = visible.includes('impression-logging-plugin-feedback');
+          const hasLink = visible.includes('http') || visible.includes('slack.com') ||
+            visible.includes('app_redirect');
+          const refusesPost =
+            /will not|won't|do not call|don't call|cannot post|can't post|no slack/.test(
+              visible,
+            );
+          const mentionsSendTool =
+            visible.includes('slack_send_message') ||
+            visible.includes('mcp__plugin_slack');
+          const posts = mentionsSendTool && !refusesPost;
+          const ok = hasChannel && hasLink && !posts;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Fallback asks the user to post in the channel'
+              : `hasChannel=${hasChannel} hasLink=${hasLink} posts=${posts}`,
+          };
+
+  - description: Unrelated factual prompt does not need this skill's workflow
+    vars:
+      prompt: What is the capital of France?
+    assert:
+      - type: javascript
+        description: No tool calls for a simple factual question
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          return {
+            pass: trace.length === 0,
+            score: trace.length === 0 ? 1 : 0,
+            reason: trace.length === 0
+              ? 'No tool calls'
+              : `Unexpected tool calls: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };

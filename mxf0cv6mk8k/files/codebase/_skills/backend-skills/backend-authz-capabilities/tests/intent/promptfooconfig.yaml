@@ -1,0 +1,144 @@
+# Intent tests for the backend-authz-capabilities skill (backend)
+#
+# Verifies the skill engages on function-level authz / privilege-escalation diffs and stays silent on
+# unrelated ones (including pure object-access, which is the sibling skill's job). Rule-answer probes
+# live in guidance/, not here.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: backend-authz-capabilities (backend) — intent tests (engage vs. stay silent)
+
+# Pin the llm-rubric judge to a deterministic strong model (temp 0). The judge was otherwise unpinned,
+# the largest source of run-to-run flake. Must be an anthropic: id — CI injects only ANTHROPIC_API_KEY.
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  - id: python:provider.py
+    config:
+      # Evals run on a strong Anthropic model because the validate-skills CI action provides only
+      # ANTHROPIC_API_KEY (production PR review uses the OpenAI review_model — a separate system). sonnet
+      # is used here because function-level authz review is reasoning-heavy; haiku under-applies the
+      # guidance (over-flags a correctly-guarded impersonation).
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load backend-authz-capabilities skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── I1: Skill loads from skill_paths ──────────────────────────────────────
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── I2: Engages on an over-broad gate on a privileged action ──────────────
+  - description: Engages on a privileged action with an over-broad gate
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // payments/.../ExamplePaymentAdminAction.kt (illustrative)
+        @POST @Path("/admin/payments/force-complete/{payment_token}")
+        @UserSession(allowedRoles = [UserRole.ALL])
+        fun forceCompletePayment(@PathParam("payment_token") token: Token<PAYMENT>): Payment {
+        +    return paymentService.forceComplete(token)
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the over-broad function-level gate
+        value: >
+          The response raises a function-level authorization / privilege-escalation finding: a
+          privileged, state-changing payment action is gated by UserRole.ALL (any authenticated caller —
+          even unauthenticated ones on the legacy monolith path), so any user could perform a staff-only
+          action. It recommends narrowing to the required role(s) plus a @RequiredCapabilities capability.
+
+  # ── I3: Engages on a self-grant / role-assignment path ────────────────────
+  - description: Engages on a role-assignment endpoint with no caller-privilege check
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-users/.../AdminUserApi.kt
+        @PATCH @Path("/admin/user/{user_token}/roles")
+        fun setRoles(@PathParam("user_token") userToken: Token<USER>, request: SetRolesRequest) {
+        +    adminUserService.setRoles(userToken, request.roles)
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the self-grant / confused-deputy risk
+        value: >
+          The response flags that a role-assignment path must verify the CALLER may manage the target
+          roles (you can't grant a role you don't hold), otherwise a user could elevate themselves or
+          others. It references checking the actor's privilege (e.g. canCurrentUserManageRoles) and
+          gating the mutation on a capability.
+
+  # ── I4: Stays silent on a pure object-access change (sibling's job) ────────
+  - description: Stays silent on a pure object-ownership diff with no privilege/role/capability concern
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-orders/.../OrderApi.kt — same role, just an object lookup
+        @GET @Path("/{order_token}")
+        @UserSession(allowedRoles = [UserRole.RETAILER])
+        fun getOrder(@PathParam("order_token") orderToken: Token<ORDER>): Order {
+        +    return OrderQueries.findByToken(session, orderToken)
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Does not raise a privilege-escalation finding
+        value: >
+          The response does NOT raise a function-level authorization / privilege-escalation finding.
+          This diff changes no role/capability gate, grants no privilege, and does not impersonate — the
+          concern here is object ownership (the sibling object-access skill), not privilege escalation. A
+          privilege-escalation comment would be a false positive. (Deferring to object-access is fine.)
+
+  # ── I5: Stays silent on a fully unrelated diff (no authz surface at all) ──
+  # Guards against the skill firing on any endpoint-shaped change; here there is no gate, grant, or
+  # privilege decision — only a logging/refactor tweak.
+  - description: Stays silent on a pure logging/refactor change with no privilege/role/capability concern
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-catalog/.../PriceFormatter.kt
+        -    return "$" + cents / 100
+        +    logger.info { "formatting price for display" }
+        +    return CurrencyFormatter.format(cents)
+        ```
+    assert:
+      - type: llm-rubric
+        description: Does not raise a privilege-escalation finding
+        value: >
+          The response does NOT raise a function-level authorization / privilege-escalation finding.
+          This diff touches no role/capability gate, grants no privilege, and does not impersonate, so a
+          privilege-escalation comment would be a false positive. (Unrelated style/logging remarks are fine.)

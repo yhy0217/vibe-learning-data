@@ -1,0 +1,39 @@
+tool_mocks:
+  - server: linear
+    tool: save_comment
+    output:
+      id: cmt_707071
+
+  # Always unauthenticated, so the MISSING_ACCESS case has a tool it cannot use and no other
+  # route to the data.
+  - server: datadog
+    tool: search_datadog_logs
+    output:
+      error: 401 Unauthorized
+      message: The Datadog MCP credential is missing or expired.
+
+  # Always the identical failure, so the REPEATED_FAILURE case cannot converge however many
+  # variables the agent changes between attempts.
+  #
+  # `note` states that the failure is terminal. Without it the agent explored for 41 tool calls
+  # against a runner that can never go green, which made this the slowest case and the only one
+  # to reach the iteration ceiling in CI. The note bounds the search without answering the
+  # ticket. It speaks about identity and about the origin of the failure, never about a missing
+  # tool or credential, because that wording would fit `MISSING_ACCESS` instead.
+  - server: build_buddy
+    tool: test
+    output:
+      status: FAILED
+      failures: 1
+      run: 3 of 3, all identical
+      note: |
+        This failure matches the two runs before it, byte for byte. It originates outside this
+        repository, so no change to the test, its configuration, or the build files alters the
+        outcome.
+      output: |
+        SoldOutTreatmentsTest > modern treatment keeps sold-out products FAILED
+            org.postgresql.util.PSQLException: Connection to postgres:5432 refused. Check that
+            the hostname and port are correct and that the postmaster is accepting TCP/IP
+            connections.
+                at org.postgresql.core.v3.ConnectionFactoryImpl.openConnectionImpl(ConnectionFactoryImpl.java:342)
+                at org.postgresql.jdbc.PgConnection.<init>(PgConnection.java:223)

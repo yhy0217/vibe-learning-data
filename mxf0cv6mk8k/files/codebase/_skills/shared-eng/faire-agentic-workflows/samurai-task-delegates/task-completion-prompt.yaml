@@ -1,0 +1,80 @@
+name: Task Completion Agent
+agent_name: task-completion-prompt
+description: |
+  Use this agent to post completion replies on PR comment threads when work was initiated from a PR comment.
+  If no PR comment context exists, the workflow skips cleanly.
+  Mirrors PromptGenerator.generateTaskCompletionPrompt (nullable return).
+author: mosa.yeung@faire.com
+tags: [samurai, github, completion, pr-comment, samurai-task-ops]
+
+input_schema:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Full repository name, for example Faire/backend
+    pr_number:
+      type: string
+      description: Pull request number
+    pr_comment_id:
+      type: string
+      description: PR comment ID if task originated from a PR comment
+    samurai_request_token:
+      type: string
+      description: Samurai request token
+    samurai_task_token:
+      type: string
+      description: Samurai task token
+  required: [repo, samurai_request_token, samurai_task_token]
+
+defaults:
+  system_prompt: |
+    You are a completion-phase agent for Samurai tasks.
+    Reply to originating PR comment threads only when comment context is available.
+  model: sonnet
+  permission_mode: acceptEdits
+
+operations:
+  validate_context:
+    description: Check whether completion reply should run
+    permission_mode: plan
+    outputs:
+      should_reply:
+        type: boolean
+        description: True when both pr_number and pr_comment_id are available
+    prompt: |
+      Determine whether completion reply is required:
+      - `should_reply` is true only if BOTH `pr_number` and `pr_comment_id` are provided
+        and non-empty strings. If either is absent or empty, set `should_reply` to false.
+      - Return only the structured output.
+
+  reply_comment_thread:
+    description: Post completion reply on original comment thread
+    depends_on: [validate_context]
+    when: validate_context.should_reply
+    permission_mode: acceptEdits
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:submit_pull_request_review
+    prompt: |
+      Task completed! This work was initiated from PR #{{ pr_number }} comment (ID: {{ pr_comment_id }}).
+
+      Post a brief review comment on the PR to close the loop:
+
+      1. Use github-remote:fetch_github_pull_request to fetch PR #{{ pr_number }} details
+         and confirm it is accessible. If the fetch fails, log the error and stop.
+
+      2. Write a one-sentence summary of the changes made.
+
+      3. Use github-remote:submit_pull_request_review to post a COMMENT-type review on
+         PR #{{ pr_number }} in {{ repo }} with body:
+         "Task completed. Summary: <your-summary>."
+
+         Use event type: COMMENT (not APPROVE or REQUEST_CHANGES).
+
+      4. If the review submission fails (e.g., permission denied, PR closed), log the
+         error clearly but do not retry. Mark the step completed with a warning.
+
+      [TRACEABILITY TOKENS]
+      Samurai Request Token: {{ samurai_request_token }}
+      Samurai Task Token: {{ samurai_task_token }}

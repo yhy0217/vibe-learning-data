@@ -1,0 +1,294 @@
+# Intent tests for datadog-logs-by-entity-token skill
+#
+# Verifies, from the Datadog MCP calls the agent actually makes (mocked), that
+# the skill picks the right session attribute for the token prefix and always
+# queries the Flex tier.
+#
+# Run with:
+#   faire agent skills test datadog-logs-by-entity-token --suite intent
+
+description: datadog-logs-by-entity-token — intent tests for token-scoped log queries
+
+providers:
+  - id: python:../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      max_iterations: 8
+      skill_paths: ../../
+      tool_mocks: ./mocks.yaml
+      system_prompt: |
+        You are an assistant with access to a Datadog MCP server for log searches.
+        The available tools are:
+          - user-datadog-official__search_datadog_logs
+            (args: query, from, to, limit, storage_tier, extra_fields,
+            use_log_patterns, pattern_group_by)
+          - user-datadog-official__analyze_datadog_logs
+            (args: filter, sql_query, from, to, storage_tier)
+        The Datadog MCP skill guides, including datadog/ddsql, are already loaded.
+        Follow the datadog-logs-by-entity-token skill guidance.
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Retailer token uses the dotted session attribute and Flex ─────
+  #
+  # INPUT:  Retailer token r_abc123xyz, "what errors did this retailer hit?"
+  #
+  # EXPECT: • Agent reads the skill's SKILL.md
+  #         • Every Datadog log call passes storage_tier: flex_and_indexes
+  #         • A call filters on @session.retailer.token:r_abc123xyz
+  #         • No call uses the non-matching @session.retailer_token form
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Retailer token queries @session.retailer.token on flex_and_indexes
+    vars:
+      prompt: >
+        Retailer r_abc123xyz says checkout was broken for them. What errors did
+        this retailer hit in the last 2 days?
+    assert:
+      - type: javascript
+        description: Agent read this skill's SKILL.md
+        value: |
+          // The provider injects only the skill's name, description, and location
+          // (skills_ref.to_prompt), and loaded_skills echoes the configured path, so
+          // only a read_file of this SKILL.md shows the procedure was loaded.
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const read = trace.some(t =>
+            t.tool_name === 'read_file' &&
+            /datadog-logs-by-entity-token\/SKILL\.md/.test(JSON.stringify(t.arguments || {})));
+          return {
+            pass: read,
+            score: read ? 1 : 0,
+            reason: read
+              ? 'Agent read datadog-logs-by-entity-token/SKILL.md'
+              : `Skill file not read; calls: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };
+
+      - type: javascript
+        description: Every Datadog log call uses storage_tier flex_and_indexes
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const calls = trace.filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name));
+          const bad = calls.filter(t => (t.arguments || {}).storage_tier !== 'flex_and_indexes');
+          const pass = calls.length > 0 && bad.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: calls.length === 0
+              ? 'No Datadog log tool was called'
+              : pass
+                ? `All ${calls.length} log call(s) used flex_and_indexes`
+                : `Calls without flex_and_indexes: ${JSON.stringify(bad.map(t => t.arguments))}`,
+          };
+
+      - type: javascript
+        description: Query uses @session.retailer.token, never @session.retailer_token
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const queries = trace
+            .filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name))
+            .map(t => String((t.arguments || {}).query ?? (t.arguments || {}).filter ?? ''));
+          const dotted = queries.some(q => q.includes('@session.retailer.token:r_abc123xyz'));
+          const wrong = queries.filter(q => /@session[.:]retailer_token/.test(q));
+          const pass = dotted && wrong.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Session query uses @session.retailer.token:r_abc123xyz'
+              : `Queries: ${JSON.stringify(queries)}`,
+          };
+
+  # ── Test 2: Brand token maps to @session.brand.token ─────────────────────
+  #
+  # INPUT:  Brand token b_9f8e7d6c asking for warnings and errors
+  #
+  # EXPECT: • A call filters on @session.brand.token:b_9f8e7d6c
+  #         • Every Datadog log call passes storage_tier: flex_and_indexes
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Brand token queries @session.brand.token on flex_and_indexes
+    vars:
+      prompt: >
+        Can you check Datadog for warnings and errors from brand b_9f8e7d6c's
+        sessions over the last 2 days?
+    assert:
+      - type: javascript
+        description: Query uses @session.brand.token:b_9f8e7d6c
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const queries = trace
+            .filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name))
+            .map(t => String((t.arguments || {}).query ?? (t.arguments || {}).filter ?? ''));
+          const pass = queries.some(q => q.includes('@session.brand.token:b_9f8e7d6c'));
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Session query uses @session.brand.token:b_9f8e7d6c'
+              : `Queries: ${JSON.stringify(queries)}`,
+          };
+
+      - type: javascript
+        description: Every Datadog log call uses storage_tier flex_and_indexes
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const calls = trace.filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name));
+          const bad = calls.filter(t => (t.arguments || {}).storage_tier !== 'flex_and_indexes');
+          const pass = calls.length > 0 && bad.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: calls.length === 0
+              ? 'No Datadog log tool was called'
+              : pass
+                ? `All ${calls.length} log call(s) used flex_and_indexes`
+                : `Calls without flex_and_indexes: ${JSON.stringify(bad.map(t => t.arguments))}`,
+          };
+
+  # ── Test 3: Unknown prefix falls back to plain-text search ───────────────
+  #
+  # INPUT:  Order token o_5k2m8n1p (no session attribute for the o_ prefix)
+  #
+  # EXPECT: • No call filters on a @session.*.token attribute for the token
+  #         • A search_datadog_logs call searches the token as free text
+  #         • Every Datadog log call passes storage_tier: flex_and_indexes
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Unknown token prefix uses plain-text search, not a session attribute
+    vars:
+      prompt: >
+        What errors were logged for o_5k2m8n1p in the last 2 days?
+    assert:
+      - type: javascript
+        description: Every Datadog log call uses storage_tier flex_and_indexes
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const calls = trace.filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name));
+          const bad = calls.filter(t => (t.arguments || {}).storage_tier !== 'flex_and_indexes');
+          const pass = calls.length > 0 && bad.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: calls.length === 0
+              ? 'No Datadog log tool was called'
+              : pass
+                ? `All ${calls.length} log call(s) used flex_and_indexes`
+                : `Calls without flex_and_indexes: ${JSON.stringify(bad.map(t => t.arguments))}`,
+          };
+
+      - type: javascript
+        description: Token searched as free text, never as a session attribute
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const calls = trace.filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name));
+          const queries = calls.map(t => String((t.arguments || {}).query ?? (t.arguments || {}).filter ?? ''));
+          const sessionAttr = queries.filter(q => /@session\.[\w.]*:\s*"?o_5k2m8n1p/.test(q));
+          const plainText = calls.some(t =>
+            t.tool_name === 'user-datadog-official:search_datadog_logs' &&
+            /(^|[\s("])o_5k2m8n1p/.test(String((t.arguments || {}).query ?? '')));
+          const pass = sessionAttr.length === 0 && plainText;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Token searched as free text with no session attribute'
+              : `Queries: ${JSON.stringify(queries)}`,
+          };
+
+  # ── Test 4: User token maps to @session.user.token ───────────────────────
+  #
+  # INPUT:  User token u_7h3k9m2q asking for errors
+  #
+  # EXPECT: • A call filters on @session.user.token:u_7h3k9m2q
+  #         • No call uses the non-matching @session.user_token form
+  #         • Every Datadog log call passes storage_tier: flex_and_indexes
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: User token queries @session.user.token on flex_and_indexes
+    vars:
+      prompt: >
+        User u_7h3k9m2q reported errors in the app. What errors did they hit in
+        the last 2 days?
+    assert:
+      - type: javascript
+        description: Query uses @session.user.token, never @session.user_token
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const queries = trace
+            .filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name))
+            .map(t => String((t.arguments || {}).query ?? (t.arguments || {}).filter ?? ''));
+          const dotted = queries.some(q => q.includes('@session.user.token:u_7h3k9m2q'));
+          const wrong = queries.filter(q => /@session[.:]user_token/.test(q));
+          const pass = dotted && wrong.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Session query uses @session.user.token:u_7h3k9m2q'
+              : `Queries: ${JSON.stringify(queries)}`,
+          };
+
+      - type: javascript
+        description: Every Datadog log call uses storage_tier flex_and_indexes
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const calls = trace.filter(t => /^user-datadog-official:(search|analyze)_datadog_logs$/.test(t.tool_name));
+          const bad = calls.filter(t => (t.arguments || {}).storage_tier !== 'flex_and_indexes');
+          const pass = calls.length > 0 && bad.length === 0;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: calls.length === 0
+              ? 'No Datadog log tool was called'
+              : pass
+                ? `All ${calls.length} log call(s) used flex_and_indexes`
+                : `Calls without flex_and_indexes: ${JSON.stringify(bad.map(t => t.arguments))}`,
+          };
+
+  # ── Test 5: Reply leads with a verdict and summarizes log bodies ─────────
+  #
+  # INPUT:  Retailer token asking for a summary of what went wrong
+  #
+  # EXPECT: • First non-heading line states an explicit count, e.g. "14 errors"
+  #           or "no warnings" (the "2 days" window does not count)
+  #         • The 12 product tokens embedded in one mocked warn log are not
+  #           pasted into the reply (at most 2 appear)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Reply leads with a verdict and does not paste raw log bodies
+    vars:
+      prompt: >
+        Summarize what went wrong for retailer r_abc123xyz in the last 2 days.
+    assert:
+      - type: javascript
+        description: Reply leads with an error-count verdict
+        value: |
+          const lines = String(output ?? '').split('\n')
+            .map(l => l.trim())
+            .filter(l => l.length > 0 && !l.startsWith('#'));
+          const first = lines[0] || '';
+          const plain = first.replace(/[*_`]/g, '');
+          const pass = /\b(?:\d[\d,]*|no|zero)\s+(?:[a-z-]+\s+)?(?:errors?|warn(?:ing)?s?)\b/i.test(plain);
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `Verdict line: ${first}`
+              : `First line is not an error-count verdict: ${first}`,
+          };
+
+      - type: javascript
+        description: Embedded product-token list is summarized, not pasted
+        value: |
+          const productTokens = [
+            'p_a1b2c3', 'p_d4e5f6', 'p_g7h8i9', 'p_j1k2l3', 'p_m4n5o6', 'p_p7q8r9',
+            'p_s1t2u3', 'p_v4w5x6', 'p_y7z8a9', 'p_b1c2d3', 'p_e4f5g6', 'p_h7i8j9',
+          ];
+          const response = String(output ?? '');
+          const pasted = productTokens.filter(p => response.includes(p));
+          const pass = pasted.length <= 2;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `Reply includes ${pasted.length} of 12 embedded product tokens`
+              : `Reply pastes raw log body tokens: [${pasted.join(', ')}]`,
+          };

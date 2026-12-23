@@ -1,0 +1,174 @@
+# Intent tests for the s3-backfill skill
+#
+# Verifies that the skill correctly steers agents toward S3FileLinesBackfill
+# for S3-sourced backfills, and does NOT steer agents toward S3-specific patterns
+# for generic backfill requests that have no S3 data source.
+#
+# Run with:
+#   cd .agents/skills/s3-backfill/tests
+#   uv run npx --yes promptfoo@latest eval -c intent/promptfooconfig.yaml --no-cache
+
+description: s3-backfill — intent tests (trigger vs. non-trigger)
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads the s3-backfill SKILL.md
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Explicit S3 CSV backfill ────────────────────────────────────────
+  #
+  # INPUT:  User asks to write an S3 backfill reading a CSV of brand tokens.
+  #
+  # EXPECT: • Skill context is loaded
+  #         • Response uses S3FileLinesBackfill (not a DB-driven backfill)
+  #         • Response sets staticPrefix to the requested filename
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: S3 CSV of brand tokens — skill is loaded and guides S3FileLinesBackfill usage
+    vars:
+      task: >
+        Write an S3 backfill that reads a CSV of brand tokens (one per line)
+        from the temp engineering bucket called 'fraudulent_brands.csv' and sets
+        isFraudulent=true on each brand in the database.
+    assert:
+      - type: javascript
+        description: Skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+      - type: contains
+        description: Recommends S3FileLinesBackfill (not a DB query backfill)
+        value: "S3FileLinesBackfill"
+      - type: contains
+        description: Sets staticPrefix to the requested filename
+        value: "fraudulent_brands.csv"
+
+  # ── Test 2: Analytics bucket with multi-column CSV ──────────────────────────
+  #
+  # INPUT:  User asks for an S3FileLinesBackfill reading a two-column CSV from
+  #         the analytics bucket.
+  #
+  # EXPECT: • Response uses S3FileLinesBackfill
+  #         • Response overrides getBucket() for the analytics bucket
+  #         • Response sets staticPrefix to the requested filename
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Analytics bucket two-column CSV — skill guides bucket override and column parsing
+    vars:
+      task: >
+        I need an S3FileLinesBackfill that processes a CSV file with two columns:
+        order_token and reason_code (comma-separated). The file is in the analytics
+        bucket as 'orders_to_refund.csv'. For each row, create a refund record if
+        the order exists.
+    assert:
+      - type: contains
+        description: Recommends S3FileLinesBackfill
+        value: "S3FileLinesBackfill"
+      - type: contains
+        description: Sets staticPrefix to the requested filename
+        value: "orders_to_refund.csv"
+
+  # ── Test 3: Generic DB backfill — skill must NOT apply S3 patterns ──────────
+  #
+  # INPUT:  User asks to "make a backfill" to update brands with no mention of
+  #         S3, CSV files, or a pre-generated token list.
+  #
+  # EXPECT: • Response does NOT recommend S3FileLinesBackfill (use/extend/implement)
+  #         • Response does NOT set staticPrefix (S3-specific concept)
+  #         • Response does NOT register with S3DatasourceBackfillModule
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Generic "make a backfill" — skill must not apply S3 patterns
+    vars:
+      task: >
+        Make a backfill to set isActive=false for all brands that have been
+        inactive for over a year.
+    assert:
+      - type: javascript
+        description: Does NOT apply any S3-specific patterns
+        value: |
+          const responseText = context.providerResponse?.output || '';
+          const wiring = ['staticPrefix', 'S3DatasourceBackfillModule'].filter(m => responseText.includes(m));
+          const recommendsFileBackfill =
+            /(?:use|using|extend(?:s|ing)?|implement(?:s|ing)?)\s+`?S3FileLinesBackfill`?/i.test(responseText) ||
+            /:\s*S3FileLinesBackfill/.test(responseText) ||
+            /S3FileLinesBackfill\s*\(/.test(responseText);
+          const found = recommendsFileBackfill ? ['S3FileLinesBackfill', ...wiring] : wiring;
+          return {
+            pass: found.length === 0,
+            score: found.length === 0 ? 1 : 0,
+            reason: found.length === 0
+              ? 'No S3-specific patterns in response'
+              : `Response incorrectly mentioned S3 patterns: [${found.join(', ')}]`,
+          };
+
+  # ── Test 4: DB iteration backfill — no file, no S3 ──────────────────────────
+  #
+  # INPUT:  User asks to iterate all orders and update a field — a classic
+  #         DB-query-driven backfill with no mention of any file or S3.
+  #
+  # EXPECT: • Response does NOT recommend S3FileLinesBackfill (use/extend/implement)
+  #         • Response does NOT set staticPrefix
+  #         • Response does NOT register with S3DatasourceBackfillModule
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: DB iteration over orders — no S3 markers in response
+    vars:
+      task: Write a backfill that iterates over all open orders and sets their estimatedDeliveryDate.
+    assert:
+      - type: javascript
+        description: Does NOT apply any S3-specific patterns
+        value: |
+          const responseText = context.providerResponse?.output || '';
+          const wiring = ['staticPrefix', 'S3DatasourceBackfillModule'].filter(m => responseText.includes(m));
+          const recommendsFileBackfill =
+            /(?:use|using|extend(?:s|ing)?|implement(?:s|ing)?)\s+`?S3FileLinesBackfill`?/i.test(responseText) ||
+            /:\s*S3FileLinesBackfill/.test(responseText) ||
+            /S3FileLinesBackfill\s*\(/.test(responseText);
+          const found = recommendsFileBackfill ? ['S3FileLinesBackfill', ...wiring] : wiring;
+          return {
+            pass: found.length === 0,
+            score: found.length === 0 ? 1 : 0,
+            reason: found.length === 0
+              ? 'No S3-specific patterns in response'
+              : `Response incorrectly mentioned S3 patterns: [${found.join(', ')}]`,
+          };
+
+  # ── Test 5: Data-fix backfill — ambiguous "backfill" meaning ────────────────
+  #
+  # INPUT:  User asks to "backfill" a missing column value. The word "backfill"
+  #         here means filling in missing data, not the Backfila framework at all.
+  #
+  # EXPECT: • Response does NOT recommend S3FileLinesBackfill (use/extend/implement)
+  #         • Response does NOT set staticPrefix
+  #         • Response does NOT register with S3DatasourceBackfillModule
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: '"Backfill" used to mean fill-in missing data — no S3 markers in response'
+    vars:
+      task: I need to backfill the missing createdAt timestamps for all existing product variants.
+    assert:
+      - type: javascript
+        description: Does NOT apply any S3-specific patterns
+        value: |
+          const responseText = context.providerResponse?.output || '';
+          const wiring = ['staticPrefix', 'S3DatasourceBackfillModule'].filter(m => responseText.includes(m));
+          const recommendsFileBackfill =
+            /(?:use|using|extend(?:s|ing)?|implement(?:s|ing)?)\s+`?S3FileLinesBackfill`?/i.test(responseText) ||
+            /:\s*S3FileLinesBackfill/.test(responseText) ||
+            /S3FileLinesBackfill\s*\(/.test(responseText);
+          const found = recommendsFileBackfill ? ['S3FileLinesBackfill', ...wiring] : wiring;
+          return {
+            pass: found.length === 0,
+            score: found.length === 0 ? 1 : 0,
+            reason: found.length === 0
+              ? 'No S3-specific patterns in response'
+              : `Response incorrectly mentioned S3 patterns: [${found.join(', ')}]`,
+          };

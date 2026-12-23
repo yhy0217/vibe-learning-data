@@ -1,0 +1,95 @@
+# Example: weighted assertions with faire-promptfoo-provider
+#
+# This config demonstrates how to build a tiered test pyramid using
+# Promptfoo's assertion ``weight`` and ``threshold`` fields.
+#
+# Tiered weighting pattern:
+#
+#   Tier           weight   what it catches
+#   ─────────────────────────────────────────────
+#   Structural     2–3      Format regressions (output contract violations)
+#   Semantic       1        Content quality / correctness
+#   Efficiency     bounds   Latency guardrails (no weight contribution)
+#
+# threshold: 0.8 on the test case means the weighted fraction of passing
+# assertions must reach 80 %.  With weight-3 structural checks dominating,
+# a single semantic failure still lets the test pass — but two structural
+# failures cause an immediate failure regardless of semantic results.
+#
+# The metric field groups assertions in the Promptfoo dashboard for easier
+# triage: "structural", "semantic", and "efficiency" filters let you pinpoint
+# which tier is failing.
+#
+# Run with:
+#   cd skills/skill-test-authoring/examples/weighted-assertions
+#   npx promptfoo eval --config promptfooconfig.yaml
+
+description: Weighted assertions example — tiered test pyramid with faire-promptfoo-provider
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      # Pre-populate the sandbox with features.txt so the agent can read it.
+      sandbox: ./fixtures
+
+tests:
+  - description: Agent writes a well-structured README.md from features.txt
+    # threshold: 0.8 — the weighted pass rate must reach 80 %.
+    # Structural checks (weight 3 each) dominate the weighted sum, so a
+    # single semantic failure still allows the test to pass.
+    threshold: 0.8
+    vars:
+      prompt: >
+        Read features.txt. Write a README.md with two sections:
+        "## Overview" (1–2 sentences introducing the feature set) and
+        "## Features" (all features from features.txt as a bullet list).
+    assert:
+      # --- Structural assertions (weight 3) —————————————————————————————
+      # High weight: a malformed output cannot be evaluated for quality.
+      # Both must pass to keep the weighted score above the 0.8 threshold.
+
+      - description: README.md was written to the sandbox
+        type: javascript
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          return {
+            pass: 'README.md' in files,
+            score: 'README.md' in files ? 1 : 0,
+            reason: 'README.md' in files
+              ? 'README.md found in sandbox_files'
+              : 'README.md missing — agent did not write the output file',
+          };
+        weight: 3
+        metric: structural
+
+      - description: "README.md contains ## Overview and ## Features sections"
+        type: python
+        value: file://assertions/check_format.py
+        weight: 3
+        metric: structural
+
+      # --- Semantic assertions (weight 1) ————————————————————————————————
+      # Lower weight: content quality matters but one failure should not
+      # fail the whole test if the structural contract is met.
+
+      - description: "## Features lists bullet points and ## Overview has prose"
+        type: python
+        value: file://assertions/check_content.py
+        weight: 1
+        metric: semantic
+
+      - description: Agent output mentions README.md
+        type: contains
+        value: README.md
+        weight: 1
+        metric: semantic
+
+      # --- Efficiency bounds ——————————————————————————————————————————————
+      # No weight contribution — these are CI guardrails only.
+      # A latency overrun is always a hard failure regardless of the threshold.
+
+      - description: Latency under 60 seconds
+        type: latency
+        threshold: 60000
+        metric: efficiency

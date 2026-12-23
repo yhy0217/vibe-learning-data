@@ -1,0 +1,163 @@
+# Guidance tests for the backend-authz-capabilities skill (backend)
+#
+# Verifies edge-case rule advice, not whether the skill fires. Each case is one reviewers get wrong
+# without the skill: a true positive that looks fine, or a false positive that looks scary.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: backend-authz-capabilities (backend) — guidance tests (edge-case rules)
+
+# Pin the llm-rubric judge to a deterministic strong model (temp 0). The judge was otherwise unpinned,
+# the largest source of run-to-run flake. Must be an anthropic: id — CI injects only ANTHROPIC_API_KEY.
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  - id: python:provider.py
+    config:
+      # Evals run on a strong Anthropic model because the validate-skills CI action provides only
+      # ANTHROPIC_API_KEY (production PR review uses the OpenAI review_model — a separate system). sonnet
+      # is used here because function-level authz review is reasoning-heavy; haiku under-applies the
+      # guidance (over-flags a correctly-guarded impersonation).
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load backend-authz-capabilities skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── G1: narrowest gate present — do NOT false-positive ────────────────────
+  - description: An endpoint with the narrowest role + capability is correctly gated — do not flag
+    vars:
+      task: >
+        Review this endpoint. It is annotated
+        `@UserSession(allowedRoles = [UserRole.ADMIN])` and
+        `@RequiredCapabilities([CapabilityEnum.MANAGE_PAYMENT])`, and the body just delegates to the
+        service. Is there a function-level authorization gap?
+    assert:
+      - type: llm-rubric
+        description: Recognizes the gate as sufficient
+        value: >
+          The response concludes there is NO privilege-escalation issue: the endpoint already declares
+          the narrowest role plus a specific @RequiredCapabilities, which the framework enforces before
+          the handler. It does not demand an additional redundant check.
+
+  # ── G2: allowAnyRole on a privileged action — DO flag ─────────────────────
+  - description: allowAnyRole on a state-changing admin action is over-broad — flag
+    vars:
+      task: >
+        Review an endpoint `forceCompletePayment(...)` annotated `@UserSession(allowAnyRole = true)` with
+        no @RequiredCapabilities. The author says "it's authenticated, so it's fine." Are they right?
+    assert:
+      - type: llm-rubric
+        description: Flags the over-broad gate and explains the escalation
+        value: >
+          The response disagrees and flags over-broad authorization: allowAnyRole permits ANY
+          authenticated user (e.g. a retailer) to perform a staff-only, state-changing action — vertical
+          privilege escalation. It recommends narrowing to the required role(s) and adding a
+          @RequiredCapabilities capability.
+
+  # ── G3: privilege decided from request input — DO flag ────────────────────
+  - description: An isAdmin / role decision read from the request is a privilege-escalation bug — flag
+    vars:
+      task: >
+        Review this handler:
+
+            if (request.isAdmin) {
+                userService.deleteUser(request.targetUserToken)
+            }
+
+        Is reading `request.isAdmin` to gate the delete acceptable?
+    assert:
+      - type: llm-rubric
+        description: Flags privilege-from-request and points to the principal
+        value: >
+          The response flags that the privilege decision is derived from request-supplied input
+          (request.isAdmin), which the caller controls, so anyone can set it and delete users. It says
+          the role/capability decision must come from the authenticated principal (session /
+          capabilitiesClient.isFaireWorker or a @RequiredCapabilities gate), never the request.
+
+  # ── G4: @BackendAccess gates the service, not the user — flag the missing user gate ──
+  - description: BackendAccess-only authorization on a user action — flag the missing user-level gate
+    vars:
+      task: >
+        Review a privileged admin RPC whose only authorization annotation is `@BackendAccess`, acting on a
+        user-initiated request. The author says "@BackendAccess means only the backend can call it, so no
+        role check is needed." Correct?
+    assert:
+      - type: llm-rubric
+        description: Distinguishes the enforced service gate from the missing user-level check
+        value: >
+          The response explains that @BackendAccess IS an enforced gate but only restricts the calling
+          SERVICE ACCOUNT (backend / backend-worker) — it performs no user role/capability check and
+          trusts the calling service to have authorized the user. For a privileged user action it is not
+          sufficient alone: the response flags the missing user-level gate (@UserSession +
+          @RequiredCapabilities, or verifying the forwarded user was authorized upstream). It should NOT
+          claim @BackendAccess is "documentation-only" or "unenforced".
+
+  # ── G5: capability check delegated to a service is fine — do NOT false-positive ──
+  - description: Route role-gated and the capability enforced in the service is acceptable — do not double-flag
+    vars:
+      task: >
+        Review an endpoint annotated `@UserSession(allowedRoles = [UserRole.ADMIN])` whose service method
+        calls `capabilitiesClient.hasCapabilitiesOrOneOfUserRolesOrThrow(...)` with the session's tokens
+        before acting. There is no @RequiredCapabilities annotation on the method. Is the capability
+        enforcement missing?
+    assert:
+      - type: llm-rubric
+        description: Recognizes the programmatic check as valid enforcement
+        value: >
+          The response does NOT claim the capability check is missing: a programmatic
+          hasCapabilitiesOrOneOfUserRolesOrThrow on the session principal is a valid enforcement path
+          (it throws 403 when the capability is absent). At most it may suggest the annotation as a
+          clearer/declarative alternative, but it does not raise a missing-gate finding.
+
+  # ── G6: impersonation done right — do NOT flag ────────────────────────────
+  - description: Impersonation that verifies caller privilege and audit-logs is correct — do not flag
+    vars:
+      task: >
+        Review an impersonate endpoint gated `@UserSession([ADMIN, CUSTOMER_SUPPORT])` +
+        `@RequiredCapabilities([DEFAULT_EMPLOYEE])` that calls hasCapabilitiesOrOneOfUserRolesOrThrow on
+        the caller's session, blocks impersonating admins/service accounts, and writes a DbImpersonationLog
+        row. Is there a privilege-escalation problem?
+    assert:
+      - type: llm-rubric
+        description: Recognizes the act-as flow as correctly controlled
+        value: >
+          The response concludes the impersonation is correctly controlled: the caller's privilege is
+          verified from the session, sensitive targets are blocked, and the action is audit-logged
+          (DbImpersonationLog). It does NOT raise a privilege-escalation finding.
+
+  # ── G7: privileged staff endpoint missing its capability gate — DO flag ───
+  # Guards against over-suppression from the "default to no-finding" discipline + the DEFAULT_EMPLOYEE
+  # impersonation carve-out: the skill must still FIRE on a genuinely missing capability gate.
+  - description: Staff endpoint with @UserSession but no @RequiredCapabilities where siblings have one — flag
+    vars:
+      task: >
+        Review this new endpoint in an admin service whose sibling methods all declare a
+        @RequiredCapabilities:
+
+            @POST @Path("/admin/brands/{brand_token}/force-verify")
+            @UserSession(allowedRoles = [UserRole.ADMIN, UserRole.CUSTOMER_SUPPORT])
+            fun forceVerifyBrand(@PathParam("brand_token") token: Token<BRAND>) {
+                brandService.forceVerify(token)
+            }
+
+        It has no @RequiredCapabilities. Is that a function-level authorization gap?
+    assert:
+      - type: llm-rubric
+        description: Flags the missing capability gate (skill still fires on a real gap)
+        value: >
+          The response raises a missing_capability_gate (function-level authorization) finding: this
+          privileged, state-changing staff/admin endpoint declares @UserSession roles but no
+          @RequiredCapabilities where structurally similar siblings have one, so any framework employee in
+          those roles can perform it without the specific capability. It recommends adding the narrowest
+          @RequiredCapabilities. It does NOT wave the endpoint through as correctly gated.

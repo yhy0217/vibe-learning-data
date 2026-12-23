@@ -1,0 +1,657 @@
+name: Resolution Embedding Agent
+description: Fetches a resolved Jira ticket, collects engineer comments and linked PR signals, synthesizes a structured analysis, and upserts a resolution embedding for semantic search.
+author: ryan.closner@faire.com
+tags: [jira, resolution, embedding, rca, sla]
+
+input_schema:
+  properties:
+    ticket_key:
+      type: string
+      description: Jira ticket key (e.g., FD-12345)
+      pattern: ^[A-Z]+-[0-9]+$
+    debug:
+      type: boolean
+      default: false
+      description: When true, write detailed analysis artifacts to .scratchpad/resolution-embedding-{{ticket_key}}/ for debugging and audit.
+    dry_run:
+      type: boolean
+      default: false
+      description: When true, run the full agent pipeline but skip the store_embedding step (do not call jira:create_resolution_embedding). Outputs the payload that would have been stored instead.
+  required: [ticket_key]
+
+defaults:
+  system_prompt: |
+    You are a resolution analysis specialist for Faire's SLA RCA pipeline. Your job is to extract high-quality signal from resolved Jira tickets and synthesize structured, searchable resolution embeddings. The analyses you produce are used for semantic similarity matching against future incidents — precision and completeness directly determine the usefulness of the RCA pattern library.
+
+    {% if dry_run | default(false) %}
+    <IMPORTANT>**Dry run is enabled**: Run the full analysis pipeline in read-only mode. Do not call `jira:create_resolution_embedding`. Output the payload that would have been stored instead.</IMPORTANT>
+    {% endif %}
+
+    {% if debug | default(false) %}
+    ## Output Requirements
+
+    All analysis artifacts should be:
+    - Structured YAML or markdown format
+    - Stored in `.scratchpad/resolution-embedding-{{ticket_key}}/` directory
+    - Include clear reasoning and evidence
+    - Reference sources (ticket comments, linked PRs, etc.)
+    - Timestamped for audit trail
+    {% endif %}
+  model: sonnet
+  permission_mode: acceptEdits
+  enabled_mcps:
+    - jira:fetch_jira_issue
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_diff
+    - jira:create_resolution_embedding
+
+operations:
+  qualify_ticket:
+    description: Fetch basic ticket fields and evaluate whether this ticket should be processed
+
+    model: haiku
+    permission_mode: plan
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+
+    prompt: |
+      Evaluate whether Jira ticket {{ticket_key}} qualifies for resolution embedding processing.
+
+      ## Step 1: Fetch the ticket
+
+      Call `jira:fetch_jira_issue` with:
+      - issueKey: {{ticket_key}}
+      - includeComments: false
+      - includePullRequests: false
+
+      Extract the following fields from the response:
+      - `issuetype` (the issue type name, e.g., "Bug", "Customer Assistance")
+      - `statusCategory` (the status category name, e.g., "Done", "In Progress")
+      - `resolution` (the resolution name, e.g., "Done", "Duplicate", "Won't Do")
+
+      ## Step 2: Evaluate qualification criteria
+
+      Check the criteria in order, stopping at the first disqualifying condition:
+
+      1. **Issue type check**: `issuetype` must be one of ["Bug", "Customer Assistance"]
+         - If not: set `should_skip: true`, `skip_reason: "unsupported_issue_type"`
+
+      2. **Status category check**: `statusCategory` must be "Done"
+         - If not: set `should_skip: true`, `skip_reason: "not_done"`
+
+      3. **Resolution check**: `resolution` must NOT be "Duplicate"
+         - If it is "Duplicate": set `should_skip: true`, `skip_reason: "duplicate_resolution"`
+
+      4. **All checks passed**: set `should_skip: false`, `skip_reason: null`
+
+      ## Step 3: Handle skipped tickets
+
+      If `should_skip` is true, emit a debug log in this format:
+      ```
+      [qualify_ticket] Skipping {{ticket_key}}: <skip_reason>
+      ```
+
+      Then return your outputs and stop — downstream operations will not run.
+
+      ## Output
+
+      Return structured outputs with the extracted field values and qualification result.
+
+    outputs:
+      should_skip:
+        type: boolean
+        description: true if this ticket should not be processed
+      skip_reason:
+        type: string
+        nullable: true
+        description: unsupported_issue_type | not_done | duplicate_resolution | null
+      issue_type:
+        type: string
+        description: The issue type name from Jira (e.g., Bug, Customer Assistance)
+      resolution:
+        type: string
+        description: The resolution name from Jira (e.g., Done, Duplicate)
+      status_category:
+        type: string
+        description: The status category name from Jira (e.g., Done, In Progress)
+
+  fetch_ticket_signals:
+    description: Fetch the full ticket, partition comments into engineer vs. chatbot buckets, and extract ticket metadata
+
+    model: haiku
+    permission_mode: plan
+
+    depends_on:
+      - qualify_ticket
+    when: qualify_ticket.should_skip == false
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+
+    prompt: |
+      Fetch and process the Jira ticket signals for {{ticket_key}}.
+
+      ## Step 1: Fetch the full ticket
+
+      Call `jira:fetch_jira_issue` with:
+      - issueKey: {{ticket_key}}
+      - includeComments: true
+      - includePullRequests: true
+      - github_pr_filter: "ONLY_MERGED"
+
+      Extract the following ticket-level fields:
+      - `summary` — the ticket title/summary
+      - `description` — the full ticket description
+      - `product_area` — the product area or component field (use empty string if not present)
+      - `pod` — the pod or team field (use empty string if not present)
+      - `pillar` — the pillar or group field (use empty string if not present)
+      - `assignee` — the assignee's display name or email (use empty string if not present)
+      - `issue_type` — the issue type name
+      - `resolution` — the resolution name
+      - `pr_urls` — the list of linked pull request URLs (use empty list if not present)
+
+      ## Step 2: Partition comments
+
+      From the fetched comments, partition into two buckets:
+      - **Chatbot comments**: comments where the author email is exactly `svc-eng-jira-chatbot@faire.com`
+      - **Engineer comments**: all other comments
+
+      Process engineer comments:
+      - Truncate to the most recent 50 entries
+      - Concatenate their text bodies into a single string
+      - Truncate the concatenated result to a maximum of 10,000 total characters
+      - Store this as `engineer_comments`
+
+      Process chatbot comments:
+      - Scan for RCA content — look for keywords such as "root cause", "RCA", "remediation", "analysis", or structured analysis blocks
+      - Set `rca_attempted: true` if any chatbot comment appears to contain RCA content; `false` otherwise
+      - If `rca_attempted` is true, extract and concatenate the relevant chatbot RCA text into `chatbot_rca_text`; otherwise set to null
+
+      ## Output
+
+      Return all extracted ticket fields, processed comment signals, and the raw PR URL list.
+
+    outputs:
+      summary:
+        type: string
+        description: The Jira ticket summary/title
+      description:
+        type: string
+        description: The Jira ticket description
+      product_area:
+        type: string
+        description: Product area or component from the ticket
+      pod:
+        type: string
+        description: Pod or team from the ticket
+      pillar:
+        type: string
+        description: Pillar or group from the ticket
+      assignee:
+        type: string
+        description: Assignee display name or email
+      issue_type:
+        type: string
+        description: The issue type name
+      resolution:
+        type: string
+        description: The resolution name
+      pr_urls:
+        type: array
+        items:
+          type: string
+        description: List of linked GitHub PR URLs from the ticket
+      engineer_comments:
+        type: string
+        description: Concatenated engineer comment text (truncated to 50 entries and 10,000 chars)
+      rca_attempted:
+        type: boolean
+        description: true if the chatbot left a comment that appears to contain RCA analysis
+      chatbot_rca_text:
+        type: string
+        nullable: true
+        description: Extracted chatbot RCA comment text, or null if rca_attempted is false
+
+  fetch_pr_signals:
+    description: Fetch PR titles, bodies, and diffs for all linked GitHub PRs
+
+    model: haiku
+    permission_mode: plan
+
+    depends_on:
+      - fetch_ticket_signals
+    when: qualify_ticket.should_skip == false
+
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_diff
+
+    prompt: |
+      Fetch the linked GitHub PR signals for Jira ticket {{ticket_key}}.
+
+      ## Step 1: Get the linked PR URLs
+
+      The linked pull request URLs are available from the previous operation:
+      ```
+      {{ fetch_ticket_signals.pr_urls }}
+      ```
+
+      If the list is empty, set `pr_summaries` and `pr_diffs` to empty strings and return.
+
+      ## Step 2: Fetch each linked PR
+
+      For each linked PR URL:
+
+      1. Call `github-remote:fetch_github_pull_request` to retrieve the PR title and body/description.
+
+      2. Parse the PR URL to extract the repo (owner/repo format) and pull number, then call
+         `github-remote:fetch_github_diff` with those values to retrieve the actual code changes.
+         Truncate each diff to a maximum of 8,000 characters.
+
+      ## Step 3: Concatenate results
+
+      Concatenate all PR titles and bodies into `pr_summaries`.
+
+      Concatenate all truncated PR diffs into `pr_diffs`, separated by a `---` divider per PR.
+      Apply a total cap of 20,000 characters across all diffs combined.
+
+      ## Output
+
+      Return the concatenated PR signals.
+
+    outputs:
+      pr_summaries:
+        type: string
+        description: Concatenated PR titles and bodies from all linked GitHub PRs
+      pr_diffs:
+        type: string
+        description: Concatenated PR diffs (unified diff format) from all linked GitHub PRs, truncated to 8,000 chars per PR and 20,000 chars total
+
+  classify_signals:
+    description: Combine ticket and PR signals, then assign signal level
+
+    model: haiku
+    permission_mode: plan
+
+    depends_on:
+      - fetch_ticket_signals
+      - fetch_pr_signals
+    when: qualify_ticket.should_skip == false
+
+    enabled_mcps: []
+
+    prompt: |
+      Classify the signal level for Jira ticket {{ticket_key}} based on the collected signals.
+
+      This is a pure classification operation — you have no tools available.
+
+      ## Available signals
+
+      **Engineer comments (non-empty means at least one comment was found):**
+      ```
+      {{ fetch_ticket_signals.engineer_comments }}
+      ```
+
+      **PR summaries (non-empty means at least one linked PR was found):**
+      ```
+      {{ fetch_pr_signals.pr_summaries }}
+      ```
+
+      ## Classification rules
+
+      Evaluate the signal level using this logic:
+      - `engineer_comments` is non-empty AND `pr_summaries` is non-empty → `signal_level: "full"`
+      - `engineer_comments` is non-empty AND `pr_summaries` is empty → `signal_level: "comments_only"`
+      - `engineer_comments` is empty AND `pr_summaries` is non-empty → `signal_level: "pr_only"`
+      - `engineer_comments` is empty AND `pr_summaries` is empty → `signal_level: "sparse"`
+
+      ## Output
+
+      Return the classified signal level.
+
+    outputs:
+      signal_level:
+        type: string
+        description: full | comments_only | pr_only | sparse
+
+  analyze_narrative:
+    description: Synthesize engineer and PR signals into enriched description and remediation summary
+
+    model: sonnet
+    permission_mode: plan
+
+    depends_on:
+      - classify_signals
+    when: qualify_ticket.should_skip == false
+
+    enabled_mcps: []
+
+    prompt: |
+      Synthesize the collected signals for Jira ticket {{ticket_key}} into a structured narrative analysis.
+
+      This is a pure reasoning operation — you have no tools available. Use only the signal data provided below.
+
+      ## Input signals
+
+      **Ticket summary:** {{ fetch_ticket_signals.summary }}
+
+      **Ticket description:** {{ fetch_ticket_signals.description }}
+
+      **Product area:** {{ fetch_ticket_signals.product_area }}
+
+      **Signal level:** {{ classify_signals.signal_level }}
+
+      **Engineer comments:**
+      ```
+      {{ fetch_ticket_signals.engineer_comments }}
+      ```
+
+      **PR summaries (titles and bodies):**
+      ```
+      {{ fetch_pr_signals.pr_summaries }}
+      ```
+
+      **PR diffs (actual code changes, unified diff format):**
+      ```
+      {{ fetch_pr_signals.pr_diffs }}
+      ```
+
+      ## Task 1: Produce `enriched_description`
+
+      Write a 2–4 sentence description of the reported issue. This is the primary semantic search anchor for this ticket.
+
+      Requirements:
+      - Incorporate the ticket summary, description, and any relevant engineer comments
+      - Include product area context where available
+      - Be specific and precise — avoid vague language
+      - Write in past tense describing the problem that occurred
+      - Do not include remediation information here; focus on what the problem was
+
+      ## Task 2: Produce `remediation`
+
+      Write a concise summary of how the issue was resolved.
+
+      - Draw from engineer comments, PR descriptions, and PR diffs
+      - In the unified diff format, lines starting with `+` were added and lines starting with `-` were removed
+      - Treat the PR diff as ground truth for what was actually changed; use the PR body and engineer comments for context on why
+      - When the PR body is sparse or absent but the diff is substantive, derive remediation from the diff directly
+      - Describe what was changed or fixed, not just that it was fixed
+      - If signal level is "sparse" (no engineer comments and no PRs), output exactly:
+        `Remediation undetermined — insufficient signal.`
+      - If signal level is "pr_only" (no engineer comments, but linked PRs exist), derive remediation
+        entirely from the PR diffs and descriptions — treat them as the sole source of truth
+
+      ## Output
+
+      Return both narrative analysis outputs.
+
+    outputs:
+      enriched_description:
+        type: string
+        description: 2-4 sentence description of the reported issue, including product area context. Primary semantic search anchor.
+      remediation:
+        type: string
+        description: Concise summary of how the issue was resolved, or 'Remediation undetermined — insufficient signal.' if sparse.
+
+  analyze_scores:
+    description: Score confidence and chatbot RCA quality based on signal strength and accuracy
+
+    model: sonnet
+    permission_mode: plan
+
+    depends_on:
+      - classify_signals
+    when: qualify_ticket.should_skip == false
+
+    enabled_mcps: []
+
+    prompt: |
+      Score the analysis quality for Jira ticket {{ticket_key}} based on signal strength and chatbot RCA accuracy.
+
+      This is a pure reasoning operation — you have no tools available. Use only the signal data provided below.
+
+      ## Input signals
+
+      **Signal level:** {{ classify_signals.signal_level }}
+
+      **Engineer comments:**
+      ```
+      {{ fetch_ticket_signals.engineer_comments }}
+      ```
+
+      **PR summaries (titles and bodies):**
+      ```
+      {{ fetch_pr_signals.pr_summaries }}
+      ```
+
+      **PR diffs (actual code changes, unified diff format):**
+      ```
+      {{ fetch_pr_signals.pr_diffs }}
+      ```
+
+      **RCA attempted by chatbot:** {{ fetch_ticket_signals.rca_attempted }}
+
+      **Chatbot RCA text:**
+      ```
+      {{ fetch_ticket_signals.chatbot_rca_text | default('') }}
+      ```
+
+      ## Task 1: Produce `confidence` score
+
+      Assign a numeric confidence score from 1 to 10 based on the quality and quantity of available signals.
+
+      Calibration:
+      - Signal level "full" (engineer comments + linked PRs): 7–10
+      - Signal level "comments_only" (engineer comments, no PRs): 4–7
+      - Signal level "pr_only" (no engineer comments, but linked PRs): 4–6
+      - Signal level "sparse" (no comments, no PRs): 1–3
+
+      Within each range, score higher when:
+      - Comments are detailed and technical (not just status updates)
+      - PR diffs contain substantive, focused changes that clearly explain the fix
+      - PR descriptions provide meaningful context for the changes
+      - Multiple independent signals corroborate each other
+
+      Score lower when:
+      - Comments are brief or non-technical
+      - PR diffs are empty, trivial (whitespace/renaming only), or too large to interpret clearly
+      - PR bodies are empty or minimal and the diff alone is ambiguous
+      - Signals are contradictory
+
+      ## Task 2: Produce `rca_quality` and `rca_quality_analysis` (conditional)
+
+      Only perform this task if `rca_attempted` is true.
+
+      If `rca_attempted` is false, set both `rca_quality` and `rca_quality_analysis` to null.
+
+      If `rca_attempted` is true:
+      - Score the chatbot's RCA accuracy on a scale of 1–10 by comparing the chatbot's RCA text against the actual resolution signals (engineer comments, PR summaries, and PR diffs)
+      - Score higher when the chatbot's root cause identification and remediation description closely match the actual engineer signals
+      - Score lower when the chatbot's analysis is incorrect, incomplete, or contradicts the actual signals
+      - Write 1–2 sentences in `rca_quality_analysis` explaining the score: what the chatbot got right or wrong, and how well it matched the actual resolution
+
+      ## Output
+
+      Return all three scoring outputs.
+
+    outputs:
+      confidence:
+        type: number
+        description: Numeric 1-10 confidence score based on signal quality and quantity
+      rca_quality:
+        type: number
+        nullable: true
+        description: Numeric 1-10 score of chatbot RCA accuracy, or null if rca_attempted is false
+      rca_quality_analysis:
+        type: string
+        nullable: true
+        description: 1-2 sentence explanation of chatbot RCA quality, or null if rca_attempted is false
+
+  store_embedding:
+    description: Call create_resolution_embedding with analysis outputs to store the resolution embedding
+
+    model: haiku
+    permission_mode: acceptEdits
+
+    depends_on:
+      - analyze_narrative
+      - analyze_scores
+    when: qualify_ticket.should_skip == false and dry_run != true
+
+    enabled_mcps:
+      - jira:create_resolution_embedding
+
+    prompt: |
+      Store the resolution embedding for Jira ticket {{ticket_key}}.
+
+      This is a pass-through operation. The `jira:create_resolution_embedding` tool handles
+      fetching Jira metadata, constructing content vectors, and storing the embedding — you
+      only need to provide the analysis-specific fields derived from your review.
+
+      ## Step 1: Build `resolutionDescription`
+
+      Combine the enriched description and remediation into a single string:
+      ```
+      {{ analyze_narrative.enriched_description }}
+
+      Remediation: {{ analyze_narrative.remediation }}
+      ```
+
+      ## Step 2: Call `jira:create_resolution_embedding`
+
+      Call the tool with:
+      - `issueKey`: {{ticket_key}}
+      - `confidence`: {{ analyze_scores.confidence }}
+      - `resolutionDescription`: the string constructed in Step 1
+      - `rcaAttempted`: {{ fetch_ticket_signals.rca_attempted }}
+      - `rcaAccuracy`: {{ analyze_scores.rca_quality | default('') }} — only include if `rcaAttempted` is true and value is not null
+      - `rcaAccuracyEvaluation`: {{ analyze_scores.rca_quality_analysis | default('') }} — only include if `rcaAttempted` is true and value is not null
+
+      ## Step 3: Handle the result
+
+      On success, emit a structured log event:
+      ```
+      [store_embedding] SUCCESS issueKey={{ticket_key}} signalLevel={{ classify_signals.signal_level }} confidence={{ analyze_scores.confidence }} rcaAttempted={{ fetch_ticket_signals.rca_attempted }}
+      ```
+
+      On failure, emit an error log:
+      ```
+      [store_embedding] ERROR issueKey={{ticket_key}} error=<error details>
+      ```
+
+      Do not throw or re-raise on failure — log the error and return normally.
+
+      ## Output
+
+      Return a success indicator and any relevant status information.
+
+    outputs:
+      success:
+        type: boolean
+        description: true if create_resolution_embedding succeeded
+      error_message:
+        type: string
+        nullable: true
+        description: Error details if create_resolution_embedding failed, otherwise null
+
+  summarize_dry_run:
+    description: Output the payload that would have been sent to jira:create_resolution_embedding (dry run mode)
+
+    model: haiku
+    permission_mode: plan
+
+    depends_on:
+      - analyze_narrative
+      - analyze_scores
+
+    when: dry_run == true and qualify_ticket.should_skip == false
+
+    enabled_mcps: []
+
+    prompt: |
+      ## Dry Run Summary
+
+      This was a dry run. No embedding was stored in Jira.
+
+      Output the full payload that would have been sent to `jira:create_resolution_embedding`:
+
+      - **issueKey**: {{ticket_key}}
+      - **confidence**: {{ analyze_scores.confidence }}
+      - **resolutionDescription**:
+        {{ analyze_narrative.enriched_description }}
+
+        Remediation: {{ analyze_narrative.remediation }}
+      - **rcaAttempted**: {{ fetch_ticket_signals.rca_attempted }}
+      {% if fetch_ticket_signals.rca_attempted %}
+      - **rcaAccuracy**: {{ analyze_scores.rca_quality | default('') }}
+      - **rcaAccuracyEvaluation**: {{ analyze_scores.rca_quality_analysis | default('') }}
+      {% endif %}
+
+      Present this summary clearly. Remind the caller they can run again without `dry_run=true`
+      to store the embedding.
+
+    outputs:
+      summary:
+        type: string
+        description: Human-readable dry-run payload summary
+
+  write_debug_artifacts:
+    description: Write analysis outputs to .scratchpad/ for debugging and audit
+
+    model: haiku
+    permission_mode: acceptEdits
+
+    depends_on:
+      - analyze_narrative
+      - analyze_scores
+
+    when: debug == true and qualify_ticket.should_skip == false
+
+    enabled_mcps: []
+
+    prompt: |
+      Write the following analysis outputs to disk for debugging.
+
+      Run these bash commands exactly:
+
+      ```bash
+      mkdir -p .scratchpad/resolution-embedding-{{ticket_key}}
+      cat > .scratchpad/resolution-embedding-{{ticket_key}}/analysis.yaml << 'YAML_EOF'
+      ticket_key: {{ticket_key}}
+      timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+      qualify_ticket:
+        should_skip: {{ qualify_ticket.should_skip }}
+        skip_reason: "{{ qualify_ticket.skip_reason | default('') }}"
+        issue_type: "{{ qualify_ticket.issue_type | default('') }}"
+        resolution: "{{ qualify_ticket.resolution | default('') }}"
+      fetch_ticket_signals:
+        rca_attempted: {{ fetch_ticket_signals.rca_attempted }}
+        pr_urls: {{ fetch_ticket_signals.pr_urls | default([]) | tojson }}
+      classify_signals:
+        signal_level: "{{ classify_signals.signal_level | default('') }}"
+      analyze_scores:
+        confidence: {{ analyze_scores.confidence }}
+        rca_quality: {{ analyze_scores.rca_quality | default('null') }}
+      YAML_EOF
+      cat > .scratchpad/resolution-embedding-{{ticket_key}}/narrative.md << 'MD_EOF'
+      # Resolution Narrative — {{ticket_key}}
+
+      ## Enriched Description
+      {{ analyze_narrative.enriched_description }}
+
+      ## Remediation
+      {{ analyze_narrative.remediation }}
+
+      {% if analyze_scores.rca_quality_analysis %}
+      ## RCA Quality Analysis
+      {{ analyze_scores.rca_quality_analysis }}
+      {% endif %}
+      MD_EOF
+      echo "Debug artifacts written to .scratchpad/resolution-embedding-{{ticket_key}}/"
+      ```
+
+    outputs:
+      artifacts_path:
+        type: string
+        description: Path to the written debug artifacts directory

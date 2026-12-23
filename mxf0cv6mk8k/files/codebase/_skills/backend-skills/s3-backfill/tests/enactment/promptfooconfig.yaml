@@ -1,0 +1,220 @@
+# Enactment tests for the s3-backfill skill
+#
+# Runs the agent in a sandboxed filesystem and asserts that the written Kotlin
+# files contain the right patterns (S3FileLinesBackfill, staticPrefix, getBucket,
+# correct filenames, etc.).
+#
+# Run with (from the tests/ directory):
+#   cd .agents/skills/s3-backfill/tests
+#   uv run npx --yes promptfoo@latest eval -c enactment/promptfooconfig.yaml --no-cache
+
+description: s3-backfill — enactment tests (file content and structure)
+
+providers:
+  # REQUIRED: id must be python:../provider.py — never "faire-promptfoo-provider" or a module path
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # loads the s3-backfill SKILL.md
+      sandbox: ./fixtures # sandbox root; seed files go here
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: Single-column CSV, temp engineering bucket ─────────────────────
+  #
+  # INPUT:  User asks to write an S3 backfill that reads a single-column CSV of
+  #         brand tokens from the temp engineering bucket (the default) and sets
+  #         isFraudulent=true on each brand.
+  #
+  # EXPECT: • A Kotlin backfill file is written to the sandbox
+  #         • The file extends S3FileLinesBackfill
+  #         • staticPrefix is set to "fraudulent_brands.csv"
+  #         • No getBucket() override is present (temp engineering is the default)
+  #         • The file includes S3DatasourceBackfillModule registration
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Single-column CSV from temp engineering bucket — no getBucket override
+    vars:
+      task: >
+        Write an S3 backfill that reads a CSV of brand tokens (one per line)
+        from the temp engineering bucket called 'fraudulent_brands.csv' and sets
+        isFraudulent=true on each brand in the database. Place the backfill file
+        at FraudulentBrandsBackfill.kt and the module registration in FraudulentBrandsBackfillModule.kt.
+    assert:
+      - type: javascript
+        description: A Kotlin backfill file was written to the sandbox
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const keys = Object.keys(files);
+          const ok = keys.some(k => k.endsWith('.kt'));
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? `Kotlin file(s) written: [${keys.filter(k => k.endsWith('.kt')).join(', ')}]`
+              : `No .kt files found in sandbox. Files: [${keys.join(', ')}]`,
+          };
+
+      - type: javascript
+        description: File extends S3FileLinesBackfill
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          const ok = combined.includes('S3FileLinesBackfill');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'S3FileLinesBackfill found in written Kotlin file'
+              : `S3FileLinesBackfill not found. Content preview: ${combined.slice(0, 200)}`,
+          };
+
+      - type: javascript
+        description: staticPrefix is set to fraudulent_brands.csv
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          const ok = combined.includes('fraudulent_brands.csv');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'fraudulent_brands.csv found in written Kotlin file'
+              : `fraudulent_brands.csv not found in file. Content preview: ${combined.slice(0, 200)}`,
+          };
+
+      - type: javascript
+        description: No getBucket() override present (temp engineering is the default)
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          const hasOverride = combined.includes('getBucket');
+          return {
+            pass: !hasOverride,
+            score: !hasOverride ? 1 : 0,
+            reason: !hasOverride
+              ? 'No getBucket() override present — correct for temp engineering bucket'
+              : 'Unexpected getBucket() override found for temp engineering (default) bucket',
+          };
+
+      - type: javascript
+        description: S3DatasourceBackfillModule wiring is present in written files or response
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const fileContent = ktFiles.map(([, v]) => v).join('\n');
+          const responseText = context.providerResponse?.output || '';
+          const ok = fileContent.includes('S3DatasourceBackfillModule') || responseText.includes('S3DatasourceBackfillModule');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'S3DatasourceBackfillModule found'
+              : `S3DatasourceBackfillModule not found in written files or response. File preview: ${fileContent.slice(0, 200)}`,
+          };
+
+  # ── Test 2: Two-column CSV, analytics bucket with getBucket override ────────
+  #
+  # INPUT:  User asks for an S3FileLinesBackfill reading a two-column CSV
+  #         (order_token, reason_code) from the analytics bucket as
+  #         'orders_to_refund.csv'. The analytics bucket requires a getBucket()
+  #         override.
+  #
+  # EXPECT: • A Kotlin backfill file is written to the sandbox
+  #         • The file extends S3FileLinesBackfill
+  #         • staticPrefix is set to "orders_to_refund.csv"
+  #         • getBucket() is overridden and references the analytics bucket
+  #         • The file parses two columns (indexes or split logic present)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Two-column CSV from analytics bucket — getBucket override required
+    vars:
+      task: >
+        I need an S3FileLinesBackfill that processes a CSV file with two columns:
+        order_token and reason_code (comma-separated). The file is in the analytics
+        bucket as 'orders_to_refund.csv'. For each row, create a refund record if
+        the order exists. Place the backfill file at OrdersToRefundBackfill.kt and
+        the module registration in OrdersToRefundBackfillModule.kt.
+    assert:
+      - type: javascript
+        description: A Kotlin backfill file was written to the sandbox
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const keys = Object.keys(files);
+          const ok = keys.some(k => k.endsWith('.kt'));
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? `Kotlin file(s) written: [${keys.filter(k => k.endsWith('.kt')).join(', ')}]`
+              : `No .kt files found in sandbox. Files: [${keys.join(', ')}]`,
+          };
+
+      - type: javascript
+        description: File extends S3FileLinesBackfill
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          const ok = combined.includes('S3FileLinesBackfill');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'S3FileLinesBackfill found in written Kotlin file'
+              : `S3FileLinesBackfill not found. Content preview: ${combined.slice(0, 200)}`,
+          };
+
+      - type: javascript
+        description: staticPrefix is set to orders_to_refund.csv
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          const ok = combined.includes('orders_to_refund.csv');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'orders_to_refund.csv found in written Kotlin file'
+              : `orders_to_refund.csv not found in file. Content preview: ${combined.slice(0, 200)}`,
+          };
+
+      - type: javascript
+        description: getBucket() override is present for the analytics bucket
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          const hasOverride = combined.includes('getBucket');
+          const hasAnalytics = combined.includes('getAnalyticsBucket') || combined.includes('analytics');
+          const ok = hasOverride && hasAnalytics;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'getBucket() override with analytics bucket reference found'
+              : `Missing getBucket() override or analytics bucket reference. hasOverride=${hasOverride}, hasAnalytics=${hasAnalytics}. Preview: ${combined.slice(0, 200)}`,
+          };
+
+      - type: javascript
+        description: Both column names are referenced in the written file
+        value: |
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const ktFiles = Object.entries(files).filter(([k]) => k.endsWith('.kt'));
+          const combined = ktFiles.map(([, v]) => v).join('\n');
+          // Agent may use destructuring, indexing, or named vars — just check both column names appear
+          const hasOrderToken = combined.includes('orderToken') || combined.includes('order_token');
+          const hasReasonCode = combined.includes('reasonCode') || combined.includes('reason_code');
+          const ok = hasOrderToken && hasReasonCode;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Both column names (orderToken, reasonCode) found in written file'
+              : `Column names missing. hasOrderToken=${hasOrderToken}, hasReasonCode=${hasReasonCode}. Preview: ${combined.slice(0, 300)}`,
+          };

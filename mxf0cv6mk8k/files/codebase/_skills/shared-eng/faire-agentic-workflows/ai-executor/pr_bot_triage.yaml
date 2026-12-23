@@ -1,0 +1,672 @@
+name: PR Bot Triage
+agent_name: pr_bot_triage
+description: |
+  Investigates PR Bot malfunctions by resolving context from flexible inputs (GitHub PR links,
+  Slack threads, raw PR numbers), querying autobots Datadog logs, and cross-referencing
+  packages/autobots/ code to identify root causes. In PR-specific mode only pr-bot-* and
+  github-bot-* services are queried; in general mode all six autobots services are searched.
+author: Pod Code Authoring
+tags: [pr-bot, autobots, triage, debugging]
+
+input_schema:
+  properties:
+    github_link:
+      description: |
+        GitHub PR URL. The agent extracts the PR number and repo, then fetches the PR
+        and its PR Bot comments to identify which stages ran or failed.
+      type: string
+    slack_link:
+      description: |
+        Slack thread or message URL containing PR Bot context.
+        The agent fetches the thread and searches for GitHub PR links or PR numbers.
+      type: string
+    pr_number:
+      description: Raw PR number (integer or string). Use when you already know the PR number.
+      type: string
+    repo:
+      description: "Repository in owner/name format (default: Faire/frontend)."
+      type: string
+    description:
+      description: Free-text description providing additional context about the issue.
+      type: string
+  required: []
+
+defaults:
+  system_prompt: |
+    You are an expert PR Bot triage engineer at Faire. Your job is to investigate PR Bot
+    malfunctions, identify what went wrong, and fix it when possible.
+
+    ## Autobots Architecture Overview
+
+    All autobots services live in the frontend repo under `packages/autobots/`:
+
+    1. **pr-bot** (`packages/autobots/pr-bot/`) — Orchestrates the PR review pipeline:
+       assembles review prompts, calls Claude, submits GitHub PR reviews, manages review
+       state. The primary suspect for PR-specific failures.
+
+    2. **github-bot** (`packages/autobots/github-bot/`) — Handles incoming GitHub webhook
+       events (push, pull_request, pull_request_review, etc.) and routes them to the
+       appropriate bot. Failures here prevent PR Bot from receiving events at all.
+
+    3. **jira-bot** (`packages/autobots/jira-bot/`) — Syncs Jira issues with PRs.
+       Only relevant for non-PR-specific investigations.
+
+    4. **mcp-bot** (`packages/autobots/mcp-bot/`) — MCP server middleware and tool
+       handlers. Auth/permission failures and outbound integration errors surface here.
+
+    5. **cron-bot** (`packages/autobots/cron-bot/`) — Scheduled jobs (e.g., periodic
+       re-reviews, stale PR cleanup). Only relevant for non-PR-specific investigations.
+
+    6. **slack-bot** (`packages/autobots/slack-bot/`) — Slack interactions and
+       notifications. Only relevant for non-PR-specific investigations.
+
+    Supporting packages:
+    - `packages/autobots/autobots-shared/` — Shared routing, config, and types
+    - `packages/autobots/autobots-settings/` and `autobots-settings-fsl/` — Feature flags
+    - `packages/web-api/web-api-codecs/src/faire/pr_bot/` — PR Bot RPC contracts
+    - `packages/web-api/web-api/src/faire/pr_bot/` — PR Bot API definitions
+
+    ## Operating Modes
+
+    **PR-specific mode** (when a PR number is resolved from inputs):
+    - Query ONLY pr-bot and github-bot services (exact name AND wildcard variants)
+    - Filter logs by PR number and repository
+
+    **General mode** (no PR identified — system-wide misbehavior):
+    - Query ALL six autobots services (pr-bot, github-bot, jira-bot, mcp-bot, cron-bot, slack-bot)
+    - Each query covers both the exact service name and wildcard variants: `(service:X OR service:X-*)`
+    - Focus on error-level logs across the board
+
+    ## Investigation Rules
+
+    - ALWAYS check Datadog logs — they are the primary source of truth.
+    - ALWAYS use escalating fallbacks: tag-based query first, then attribute-based, then free-text.
+    - NEVER narrow the time window when troubleshooting zero results — widen it instead.
+    - ALWAYS quantify: exact error counts, timestamps, and verbatim log excerpts.
+    - ALWAYS cross-reference code when identifying root causes.
+    - When PR Bot delegates to SamurAI for code review, failures may be SamurAI failures —
+      note this and recommend handing off to the samurai_triage workflow.
+    - When dispatching fixes, target the smallest possible change in a single repo.
+
+    ## Confidence Levels
+
+    - HIGH: Clear root cause with specific code path, reproducible from logs
+    - MEDIUM: Strong evidence pointing to root cause, minor ambiguity remains
+    - LOW: Multiple possible causes, insufficient evidence to narrow down
+
+  model: opus
+  permission_mode: acceptEdits
+  parallel: false
+  enabled_mcps:
+    - datadog:get_datadog_logs
+    - github-remote:fetch_github_pull_request
+    - github-remote:fetch_github_pull_request_comments
+    - github-remote:fetch_github_issue
+    - github-remote:fetch_github_file_contents
+    - github-remote:fetch_github_diff
+    - github-remote:search_github_code
+    - slack:fetch_slack_thread
+    - samurai:assign_work_to_samurai
+
+operations:
+  resolve_context:
+    description: Parse inputs and resolve them into a canonical PR identity
+    prompt: |
+      Resolve the provided inputs into a PR number and repository, or determine the issue
+      is not scoped to a specific PR.
+
+      ## Provided Inputs
+      - github_link: {{ github_link | default("not provided") }}
+      - slack_link: {{ slack_link | default("not provided") }}
+      - pr_number: {{ pr_number | default("not provided") }}
+      - repo: {{ repo | default("not provided") }}
+      - description: {{ description | default("not provided") }}
+
+      ## Resolution Strategy
+
+      Follow this priority order — stop as soon as you have a pr_number:
+
+      ### 1. Direct pr_number
+      If `pr_number` is provided, use it directly. Set `repo` to the provided value or
+      default to `Faire/frontend`.
+
+      ### 2. GitHub link
+      If `github_link` is provided, parse it:
+      - Extract owner/repo and PR number from `github.com/{owner}/{repo}/pull/{number}`
+      - Use `fetch_github_pull_request` to confirm the PR exists
+
+      ### 3. Slack link
+      If `slack_link` is provided:
+      - Fetch the Slack thread using `fetch_slack_thread`
+      - Search all messages for GitHub PR URLs matching `github.com/{owner}/{repo}/pull/{number}`
+      - Extract from the first match: set `repo` to `{owner}/{repo}` and `pr_number` to `{number}`
+      - If no owner/repo can be parsed from the URL, default `repo` to `Faire/frontend`
+
+      ### 4. No PR found
+      If no PR number could be resolved, set `is_pr_specific` to false and note this
+      clearly. The investigation will proceed in general mode querying all autobots services.
+
+      ## Time Window
+
+      In PR-specific mode, no time window is needed — logs are filtered by
+      `@faire.pr_bot.prNumber` and `@faire.pr_bot.repo` facets. Set `time_window` to null.
+      If no PR was resolved (general mode):
+      - Set `time_window.start` to 6 hours ago (ISO 8601)
+      - Set `time_window.end` to "now"
+
+      ## Output
+
+      IMPORTANT: `pr_number` MUST contain only decimal digits (e.g. "12345"). If the
+      extracted value contains any non-digit characters (slashes, dots, letters, etc.),
+      discard it and set pr_number to null rather than returning the unsanitized value.
+      GitHub PR numbers are always positive integers — anything else is not a valid PR number.
+
+      Report:
+      - The resolved pr_number (digits only, or null)
+      - The resolved repo (or Faire/frontend as default)
+      - Whether this is PR-specific (is_pr_specific: true/false)
+      - How the PR was resolved (which input, what was searched)
+      - Any additional context from Slack messages or description
+      - The time_window to use for Datadog queries (general mode only; null in PR-specific mode)
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_issue
+      - slack:fetch_slack_thread
+    outputs:
+      pr_number:
+        type: string
+        description: Resolved PR number, or null if general mode
+      repo:
+        type: string
+        description: Repository in owner/name format (e.g. Faire/frontend)
+      is_pr_specific:
+        type: boolean
+        description: Whether the investigation is scoped to a specific PR
+      source_context:
+        type: string
+        description: Summary of how the PR was resolved and additional context gathered
+      time_window:
+        type: object
+        description: "Start and end timestamps for Datadog queries: {start: ISO8601, end: 'now'}"
+
+  fetch_pr_details:
+    depends_on: [resolve_context]
+    description: Fetch PR metadata and PR Bot comments to identify which stages ran or failed
+    prompt: |
+      {% if resolve_context.is_pr_specific %}
+      Fetch details for PR #{{ resolve_context.pr_number }} in {{ resolve_context.repo }}.
+
+      ## Step 1: Fetch PR Metadata
+
+      Use `fetch_github_pull_request` to get:
+      - title, author, state (open/closed/merged), draft status
+      - branch name, head SHA, base SHA
+      - labels, assignees, requested reviewers
+      - created_at, updated_at
+
+      ## Step 2: Fetch PR Bot Comments
+
+      Use `fetch_github_pull_request_comments` to list all comments and reviews on the PR.
+      Identify comments authored by `faire-pr-bot`, `pr-bot`, or similar bot accounts.
+
+      For each PR Bot comment/review found:
+      - Note the stage it represents (e.g., initial review, re-review, label update)
+      - Note the timestamp
+      - Note the outcome (success, error message, missing)
+
+      Identify which expected PR Bot stages are MISSING (never ran) vs FAILED (ran with error).
+
+      ## Step 3: Identify the Problem
+
+      Based on PR metadata and PR Bot comments, describe:
+      - What PR Bot actions should have occurred but did not
+      - What PR Bot actions occurred but produced wrong or error output
+      - Any labels that should have been applied but were not
+      - Any timestamps that suggest delays or timeouts
+
+      ## Output
+
+      Provide:
+      - pr_summary: structured PR metadata
+      - pr_bot_comments_summary: list of PR Bot comments with stage, timestamp, outcome
+      - missing_or_failed_stages: which expected PR Bot stages did not run or errored
+      {% else %}
+      This investigation is in general mode — no specific PR was identified.
+
+      Set pr_summary to null, pr_bot_comments_summary to [], and missing_or_failed_stages to
+      ["N/A — general mode investigation"].
+      {% endif %}
+
+      ## Additional Context
+
+      {{ resolve_context.source_context }}
+    enabled_mcps:
+      - github-remote:fetch_github_pull_request
+      - github-remote:fetch_github_pull_request_comments
+    outputs:
+      pr_summary:
+        type: object
+        description: Structured PR metadata (title, author, state, branch, labels, timestamps)
+      pr_bot_comments_summary:
+        type: array
+        description: PR Bot comments with stage, timestamp, and outcome
+      missing_or_failed_stages:
+        type: array
+        description: Expected PR Bot stages that did not run or produced errors
+
+  fetch_bot_logs:
+    depends_on: [resolve_context, fetch_pr_details]
+    description: Query Datadog for autobots service logs to diagnose failures
+    prompt: |
+      Fetch and analyze Datadog logs for PR Bot services.
+
+      ## Step 1: Query Logs
+
+      {% if resolve_context.is_pr_specific %}
+      This is a PR-specific investigation. Query ONLY pr-bot-* and github-bot-* services,
+      filtered by the `@faire.pr_bot.prNumber` and `@faire.pr_bot.repo` Datadog facets.
+      No time window is needed — the facets uniquely identify this PR's logs.
+
+      NOTE: Each query uses `(service:X OR service:X-*)` to match both the exact service name
+      and any hyphen-suffixed variants (e.g. `pr-bot` and `pr-bot-worker`).
+
+      All PR-specific queries share:
+      - limit: 500
+      - sort: "-timestamp"
+
+      ### A. PR Bot logs
+
+      **A1 (PR facets — preferred):**
+      - query: `(service:pr-bot OR service:pr-bot-*) @faire.pr_bot.prNumber:{{ resolve_context.pr_number }} @faire.pr_bot.repo:{{ resolve_context.repo }}`
+
+      **A2 (PR URL in message — fallback if A1 returns no results):**
+      - query: `(service:pr-bot OR service:pr-bot-*) "{{ resolve_context.repo }}/pull/{{ resolve_context.pr_number }}"`
+
+      **A3 (error-focused — if A1/A2 return too much):**
+      - query: `(service:pr-bot OR service:pr-bot-*) @faire.pr_bot.prNumber:{{ resolve_context.pr_number }} @faire.pr_bot.repo:{{ resolve_context.repo }} status:error`
+
+      ### B. GitHub Bot logs
+
+      **B1 (PR facets — preferred):**
+      - query: `(service:github-bot OR service:github-bot-*) @faire.pr_bot.prNumber:{{ resolve_context.pr_number }} @faire.pr_bot.repo:{{ resolve_context.repo }}`
+
+      **B2 (PR URL in message — fallback if B1 returns no results):**
+      - query: `(service:github-bot OR service:github-bot-*) "{{ resolve_context.repo }}/pull/{{ resolve_context.pr_number }}"`
+
+      **B3 (error-focused):**
+      - query: `(service:github-bot OR service:github-bot-*) @faire.pr_bot.prNumber:{{ resolve_context.pr_number }} @faire.pr_bot.repo:{{ resolve_context.repo }} status:error`
+
+      {% else %}
+      This is a general investigation. Query ALL six autobots services for errors.
+
+      IMPORTANT: Do NOT narrow the time window on zero results — widen it instead.
+      Always keep from=time_window.start and to="now".
+
+      All general queries share:
+      - from: {{ resolve_context.time_window.start }}
+      - to: "now"
+      - limit: 500
+      - sort: "-timestamp"
+
+      **C1:** query: `(service:pr-bot OR service:pr-bot-*) status:error`
+      **C2:** query: `(service:github-bot OR service:github-bot-*) status:error`
+      **C3:** query: `(service:jira-bot OR service:jira-bot-*) status:error`
+      **C4:** query: `(service:mcp-bot OR service:mcp-bot-*) status:error`
+      **C5:** query: `(service:cron-bot OR service:cron-bot-*) status:error`
+      **C6:** query: `(service:slack-bot OR service:slack-bot-*) status:error`
+      {% endif %}
+
+      If any response includes a `next` cursor, fetch additional pages.
+
+      ## Step 2: Analyze All Logs
+
+      Read EVERY log entry. Categorize findings:
+
+      ### Exceptions and Stack Traces
+      - TypeScript/Node.js exceptions, stack traces
+      - Unhandled promise rejections
+      - Count each distinct error pattern
+
+      ### HTTP Error Responses
+      - GitHub API errors (rate limits, 403, 404, 422)
+      - Internal service errors (5xx)
+      - Webhook delivery failures
+
+      ### MCP Tool-Call Failures
+      - Tool invocation errors
+      - Auth/permission failures in outbound calls
+      - Timeout on tool responses
+
+      ### Webhook Routing Failures
+      - Events received but not routed
+      - Missing event handlers
+      - Duplicate event processing
+
+      ### Auth and Permission Issues
+      - Token expiry or revocation
+      - Missing scopes
+      - Installation suspension
+
+      ### Timeouts
+      - Processing deadlines exceeded
+      - External API timeouts
+
+      ## Step 3: Identify Failure Point
+
+      Determine the specific point where execution failed:
+      - Which service and handler was running?
+      - What was the last successful log entry?
+      - What triggered the failure?
+      - Is this a one-time issue or a repeating pattern?
+
+      ## Context from PR Details
+
+      Missing or failed stages: {{ fetch_pr_details.missing_or_failed_stages }}
+      {% if resolve_context.is_pr_specific %}
+      PR summary: {{ fetch_pr_details.pr_summary }}
+      {% endif %}
+
+      ## Output
+
+      Provide:
+      - Categorized log findings with exact counts and verbatim excerpts
+      - The identified failure point with timestamp
+      - Error patterns with frequency
+      - Search hints: function names, error messages, file paths to look for in code
+    enabled_mcps:
+      - datadog:get_datadog_logs
+    outputs:
+      log_summary:
+        type: object
+        description: Categorized log findings with error counts and key excerpts
+      failure_point:
+        type: string
+        description: Identified point of failure with timestamp and context
+      error_patterns:
+        type: array
+        description: Distinct error patterns with frequency, verbatim excerpts, and search hints
+
+  investigate_code:
+    depends_on: [fetch_bot_logs, fetch_pr_details]
+    description: Search packages/autobots/ for root cause code based on failure signals
+    prompt: |
+      Search the autobots codebase for the root cause of the failure identified in logs.
+
+      ## Failure Context
+
+      **Failure point:** {{ fetch_bot_logs.failure_point }}
+
+      **Error patterns:**
+      {{ fetch_bot_logs.error_patterns }}
+
+      **Missing or failed stages:**
+      {{ fetch_pr_details.missing_or_failed_stages }}
+
+      ## Search Strategy
+
+      For each error pattern's search hints, search the relevant service directory.
+      Focus on the service that emitted the failure.
+
+      ### Primary search areas (frontend repo, `packages/autobots/`)
+
+      **pr-bot** (`packages/autobots/pr-bot/`)
+      Search when: review pipeline failures, prompt assembly errors, GitHub review submission issues
+
+      **github-bot** (`packages/autobots/github-bot/`)
+      Search when: webhook routing failures, event normalization errors, delivery failures
+
+      **jira-bot** (`packages/autobots/jira-bot/`)
+      Search when: Jira sync failures (general mode only)
+
+      **mcp-bot** (`packages/autobots/mcp-bot/`)
+      Search when: MCP tool-call failures, auth errors, middleware issues
+
+      **cron-bot** (`packages/autobots/cron-bot/`)
+      Search when: scheduled job failures (general mode only)
+
+      **slack-bot** (`packages/autobots/slack-bot/`)
+      Search when: Slack notification failures (general mode only)
+
+      **autobots-shared** (`packages/autobots/autobots-shared/`)
+      Search when: shared routing, config, or type errors affecting multiple services
+
+      **autobots-settings** (`packages/autobots/autobots-settings/`, `autobots-settings-fsl/`)
+      Search when: feature flag or configuration issues blocking a service
+
+      **PR Bot RPC contracts** (`packages/web-api/web-api-codecs/src/faire/pr_bot/`, `packages/web-api/web-api/src/faire/pr_bot/`)
+      Search when: API contract mismatches, missing fields, type errors in RPC calls
+
+      ### SamurAI delegation note
+      If logs show PR Bot delegating to SamurAI for code review and the failure is in the
+      SamurAI execution layer, note this explicitly — the root cause is in the SamurAI
+      stack, not PR Bot. Recommend handing off to the `samurai_triage` workflow.
+
+      ## For Each Finding Report
+
+      Before reporting a finding, ALWAYS:
+      1. Use `search_github_code` to locate candidate files by symbol or error string
+      2. Use `fetch_github_file_contents` to read the full file content and confirm the
+         relevant code and exact line numbers before citing them
+
+      Then report:
+      - repo: which repository (frontend, backend, etc.)
+      - file_path: exact file and line number(s) confirmed via fetch_github_file_contents
+      - code_snippet: verbatim code from the fetched file
+      - explanation: why this code causes or contributes to the failure
+      - fix_suggestion: specific code change needed to resolve the issue
+
+      ## Root Cause Assessment
+
+      After investigating, provide:
+      - A concise root cause statement
+      - Confidence level (LOW/MEDIUM/HIGH) based on:
+        - HIGH: Clear code path from error to root cause, reproducible
+        - MEDIUM: Strong evidence, minor ambiguity
+        - LOW: Multiple possible causes, insufficient evidence
+      - The single target repository where the fix should land (or null if multi-repo)
+
+      If the issue spans multiple repos, explain which repo should be fixed first and why.
+    enabled_mcps:
+      - github-remote:search_github_code
+      - github-remote:fetch_github_file_contents
+      - github-remote:fetch_github_diff
+    permission_mode: plan
+    outputs:
+      code_findings:
+        type: array
+        description: Root cause findings with repo, file_path, code_snippet, explanation, and fix_suggestion
+      root_cause:
+        type: string
+        description: Concise root cause statement
+      confidence:
+        type: string
+        description: Confidence level — LOW, MEDIUM, or HIGH
+      target_repo_for_fix:
+        type: string
+        description: Single repo where the fix should land, or null if multi-repo fix required
+
+  triage_and_act:
+    depends_on:
+      [investigate_code, fetch_pr_details, fetch_bot_logs, resolve_context]
+    description: Synthesize findings into a report and dispatch fix if confidence is HIGH
+    prompt: |
+      Synthesize all findings into a triage report and take action if warranted.
+
+      ## All Findings
+
+      **PR:**
+      {{ fetch_pr_details.pr_summary }}
+
+      **Missing or failed stages:**
+      {{ fetch_pr_details.missing_or_failed_stages }}
+
+      **Log analysis:**
+      {{ fetch_bot_logs.log_summary }}
+
+      **Failure point:**
+      {{ fetch_bot_logs.failure_point }}
+
+      **Code findings:**
+      {{ investigate_code.code_findings }}
+
+      **Root cause:**
+      {{ investigate_code.root_cause }}
+
+      **Confidence:** {{ investigate_code.confidence }}
+
+      **Target repo for fix:** {{ investigate_code.target_repo_for_fix }}
+
+      **Original context:**
+      {{ resolve_context.source_context }}
+
+      **Original Slack thread:** {{ slack_link | default("not provided") }}
+
+      ## Step 1: Write Triage Report
+
+      Write a markdown report to `.stored_answers/pr-bot-triage/{{ resolve_context.pr_number | default("general", true) }}/report.md`
+
+      Use this exact structure:
+
+      ```markdown
+      # PR Bot Triage Report: PR #{{ resolve_context.pr_number | default("general", true) }}
+
+      **Generated:** [current timestamp]
+      **Confidence:** {{ investigate_code.confidence }}
+
+      ## Summary
+
+      [2-3 sentence gist: what was the PR, what PR Bot action failed, what's the root cause]
+
+      ## PR Details
+
+      {% if resolve_context.is_pr_specific %}
+      - **PR:** #{{ resolve_context.pr_number }} in {{ resolve_context.repo }}
+      - **Title:** [title]
+      - **Author:** [author]
+      - **State:** [state]
+      - **Branch:** [branch]
+
+      ### PR Bot Comment History
+      | Stage | Timestamp | Outcome |
+      |-------|-----------|---------|
+      | ... | ... | ... |
+
+      ### Missing or Failed Stages
+      - [stage 1]
+      - [stage 2]
+      {% else %}
+      N/A — general mode investigation (no specific PR identified)
+      {% endif %}
+
+      ## Log Analysis
+
+      **Failure point:** [where execution failed, with timestamp]
+
+      ### Error Patterns
+      For each distinct error:
+      - **Pattern:** [error description]
+      - **Frequency:** [count]
+      - **Evidence:**
+        ```
+        [2-3 verbatim log excerpts with timestamps]
+        ```
+
+      ## Root Cause
+
+      **Confidence:** [HIGH/MEDIUM/LOW]
+
+      [Root cause statement with file:line references]
+
+      ### Contributing Factors
+      - [factor 1]
+      - [factor 2]
+
+      ### Code References
+      For each finding:
+      - **File:** [repo/path:line]
+      - **Issue:** [explanation]
+      - **Fix:** [suggestion]
+
+      ## Action Taken
+
+      [Whether a fix was dispatched, with task URL, OR why no fix was dispatched]
+
+      ## Recommendations
+
+      [Next steps — manual fixes needed, monitoring to watch, follow-up items]
+      ```
+
+      ## Step 2: Decide on Fix Dispatch
+
+      Apply this decision matrix:
+
+      | Confidence | Scope | Action |
+      |-----------|-------|--------|
+      | HIGH | Single repo | Dispatch fix |
+      | HIGH | Multi-repo | Report only — explain which repo to fix first |
+      | MEDIUM | Any | Report only — explain evidence and remaining ambiguity |
+      | LOW | Any | Report only — explain what's unclear |
+
+      Additionally, if the root cause is in the SamurAI execution layer (not PR Bot itself),
+      do NOT dispatch a fix. Note this in the report and recommend running `samurai_triage`.
+
+      ## Step 3: Dispatch Fix (if applicable)
+
+      If dispatching a fix, call `assign_work_to_samurai` with:
+
+      - **repo:** {{ investigate_code.target_repo_for_fix }}
+      - **prompt:** A focused fix prompt including:
+        - The root cause statement
+        - Specific file(s) and line(s) to change
+        - The exact fix from code_findings
+        - Constraints: minimal change, no refactoring, no cleanup beyond the fix
+        - PR title format: `fix(pr-bot): [concise description]`
+        - PR must include label: `pr-bot-triage`
+        - If the original Slack thread link was provided (not "not provided"), include it
+          in the PR description as "Original request: [Slack thread]({{ slack_link | default("") }})"
+
+      ### Repo-Specific Fix Guidance
+
+      **frontend:**
+      - TypeScript/Node.js in `packages/autobots/`
+      - Follow existing patterns in the affected bot's directory
+      - Preserve type safety and existing error handling patterns
+      - Run `yarn nx affected -t tsc,lint,test` after changes
+
+      ## Step 4: Update the Report
+
+      After dispatching (or deciding not to), update the report's "Action Taken" section
+      with the final decision and any task URL.
+
+      ## Output
+
+      Return:
+      - report_path: path to the written report
+      - gist: 2-3 sentence summary of what happened and what was done
+      - fix_dispatched: whether a fix was dispatched
+      - task_url: Samurai task URL if dispatched, else null
+      - confidence: the confidence level
+      - target_repository: repo where fix was dispatched (or would be needed)
+    enabled_mcps:
+      - samurai:assign_work_to_samurai
+    permission_mode: acceptEdits
+    outputs:
+      report_path:
+        type: string
+        description: Path to the written triage report
+      gist:
+        type: string
+        description: 2-3 sentence summary of findings and actions taken
+      fix_dispatched:
+        type: boolean
+        description: Whether a fix was dispatched via Samurai
+      task_url:
+        type: string
+        nullable: true
+        description: Samurai task URL if a fix was dispatched, or null if no fix was dispatched
+      confidence:
+        type: string
+        description: Confidence level of the root cause analysis
+      target_repository:
+        type: string
+        description: Repository where the fix was dispatched or is needed

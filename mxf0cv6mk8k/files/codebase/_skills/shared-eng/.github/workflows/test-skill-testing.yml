@@ -1,0 +1,51 @@
+# Tests for the skill verification framework itself
+#
+# Runs pytest on skill-testing/tests/ to ensure the verifiers work correctly.
+
+name: Test Skill Testing
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - skill-testing/**
+      - verifier_common/**
+      - skills/review-skill-frontmatter/**
+    types: [opened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+    paths:
+      - skill-testing/**
+      - verifier_common/**
+      - skills/review-skill-frontmatter/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Run Tests
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Install dependencies
+        working-directory: skill-testing
+        run: uv sync
+
+      - name: Run tests
+        working-directory: skill-testing
+        run: uv run pytest tests/ -v --tb=short

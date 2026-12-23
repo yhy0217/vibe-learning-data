@@ -1,0 +1,86 @@
+# Faire Review Script Tests
+#
+# Runs the offline Python unit suites for the Faire Review pipeline
+# (faire-agentic-workflows/pr-ops/reviews/scripts/tests) and the skill
+# self-improvement scripts (skills/improve-faire-review/scripts/tests), plus an
+# advisory check that merge_findings.py still accepts the review engine's output.
+# Deterministic and offline: no network, credentials, or model. Runs on draft
+# PRs too so changes are checked before they leave draft.
+
+name: Test Faire Review Scripts
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - faire-agentic-workflows/pr-ops/**
+      - "!faire-agentic-workflows/pr-ops/reviewbench/**"
+      - faire-agentic-workflows/pyproject.toml
+      - faire-agentic-workflows/uv.lock
+      - skills/improve-faire-review/**
+      - skills/review-logic-correctness/SKILL.md
+      - verifier_common/frontmatter_allowlist.py
+      - .github/workflows/test-faire-review-scripts.yml
+
+  push:
+    branches: [main]
+    paths:
+      - faire-agentic-workflows/pr-ops/**
+      - "!faire-agentic-workflows/pr-ops/reviewbench/**"
+      - faire-agentic-workflows/pyproject.toml
+      - faire-agentic-workflows/uv.lock
+      - skills/improve-faire-review/**
+      - skills/review-logic-correctness/SKILL.md
+      - verifier_common/frontmatter_allowlist.py
+      - .github/workflows/test-faire-review-scripts.yml
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test Faire Review Scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch main for parity tests
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: faire-agentic-workflows/uv.lock
+          python-version: "3.13"
+
+      - name: Install dependencies
+        id: install
+        working-directory: faire-agentic-workflows
+        run: uv sync --frozen
+
+      - name: Run improve-faire-review script tests
+        working-directory: faire-agentic-workflows
+        run: uv run --frozen pytest ../skills/improve-faire-review/scripts/tests/ -q -rs --tb=short
+
+      - name: Run pr-ops review script tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: faire-agentic-workflows
+        run: uv run --frozen pytest pr-ops/reviews/scripts/tests/ -q -rs --tb=short
+
+      - name: Run pr-ops script tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: faire-agentic-workflows
+        run: uv run --frozen pytest pr-ops/scripts/tests/ -q -rs --tb=short
+
+      - name: Check merge_findings.py still keeps the review engine's findings (advisory)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        working-directory: faire-agentic-workflows
+        run: uv run --frozen pytest review-engine/scripts/tests/test_findings_contract.py -q -rs --tb=short

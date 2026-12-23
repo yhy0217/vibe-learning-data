@@ -1,0 +1,185 @@
+# Faire Review low-acceptance sweep — weekly skill fixes from rejected comments
+#
+# Job `sweep` runs `pr-ops/reviews/scripts/sweep_low_acceptance.py` (see its
+# docstring for the acceptance definition and the trigger) over the last whole
+# US Eastern week of Faire Review comments: a skill with at least 20 posts (10 judged),
+# acceptance of at most 50% and no `always_review: true` is triggered, with its
+# most recent rejected comments as the evidence. The per-skill table goes in the
+# step summary and the plan plus the swept rows are uploaded as a run artifact.
+# The same job writes `skill_health.json` (28-day acceptance per skill) into
+# that artifact, and job `publish-skill-health` pushes it as the only commit on
+# the `faire-review/skill-health` branch, where Faire Review's poster fetches
+# it for the rate on each comment's skill badge.
+#
+# Job `improve` calls `faire-review-improve-skills.yml`, the same loop the
+# nightly thumbs-down sweep uses, so one open PR per skill collects both
+# sweeps' comments. Nothing is replayed and nothing is merged.
+#
+# Mondays at 8am US Eastern standard time (13:07 UTC; 9:07am during daylight
+# time — cron is UTC only), off the top of the hour, which GitHub delays under
+# load. This repo's policy forbids workflow_dispatch inputs (checkov CKV_GHA_7).
+#
+# Secrets: SERV_PR_BOT_SNOWFLAKE_USERNAME / SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT for
+# the sweep, FAIRE_REVIEW_APP_ID / FAIRE_REVIEW_APP_PRIVATE_KEY for its read-only
+# token and the skill health push, and the improve workflow's secrets through `secrets: inherit`.
+
+name: Faire Review low-acceptance sweep
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: 7 13 * * 1
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    name: Sweep skill acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check credentials
+        env:
+          SNOWFLAKE_USER: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_KEY_CONTENT: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT }}
+        run: |
+          missing=""
+          [ -n "$SNOWFLAKE_USER" ] || missing="$missing SERV_PR_BOT_SNOWFLAKE_USERNAME"
+          [ -n "$SNOWFLAKE_KEY_CONTENT" ] || missing="$missing SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT"
+          if [ -n "$missing" ]; then
+            echo "Missing repository secret(s):$missing" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Mint a read-only faire-review App token
+        id: app-token
+        # Lets the sweep read `always_review` from each skill's own repo. When it
+        # cannot be minted the sweep still runs, and the improve job's own check
+        # still skips an always_review skill before it is diagnosed.
+        continue-on-error: true
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.FAIRE_REVIEW_APP_ID }}
+          private-key: ${{ secrets.FAIRE_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: faire-agentic-workflows/uv.lock
+          python-version: "3.13"
+
+      - name: Install dependencies
+        working-directory: faire-agentic-workflows
+        run: uv sync --frozen
+
+      - name: Sweep
+        working-directory: faire-agentic-workflows
+        env:
+          SNOWFLAKE_ACCOUNT: faire.us-east-1
+          SNOWFLAKE_USER: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_KEY_CONTENT: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          # pipefail, or tee's exit status masks the sweep's and the job
+          # reports green on a failed query.
+          set -o pipefail
+          mkdir -p sweep
+          uv run python pr-ops/reviews/scripts/sweep_low_acceptance.py \
+            --skills-root "$GITHUB_WORKSPACE" \
+            --plan-out sweep/plan.json \
+            --rows-out sweep/rows.json \
+            | tee sweep/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build skill health
+        # Each skill's acceptance over the last 28 days, for the rate on its
+        # comment badge (`skill_health.py`). Optional: a failure here must not
+        # skip the improve job.
+        continue-on-error: true
+        working-directory: faire-agentic-workflows
+        env:
+          SNOWFLAKE_ACCOUNT: faire.us-east-1
+          SNOWFLAKE_USER: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_KEY_CONTENT: ${{ secrets.SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT }}
+        run: |
+          uv run python pr-ops/reviews/scripts/build_skill_health.py \
+            --out sweep/skill_health.json
+
+      - uses: actions/upload-artifact@v4
+        # Runs even if the sweep died, so a partial run still leaves evidence.
+        if: always()
+        with:
+          name: low-acceptance-sweep
+          path: faire-agentic-workflows/sweep/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish-skill-health:
+    name: Publish skill health
+    needs: sweep
+    if: needs.sweep.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: low-acceptance-sweep
+          path: sweep
+
+      - name: Check the file
+        id: file
+        run: |
+          if [ -s sweep/skill_health.json ] && jq -e '.skills | type == "object"' sweep/skill_health.json > /dev/null; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No usable skill_health.json; the published one stays." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Mint a faire-review App token for shared-eng
+        id: app-token
+        if: steps.file.outputs.ok == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.FAIRE_REVIEW_APP_ID }}
+          private-key: ${{ secrets.FAIRE_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: shared-eng
+          permission-contents: write
+
+      - name: Push to faire-review/skill-health
+        # One commit, force-pushed: the branch holds only the latest file.
+        if: steps.file.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          mkdir publish && cp sweep/skill_health.json publish/
+          cd publish
+          git init -q
+          git add skill_health.json
+          git -c user.name="faire-review[bot]" \
+            -c user.email="faire-review[bot]@users.noreply.github.com" \
+            commit -qm "Skill health from the low-acceptance sweep, run ${{ github.run_id }}"
+          git push -q --force \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" \
+            HEAD:refs/heads/faire-review/skill-health
+          echo "Published skill health for $(jq '.skills | length' skill_health.json) skills." >> "$GITHUB_STEP_SUMMARY"
+
+  improve:
+    needs: sweep
+    if: needs.sweep.result == 'success'
+    uses: ./.github/workflows/faire-review-improve-skills.yml
+    with:
+      plan-artifact: low-acceptance-sweep
+    secrets: inherit

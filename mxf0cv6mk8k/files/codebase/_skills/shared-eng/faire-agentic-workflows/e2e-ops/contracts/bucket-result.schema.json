@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bucket-result.schema.json",
+  "title": "E2E Culprit Finder v2 Bucket Result",
+  "description": "Per-bucket verdict. Outcome is `action.type`. Verdict meanings: contracts/verdicts.md. Infra is a failure class; a proven infrastructure commit may be reverted after the normal gates.",
+  "type": "object",
+  "required": ["bucket_slug", "tests", "action"],
+  "properties": {
+    "bucket_id": {
+      "type": ["string", "null"]
+    },
+    "bucket_slug": {
+      "type": "string"
+    },
+    "label": {
+      "type": ["string", "null"]
+    },
+    "failure_class": {
+      "type": "string",
+      "enum": ["test", "infra"],
+      "description": "Root-cause class of the failure: `test` or `infra`. Meanings: contracts/verdicts.md (\"Intake decision\"). Not the workflow's `failure_type` (main, smoke)."
+    },
+    "scope": {
+      "type": "string",
+      "enum": ["test", "project"],
+      "description": "`test` (default): exact tests with their own cause. `project`: the project regressed and different tests fail in different runs. Meanings: contracts/verdicts.md (\"Scope\")."
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": ["object", "string"]
+      }
+    },
+    "action": {
+      "type": "object",
+      "description": "The bucket's outcome and any action it implies.",
+      "required": ["type", "confidence"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["revert", "re-jail", "follow-up"],
+          "description": "Action verdict; see contracts/verdicts.md (\"After-investigation action\")."
+        },
+        "commit_sha": {
+          "type": ["string", "null"],
+          "description": "SHA when `type` is `revert`; else null."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["High", "Med", "Low"],
+          "description": "Confidence in the outcome (contracts/verdicts.md, \"Confidence\"); `revert` needs High/Med."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why `follow-up` was picked; one of `infra`, `regression-unlocalized`, `intermittent`, `inconclusive`, `systemic-wave`, `test-needs-update`, `critique-override`, `investigation-incomplete`. Meanings: contracts/verdicts.md (\"Follow-up reason\")."
+        },
+        "reasoning": {
+          "type": "string",
+          "description": "Plain-English explanation. `revert`: what the commit changed, which tests it breaks, why other candidates are weaker, first-seen timing, confidence rationale -- goes in the PR body. `follow-up`: why no commit explained it / what a human should do next."
+        },
+        "confidence_reasoning": {
+          "type": "string",
+          "description": "Why this confidence level."
+        },
+        "failure_nature": {
+          "type": "string",
+          "enum": ["intended_change", "side_effect", "unclear"],
+          "description": "`revert` only. `intended_change`: the failure is the change doing what it was meant to (for example a setting turned on before a dependency or the test is ready). `side_effect`: the failure is an unintended consequence, so the change likely has a bug. `unclear`: cannot tell. Rendered in the revert PR body."
+        },
+        "test_update_needed": {
+          "type": "string",
+          "description": "`revert` only. Set when the culprit's intentional change left an E2E test stale: `<repo>:<path>:<line>` of the stale page object or spec, the stale locator or assertion, and a fix that passes with the behavior both on and off. The revert PR body turns it into a recovery plan. Never turns a revert into a `follow-up`."
+        },
+        "touched_files": {
+          "type": "array",
+          "description": "Files/paths tying the commit to the failing tests.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "culprit_pr_or_commit_url": {
+          "type": ["string", "null"],
+          "description": "Culprit PR URL, else commit URL; null if none (`follow-up`/`re-jail`)."
+        },
+        "ruled_out_earlier_candidates": {
+          "type": "array",
+          "description": "Use only to pick a later SHA over the artifact's earlier first-failure SHA; each entry says why that earlier SHA is unrelated.",
+          "items": {
+            "type": "object",
+            "required": ["commit_sha", "reason"],
+            "properties": {
+              "commit_sha": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "critique": {
+          "type": "object",
+          "description": "Critique result (contracts/verdicts.md, \"Critique verdict\"); absent if it didn't run.",
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "enum": ["confirmed", "downgraded", "overridden"]
+            },
+            "narrows_to": {
+              "type": "string",
+              "description": "Log re-check result vs. the candidate's diff.",
+              "enum": [
+                "candidate",
+                "elsewhere",
+                "inconclusive",
+                "token_unavailable"
+              ]
+            },
+            "rubric": {
+              "type": "object",
+              "description": "Per-criterion finding + evidence.",
+              "properties": {
+                "simplicity": {
+                  "type": "string"
+                },
+                "evidence_sufficiency": {
+                  "type": "string"
+                },
+                "feasibility": {
+                  "type": "string"
+                }
+              }
+            },
+            "reasoning": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

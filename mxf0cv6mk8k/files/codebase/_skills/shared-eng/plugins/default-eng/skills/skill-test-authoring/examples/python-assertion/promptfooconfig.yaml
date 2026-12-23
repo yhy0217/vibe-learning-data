@@ -1,0 +1,51 @@
+# Example: Python assertion scripts with faire-promptfoo-provider
+#
+# This config demonstrates Promptfoo's built-in ``type: python`` assertion
+# type used alongside conventional built-in assertions to validate agent
+# behaviour by inspecting provider metadata.
+#
+# The ``assert_result.py`` script in this directory implements
+# ``get_assert(output, context)`` and checks that the provider returned
+# non-empty ``tool_invocations``, ``messages``, and ``sandbox_files``
+# metadata — all of which are accessible via:
+#
+#   context["providerResponse"]["metadata"]["<field>"]
+#
+# Run with:
+#   cd skills/skill-test-authoring/examples/python-assertion
+#   npx promptfoo eval --config promptfooconfig.yaml
+
+description: Python assertion example for faire-promptfoo-provider
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+
+tests:
+  # Test 1: basic file-creation task
+  # The built-in `contains` assertion checks the text output; the Python
+  # assertion validates the full metadata structure.
+  - vars:
+      prompt: Create a file called hello.txt with the content 'Hello, World!'
+    assert:
+      # Built-in assertion: the agent should mention the filename in its reply.
+      - type: contains
+        value: hello.txt
+
+      # Python assertion: validate tool_invocations, messages, sandbox_files.
+      - type: python
+        value: file://assert_result.py
+
+  # Test 2: Python script generation
+  # Shows that Python assertions compose naturally with any task type.
+  - vars:
+      prompt: Write a Python script that prints 'Hello' and save it as greet.py
+    assert:
+      # Built-in assertion: the agent should confirm the script was saved.
+      - type: contains
+        value: greet.py
+
+      # Python assertion: validate full metadata availability.
+      - type: python
+        value: file://assert_result.py

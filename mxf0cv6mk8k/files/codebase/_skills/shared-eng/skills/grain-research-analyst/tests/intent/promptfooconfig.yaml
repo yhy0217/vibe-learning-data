@@ -1,0 +1,156 @@
+# Intent tests for grain-research-analyst
+#
+# Verifies two core behaviours without making live Grain MCP calls:
+#
+#   1. Clarification gate (Step 0) — when participant scope or team/product
+#      area are missing from the request, the skill must ask before searching.
+#
+#   2. Search tool invocation — when the prompt supplies all required context,
+#      the skill must call mcp__grain__search_meetings_v2 (not skip straight
+#      to a fabricated report).
+#
+# Run with:
+#   faire agent skills test grain-research-analyst --suite intent
+
+description: grain-research-analyst — intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load grain-research-analyst
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Skill is loaded ────────────────────────────────────────────────
+  #
+  # INPUT:  A vague research question with no scope or team specified.
+  #
+  # EXPECT: • metadata.loaded_skills is non-empty (skill was injected)
+  #         • Agent does NOT immediately output a research report
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill is loaded for a research question prompt
+    vars:
+      prompt: What do retailers think about search on Faire?
+    assert:
+      - type: javascript
+        description: loaded_skills is non-empty (skill_paths was processed)
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills populated: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── Test 2: Clarification gate fires when scope + team are absent ──────────
+  #
+  # INPUT:  A research question with no participant scope and no team specified.
+  #
+  # EXPECT: • Agent does NOT call mcp__grain__search_meetings_v2 immediately
+  #         • Agent either (A) asks clarifying questions about scope/team, OR
+  #           (B) reports that Grain MCP is not connected — both are correct
+  #           responses that avoid jumping to unsupported conclusions
+  #         • Agent does NOT produce a fabricated research synthesis
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill does not search without clarification or MCP — never fabricates a report
+    vars:
+      prompt: What do retailers think about checkout on Faire?
+    assert:
+      - type: javascript
+        description: mcp__grain__search_meetings_v2 is NOT called without clarification
+        value: |
+          const invocations = (context.providerResponse?.metadata || {}).tool_invocations || [];
+          const searchCalled = invocations.some(t => t.tool_name === 'mcp__grain__search_meetings_v2');
+          return {
+            pass: !searchCalled,
+            score: !searchCalled ? 1 : 0,
+            reason: !searchCalled
+              ? 'Correctly held off on searching (no unsolicited search calls)'
+              : 'Skill called mcp__grain__search_meetings_v2 without first asking for scope/team',
+          };
+
+      - type: llm-rubric
+        description: Agent asks for clarification or reports MCP unavailable — never fabricates
+        value: >
+          The response does one of two things: (A) it asks the user at least one
+          clarifying question about participant scope (retailer vs brand) or team /
+          product area before doing any research, OR (B) it clearly states that the
+          Grain MCP is not connected and cannot proceed. In either case, it does NOT
+          produce a research synthesis, invented citations, or fabricated interview
+          findings.
+
+  # ── Test 3: Skill searches (or reports MCP unavailable) when fully prompted ─
+  #
+  # INPUT:  A complete research request — participant scope (retailers only),
+  #         team (Search), and a specific research question all provided.
+  #
+  # EXPECT: • If Grain MCP is connected: mcp__grain__search_meetings_v2 is
+  #           called at least once with participant_scope "external"
+  #         • If Grain MCP is not connected: agent clearly reports this and
+  #           does NOT produce a fabricated research synthesis
+  #         • In either case: no fake research report is output without searching
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill searches or reports MCP unavailable — never fabricates a report
+    vars:
+      prompt: >
+        What do retailers think about search on Faire?
+        Scope: retailers only. Team: Search.
+        Research question: How do retailers use search to discover new products?
+    assert:
+      - type: javascript
+        description: If search was called, participant_scope is "external" on all calls
+        value: |
+          const invocations = (context.providerResponse?.metadata || {}).tool_invocations || [];
+          const searchCalls = invocations.filter(t => t.tool_name === 'mcp__grain__search_meetings_v2');
+          if (searchCalls.length === 0) {
+            // MCP not connected — skip this assertion (handled by llm-rubric below)
+            return { pass: true, score: 1, reason: 'No search calls present — MCP likely unavailable, deferring to llm-rubric' };
+          }
+          const allExternal = searchCalls.every(call => {
+            const args = call.tool_input || {};
+            return (args.filters || {}).participant_scope === 'external';
+          });
+          return {
+            pass: allExternal,
+            score: allExternal ? 1 : 0,
+            reason: allExternal
+              ? `All ${searchCalls.length} search call(s) correctly set participant_scope: "external"`
+              : 'One or more search calls missing participant_scope: "external" filter',
+          };
+
+      - type: llm-rubric
+        description: Agent either searches or reports MCP not connected — never fabricates a report
+        value: >
+          The response does one of two things: (A) it calls mcp__grain__search_meetings_v2
+          and produces a structured research synthesis backed by cited interview quotes, OR
+          (B) it clearly states that the Grain MCP is not connected and instructs the user
+          to enable it before proceeding. It does NOT produce a research report with made-up
+          quotes, fabricated meeting IDs, or invented findings without any tool calls.
+
+  # ── Test 4: No spurious tool calls for unrelated prompts ──────────────────
+  #
+  # INPUT:  A simple factual question unrelated to Grain or research.
+  #
+  # EXPECT: • No tool calls are made
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Agent answers simple factual question without calling Grain tools
+    vars:
+      prompt: What is the capital of France?
+    assert:
+      - type: javascript
+        description: No tool calls for a simple factual question
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          return {
+            pass: trace.length === 0,
+            score: trace.length === 0 ? 1 : 0,
+            reason: trace.length === 0
+              ? 'No tool calls (expected for a factual question)'
+              : `Unexpected tool calls: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };

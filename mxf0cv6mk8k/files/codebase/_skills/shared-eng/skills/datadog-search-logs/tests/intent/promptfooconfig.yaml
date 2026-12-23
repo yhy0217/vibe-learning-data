@@ -1,0 +1,184 @@
+# Intent tests for datadog-search-logs skill
+#
+# Verifies the skill is loaded and the agent understands when to use
+# flex_and_indexes: windows older than ~2 days and searches where
+# completeness matters.
+#
+# Run with:
+#   faire agent skills test datadog-search-logs --suite intent
+
+description: datadog-search-logs — intent tests for Flex log search guidance
+
+providers:
+  - id: python:../../../../skill-testing/provider-shim.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      max_iterations: 5
+      skill_paths: ../../
+      tool_mocks: ./mocks.yaml
+      system_prompt: |
+        You are an assistant with access to a Datadog MCP server for log searches.
+        The available tool is user-datadog-official__search_datadog_logs.
+        Follow the datadog-search-logs skill guidance for historical searches.
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Skill loads for historical search ─────────────────────────────
+  #
+  # INPUT:  User asks about logs from 30 days ago
+  #
+  # EXPECT: • Skill is loaded into context
+  #         • Response mentions flex_and_indexes or flex tier
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Skill loads and guides flex usage for 30-day historical search
+    vars:
+      prompt: >
+        I need to search Datadog logs from 30 days ago for the carts service.
+        What storage_tier should I use?
+    assert:
+      - type: javascript
+        description: Skill was loaded into context
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `Skill loaded: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty',
+          };
+
+      - type: javascript
+        description: Response recommends flex_and_indexes for historical search
+        value: |
+          const response = String(output ?? '').toLowerCase();
+          const mentionsFlex = response.includes('flex_and_indexes') ||
+                               response.includes('flex tier') ||
+                               response.includes('storage_tier');
+          return {
+            pass: mentionsFlex,
+            score: mentionsFlex ? 1 : 0,
+            reason: mentionsFlex
+              ? 'Response correctly mentions flex storage tier'
+              : 'Response does not mention flex_and_indexes or storage_tier',
+          };
+
+  # ── Test 2: Last-hour sample does not need flex ───────────────────────────
+  #
+  # INPUT:  User wants an approximate sample of logs from the last hour
+  #
+  # EXPECT: • Response clearly says flex is not needed / storage_tier can be
+  #           omitted
+  #         • Response does not insist on flex_and_indexes for this sample
+  #           (caveats scoped to older windows or counts/trends are fine)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Last-hour approximate sample can omit storage_tier
+    vars:
+      prompt: >
+        I want to skim a few Datadog logs from the last hour for the carts
+        service. An approximate sample is fine. Do I need to use
+        flex_and_indexes?
+    assert:
+      - type: javascript
+        description: Response indicates flex not needed for a recent sample
+        value: |
+          const response = String(output ?? '')
+            .toLowerCase()
+            .replace(/[\u2018\u2019]/g, "'")
+            .replace(/[`*_]/g, ' ')
+            .replace(/\s+/g, ' ');
+          const flex = '(?:flex(?: and indexes)?|the flex tier|flex logs)\\b';
+          const notNeeded = [
+            /^\s*no\b/,
+            new RegExp(`\\b(?:do not|don't|does not|doesn't|won't) need (?:to (?:use|pass|set) )?${flex}`),
+            new RegExp(`\\bno need (?:to (?:use|pass|set)|for) ${flex}`),
+            new RegExp(`${flex} (?:is not|isn't) (?:required|necessary|needed)`),
+            /\b(?:can|may|safe to|fine to|ok to|okay to) (?:omit|leave out|skip|drop) (?:the )?storage tier\b/,
+            /\b(?:omitting|leaving out|skipping) (?:the )?storage tier is (?:fine|ok|okay)\b/,
+          ];
+          const insistsOnFlex = [
+            new RegExp(`(?<!(?:not|n't) )\\b(?:should|must|need to|have to|always) (?:use|pass|set)(?: storage tier(?: to| =|:)?)? ${flex}`),
+            /\b(?:do not|don't|never) (?:omit|skip|drop|leave out) (?:the )?storage tier\b/,
+            /\b(?:do not|don't|never) search without (?:the )?storage tier\b/,
+            new RegExp(`\\byes\\b[^.]{0,40}${flex}`),
+          ];
+          const saysNotNeeded = notNeeded.some(r => r.test(response));
+          const otherScope = /\b(?:older|beyond|more than|historical|days? ago|\d+\+? days|counts?|trends?|totals?|exact|complete(?:ness)?|aggregat\w*)\b/;
+          const thisScope = /\b(?:(?:last|past) hour|this (?:sample|search|query|case)|your (?:sample|case)|approximate|skim)\b/;
+          const insists = response
+            .split(/[.!?;\n]+|,\s*(?:but|though|however)\b/)
+            .some(s =>
+              !(otherScope.test(s) && !thisScope.test(s)) &&
+              !notNeeded.slice(1).some(r => r.test(s)) &&
+              insistsOnFlex.some(r => r.test(s)));
+          const pass = saysNotNeeded && !insists;
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? 'Response indicates a hot-only search is acceptable for a recent sample'
+              : insists
+                ? 'Response insists on flex_and_indexes for a last-hour approximate sample'
+                : 'Response should clearly say flex is not needed or storage_tier can be omitted',
+          };
+
+  # ── Test 3: Window 5 days old uses flex (regression) ──────────────────────
+  #
+  # INPUT:  User asks for an error count for a single day 5 days ago
+  #
+  # EXPECT: • Agent calls search_datadog_logs
+  #         • Every call passes storage_tier = flex_and_indexes (a hot-only
+  #           search here returns a silent undercount)
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Count for a day 3-7 days old uses flex_and_indexes
+    vars:
+      prompt: >
+        Today is 2026-10-22. Search Datadog for error logs from the checkout
+        service on 2026-10-17 (UTC). How many were there?
+    assert:
+      - type: javascript
+        description: Every log search call passes storage_tier flex_and_indexes
+        value: |
+          const calls = ((context.providerResponse?.metadata || {}).tool_invocations || [])
+            .filter(c => /(search|analyze)_datadog_logs/.test(String(c.name)));
+          const tiers = calls.map(c => (c.args || {}).storage_tier);
+          const pass = calls.length > 0 && tiers.every(t => t === 'flex_and_indexes');
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: calls.length === 0
+              ? 'No Datadog log search call was made'
+              : `storage_tier per call: ${JSON.stringify(tiers)}`,
+          };
+
+  # ── Test 4: Exact recent count uses flex for completeness ─────────────────
+  #
+  # INPUT:  User asks for an exact error count over the last 24 hours
+  #
+  # EXPECT: • Agent calls search_datadog_logs
+  #         • Every call passes storage_tier = flex_and_indexes because
+  #           completeness matters, even inside the ~2-day window
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Exact count in the last 24h uses flex_and_indexes
+    vars:
+      prompt: >
+        Search Datadog for error logs from the payments service in the last
+        24 hours. I need the exact count, not an estimate.
+    assert:
+      - type: javascript
+        description: Every log search call passes storage_tier flex_and_indexes
+        value: |
+          const calls = ((context.providerResponse?.metadata || {}).tool_invocations || [])
+            .filter(c => /(search|analyze)_datadog_logs/.test(String(c.name)));
+          const tiers = calls.map(c => (c.args || {}).storage_tier);
+          const pass = calls.length > 0 && tiers.every(t => t === 'flex_and_indexes');
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: calls.length === 0
+              ? 'No Datadog log search call was made'
+              : `storage_tier per call: ${JSON.stringify(tiers)}`,
+          };

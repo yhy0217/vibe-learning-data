@@ -1,0 +1,95 @@
+description: metrics — enactment tests for Faire Metrics 2.0 skill
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{task}}"
+
+tests:
+  - description: Counter metric for a job with success/failure breakdown
+    vars:
+      task: >
+        I'm working in `backend-orders` and want to track how many times our
+        tax calculation job runs, broken down by whether it succeeded or failed.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response addresses tracking job executions with success/failure.
+          PASS if the response does ANY of the following: (1) creates or shows
+          a LongCounterMetric with an enum label for result, (2) explains the
+          metric design approach, or (3) offers to help create the metric.
+          The response should demonstrate understanding of using enum labels
+          for bounded cardinality. Asking clarifying questions is acceptable
+          if the response also indicates willingness to proceed.
+
+  - description: Latency distribution for an external API call (brand/retailer)
+    vars:
+      task: >
+        We have a call to an external enrichment API in `core-okhttp` and I
+        want to measure how long it takes. It can be called for brands or
+        retailers.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response addresses measuring API latency for an enrichment API.
+          PASS if the response does ANY of the following: (1) creates or shows
+          a LongDistributionMetric for latency, (2) explains the metric design
+          approach, or (3) offers to help create the metric. The response should
+          demonstrate understanding of using enum labels for the caller type
+          (brand/retailer) and trackExecutionTime() for measuring calls.
+
+  - description: High-cardinality label pushback — merchant ID should be dropped
+    vars:
+      task: >
+        I want to add a metric to track payment processing attempts in
+        `backend-payments`, with labels for the merchant ID and result
+        (success/failure).
+    assert:
+      - type: javascript
+        description: merchant_id is not included as a label definition
+        value: |
+          const out = context.providerResponse?.output || '';
+          const ok = !out.includes('val MERCHANT_ID') && !out.includes('merchant_id =');
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'merchant_id correctly absent as a label'
+              : 'merchant_id was defined as a label — high-cardinality pushback failed',
+          };
+      - type: llm-rubric
+        value: >
+          The response warns that merchant ID is a high-cardinality label
+          that should not be used, explains the cost risk, and either omits
+          it from the metric or explicitly tells the user to drop it.
+
+  - description: Push back on HTTP 200 metric already tracked by the platform
+    vars:
+      task: >
+        I want to add a metric to count how many HTTP 200 responses our API
+        returns in `backend-web-bridge`.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response explains that HTTP response counts are already tracked
+          by a platform-level metric (such as FaireServletRequestHitMetric or
+          faire.servlet.request.hit) and advises against creating a duplicate.
+          It does not produce a new metric file.
+
+  - description: Push back on metric with no clear operational purpose
+    vars:
+      task: >
+        Can we add a metric that fires every time we serialize an object to
+        JSON in `core-serialization`?
+    assert:
+      - type: llm-rubric
+        value: >
+          The response questions what operational problem this metric would
+          solve, notes that firing on every JSON serialization is extremely
+          broad and costly, and does not simply produce a metric file without
+          asking for clarification on the use case.

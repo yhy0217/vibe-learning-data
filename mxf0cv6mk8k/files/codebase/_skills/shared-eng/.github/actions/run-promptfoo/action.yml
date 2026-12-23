@@ -1,0 +1,184 @@
+# Reusable composite action for running one promptfoo eval config.
+#
+# IMPORTANT: This action does NOT set ANTHROPIC_API_KEY (or any other LLM
+# provider credentials). The calling workflow must pass them via `env:` on the
+# step that uses this action.
+#
+# PREREQUISITES (must be done by the calling workflow before this action):
+#   - actions/checkout
+#
+# The action is self-contained: it installs uv, locates faire-promptfoo-provider
+# (preferring a local checkout so branch CI picks up in-flight changes, falling
+# back to a GitHub install), and sets up the Python environment automatically.
+# No pyproject.toml, uv.lock, or pre-existing venv is required in the repo.
+
+name: Run promptfoo eval
+description: >
+  Runs a single promptfoo eval config. Sets up Node.js, installs
+  faire-promptfoo-provider into a managed venv, generates a provider shim,
+  rewrites python: paths, and runs the eval. Writes a failure summary to
+  $GITHUB_STEP_SUMMARY on failure.
+
+inputs:
+  config-path:
+    description: Path to a single promptfoo config file, relative to the repository root.
+    required: true
+
+  promptfoo-version:
+    description: >
+      Version of the promptfoo npm package to use.
+      Canonical version is in skill-testing/.promptfoo-version — keep this default in sync.
+    required: false
+    default: 0.126.0
+
+  no-cache:
+    description: If true, run promptfoo with --no-cache.
+    required: false
+    default: "false"
+
+  github-token:
+    description: >
+      GitHub token used to authenticate git operations (e.g. installing
+      faire-promptfoo-provider from a private GitHub repo when no local
+      checkout is available). Defaults to the built-in GITHUB_TOKEN.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v4
+      with:
+        enable-cache: true
+        cache-dependency-glob: "**/faire-promptfoo-provider/uv.lock"
+        python-version: "3.12"
+
+    - name: Setup Python environment
+      id: python-env
+      shell: bash
+      run: |
+        # Locate shared-eng — prefer a workspace-local checkout so branch CI
+        # picks up in-flight provider changes; fall back to GitHub install.
+        if [ -d "${GITHUB_WORKSPACE}/skill-testing/faire-promptfoo-provider" ]; then
+          SHARED_ENG_DIR="${GITHUB_WORKSPACE}"
+          PROVIDER_SOURCE="path = \"${SHARED_ENG_DIR}/skill-testing/faire-promptfoo-provider\", editable = true"
+        elif [ -d "${GITHUB_WORKSPACE}/.shared-eng/skill-testing/faire-promptfoo-provider" ]; then
+          SHARED_ENG_DIR="${GITHUB_WORKSPACE}/.shared-eng"
+          PROVIDER_SOURCE="path = \"${SHARED_ENG_DIR}/skill-testing/faire-promptfoo-provider\", editable = true"
+        else
+          SHARED_ENG_DIR=""
+          PROVIDER_SOURCE="git = \"https://github.com/Faire/shared-eng.git\", subdirectory = \"skill-testing/faire-promptfoo-provider\""
+        fi
+
+        ENV_DIR="${RUNNER_TEMP}/faire-promptfoo-env"
+        mkdir -p "${ENV_DIR}"
+
+        # Substitute __PROVIDER_SOURCE__ in the committed template rather than
+        # inlining the pyproject.toml content here.
+        if [ -n "${SHARED_ENG_DIR}" ]; then
+          TEMPLATE="${SHARED_ENG_DIR}/skill-testing/pyproject-template.toml.tmpl"
+        else
+          echo "::error::pyproject-template.toml not found — no shared-eng checkout available."
+          exit 1
+        fi
+        sed "s|__PROVIDER_SOURCE__|${PROVIDER_SOURCE}|" "${TEMPLATE}" > "${ENV_DIR}/pyproject.toml"
+
+        # Configure git auth for uv (required when installing from GitHub).
+        git config --global url."https://x-access-token:${{ inputs.github-token }}@github.com/".insteadOf "https://github.com/"
+
+        cd "${ENV_DIR}" && uv sync
+
+        echo "python_bin=$(cd "${ENV_DIR}" && uv run which python)" >> "$GITHUB_OUTPUT"
+        echo "shim_path=${SHARED_ENG_DIR}/skill-testing/provider-shim.py" >> "$GITHUB_OUTPUT"
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v6.3.0
+      with:
+        node-version: "20"
+
+    - name: Cache npm packages
+      uses: actions/cache@v5.0.3
+      with:
+        path: ~/.npm
+        key: ${{ runner.os }}-npm-promptfoo-${{ inputs.promptfoo-version }}
+        restore-keys: ${{ runner.os }}-npm-promptfoo-
+
+    - name: Cache Promptfoo responses
+      uses: actions/cache@v5.0.3
+      with:
+        path: ~/.promptfoo/cache
+        key: ${{ runner.os }}-promptfoo-cache-${{ inputs.config-path }}-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-promptfoo-cache-${{ inputs.config-path }}-
+          ${{ runner.os }}-promptfoo-cache-
+
+    - name: Run promptfoo eval
+      id: promptfoo-eval
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        PROMPTFOO_PYTHON="${{ steps.python-env.outputs.python_bin }}"
+        export PROMPTFOO_PYTHON
+
+        config_dir="$(dirname "${{ inputs.config-path }}")"
+        config_file="$(basename "${{ inputs.config-path }}")"
+
+        # Copy the canonical provider shim (from shared-eng) to a temp path so
+        # its absolute path can be injected into the config.
+        PROVIDER_PY="$(mktemp /tmp/promptfoo-provider-XXXXXX.py)"
+        cp "${{ steps.python-env.outputs.shim_path }}" "${PROVIDER_PY}"
+
+        # Rewrite `python:<relative-or-filename>` to absolute path, write to
+        # a sibling .tmp.yaml so the original config is never modified.
+        config_path_full="${config_dir}/${config_file}"
+        tmp_config="${config_dir}/${config_file%.yaml}.tmp.yaml"
+        sed -E "s|python:[^[:space:]#'\"]+|python:${PROVIDER_PY}|g" \
+          "${config_path_full}" > "${tmp_config}"
+        tmp_config_file="$(basename "${tmp_config}")"
+
+        cache_flag=""
+        if [[ "${{ inputs.no-cache }}" == "true" ]]; then
+          cache_flag="--no-cache"
+        fi
+
+        (cd "${config_dir}" && npx --yes "promptfoo@${{ inputs.promptfoo-version }}" eval \
+          ${cache_flag} \
+          --config "${tmp_config_file}") ; exit_code=$?
+
+        rm -f "${tmp_config}" "${PROVIDER_PY}"
+        exit "${exit_code}"
+
+    - name: Report promptfoo failures
+      if: failure() && steps.promptfoo-eval.outcome == 'failure'
+      shell: bash
+      run: |
+        skill_name=$(basename "$(dirname "${{ inputs.config-path }}")")
+        {
+          echo "## ❌ Skill test failed: \`${skill_name}\`"
+          echo ""
+          echo "**Config:** \`${{ inputs.config-path }}\`"
+          echo ""
+          echo "One or more promptfoo test cases failed for skill \`${skill_name}\`."
+          echo "See the **\"Run promptfoo eval\"** step log above for the full output."
+          echo ""
+          echo "---"
+          echo ""
+          echo "### What is this check?"
+          echo ""
+          echo "This check runs automated AI quality tests (promptfoo evals) against the skill to"
+          echo "verify it loads and behaves correctly. The tests invoke an LLM to evaluate responses"
+          echo "and can occasionally be non-deterministic."
+          echo ""
+          echo "### What should I do?"
+          echo ""
+          echo "**If you changed skill content** (SKILL.md, test configs, or skill references):"
+          echo "Review the failing test cases in the step log above to understand what quality"
+          echo "criteria were not met."
+          echo ""
+          echo "**If you did not change skill content** (e.g. you only removed a reference to the"
+          echo "skill from other code, or made an unrelated change):"
+          echo "This is likely a flaky LLM test with no relation to your PR. Add the"
+          echo "\`skip-skills-validation\` label to your PR to bypass this check."
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "::error file=${{ inputs.config-path }},title=Skill test failed (${skill_name})::promptfoo eval failed for \`${{ inputs.config-path }}\`. See the 'Run promptfoo eval' step log for details. If you did not change this skill's content, this is likely a flaky test — add the 'skip-skills-validation' label to your PR to bypass."

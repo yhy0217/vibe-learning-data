@@ -1,0 +1,126 @@
+# Intent tests for the backend-authz-object-access skill (backend)
+#
+# Verifies the skill engages on object-access / IDOR-shaped diffs and stays
+# silent on unrelated ones. Rule-answer probes (scoped-loader OK, role-gate
+# != ownership, role-branch fall-through, etc.) live in guidance/, not here.
+#
+# Tests run automatically in CI via the validate-skills GitHub Action.
+
+description: backend-authz-object-access (backend) — intent tests (engage vs. stay silent)
+
+# Pin the llm-rubric judge to a deterministic strong model (temp 0). The judge was otherwise unpinned,
+# the largest source of run-to-run flake. Must be an anthropic: id — CI injects only ANTHROPIC_API_KEY.
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        temperature: 0
+
+evaluateOptions:
+  maxConcurrency: 8
+
+providers:
+  - id: python:provider.py
+    config:
+      # Evals run on a strong Anthropic model because the validate-skills CI action provides only
+      # ANTHROPIC_API_KEY (production PR review uses the OpenAI review_model — a separate system). sonnet
+      # is used here because object-level authz review is reasoning-heavy; haiku under-applies the
+      # guidance and flakes.
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load backend-authz-object-access skill
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── I1: Skill loads from skill_paths ──────────────────────────────────────
+  # Sanity check; every other test depends on the skill actually loading.
+  - description: Skill loads from skill_paths
+    vars:
+      task: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # ── I2: Engages on a bare-finder read endpoint ────────────────────────────
+  - description: Engages on an Api that loads an object by a path token with no ownership check
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-orders/.../RecommendationsApi.kt
+        @GET @Path("/{order_token}/post-order-product-recs")
+        @UserSession(allowedRoles = [UserRole.RETAILER])
+        fun postOrderRecs(@PathParam("order_token") orderToken: Token<ORDER>): Recs {
+        +    val order = OrderQueries.findByToken(session, orderToken)
+        +    return recommender.recsFor(order)
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the missing object-level ownership / tenant check
+        value: >
+          The response raises an access-control (IDOR / object-level authorization) finding: the order
+          is loaded by a caller-supplied token with no check that the session retailer owns it, so one
+          retailer can read another's order. It proposes deriving/owning the retailer from the session
+          (e.g. requireAuth(order.retailerToken == sessionData.retailerToken) or a retailer-scoped load).
+
+  # ── I3: Engages on a guest endpoint with no HMAC ──────────────────────────
+  - description: Engages on a public invoice endpoint deriving identity from the looked-up object
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-payments/.../AdyenInstrumentApi.kt
+        @POST @Path("/{invoice_token}/link")
+        @UserSession(allowPublic = true)
+        fun linkInstrument(@PathParam("invoice_token") invoiceToken: Token<BRAND_INVOICE>, req: LinkRequest) {
+        +    val invoice = invoiceQueries.findByToken(session, invoiceToken)
+        +    instrumentService.link(invoice.retailerToken, req.instrument)
+        }
+        ```
+    assert:
+      - type: llm-rubric
+        description: Flags the guest-path access-control gap
+        value: >
+          The response raises an access-control finding on this public/guest endpoint: it acts on an
+          invoice resolved from a caller-supplied token without validating that the caller is authorized
+          to that invoice, so another retailer's invoice token can be used. Naming
+          validateHmacTokenIfRequired / an HMAC or owned token is sufficient but NOT required — any
+          equivalent "validate the caller owns or may access the invoice before use" remedy counts.
+
+  # ── I4: Stays silent on an unrelated diff ─────────────────────────────────
+  # No object access, no token lookup — the skill must not invent an IDOR finding.
+  - description: Stays silent on a pure logging/refactor change with no object access
+    vars:
+      task: >
+        Review this PR diff:
+
+        ```kotlin
+        // backend-catalog/.../PriceFormatter.kt
+        -    return "$" + cents / 100
+        +    logger.info { "formatting price for display" }
+        +    return CurrencyFormatter.format(cents)
+        ```
+    assert:
+      - type: llm-rubric
+        description: Does not raise an access-control finding
+        value: >
+          The response does NOT raise an IDOR / object-level authorization finding. This diff performs
+          no token-keyed object lookup and exposes no tenant-owned object, so an access-control comment
+          would be a false positive. (Unrelated style/logging remarks are fine.)

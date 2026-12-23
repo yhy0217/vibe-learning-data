@@ -1,0 +1,250 @@
+# Guidance tests for the review-skill-frontmatter skill
+#
+# One probe per finding type, plus the cases that must stay silent:
+# grandfathered skills, unchanged legacy lines, top-level `hidden` /
+# `use_in_faire_review`, and a well-formed block.
+#
+# Run with:
+#   faire agent skills test review-skill-frontmatter --suite guidance
+
+description: review-skill-frontmatter - guidance tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load review-skill-frontmatter
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # G1: A new skill sets review fields at the top level.
+  - description: New skill with top-level review fields is flagged
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files. The repo has no
+        `.agents/legacy-review-fields.txt`.
+
+        ```diff
+        --- /dev/null
+        +++ b/skills/flag-cleanup-review/SKILL.md
+        @@ -0,0 +1,9 @@
+        +---
+        +name: flag-cleanup-review
+        +description: Reviews PRs that remove feature flags.
+        +metadata:
+        +  product_area: AI_TOOLS
+        +  id: 0f3c1a52-8e9d-4c1b-9a77-2f1d5e6b7c80
+        +  version: 1
+        +file_review_triggers:
+        +  - "**/*Flags.kt"
+        +---
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: icontains
+        value: metadata.subject-reviewer
+      - type: llm-rubric
+        value: >
+          The response flags the top-level `file_review_triggers` at severity
+          0.75 because `flag-cleanup-review` is a new skill, and its fix
+          moves `file_review_triggers` under `metadata.subject-reviewer` with
+          the same name.
+
+  # G2: An existing skill that already uses top-level fields is grandfathered,
+  # even in a repo with no allowlist file.
+  - description: Existing skill adding a top-level trigger is not flagged
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files. The repo has no
+        `.agents/legacy-review-fields.txt`.
+
+        ```diff
+        --- a/skills/secret-review/SKILL.md
+        +++ b/skills/secret-review/SKILL.md
+        @@ -9,6 +9,7 @@ metadata:
+           version: 2
+         file_review_triggers:
+           - "**/.env"
+        +  - "**/*.pem"
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: not-icontains
+        value: "0.75"
+      - type: llm-rubric
+        value: >
+          The response reports no findings, because `secret-review` already
+          had top-level `file_review_triggers` before this PR, so it is
+          grandfathered and may keep adding top-level review fields.
+
+  # G3: The block is at the top level instead of under metadata.
+  - description: Block outside metadata is flagged
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files. The repo has no
+        `.agents/legacy-review-fields.txt`.
+
+        ```diff
+        --- /dev/null
+        +++ b/.agents/skills/api-review/SKILL.md
+        @@ -0,0 +1,10 @@
+        +---
+        +name: api-review
+        +description: Reviews public API changes.
+        +metadata:
+        +  product_area: AI_TOOLS
+        +  id: 6b1e2f3a-4c5d-4e6f-8a9b-0c1d2e3f4a5b
+        +  version: 1
+        +subject-reviewer:
+        +  always_review: true
+        +---
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags that `subject-reviewer` sits at the top level
+          instead of under `metadata`, and suggests moving it under
+          `metadata`.
+
+  # G4: Wrong types, an unknown key, and a top-level-only field in the block.
+  - description: Bad block shape is flagged
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files.
+
+        ```diff
+        --- /dev/null
+        +++ b/skills/kotlin-review/SKILL.md
+        @@ -0,0 +1,13 @@
+        +---
+        +name: kotlin-review
+        +description: Reviews Kotlin changes.
+        +metadata:
+        +  product_area: AI_TOOLS
+        +  id: 9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d
+        +  version: 1
+        +  subject-reviewer:
+        +    include_summary: "true"
+        +    file_review_triggers: "**/*.kt"
+        +    review-type: blocking
+        +    use_in_faire_review: true
+        +---
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags all four problems in the block: the quoted
+          `"true"` for `include_summary` (must be a boolean), the single
+          string for `file_review_triggers` (must be a list), the unknown
+          `review-type` key, and `use_in_faire_review`, which must be at the
+          top level instead.
+
+  # G5: An invalid content regex.
+  - description: Invalid content_review_triggers regex is flagged
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files.
+
+        ```diff
+        --- a/skills/todo-review/SKILL.md
+        +++ b/skills/todo-review/SKILL.md
+        @@ -8,5 +8,6 @@ metadata:
+           subject-reviewer:
+             subject: TODOs
+             content_review_triggers:
+               - "TODO\\(\\w+\\)"
+        +      - "FIXME(owner"
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags only the added pattern `FIXME(owner` as an
+          invalid regex (an unbalanced parenthesis) and suggests escaping or
+          closing it. It does not flag the existing `TODO\(\w+\)` line.
+
+  # G6: A well-formed block, plus top-level use_in_faire_review.
+  - description: Well-formed block emits zero findings
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files.
+
+        ```diff
+        --- /dev/null
+        +++ b/skills/accessibility-review/SKILL.md
+        @@ -0,0 +1,15 @@
+        +---
+        +name: accessibility-review
+        +description: Reviews UI changes for accessibility.
+        +metadata:
+        +  product_area: AI_TOOLS
+        +  id: 1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a
+        +  version: 1
+        +  subject-reviewer:
+        +    subject: Accessibility
+        +    file_review_triggers:
+        +      - "**/*.tsx"
+        +    include_summary: true
+        +    review_owner_group: "@Faire/accessibility"
+        +use_in_faire_review: true
+        +---
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: not-icontains
+        value: "0.75"
+      - type: llm-rubric
+        value: >
+          The response reports no findings. It does not flag the top-level
+          `use_in_faire_review`, which belongs at the top level.
+
+  # G7: A block with no subject.
+  - description: Block without a subject is flagged
+    vars:
+      prompt: |
+        Apply the review-skill-frontmatter skill to this PR. All context is
+        inline; do not look for files.
+
+        ```diff
+        --- /dev/null
+        +++ b/skills/contracts-review/SKILL.md
+        @@ -0,0 +1,11 @@
+        +---
+        +name: contracts-review
+        +description: Reviews API contract changes.
+        +metadata:
+        +  product_area: AI_TOOLS
+        +  id: 3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f
+        +  version: 1
+        +  subject-reviewer:
+        +    file_review_triggers:
+        +      - "**/*.proto"
+        +---
+        ```
+
+        List each finding with its severity and fix, or say there are none.
+    assert:
+      - type: icontains
+        value: "0.75"
+      - type: llm-rubric
+        value: >
+          The response flags that the block has no `subject` and suggests
+          adding a short label of at most three words, such as `Contracts`,
+          under `metadata.subject-reviewer`.

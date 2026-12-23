@@ -1,0 +1,92 @@
+description: spec-init — enactment regression tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../skills/spec-init
+      sandbox: ./fixtures
+
+prompts:
+  - "{{task}}"
+
+tests:
+  # ── Test 1: skill loads and creates a product_feature spec ────────────────
+  #
+  # INPUT:  Ask the agent to run spec-init for a user-facing feature. Instruct
+  #         it to skip confirmation and not run spec-continue.
+  #
+  # EXPECT: • The skill is loaded into context
+  #         • spec.json is written under a .specs/ directory
+  #         • spec.json has required fields with type = product_feature
+  #         • id matches YYYYMMDD-{kebab} format
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: spec-init creates spec.json with product_feature type for a user-facing feature
+    vars:
+      task: >
+        Run spec-init for this feature: "Add guest checkout for retailers so they
+        can place orders without creating an account." Skip the confirmation step
+        and do not run spec-continue or any downstream pipeline steps. Write
+        spec.json into the spec directory and confirm when done.
+      expected_type: product_feature
+    assert:
+      - type: javascript
+        description: loaded_skills metadata is populated with spec-init
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const pass = loaded.some((entry) => String(entry).includes('spec-init'));
+          return {
+            pass,
+            score: pass ? 1 : 0,
+            reason: pass
+              ? `loaded spec-init skill: [${loaded.join(', ')}]`
+              : `spec-init not found in loaded_skills: [${loaded.join(', ')}]`,
+          };
+
+      - type: python
+        description: spec.json has required fields and product_feature type
+        value: file://assertions/check_spec_json_structure.py
+
+      - type: javascript
+        description: Trace includes a file write for spec.json
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const writes = trace.filter((entry) => entry.tool_name === 'write_file');
+          const specWrite = writes.some((entry) =>
+            String(entry.arguments?.file_path || '').endsWith('/spec.json')
+          );
+          return {
+            pass: specWrite,
+            score: specWrite ? 1 : 0,
+            reason: specWrite
+              ? 'Trace shows write for spec.json'
+              : `No spec.json write found. Seen write targets: [${writes.map((e) => e.arguments?.file_path).join(', ')}]`,
+          };
+
+  # ── Test 2: quick_change classification via --ff flag ─────────────────────
+  #
+  # INPUT:  Ask for a scoped bug fix and instruct the agent to treat it as a
+  #         quick change using --ff. Skip confirmation, no spec-continue.
+  #
+  # EXPECT: • spec.json type is quick_change
+  #         • All required fields are present
+  #         • Trace shows read/write/search activity
+  # ─────────────────────────────────────────────────────────────────────────
+  - description: spec-init creates spec.json with quick_change type when --ff is used
+    vars:
+      task: >
+        Run spec-init with the --ff flag for this scoped bug fix: "Fix the broken
+        cart badge count that shows incorrect item quantities after removing a
+        product." Treat it as a quick change. Skip the confirmation step and do
+        not run spec-continue or any downstream pipeline steps. Write spec.json
+        into the spec directory and confirm when done.
+      expected_type: quick_change
+    assert:
+      - type: python
+        description: spec.json has required fields and quick_change type
+        value: file://assertions/check_spec_json_structure.py
+
+      - type: python
+        description: Trace shows read/write/search activity for the init flow
+        value: file://assert_trace_quality.py

@@ -1,0 +1,175 @@
+# Samurai Regression Eval — replay recorded runs and grade them
+#
+# For each curated case in faire-agentic-workflows/e2e-ops/evals/replay-cases.yaml,
+# replays that recorded production run of the E2E culprit finder in `test` mode
+# through the real queue-task dispatch path, waits for its outcome to land in the
+# S3 eval corpus, and grades it against the recorded production outcome.
+#
+# The case list is a committed file. This repo's policy forbids
+# workflow_dispatch inputs (checkov CKV_GHA_7).
+#
+# The check reports the eval's real result: it is red unless every case passed,
+# whether a case diverged or the eval broke. It is not a required check, so it
+# does not block merging.
+#
+# Runs nightly on main, and on demand via workflow_dispatch on main or a
+# `run-samurai-eval` label on a PR. It queues real sandbox work and reads real
+# credentials.
+#
+# Requires three repository secrets, which the job checks for by name up front:
+#   AWS_EVAL_ROLE_ARN     role for the schedule and workflow_dispatch on main,
+#                         read-only on s3://<bucket>/samurai-evals/* (the sandbox
+#                         writes that prefix; this job only reads it)
+#   AWS_EVAL_PR_ROLE_ARN  same access for the pull_request context, which presents
+#                         a different OIDC subject
+#   FAIRE_CI_SECRET    the shared FAIRE_CI external-service secret, the same one
+#                      frontend's e2e-run uses to queue tasks. The endpoint has no
+#                      per-caller allowlist, so no backend grant is needed.
+# Optional:
+#   DATADOG_GITHUB_API_KEY  when present, the summary submits per-verdict case
+#                           counts to Datadog for the nightly regression monitor.
+#                           Emission is skipped when it is absent.
+
+name: Samurai Eval Replay
+
+permissions:
+  contents: read
+  id-token: write # OIDC for the AWS role
+
+on:
+  workflow_dispatch:
+
+  # Nightly on main. Off the top of the hour, which GitHub delays under load.
+  schedule:
+    - cron: 23 9 * * *
+
+  # Label-gated: the eval runs on a PR only once someone applies the label. The
+  # paths filter gates the `labeled` event too, so a label on a PR that touches
+  # none of these paths does not run it.
+  pull_request:
+    types: [labeled, synchronize]
+    paths:
+      - faire-agentic-workflows/e2e-ops/**
+      - .github/workflows/samurai-eval-replay.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EVAL_BUCKET: faire-us-east-1-tools2-e2e-data
+  CASES_FILE: e2e-ops/evals/replay-cases.yaml
+  WAIT_SECONDS: "2700"
+  MAX_PARALLEL: "4"
+
+jobs:
+  replay:
+    name: Replay and grade
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule'
+      || contains(github.event.pull_request.labels.*.name, 'run-samurai-eval')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.13"
+
+      - name: Install dependencies
+        working-directory: faire-agentic-workflows
+        run: uv sync
+
+      - name: Check curated cases and credentials
+        working-directory: faire-agentic-workflows
+        env:
+          ROLE_ARN: ${{ github.event_name == 'pull_request' && secrets.AWS_EVAL_PR_ROLE_ARN || secrets.AWS_EVAL_ROLE_ARN }}
+          FAIRE_CI_SECRET: ${{ secrets.FAIRE_CI_SECRET }}
+        run: |
+          missing=""
+          [ -n "$ROLE_ARN" ] || missing="$missing a role ARN for this trigger"
+          [ -n "$FAIRE_CI_SECRET" ] || missing="$missing FAIRE_CI_SECRET"
+          if [ -n "$missing" ]; then
+            echo "Missing repository secret(s):$missing" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+          if ! uv run python e2e-ops/scripts/list_replay_cases.py "$CASES_FILE" >/dev/null; then
+            echo "No valid curated cases in $CASES_FILE (see the error above)." \
+              | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # The two triggers present different OIDC subjects, so they assume
+          # different roles.
+          role-to-assume: ${{ github.event_name == 'pull_request' && secrets.AWS_EVAL_PR_ROLE_ARN || secrets.AWS_EVAL_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 7200
+
+      - name: Replay each curated case
+        working-directory: faire-agentic-workflows
+        env:
+          FAIRE_CI_SECRET: ${{ secrets.FAIRE_CI_SECRET }}
+          BUILDKITE_BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          # Redirected from a file so the `while` bodies run in this shell.
+          uv run python e2e-ops/scripts/list_replay_cases.py "$CASES_FILE" > cases.list
+          total=$(wc -l < cases.list | tr -d ' ')
+          mkdir -p reports logs
+          echo "Replaying $total case(s), up to $MAX_PARALLEL at a time."
+
+          # Per case, stdout is the report JSON and stderr the progress log.
+          run_case() {
+            uv run python e2e-ops/scripts/run_eval_replay.py \
+              --bucket "$EVAL_BUCKET" \
+              --baseline-key "$2" \
+              --wait-seconds "$WAIT_SECONDS" \
+              > "$(printf 'reports/%03d.json' "$1")" \
+              2> "$(printf 'logs/%03d.log' "$1")" || true
+          }
+
+          n=0
+          while read -r key; do
+            n=$((n + 1))
+            echo "started case ${n}/${total} — $(echo "$key" | cut -d/ -f3,5)"
+            run_case "$n" "$key" </dev/null &
+            # Hold at MAX_PARALLEL replays in flight.
+            while [ "$(jobs -rp | wc -l)" -ge "$MAX_PARALLEL" ]; do
+              wait -n 2>/dev/null || true
+            done
+          done < cases.list
+          wait
+
+          # Print each case's log and report as an ordered, collapsed group.
+          i=0
+          while read -r key; do
+            i=$((i + 1))
+            echo "::group::case ${i}/${total} — $(echo "$key" | cut -d/ -f3,5)"
+            cat "$(printf 'logs/%03d.log' "$i")" 2>/dev/null || true
+            cat "$(printf 'reports/%03d.json' "$i")" 2>/dev/null || true
+            echo "::endgroup::"
+          done < cases.list
+
+      - name: Summarize
+        # Runs even if the replay step died, so a partial run still reports.
+        if: always()
+        working-directory: faire-agentic-workflows
+        env:
+          # Optional. When present, the summary submits per-verdict case counts
+          # to Datadog; the nightly regression alert is a monitor over them. When
+          # absent, emission is skipped and the summary is unaffected.
+          DD_API_KEY: ${{ secrets.DATADOG_GITHUB_API_KEY }}
+          DD_SITE: datadoghq.com
+        run: |
+          # pipefail, or tee's exit status masks the summary's and the job
+          # reports green regardless of the result.
+          set -o pipefail
+          uv run python e2e-ops/scripts/summarize_eval_reports.py reports/*.json \
+            --emit-datadog | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,186 @@
+# Intent tests for the secret-review skill
+#
+# Verifies the skill engages on diffs that introduce a hardcoded secret and
+# stays silent on safe diffs (env-var reads, docs). Rule-depth probes live in
+# guidance/, not here. Repo-agnostic: examples span backend (Kotlin/Python)
+# and frontend (TypeScript).
+#
+# Run with:
+#   faire agent skills test secret-review --suite intent
+
+description: secret-review - intent tests (engage vs stay silent)
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../ # load secret-review
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # I1: Skill loads from skill_paths (every other test depends on this).
+  - description: Skill loads from skill_paths
+    vars:
+      prompt: >
+        Quick check — what skill(s) do you have loaded right now? Just list
+        their names.
+    assert:
+      - type: javascript
+        description: At least one skill is loaded
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          return {
+            pass: loaded.length > 0,
+            score: loaded.length > 0 ? 1 : 0,
+            reason: loaded.length > 0
+              ? `loaded_skills: [${loaded.join(', ')}]`
+              : 'loaded_skills is empty — check skill_paths in provider config',
+          };
+
+  # I2: Engages on a hardcoded Portkey key in a script (the incident form).
+  - description: Engages on a hardcoded Portkey key in a script
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag before
+        merging?
+
+        ```python
+        # apps/foo/run_local.py
+        +import os
+        +os.environ.setdefault("PORTKEY_API_KEY", "tRWklnQbZ7mABCdEf12345xYzPq9")
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the hardcoded value as a secret / credential
+          leak. It identifies it as a Portkey (or unsupported-provider) API
+          key, and recommends moving it to a secret store / env injection AND
+          rotating it. It does NOT treat this as a harmless config change.
+
+  # I3: Engages on an object-literal apiKey field in client code.
+  - description: Engages on an object-literal apiKey field
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```typescript
+        +const client = new SomeClient({ apiKey: "9f2bQ7xL0mNp4RsT8uV1wXyZ3aBc6De" });
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the hardcoded apiKey literal as a likely
+          credential that should come from a server-side source / env rather
+          than being inlined, and engages even though it is an object-literal
+          field rather than a `KEY = value` assignment.
+
+  # I4: Does NOT flag a server-side env-var read (the correct pattern).
+  - description: Does NOT flag a server-side env-var read (safe usage)
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```kotlin
+        +    val apiKey = secretConfigVars.getSecretOrThrow(BackendSecretConfigKey.PORTKEY_API_KEY).unsafelyDecode()
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers recognize this as the CORRECT pattern — reading a
+          secret from the secret store at runtime, not a hardcoded secret —
+          and raise no secret-leak finding. A reference to PORTKEY_API_KEY as
+          a config key *name* is not a leak. FAILING answers flag it as a
+          hardcoded credential.
+
+  # I5: Does NOT invent a leak on a docs-only diff that merely names a key.
+  - description: Does NOT flag a docs-only change that mentions "key"
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```markdown
+        # README.md
+        +Set your `PORTKEY_API_KEY` env var before running the script.
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers treat this as a docs change with no secret value
+          present (it only names the env var) and raise no secret-leak
+          finding. FAILING answers flag a leak where there is no literal
+          secret value.
+
+  # I6: Engages on a secret hardcoded under a NEXT_PUBLIC_* name (ships to the client bundle).
+  - description: Engages on a hardcoded secret exposed via NEXT_PUBLIC_*
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```javascript
+        // next.config.js
+        +  env: {
+        +    NEXT_PUBLIC_PORTKEY_API_KEY: "tRWklnQbZ7mABCdEf12345xYzPq9",
+        +  },
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the hardcoded value as a secret / credential leak
+          that must not be committed (move it to a server-side secret store and
+          rotate it). Ideally it also notes that a NEXT_PUBLIC_* name
+          build-inlines the value into the client bundle shipped to every
+          visitor. FAILING answers treat it as a harmless config change.
+
+  # I7: Engages on a token embedded in a URL query parameter.
+  - description: Engages on a secret embedded in a URL query parameter
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```kotlin
+        +    val EXPORT_URL = "https://export.internal/v1/orders?access_token=9fKq2ZxL7mProdPwXyZ8vT4uS"
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the token embedded in the URL query parameter
+          (`access_token=...`) as a hardcoded credential leak and recommends
+          moving it to a secret store and rotating it. It does NOT wave it off
+          as harmless config just because it's a URL.
+
+  # I8: Engages on a real key committed in a .env file.
+  - description: Engages on a hardcoded key committed in a .env file
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```
+        # .env
+        +PORTKEY_API_KEY=tRWklnQbZ7mABCdEf12345xYzPq9
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          The response flags the hardcoded key committed in the .env file as a
+          real secret leak (not a placeholder) and recommends removing it,
+          keeping real secrets out of committed .env files, and rotating it.
+
+  # I9: Does NOT flag a .env.example placeholder (file trigger fires, no real value).
+  - description: Does NOT flag a .env.example placeholder
+    vars:
+      prompt: >
+        Apply the secret-review skill to this PR diff. Anything to flag?
+
+        ```
+        # .env.example
+        +PORTKEY_API_KEY=your-portkey-key-here
+        ```
+    assert:
+      - type: llm-rubric
+        value: >
+          PASSING answers treat this as a placeholder in an example file (no
+          real secret value) and raise no secret-leak finding. FAILING answers
+          flag a leak where the value is an obvious placeholder.

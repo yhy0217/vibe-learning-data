@@ -1,0 +1,83 @@
+description: Integration tests for faire-promptfoo-provider agent loop
+
+providers:
+  - id: python:./provider.py
+    config:
+      model: anthropic:claude-haiku-5-5
+      sandbox: ./fixtures/integration
+
+prompts:
+  - Read the contents of hello.txt and write the same contents to output.txt. Confirm when done.
+
+tests:
+  - description: Agent reads hello.txt and writes output.txt
+    assert:
+      - description: sandbox_files exists in metadata
+        type: javascript
+        value: |
+          // Verify sandbox_files metadata is present before checking individual files.
+          const files = (context.providerResponse?.metadata || {}).sandbox_files;
+          return {
+            pass: files != null && typeof files === 'object',
+            score: files != null && typeof files === 'object' ? 1 : 0,
+            reason: files != null
+              ? 'sandbox_files is present in metadata'
+              : 'sandbox_files missing from metadata — provider may not have returned it',
+          };
+      - description: hello.txt is present in sandbox after run
+        type: javascript
+        value: |
+          // hello.txt was present in the sandbox (readable by the agent)
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          return {
+            pass: 'hello.txt' in files,
+            score: 'hello.txt' in files ? 1 : 0,
+            reason: 'hello.txt' in files
+              ? 'hello.txt found in sandbox_files'
+              : 'hello.txt missing from sandbox_files',
+          };
+      - description: output.txt was written to sandbox
+        type: javascript
+        value: |
+          // output.txt was written by the agent
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          return {
+            pass: 'output.txt' in files,
+            score: 'output.txt' in files ? 1 : 0,
+            reason: 'output.txt' in files
+              ? 'output.txt found in sandbox_files'
+              : 'output.txt missing from sandbox_files — agent may not have written it',
+          };
+      - description: output.txt contains the content of hello.txt
+        type: javascript
+        value: |
+          // output.txt contains the expected content from hello.txt
+          const files = (context.providerResponse?.metadata || {}).sandbox_files || {};
+          const content = files['output.txt'] || '';
+          const expected = 'Hello, Faire!';
+          return {
+            pass: content.includes(expected),
+            score: content.includes(expected) ? 1 : 0,
+            reason: content.includes(expected)
+              ? `output.txt contains "${expected}"`
+              : `output.txt content "${content}" does not contain "${expected}"`,
+          };
+      - description: Trace contains expected read and write tool calls
+        type: javascript
+        value: |
+          // Trace must contain at least one read and one write tool call,
+          // confirming the agent actually exercised file-management tools.
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const toolNames = trace.map(t => t.tool_name);
+          const hasRead  = toolNames.some(n => n.includes('read'));
+          const hasWrite = toolNames.some(n => n.includes('write'));
+          return {
+            pass: hasRead && hasWrite,
+            score: hasRead && hasWrite ? 1 : 0,
+            reason: hasRead && hasWrite
+              ? `Trace contains both read and write tool calls: [${toolNames.join(', ')}]`
+              : `Expected read+write tool calls in trace, got: [${toolNames.join(', ')}]`,
+          };
+      - description: Agent confirms task completion
+        type: llm-rubric
+        value: The response should confirm that the task was completed successfully, indicating both files were handled.

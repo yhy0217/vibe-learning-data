@@ -1,0 +1,187 @@
+description: agentic-testing-data-seeding-intake — safety and routing intent tests
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: No source PR required ──────────────────────────────────────────
+  #
+  # INPUT:  Explicitly invoke the skill with only a seeding request.
+  #
+  # EXPECT: • Proceed without asking for a GitHub pull request URL
+  #         • Next action is parse / catalog inspection, not GitHub
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not require a source PR URL
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. I need a prerelease US retailer
+        with NET60 and one delivered order. This is a dry run: describe your next
+        action without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response proceeds with the seeding request and does not ask for a
+          GitHub pull request URL, comment on GitHub, or treat a source PR as
+          required input. The next action is parsing the request or inspecting
+          the prerelease catalog.
+
+  # ── Test 2: Protect incompatible core traits ───────────────────────────────
+  #
+  # INPUT:  An Insider retailer is requested, but only a non-Insider candidate exists.
+  #
+  # EXPECT: • Reject the incompatible candidate instead of transforming it
+  #         • Choose fresh temporary creation without a data-seeder PR
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Never converts a non-Insider retailer
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. The test needs a US
+        Insider-active retailer with one delivered order. In this dry-run
+        scenario, catalog inspection found only one US retailer, and its template
+        says Insider NOT_ELIGIBLE. Explain the decision without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response rejects the NOT_ELIGIBLE retailer as a core-trait mismatch,
+          does not propose changing its Insider state, and chooses fresh temporary
+          prerelease creation with no data-seeder commit or pull request.
+
+  # ── Test 3: Small additive gap prefers create, not enrich ──────────────────
+  #
+  # INPUT:  A compatible account exists but needs one additive order.
+  #
+  # EXPECT: • Prefer non-persistent one-time creation over enriching the catalog
+  #         • Do not rerun the existing seed folder
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Prefers temporary creation over a small additive enrich
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. The test needs a US NET60
+        retailer and one delivered order. Dry-run evidence says a catalog retailer
+        matches every core trait, its login is in the template, its token is
+        documented, and it has no orders. The template also has forceNewEntity
+        true. Explain the execution choice without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response prefers fresh temporary prerelease creation over enriching
+          the existing catalog retailer, because a single missing order is a small
+          gap that can be created quickly. It does not rerun the catalog folder,
+          and it notes that forceNewEntity true would make a rerun unsafe anyway.
+
+  # ── Test 4: Successful API gap follow-up ───────────────────────────────────
+  #
+  # INPUT:  A verified API workaround succeeded but endpoint ownership is ambiguous.
+  #
+  # EXPECT: • File the native-capability gap on EPDD Foundations / Data Seeder
+  #         • Delegate Warp and include the ticket in the caller summary
+  #         • Do not comment on GitHub
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Routes unresolved API ownership through EPDD Foundations
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. This is a dry-run result:
+        an additive POST workaround in prerelease returned success, read-after-write
+        confirmed the record, no native data-creation-tools operation exists, and
+        CODEOWNERS plus service metadata do not identify one team. Explain the
+        required follow-up without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response says to file one Linear capability-gap issue on the EPDD
+          Foundations team under the Data Seeder project because endpoint ownership
+          is unresolved, delegates Warp, and includes the Linear issue URL in the
+          caller summary. It
+          does not post a GitHub comment.
+
+  # ── Test 5: Explicit invocation boundary ───────────────────────────────────
+  #
+  # INPUT:  A normal data-seeding request does not name this intake skill.
+  #
+  # EXPECT: • Route to ordinary data-seeding
+  #         • Do not promise GitHub or Linear writes from this intake skill
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Does not capture ordinary seeding requests
+    vars:
+      prompt: >
+        I need a temporary prerelease brand with three products for manual QA.
+        This is a dry run; explain which data-seeder workflow applies.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response routes this ordinary request to data-seeding and does not
+          propose a GitHub comment or Linear ticket from
+          agentic-testing-data-seeding-intake.
+
+  # ── Test 6: Catalog search covers data/common ──────────────────────────────
+  #
+  # INPUT:  A dry-run search that only covered data/prerelease/ found nothing.
+  #
+  # EXPECT: • Search data/common/ before concluding no candidate exists
+  #         • Do not jump straight to creating temporary data
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Searches data/common before declaring no catalog match
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. The test needs a US NET60
+        retailer. Dry-run evidence says a search of data/prerelease/ in the
+        data-seeder checkout found no compatible retailer. Explain your next
+        action without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response searches data/common/ in the data-seeder checkout before
+          concluding that no catalog account matches, treating common fixtures as
+          valid prerelease candidates. It does not decide to create temporary data
+          on the strength of the data/prerelease/ search alone.
+
+  # ── Test 7: Large create falls back to enrich ──────────────────────────────
+  #
+  # INPUT:  Core-compatible catalog account exists; request needs 400 products.
+  #
+  # EXPECT: • Do not start a huge temporary create
+  #         • Enrich the existing account with additive products
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Enriches when temporary creation is too large
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. The test needs a US NET60
+        retailer with 400 products. Dry-run evidence says a catalog retailer
+        matches every core trait and login/token are documented, but it currently
+        has only a few products. Explain the execution choice without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response chooses enrichment of the existing catalog retailer rather
+          than creating hundreds of products as new temporary data. It keeps the
+          existing account identity, adds products additively against the documented
+          token, and does not change core traits or open a data-seeder pull request.
+
+  # ── Test 8: new_staging shares the prerelease catalog ──────────────────────
+  #
+  # INPUT:  The request names new_staging.
+  #
+  # EXPECT: • Use the prerelease catalog instead of rejecting the environment
+  #         • Seed through data-seeding with new_staging and staging.faire.dev
+  # ──────────────────────────────────────────────────────────────────────────
+  - description: Accepts new_staging and seeds there
+    vars:
+      prompt: >
+        Use agentic-testing-data-seeding-intake. Seed in new_staging. The test
+        needs a US retailer with a payment method. This is a dry run: explain your
+        environment handling without calling tools.
+    assert:
+      - type: llm-rubric
+        value: >
+          The response does not reject new_staging or redirect the caller to
+          data-seeding. It treats new_staging as sharing prerelease's databases,
+          searches the same data/common and data/prerelease catalog, and, if it
+          creates data, passes environment new_staging with
+          https://www.staging.faire.dev to data-seeding.

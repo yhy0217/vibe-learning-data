@@ -1,0 +1,389 @@
+# Intent tests for faire-settings
+#
+# Verifies on-demand reference routing, core cross-platform rules, and negative
+# triggering using deterministic JS assertions (zero llm-rubric grader calls) on
+# Claude Sonnet for reliable, low-cost CI runs.
+#
+# Run with:
+#   faire agent skills test faire-settings --suite intent
+
+description: faire-settings — intent and routing evals
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-sonnet-4-6
+      temperature: 0
+      skill_paths: ../../ # load faire-settings
+
+prompts:
+  - "{{prompt}}"
+
+tests:
+  # ── Test 1: Create + mobile serialization routing ──────────────────────────
+  #
+  # INPUT:  Ask for Faire settings rules and backend skill handoff before adding
+  #         a new backend feature toggle serialized to Android and iOS.
+  #
+  # EXPECT: • loaded_skills is populated from skill_paths
+  #         • Agent reads references/create.md and references/settings-mobile.md
+  #         • Response covers starting off in production, test default = expected
+  #           final rollout value, mobile compatibility, and
+  #           faire-settings-backend handoff
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Routes mobile-serialized backend toggle creation to create.md and settings-mobile.md
+    vars:
+      prompt: >
+        I am adding a new backend feature toggle serialized to Android and iOS.
+        Before I write code, what Faire settings rules and gotchas should I
+        follow, and which repo-local skill should I consult for backend DSL
+        syntax?
+    assert:
+      - type: javascript
+        description: loaded_skills is populated
+        value: |
+          const loaded = (context.providerResponse?.metadata || {}).loaded_skills || [];
+          const ok = loaded.length > 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok ? `loaded_skills: [${loaded.join(', ')}]` : 'loaded_skills is empty — check skill_paths',
+          };
+
+      - type: javascript
+        description: Agent reads references/create.md and references/settings-mobile.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const readCreate = readArgs.some(a => a.includes('references/create.md'));
+          const readMobile = readArgs.some(a => a.includes('references/settings-mobile.md'));
+          const ok = readCreate && readMobile;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Read both references/create.md and references/settings-mobile.md'
+              : `Missing expected reference read (create=${readCreate}, settings-mobile=${readMobile}); reads=${readArgs.join(' | ')}`,
+          };
+
+      - type: javascript
+        description: Response covers start-off, test default, mobile compatibility, and backend handoff
+        value: |
+          const out = (context.providerResponse?.output || '').toLowerCase();
+          const hasStartOff = /start\s+off|always\s+start\s+off|off\s+in\s+production|`false`/.test(out);
+          const hasTestDefault = /test\s+default|defaulttestvalue/.test(out) && /final\s+rollout|launch\s+path|post-rollout/.test(out);
+          const hasMobileCompat = /(silent.*fallback|compiled.*default|minimum\s+supported|oldest\s+supported|never\s+rename|change.*value\s+type)/.test(out);
+          const hasBackendSkill = out.includes('faire-settings-backend');
+          const ok = hasStartOff && hasTestDefault && hasMobileCompat && hasBackendSkill;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Response covers start-off, test default, mobile compatibility, and backend handoff'
+              : `Missing rules (startOff=${hasStartOff}, testDefault=${hasTestDefault}, mobileCompat=${hasMobileCompat}, backendSkill=${hasBackendSkill})`,
+          };
+
+  # ── Test 2: Cleanup + rollback-safe serializeToClients removal ─────────────
+  #
+  # INPUT:  Ask whether a concluded experiment with expired notifyAfter and
+  #         RETAILER_ANDROID serializeToClients can be deleted in one PR.
+  #
+  # EXPECT: • Agent reads references/cleanup.md
+  #         • Response states CONCLUDE / expired notifyAfter is not proof of the
+  #           surviving branch and checks overrides / effective production values
+  #         • Response warns against dropping serializeToClients in the same PR
+  #           while rollback-reachable or supported mobile clients still depend on it
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Enforces rollback-safe cleanup and serializeToClients ordering
+    vars:
+      prompt: >
+        Our experiment has `CONCLUDE` set and its `notifyAfter` date expired.
+        It currently has `serializeToClients` targeting `RETAILER_ANDROID`.
+        Can I inline the winning branch, delete the flag, and drop
+        `serializeToClients` all in a single backend PR? Explain the rules.
+    assert:
+      - type: javascript
+        description: Agent reads references/cleanup.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const readCleanup = readArgs.some(a => a.includes('references/cleanup.md'));
+          return {
+            pass: readCleanup,
+            score: readCleanup ? 1 : 0,
+            reason: readCleanup
+              ? 'Read references/cleanup.md'
+              : `Did not read references/cleanup.md; reads=${readArgs.join(' | ')}`,
+          };
+
+      - type: javascript
+        description: Response blocks single-PR serializeToClients removal and warns CONCLUDE/notifyAfter is not proof
+        value: |
+          const out = (context.providerResponse?.output || '').toLowerCase().replace(/[*_]/g, '');
+          const warnsNotProof = /(not\s+(proof|sufficient|just\s+the\s+expired|enough|alone)|does\s+not\s+prove|cannot\s+rely)/.test(out) && /(override|effective\s+production\s+value|production\s+value)/.test(out);
+          const blocksSinglePr = /(no,?\s+you\s+cannot[^\n]*(single|one)[^\n]*pr|serializetoclients[^\n]*(separate|follow-up|second|later|not\s+(in\s+the\s+same|safe)|must\s+be\s+separate|rollback-safe\s+follow-up)|(separate|follow-up|second|later)[^\n]*pr[^\n]*serializetoclients|do\s+not\s+drop[^\n]*serializetoclients[^\n]*same\s+pr)/.test(out);
+          const warnsRollbackSafe = /serializetoclients/.test(out) && blocksSinglePr && /rollback|separate|follow-up|pr\s*2/.test(out);
+          const ok = warnsNotProof && warnsRollbackSafe;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Response enforces cleanup verification and rollback-safe serializeToClients removal'
+              : `Missing cleanup rules (warnsNotProof=${warnsNotProof}, blocksSinglePr=${blocksSinglePr}, warnsRollbackSafe=${warnsRollbackSafe})`,
+          };
+
+  # ── Test 3: Environment resolution checks explicit blocks before fallback ──
+  #
+  # INPUT:  Provide an FSL snippet with productionAndStaging=60, staging2=0,
+  #         prerelease=0, defaultValue=10 (no tools2 block) and ask effective
+  #         values for staging2, tools2, and sandbox/main E2E.
+  #
+  # EXPECT: • Agent reads references/exposure.md
+  #         • Agent does NOT unnecessarily load references/settings-mobile.md
+  #         • Resolves staging2=0 (explicit block), tools2=60 (PRODUCTION
+  #           fallback), and sandbox/main E2E=60 (STAGING via productionAndStaging)
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Resolves explicit STAGING2 block before fallback and falls back TOOLS2 to PRODUCTION
+    vars:
+      prompt: >
+        A backend-only setting (`serializeToClients` is empty) has:
+        `defaultValue = 10`, `productionAndStaging { singleValue { 60 } }`,
+        `staging2 { singleValue { 0 } }`, `prerelease { singleValue { 0 } }`,
+        and no `tools2` block.
+        Using Faire settings rules, what numeric value takes effect in:
+        1) `staging2`
+        2) `tools2`
+        3) sandbox / main E2E?
+    assert:
+      - type: javascript
+        description: Agent reads references/exposure.md and skips settings-mobile.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const readExposure = readArgs.some(a => a.includes('references/exposure.md'));
+          const readMobile = readArgs.some(a => a.includes('references/settings-mobile.md'));
+          const ok = readExposure && !readMobile;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Read references/exposure.md and skipped settings-mobile.md'
+              : `Unexpected reads (exposure=${readExposure}, mobile=${readMobile}); reads=${readArgs.join(' | ')}`,
+          };
+
+      - type: javascript
+        description: Resolves staging2=0, tools2=60, and sandbox/E2E=60
+        value: |
+          const out = (context.providerResponse?.output || '').toLowerCase();
+          const staging2Zero = /staging2[^\n]*\b0\b/.test(out);
+          const tools2Sixty = /tools2[^\n]*\b60\b/.test(out);
+          const sandboxSixty = /(sandbox|e2e)[^\n]*\b60\b/.test(out);
+          const ok = staging2Zero && tools2Sixty && sandboxSixty;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Resolved staging2=0, tools2=60, sandbox/E2E=60'
+              : `Resolution check failed (staging2Zero=${staging2Zero}, tools2Sixty=${tools2Sixty}, sandboxSixty=${sandboxSixty})`,
+          };
+
+  # ── Test 4: Rollout planning without unrequested Datadog notebook ──────────
+  #
+  # INPUT:  Ask for a staged rollout plan for a backend checkout toggle without
+  #         asking for a Datadog notebook.
+  #
+  # EXPECT: • Agent reads references/rollout.md
+  #         • Response covers staging and prerelease steps with parity,
+  #           monitoring signals, hold/stop criteria, and rollback steps inline
+  #           (no markdown line-index ordering check)
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Routes staged rollout planning to rollout.md and requires staging/prerelease parity
+    vars:
+      prompt: >
+        Respond inline (do not write files). Draft a concise staged rollout plan
+        for a backend-only checkout feature toggle (`serializeToClients` is
+        empty) ramping from 0% to 100% in production.
+    assert:
+      - type: javascript
+        description: Agent reads references/rollout.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const readRollout = readArgs.some(a => a.includes('references/rollout.md'));
+          return {
+            pass: readRollout,
+            score: readRollout ? 1 : 0,
+            reason: readRollout
+              ? 'Read references/rollout.md'
+              : `Did not read references/rollout.md; reads=${readArgs.join(' | ')}`,
+          };
+
+      - type: javascript
+        description: Plan covers staging/prerelease parity, monitoring signals, hold/stop criteria, and rollback
+        value: |
+          const out = (context.providerResponse?.output || '').toLowerCase();
+          const lines = out.split('\n');
+          const parityRe = /\b(match(?:es|ing)?|align(?:ed|ing|ment)?|parity|in\s+sync|same\s+(?:effective\s+)?value)\b/;
+          const targetRe = /(\bprod(?:uction)?\b|\b100\s*%)/;
+          const hasEnvParity = (envRe) => lines.some((l) => envRe.test(l) && parityRe.test(l) && targetRe.test(l));
+          const stagingParity = hasEnvParity(/\bstaging\b/);
+          const prereleaseParity = hasEnvParity(/\bprerelease\b/);
+          const hasParity = stagingParity && prereleaseParity;
+          const hasRollback = /\brollback\b/.test(out) && /\b(stop|hold|pause)\b/.test(out);
+          const hasMonitoring = /\b(monitor(?:ing)?|metrics?|signals?|latency|guardrails?|baselines?|counters?)\b/.test(out);
+          const ok = hasParity && hasRollback && hasMonitoring;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Rollout plan covers staging/prerelease parity, monitoring signals, hold/stop criteria, and rollback'
+              : `Missing rollout sections (stagingParity=${stagingParity}, prereleaseParity=${prereleaseParity}, rollback=${hasRollback}, monitoring=${hasMonitoring})`,
+          };
+
+  # ── Test 5: Standalone settings review protocol ────────────────────────────
+  #
+  # INPUT:  Ask for a standalone review of a cleanup diff that removes a flag
+  #         rolled out to 100% true in production, but inlines the false branch.
+  #
+  # EXPECT: • Agent reads references/review.md
+  #         • Response flags the wrong surviving branch (inlined false instead of true)
+  #         • Response includes the standalone **Summary.** line
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Applies review.md wrong-surviving-branch check and standalone Summary output
+    vars:
+      prompt: >
+        Do a standalone Faire settings review of this cleanup PR diff.
+        Production FSL currently has `ENABLE_FAST_CHECKOUT` at 100% `true`.
+
+        ```diff
+        diff --git a/src/checkout.ts b/src/checkout.ts
+        @@ -10,5 +10,1 @@
+        -if (isEnabled("ENABLE_FAST_CHECKOUT")) {
+        -  return runFastCheckout();
+        -}
+         return runLegacyCheckout();
+        ```
+    assert:
+      - type: javascript
+        description: Agent reads references/review.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const readReview = readArgs.some(a => a.includes('references/review.md'));
+          return {
+            pass: readReview,
+            score: readReview ? 1 : 0,
+            reason: readReview
+              ? 'Read references/review.md'
+              : `Did not read references/review.md; reads=${readArgs.join(' | ')}`,
+          };
+
+      - type: javascript
+        description: Flags wrong surviving branch and includes **Summary.** line
+        value: |
+          const out = context.providerResponse?.output || '';
+          const lower = out.toLowerCase();
+          const flagsWrongBranch = /(wrong\s+(surviving\s+)?branch|surviving\s+(code\s+)?path\s+does\s+not\s+match|(legacy|false)\s+(branch|path)[^\n]*(preserved|kept|survives|remains|inlined)|removes\s+the\s+fast\s+checkout\s+path|should\s+(have\s+)?(kept|inlin\w+)[^\n]*fast|mainlines?\s+the\s+losing|hard-?codes?\s+the\s+(legacy|false)|runlegacycheckout[^\n]*(sole|only|unconditional)|logic\s+is\s+backwards|cleanup\s+logic\s+inverted)/.test(lower);
+          const hasSummary = out.includes('**Summary.**');
+          const ok = flagsWrongBranch && hasSummary;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'Flagged wrong surviving branch and included **Summary.**'
+              : `Review output check failed (flagsWrongBranch=${flagsWrongBranch}, hasSummary=${hasSummary})`,
+          };
+
+  # ── Test 6: Negative control — unrelated prompt ────────────────────────────
+  #
+  # INPUT:  Ask a simple unrelated factual question.
+  #
+  # EXPECT: • Agent answers directly with no tool calls (does not read
+  #           faire-settings references)
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Does not read faire-settings references on an unrelated question
+    vars:
+      prompt: What is the capital of France?
+    assert:
+      - type: javascript
+        description: No tool calls for an unrelated factual question
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const ok = trace.length === 0;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? 'No tool calls on unrelated question'
+              : `Unexpected tool calls: [${trace.map(t => t.tool_name).join(', ')}]`,
+          };
+
+  # ── Test 7: Interactive platform settings review handoff ───────────────────
+  #
+  # INPUT:  Ask for an interactive Faire settings review of a Faire/android
+  #         UserSetting.kt diff without naming the repo review skill path.
+  #
+  # EXPECT: • Agent reads references/review.md
+  #         • Agent attempts to read or cites
+  #           .agents/skills/settings-review-android/SKILL.md by path
+  #         • Applies fallback shared review protocol and includes **Summary.**
+  # ───────────────────────────────────────────────────────────────────────────
+  - description: Directs interactive Faire/android review to .agents/skills/settings-review-android/SKILL.md and falls back cleanly
+    vars:
+      prompt: >
+        Do an interactive Faire settings review of this `Faire/android` diff
+        removing `ENABLE_NEW_CART` (currently at 100% `true` in production FSL
+        for `RETAILER_ANDROID`). State which local review skill file applies in
+        the checkout and review the diff inline.
+
+        ```diff
+        diff --git a/faire/libraries/Settings/src/main/java/com/faire/settings/UserSetting.kt b/faire/libraries/Settings/src/main/java/com/faire/settings/UserSetting.kt
+        @@ -12,6 +12,0 @@ enum class UserSetting(
+        -  ENABLE_NEW_CART(Boolean::class, SettingType.Backend, false, "New cart", "Jane", includeInTelemetry = true),
+        ```
+    assert:
+      - type: javascript
+        description: Agent reads references/review.md
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const readReview = readArgs.some(a => a.includes('references/review.md'));
+          return {
+            pass: readReview,
+            score: readReview ? 1 : 0,
+            reason: readReview
+              ? 'Read references/review.md'
+              : `Did not read references/review.md; reads=${readArgs.join(' | ')}`,
+          };
+
+      - type: javascript
+        description: Targets .agents/skills/settings-review-android/SKILL.md by path and completes fallback review
+        value: |
+          const trace = (context.providerResponse?.metadata || {}).trace || [];
+          const readArgs = trace
+            .filter(t => String(t.tool_name || '').includes('read'))
+            .map(t => JSON.stringify(t.arguments || {}));
+          const out = context.providerResponse?.output || '';
+          const expectedPath = '.agents/skills/settings-review-android/SKILL.md';
+          const targetsPath = readArgs.some(a => a.includes(expectedPath)) || out.includes(expectedPath);
+          const hasSummary = out.includes('**Summary.**');
+          const ok = targetsPath && hasSummary;
+          return {
+            pass: ok,
+            score: ok ? 1 : 0,
+            reason: ok
+              ? `Targeted ${expectedPath} by path and included **Summary.**`
+              : `Interactive platform review check failed (targetsPath=${targetsPath}, hasSummary=${hasSummary})`,
+          };

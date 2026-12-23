@@ -1,0 +1,591 @@
+# Skill Validation Framework
+#
+# Runs a pipeline of validators against Agent Skills to ensure quality.
+# Inspired by Spotify's verification loop approach for background coding agents.
+# https://engineering.atspotify.com/2025/12/feedback-loops-background-coding-agents-part-3
+#
+# Specification: https://agentskills.io/specification
+# Library: https://pypi.org/project/skills-ref/
+
+name: Validate Skills
+
+permissions:
+  contents: read
+
+on:
+  # Manual trigger
+  workflow_dispatch:
+
+  # Allows other repos (android, backend, frontend) to call this workflow
+  # to validate their own skills using shared-eng's tooling.
+  workflow_call:
+    inputs:
+      verifiers:
+        description: Comma-separated list of blocking verifiers to run
+        type: string
+        default: schema,lint
+      bypass_label:
+        description: PR label name that skips skill validation. Defaults to 'skip-skills-validation'.
+        type: string
+        default: skip-skills-validation
+      sparse_checkout:
+        description: >-
+          Paths to sparse-checkout when checking out the calling repo.
+          Reduces checkout time for large repos. Leave empty to check out
+          the full repo. Defaults to '.agents/' since all calling repos
+          keep skills there.
+        type: string
+        default: .agents/
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+      FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN:
+        description: Org token for cross-repo checkout
+        required: false
+      SNOWFLAKE_USER:
+        description: Read-only Snowflake user for skill catalogue validation
+        required: false
+      SNOWFLAKE_KEY_CONTENT:
+        description: Private key content for the read-only Snowflake user
+        required: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-skills:
+    name: Validate Agent Skills
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # Gate 2: classify what changed so downstream steps only do the work they need to.
+      # Outputs three independent boolean signals:
+      #   skills_changed    — a skill file changed; triggers verifiers and promptfoo discovery
+      #   framework_changed — validation tooling changed; triggers a full promptfoo re-run across all skills
+      #   workspace_changed — an eval workspace dir was committed; triggers a PR failure check
+      # Gate 1 fires for both skill and tooling changes, so Gate 2 is needed to tell steps which one occurred.
+      - name: Detect file changes
+        id: detect-changes
+        env:
+          GH_TOKEN: ${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}
+        run: |
+          # If the PR has the bypass label, skip skill validation entirely.
+          # The workspace artifact check still runs — that can't be bypassed.
+          LABEL="${{ inputs.bypass_label || 'skip-skills-validation' }}"
+          LABELS='${{ toJSON(github.event.pull_request.labels.*.name) }}'
+          if echo "$LABELS" | jq -e --arg l "$LABEL" '. != null and (index($l) != null)' > /dev/null 2>&1; then
+            echo "skills_changed=false" >> "$GITHUB_OUTPUT"
+            echo "framework_changed=false" >> "$GITHUB_OUTPUT"
+            echo "workspace_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Bypass label '$LABEL' detected — skipping skill validation (workspace check still runs)."
+            exit 0
+          fi
+
+          # Extract the PR number to fetch changed files from the GitHub API.
+          # For a direct pull_request trigger the number is in the event payload.
+          # For workflow_call triggered by a PR, the event payload is unavailable
+          # but the PR number can be extracted from the git ref.
+          PR_NUMBER=""
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            PR_NUMBER="${{ github.event.pull_request.number }}"
+          elif [[ "${{ github.ref }}" =~ ^refs/pull/([0-9]+)/merge$ ]]; then
+            PR_NUMBER="${BASH_REMATCH[1]}"
+          fi
+
+          # If there's no PR number (push to main, manual dispatch) run everything.
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "skills_changed=true" >> "$GITHUB_OUTPUT"
+            echo "framework_changed=true" >> "$GITHUB_OUTPUT"
+            echo "workspace_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR context — running all checks."
+            exit 0
+          fi
+
+          # Fetch the full list of files changed in the PR via the GitHub API.
+          # Fall back to running everything if the API call fails.
+          CHANGED=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" \
+            --paginate --jq '.[].filename' 2>/dev/null) || CHANGED=""
+
+          if [[ -z "$CHANGED" ]]; then
+            echo "skills_changed=true" >> "$GITHUB_OUTPUT"
+            echo "framework_changed=true" >> "$GITHUB_OUTPUT"
+            echo "workspace_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Could not determine changed files — running all checks."
+            exit 0
+          fi
+
+          # skills_changed: any file under a skills/ directory changed.
+          # Controls: Run verifiers, Discover skill test configs.
+          if echo "$CHANGED" | grep -qE '(^|/)skills/'; then
+            echo "skills_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skills_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # framework_changed: validation tooling changed (verifiers, promptfoo provider, this workflow).
+          # Controls: Discover skill test configs runs in "run all" mode instead of incremental,
+          # because tooling changes can affect every skill's results.
+          if echo "$CHANGED" | grep -qE '^skill-testing/|^verifier_common/|^\.github/actions/run-promptfoo/|^\.github/workflows/validate-skills\.yml$'; then
+            echo "framework_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "framework_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # workspace_changed: an eval workspace directory was committed (e.g. faire-skill-creator-workspace/).
+          # These are temporary directories created as siblings to skill folders during skill development.
+          # They must not be merged — a separate step will fail the PR if they are present.
+          if echo "$CHANGED" | grep -qE '(^|/)[^/]+-workspace/'; then
+            echo "workspace_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "workspace_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: >-
+          steps.detect-changes.outputs.skills_changed != 'false' ||
+          steps.detect-changes.outputs.framework_changed != 'false' ||
+          steps.detect-changes.outputs.workspace_changed != 'false'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: ${{ inputs.sparse_checkout || '' }}
+
+      - name: Check for committed eval workspace artifacts
+        if: steps.detect-changes.outputs.workspace_changed != 'false'
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE_REF="origin/${{ github.event.pull_request.base.ref }}"
+          else
+            BASE_REF="${{ github.event.before }}"
+          fi
+
+          WORKSPACE_FILES=$(git diff --name-only --diff-filter=A "${BASE_REF}" HEAD \
+            | grep -E '(^|/)[^/]+-workspace/' || true)
+
+          if [[ -n "${WORKSPACE_FILES}" ]]; then
+            echo "::error::Eval workspace artifacts must not be committed."
+            echo ""
+            echo "The following files appear to be inside a skill eval workspace directory:"
+            echo "${WORKSPACE_FILES}"
+            echo ""
+            echo "These are temporary files produced during skill development."
+            echo "Delete the workspace directory before merging:"
+            echo "  rm -rf <skill-name>-workspace/"
+            echo ""
+            echo "The skip-skills-validation label does not bypass this check."
+            exit 1
+          fi
+
+          echo "No eval workspace artifacts found."
+
+      # Get the list of changed SKILL.md files as JSON — used only to feed the
+      # verifier step. Promptfoo discovery uses git diff directly instead.
+      - name: Get changed SKILL.md paths
+        if: steps.detect-changes.outputs.skills_changed != 'false'
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          list-files: json
+          token: ${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}
+          filters: |
+            skills:
+              - '**/SKILL.md'
+
+      # When called from another repo, check out the shared-eng tooling so
+      # verify.py and the promptfoo provider are available on the runner.
+      - name: Checkout shared-eng
+        if: >-
+          (steps.detect-changes.outputs.skills_changed != 'false' ||
+           steps.detect-changes.outputs.framework_changed != 'false') &&
+          github.repository != 'Faire/shared-eng'
+        uses: actions/checkout@v4
+        with:
+          repository: Faire/shared-eng
+          path: .shared-eng
+          sparse-checkout: |
+            skill-testing
+            verifier_common
+            .github/actions/run-promptfoo
+            plugins/default-eng/skills/faire-skill-creator/SKILL.md
+            plugins/default-eng/skills/skill-test-authoring/SKILL.md
+            plugins/default-eng/skills/skill-test-authoring/references
+          token: ${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}
+
+      # Build the list of skill directories to pass to verify.py.
+      # Excludes SKILL.md files inside test fixtures and examples — those are
+      # test inputs for the skill-test-authoring skill, not real skills to validate.
+      - name: Get changed skill directories
+        if: steps.detect-changes.outputs.skills_changed != 'false'
+        id: changed
+        run: |
+          if [ "${{ steps.filter.outputs.skills }}" == "true" ]; then
+            SKILLS_LIST=$(echo '${{ steps.filter.outputs.skills_files }}' | \
+              jq -r '.[]' | \
+              grep -v -E '^skill-testing/tests/|/examples/|/tests/.*/fixtures/' | \
+              xargs -I{} dirname {} | \
+              sort -u | \
+              while read -r dir; do [ -f "$dir/SKILL.md" ] && echo "$dir"; done | \
+              tr '\n' ' ' | xargs)
+          else
+            SKILLS_LIST=""
+          fi
+          echo "skills=$SKILLS_LIST" >> $GITHUB_OUTPUT
+          echo "Skills to validate: $SKILLS_LIST"
+
+      # skill-testing/ may come from the checked-out shared-eng (other repos)
+      # or from the repo itself (shared-eng). Resolve the correct path here.
+      - name: Determine skill-testing directory
+        if: steps.detect-changes.outputs.skills_changed != 'false'
+        id: testing-dir
+        run: |
+          if [ -d ".shared-eng/skill-testing" ]; then
+            echo "path=.shared-eng/skill-testing" >> $GITHUB_OUTPUT
+          else
+            echo "path=skill-testing" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Setup uv
+        if: >-
+          steps.detect-changes.outputs.skills_changed != 'false' ||
+          steps.detect-changes.outputs.framework_changed != 'false'
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: false
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.12"
+
+      - name: Install verifier dependencies
+        if: steps.detect-changes.outputs.skills_changed != 'false' && steps.changed.outputs.skills != ''
+        working-directory: ${{ steps.testing-dir.outputs.path }}
+        run: uv sync
+
+      - name: Run verifiers
+        if: steps.detect-changes.outputs.skills_changed != 'false' && steps.changed.outputs.skills != ''
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -e
+          TESTING_DIR="${{ steps.testing-dir.outputs.path }}"
+          REPO_ROOT="$(pwd)"
+          VERIFIERS="${{ inputs.verifiers || 'schema,lint' }}"
+          overall_failed=false
+
+          for skill in ${{ steps.changed.outputs.skills }}; do
+            echo ""
+            echo "──────────────────────────────────────────────────────────────"
+            echo "Skill: ${skill}"
+            echo "──────────────────────────────────────────────────────────────"
+
+            if ! uv run --directory "$TESTING_DIR" python verify.py \
+              "${REPO_ROOT}/${skill}" \
+              --verifiers "$VERIFIERS"; then
+              overall_failed=true
+            fi
+          done
+
+          echo ""
+          if [[ "${overall_failed}" == "true" ]]; then
+            exit 1
+          fi
+
+      # Only added or renamed skills can claim a catalogued name, so content-only
+      # SKILL.md edits never reach Snowflake. Both cases show up as an added
+      # `name:` line in the diff; when no base commit is available every changed
+      # skill is checked.
+      - name: Check skill names are unique
+        if: steps.detect-changes.outputs.skills_changed != 'false' && steps.changed.outputs.skills != ''
+        env:
+          SNOWFLAKE_ACCOUNT: faire.us-east-1
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER || secrets.SERV_PR_BOT_SNOWFLAKE_USERNAME }} # Passed in value or shared-eng's secret
+          SNOWFLAKE_KEY_CONTENT: ${{ secrets.SNOWFLAKE_KEY_CONTENT || secrets.SERV_PR_BOT_SNOWFLAKE_KEY_CONTENT }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ -z "$SNOWFLAKE_USER" || -z "$SNOWFLAKE_KEY_CONTENT" ]]; then
+            echo "Snowflake secrets not configured — skipping skill name uniqueness check."
+            exit 0
+          fi
+
+          TESTING_DIR="${{ steps.testing-dir.outputs.path }}"
+          REPO_ROOT="$(pwd)"
+          SKILL_PATHS=()
+
+          COMPARE_BASE=""
+          COMPARE_HEAD="HEAD"
+          if [[ -n "$BASE_SHA" ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            COMPARE_BASE="$BASE_SHA"
+            if [[ -n "$HEAD_SHA" ]] && git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+              COMPARE_HEAD="$HEAD_SHA"
+            fi
+          else
+            echo "No base commit available — checking every changed skill."
+          fi
+
+          for skill in ${{ steps.changed.outputs.skills }}; do
+            if [[ -n "$COMPARE_BASE" ]] && ! git diff -U0 "$COMPARE_BASE" "$COMPARE_HEAD" \
+              -- "${skill}/SKILL.md" | grep -qE '^\+name:'; then
+              echo "Skipping ${skill} — frontmatter name unchanged."
+              continue
+            fi
+            SKILL_PATHS+=("${REPO_ROOT}/${skill}")
+          done
+
+          if [[ ${#SKILL_PATHS[@]} -eq 0 ]]; then
+            echo "No skills were added or renamed — skipping skill name uniqueness check."
+            exit 0
+          fi
+
+          uv run --directory "$TESTING_DIR" python \
+            "${REPO_ROOT}/${TESTING_DIR}/check_skill_name_uniqueness.py" \
+            "${SKILL_PATHS[@]}"
+
+      # Gate 3: determine which promptfoo configs to run.
+      # Outputs a JSON array of config paths consumed by the Run promptfoo evals step.
+      # Two modes:
+      #   Run all  — when tooling changed or context is non-PR (push to main, manual dispatch).
+      #              Runs every tracked promptfoo config in the repo.
+      #   Incremental — for normal PRs. Only runs configs belonging to skills that were touched.
+      - name: Discover skill test configs
+        if: >-
+          steps.detect-changes.outputs.skills_changed != 'false' ||
+          steps.detect-changes.outputs.framework_changed != 'false'
+        id: discover
+        env:
+          INPUT_FRAMEWORK_CHANGED: ${{ steps.detect-changes.outputs.framework_changed }}
+          INPUT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INPUT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE:-.}"
+
+          # Use run-all mode when tooling changed, on non-PR events, or when
+          # SHAs are unavailable (e.g. first commit on a branch).
+          should_run_all=false
+          if [[ "${INPUT_FRAMEWORK_CHANGED}" == "true" || "${{ github.event_name }}" != "pull_request" ]]; then
+            should_run_all=true
+          elif [[ -z "${INPUT_BASE_SHA}" || -z "${INPUT_HEAD_SHA}" \
+                  || "${INPUT_BASE_SHA}" == "0000000000000000000000000000000000000000" ]]; then
+            should_run_all=true
+          fi
+
+          if [[ "${should_run_all}" == "true" ]]; then
+            # When the framework itself changes, run only example configs as a smoke
+            # test. Examples are purpose-built runnable demonstrations that cover the
+            # range of framework patterns without growing unboundedly with skill count.
+            configs=$(git ls-files \
+              | grep -E '(^|/)promptfoo[^/]*\.ya?ml$' \
+              | { grep '/examples/' || true; } \
+              | sort -u \
+              | jq -R -s -c 'split("\n") | map(select(length > 0)) | map({"config_path": .})')
+          else
+            base=$(git merge-base "origin/${{ github.event.pull_request.base.ref }}" "${INPUT_HEAD_SHA}")
+
+            # Build the list of skill roots affected by this PR.
+            # A skill root is the directory containing a SKILL.md file.
+            # Precompute all skill roots once from tracked SKILL.md files so changed
+            # files under skills/ can be matched to the correct root.
+            skill_roots=$(git ls-files | grep 'SKILL\.md$' | sed 's|/SKILL\.md$||' | sort -u)
+
+            changed_roots=$(git diff --name-only "${base}" "${INPUT_HEAD_SHA}" \
+              | while IFS= read -r f; do
+                  case "$f" in
+                    # SKILL.md change: its directory is the skill root directly.
+                    */SKILL.md)
+                      echo "$(dirname "$f")"
+                      ;;
+                    # Any other file under a skills/ directory: find which tracked
+                    # skill root contains it by prefix matching against all skill roots.
+                    */skills/*)
+                      echo "$skill_roots" | while IFS= read -r root; do
+                        if [[ "$f" == "$root/"* ]]; then echo "$root"; break; fi
+                      done
+                      ;;
+                    # Files outside skills directories don't belong to any skill — skip.
+                  esac
+                done \
+              | sort -u)
+
+            if [[ -z "$changed_roots" ]]; then
+              configs='[]'
+            else
+              # Find all promptfoo configs that belong to a changed skill root.
+              configs=$(git ls-files \
+                | grep -E '(^|/)promptfoo[^/]*\.ya?ml$' \
+                | while IFS= read -r config; do
+                    while IFS= read -r root; do
+                      if [[ "$config" == "$root/"* ]]; then echo "$config"; break; fi
+                    done <<< "$changed_roots"
+                  done \
+                | sort -u \
+                | jq -R -s -c 'split("\n") | map(select(length > 0)) | map({"config_path": .})')
+            fi
+          fi
+
+          echo "configs=${configs:-[]}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=discover-promptfoo-configs::Selected $(echo "${configs:-[]}" | jq length) config(s)."
+
+      # Build a Python virtualenv with the faire-promptfoo-provider installed.
+      # The provider is the Python bridge between promptfoo and the skill under test.
+      # Resolves the provider from shared-eng directly (same repo) or from the
+      # checked-out .shared-eng path (when called from another repo).
+      - name: Setup promptfoo Python environment
+        if: steps.discover.outputs.configs != '[]' && steps.discover.outputs.configs != ''
+        id: python-env
+        run: |
+          if [ -d "${GITHUB_WORKSPACE}/skill-testing/faire-promptfoo-provider" ]; then
+            SHARED_ENG_DIR="${GITHUB_WORKSPACE}"
+          elif [ -d "${GITHUB_WORKSPACE}/.shared-eng/skill-testing/faire-promptfoo-provider" ]; then
+            SHARED_ENG_DIR="${GITHUB_WORKSPACE}/.shared-eng"
+          else
+            echo "::error::faire-promptfoo-provider not found."
+            exit 1
+          fi
+
+          ENV_DIR="${RUNNER_TEMP}/faire-promptfoo-env"
+          mkdir -p "${ENV_DIR}"
+          PROVIDER_SOURCE="path = \"${SHARED_ENG_DIR}/skill-testing/faire-promptfoo-provider\", editable = true"
+          sed "s|__PROVIDER_SOURCE__|${PROVIDER_SOURCE}|" \
+            "${SHARED_ENG_DIR}/skill-testing/pyproject-template.toml.tmpl" > "${ENV_DIR}/pyproject.toml"
+
+          git config --global \
+            url."https://x-access-token:${{ secrets.FAIRE_GITHUB_ACTIONS_GITHUB_TOKEN || github.token }}@github.com/".insteadOf \
+            "https://github.com/"
+
+          cd "${ENV_DIR}" && uv sync
+
+          echo "python_bin=$(cd "${ENV_DIR}" && uv run which python)" >> "$GITHUB_OUTPUT"
+          echo "shim_path=${SHARED_ENG_DIR}/skill-testing/provider-shim.py" >> "$GITHUB_OUTPUT"
+          echo "shared_eng_dir=${SHARED_ENG_DIR}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        if: steps.discover.outputs.configs != '[]' && steps.discover.outputs.configs != ''
+        uses: actions/setup-node@v6.3.0
+        with:
+          node-version: "20"
+
+      - name: Cache npm packages
+        if: steps.discover.outputs.configs != '[]' && steps.discover.outputs.configs != ''
+        uses: actions/cache@v5.0.3
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-promptfoo-${{ hashFiles('skill-testing/.promptfoo-version', '.shared-eng/skill-testing/.promptfoo-version') }}
+          restore-keys: ${{ runner.os }}-npm-promptfoo-
+
+      - name: Cache promptfoo responses
+        if: steps.discover.outputs.configs != '[]' && steps.discover.outputs.configs != ''
+        uses: actions/cache@v5.0.3
+        with:
+          path: ~/.promptfoo/cache
+          key: ${{ runner.os }}-promptfoo-cache-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-promptfoo-cache-
+
+      - name: Run promptfoo evals
+        if: steps.discover.outputs.configs != '[]' && steps.discover.outputs.configs != ''
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PROMPTFOO_PYTHON: ${{ steps.python-env.outputs.python_bin }}
+        run: |
+          set -e
+          SHIM_PATH="${{ steps.python-env.outputs.shim_path }}"
+          SHARED_ENG_DIR="${{ steps.python-env.outputs.shared_eng_dir }}"
+
+          PROMPTFOO_VERSION="0.126.0"
+          VERSION_FILE="${SHARED_ENG_DIR}/skill-testing/.promptfoo-version"
+          if [ -f "${VERSION_FILE}" ]; then
+            PROMPTFOO_VERSION="$(cat "${VERSION_FILE}" | tr -d '[:space:]')"
+          fi
+
+          # Skip the LLM response cache when tooling changed to ensure fresh results.
+          NO_CACHE_FLAG=""
+          if [[ "${{ steps.detect-changes.outputs.framework_changed }}" == "true" ]]; then
+            NO_CACHE_FLAG="--no-cache"
+          fi
+
+          failed_configs=()
+
+          while IFS= read -r config_path; do
+            [[ -z "$config_path" ]] && continue
+            config_dir="$(dirname "$config_path")"
+            config_file="$(basename "$config_path")"
+
+            # Rewrite the python: provider path in the config to point at a temp copy
+            # of the shim. This ensures the correct virtualenv is used regardless of
+            # the relative path specified in the config file.
+            PROVIDER_PY="$(mktemp /tmp/promptfoo-provider-XXXXXX.py)"
+            cp "${SHIM_PATH}" "${PROVIDER_PY}"
+
+            tmp_config="${config_dir}/${config_file%.yaml}.tmp.yaml"
+            sed -E "s|python:[^[:space:]#'\"]+|python:${PROVIDER_PY}|g" \
+              "${config_path}" > "${tmp_config}"
+
+            echo "::group::promptfoo eval: ${config_path}"
+            if (cd "${config_dir}" && npx --yes "promptfoo@${PROMPTFOO_VERSION}" eval \
+              ${NO_CACHE_FLAG} --config "$(basename "${tmp_config}")"); then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              failed_configs+=("${config_path}")
+            fi
+
+            rm -f "${tmp_config}" "${PROVIDER_PY}"
+          done < <(echo '${{ steps.discover.outputs.configs }}' | jq -r '.[].config_path')
+
+          if [[ ${#failed_configs[@]} -gt 0 ]]; then
+            {
+              echo "## ❌ Skill promptfoo evals failed"
+              echo ""
+              echo "The following skill test configs had one or more failing test cases:"
+              echo ""
+              for cfg in "${failed_configs[@]}"; do
+                skill_name=$(basename "$(dirname "$cfg")")
+                echo "- \`${cfg}\` (skill: **${skill_name}**)"
+              done
+              echo ""
+              echo "---"
+              echo ""
+              echo "### What is this check?"
+              echo ""
+              echo "This check runs automated AI quality tests (promptfoo evals) against Agent Skills"
+              echo "to verify they behave correctly. The tests invoke an LLM to evaluate responses and"
+              echo "can occasionally be non-deterministic."
+              echo ""
+              echo "### What should I do?"
+              echo ""
+              echo "**If you changed skill content** (SKILL.md, test configs, or skill references):"
+              echo "Expand the collapsed **\"Run promptfoo evals\"** group in the step log above to see"
+              echo "which test cases failed and why."
+              echo ""
+              echo "**If you did not change skill content** (e.g. you only removed a reference to a"
+              echo "skill from other code, or made an unrelated change):"
+              echo "This is likely a flaky LLM test with no relation to your PR. Add the"
+              echo "\`skip-skills-validation\` label to your PR to bypass this check."
+              echo ""
+              echo "### Reproduce locally"
+              echo ""
+              echo "\`\`\`bash"
+              echo "cd skill-testing"
+              echo "uv sync"
+              echo "# Run the failing config directly:"
+              for cfg in "${failed_configs[@]}"; do
+                echo "npx promptfoo eval --config ${cfg}"
+              done
+              echo "\`\`\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            for cfg in "${failed_configs[@]}"; do
+              skill_name=$(basename "$(dirname "$cfg")")
+              echo "::error file=${cfg},title=Skill test failed (${skill_name})::promptfoo eval failed for \`${cfg}\`. Expand the 'Run promptfoo evals' step log to see which test cases failed. If you did not change this skill's content, this is likely a flaky test — add the 'skip-skills-validation' label to your PR to bypass."
+            done
+
+            exit 1
+          fi
+
+      - name: Nothing to validate
+        if: >-
+          steps.changed.outputs.skills == '' &&
+          (steps.discover.outputs.configs == '[]' || steps.discover.outputs.configs == '')
+        run: echo "No skills or eval configs to validate"

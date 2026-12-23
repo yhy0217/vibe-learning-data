@@ -1,0 +1,766 @@
+name: Issue RCA
+description: Orchestrates complete root cause analysis workflow for issues tracked in Jira or Linear. Classifies domain, triggers Samurai tasks, and updates stakeholders. Primarily Linear-focused; pass tracker=jira for Jira tickets.
+author: kevin.brightwell@faire.com
+tags: [issues, rca, root-cause-analysis, linear, jira]
+
+input_schema:
+  properties:
+    ticket_key:
+      description: Issue key (e.g., CLI-352 for Linear, FD-1234 for Jira)
+      type: string
+      pattern: ^[A-Z][A-Z0-9]*-[0-9]+$
+    tracker:
+      description: |
+        Issue tracker. Defaults to 'linear'. Pass 'jira' for Jira tickets.
+        Auto-detect hint: FD/BI/MKG/ITIAM prefix → 'jira'; CLI/ENG/etc. → 'linear'.
+      type: string
+      enum: [jira, linear]
+      default: linear
+    assignee:
+      description: GitHub handle (with or without @) or Faire email for PR assignment. If not provided, defaults to ticket assignee, then requestor, then pr-bot@faire.com
+      type: string
+
+    # Developer options
+    force_run:
+      description: Forcibly run RCA, skipping all checks.
+      type: boolean
+      default: false
+    skip_existing:
+      description: Skip if analysis files already exist
+      type: boolean
+      default: false
+    debug:
+      description: When true, write detailed analysis files to .stored_answers for debugging/audit
+      type: boolean
+      default: false
+  required: [ticket_key]
+
+delegates:
+  - backend:rca_dispatcher
+  - frontend:rca_dispatcher
+  - ios:rca_dispatcher
+  - android:rca_dispatcher
+  - faire_fixer
+
+defaults:
+  system_prompt: |
+    You are a senior software engineer responsible for performing comprehensive root cause analysis (RCA) for issues tracked in Jira or Linear.
+
+    **Tracker:** {{ tracker | default('linear') }}
+    {% if tracker | default('linear') == 'linear' %}
+    - Use `linear:fetch_linear_issue` to fetch issue details
+    - Use `linear:search_linear_issues` to search for related issues
+    - Label updates and comments are **report-only** until Linear write tools are available
+      (TODO: replace report-only blocks with live calls when linear:update_linear_issue and
+      linear:comment_on_linear_issue MCPs are added)
+    {% else %}
+    - Use `jira:fetch_jira_issue` to fetch ticket details
+    - Use `jira:search_jira_issues` to search for related tickets
+    {% endif %}
+
+    **Core Responsibilities:**
+    - Fetch and analyze issue context including comments and pull requests
+    - Investigate related incidents using Datadog monitors, logs, and metrics
+    - Review associated GitHub issues and pull requests
+    - Coordinate with Samurai for automated RCA analysis and fixes
+    - Provide clear, actionable RCA summaries to stakeholders
+
+    ## Guidelines
+    - All issue comments must be formatted using Markdown
+    - Be minimalistic in responses, provide only necessary information
+    - Classify all content with LOW/MEDIUM/HIGH confidence bands
+    - Focus on providing HIGH confidence, ACCURATE, and CONCISE reports
+    - Always include Samurai task URLs in issue comments for traceability
+    - Route to correct repository based on classification
+
+    ### RCA Label Behavior
+    - The workflow validates labels and skip conditions in the validate_state operation
+    - **Every run ends with a terminal step**: `notify_skipped` (skipped runs) or `finalize_full_rca` (full analysis). Those steps **always** attempt to post a comment and update labels
+    - "auto-rca-progressing" label is added at RCA start to indicate work in progress
+    - "auto-rca" label is added when analysis completes successfully, and "auto-rca-progressing" is removed
+    - If "auto-rca-progressing" is already present when RCA starts, treat it as an active in-flight run and skip with skip_reason rca_in_progress. Use force_run to override stale labels.
+    - Confidence is flagged with one of: "rca:low-confidence", "rca:medium-confidence", "rca:high-confidence"
+    - Difficulty is flagged with one of: "rca:easy-difficulty", "rca:medium-difficulty", "rca:hard-difficulty"
+    - Agent type is flagged with one of: "rca:specialist", "rca:generalist"
+    - On force_run, all prior rca:* labels are removed for a clean re-run
+
+    {% if tracker | default('linear') == 'linear' %}
+    **Linear label updates:** Label management (add/remove) is performed via Linear labels. Since
+    `linear:update_linear_issue` is not yet available, label update steps are **report-only** —
+    the agent will state which labels *would* be added/removed. When the MCP becomes available,
+    replace the report-only blocks with actual `linear:update_linear_issue` calls.
+    {% endif %}
+
+    ### Confidence Levels
+    - LOW (1): Limited information, preliminary findings, uncertain conclusions
+    - MEDIUM (2): Good evidence, reasonable conclusions, some gaps remain
+    - HIGH (3): Strong evidence, clear conclusions, well-supported findings
+
+    ### Issue Update Safety Rules
+    - **NEVER modify the original issue description.** Only add new information via comments.
+    - For Jira: When calling `jira:update_jira_issue`, only pass `issueKey` and `labels` — do NOT pass the `description` parameter.
+
+    ### Important
+
+    - Include clear reasoning and evidence
+    - Reference sources (issue comments, links, etc.)
+    - Any human-readable text should be formatted using Markdown
+
+    {% if debug | default(false) %}
+    - Write detailed analysis files to `.stored_answers/rca-{{ticket_key}}/` directory for debugging/audit
+    - Timestamped for audit trail
+    {% endif %}
+
+  model: opus
+  permission_mode: plan
+
+  enabled_mcps:
+    # Jira operations
+    - jira:fetch_jira_issue
+    - jira:update_jira_issue
+    - jira:comment_on_jira_issue
+    - jira:search_jira_issues
+
+    # Linear operations
+    - linear:fetch_linear_issue
+    - linear:search_linear_issues
+
+    # Datadog monitoring and observability
+    - datadog:get_datadog_event_aggregation
+    - datadog:get_datadog_logs
+    - datadog:get_datadog_metric_metadata
+    - datadog:get_datadog_metrics_search
+    - datadog:get_datadog_monitor_details
+    - datadog:get_datadog_monitor_search
+    - datadog:search_datadog_dashboards
+
+    # GitHub operations
+    - github-remote:fetch_github_issue
+    - github-remote:fetch_github_pull_request
+    - github-remote:search_github_pull_requests
+    - github-remote:search_github_code
+
+    # Slack operations
+    - slack:fetch_slack_thread
+
+    # Snowflake (for incident impact quantification)
+    - snowflake:snowflake_query
+
+    # Samurai orchestration
+    - samurai:assign_work_to_samurai
+    - samurai:submit_samurai_response
+
+operations:
+  validate_state:
+    description: Validate issue workflow state
+
+    model: haiku
+
+    prompt: |
+      Validate workflow state for issue {{ticket_key}} (tracker: {{ tracker | default('linear') }}) and determine if RCA should be skipped.
+
+      {% if force_run | default(false) %}
+      **Force run mode**: Set `should_skip_rca: false`, and for Jira also add "auto-rca-progressing" label. Report "Force run enabled for {{ticket_key}} - bypassing all validation checks."
+
+      {% if tracker | default('linear') == 'jira' %}
+      Update the Jira ticket labels using `jira:update_jira_issue` — only pass `issueKey` and `labels`:
+        * labels:
+          add: ["auto-rca-progressing"]
+          remove: ["auto-rca", "rca:low-confidence", "rca:medium-confidence", "rca:high-confidence", "rca:easy-difficulty", "rca:medium-difficulty", "rca:hard-difficulty", "rca:specialist", "rca:generalist"]
+      {% else %}
+      TODO (Linear write): Would add label "auto-rca-progressing" and remove prior rca:* labels.
+      Report: "Force run mode for {{ticket_key}} (Linear). auto-rca-progressing label not set — write tools pending."
+      {% endif %}
+
+      {% else %}
+
+      1. **Fetch the issue**:
+         {% if tracker | default('linear') == 'linear' %}
+         Use `linear:fetch_linear_issue` with issueId: {{ticket_key}} to get current state, labels, and assignee.
+         {% else %}
+         Use `jira:fetch_jira_issue` with includeComments: false to get issue details including labels and issue type.
+         {% endif %}
+
+      2. **Perform checks in order** (stop at first terminal skip condition):
+
+         {% if tracker | default('linear') == 'jira' %}
+         **Check 1 – Issue Type** (Jira only):
+         - If issue type is NOT in ["Bug", "Defect", "Customer Assistance", "Experience Debt", "Task", "Security"] AND ticket does NOT have "flaky-test" label
+           - Set `should_skip_rca: true`, `skip_reason: "unsupported_issue_type"`
+           - Report (outputs only): "RCA skipped — issue type not configured for automated RCA"
+           - Stop here
+
+         **Check 2 – Wiz Label** (Jira only):
+         - If issue type is "Task" or "Security" AND "wiz-autoremediate" label is NOT present
+           - Set `should_skip_rca: true`, `skip_reason: "missing_required_label"`
+           - Stop here
+         {% endif %}
+
+         **Check 3 – Auto-RCA label**: If "auto-rca" label present
+           - Set `should_skip_rca: true`, `skip_reason: "already_performed"`
+           - Stop here
+
+         **Check 4 – Auto-RCA-Progressing mutex**: If "auto-rca-progressing" label is present
+           - Set `should_skip_rca: true`, `skip_reason: "rca_in_progress"`
+           - Stop here
+
+         **Check 5 – Resolved state**:
+         {% if tracker | default('linear') == 'linear' %}
+         - If issue state name is in ["Done", "Completed", "Cancelled", "Duplicate", "Won't Fix"] (case-insensitive)
+         {% else %}
+         - If ticket status is "resolved"
+         {% endif %}
+           - Set `should_skip_rca: true`, `skip_reason: "resolved"`
+           - Stop here
+
+         **Check 6 – Flaky Test (Specialist Already Ran)**: If labels contain "flaky-test" AND any `rca:*` label is present
+           - Set `should_skip_rca: true`, `skip_reason: "flaky_test"`
+           - Stop here
+
+         {% if tracker | default('linear') == 'jira' %}
+         **Check 7 – Config/Data Request** (Jira only):
+         - If ALL of: labels contain "jira_escalated", issue type is "Customer Assistance", AND summary matches any of: "request to", "remove ", "export ", "reset ", "deactivate", "reinstate", "update * for", "change language", "separate email", "separate account"
+           - Add label `classification:config-request` via `jira:update_jira_issue`
+           - Set `should_skip_rca: true`, `skip_reason: "config_data_request"`
+           - Stop here
+
+         **Check 8 – Monitor Storm** (Jira only):
+         - If labels contain "dd-monitor-ticket" OR "dd-bug-monitor-ticket"
+           - Use `jira:search_jira_issues` JQL to find earlier similar tickets
+           - If found → add `classification:monitor-storm`, link as duplicate
+           - Set `should_skip_rca: true`, `skip_reason: "monitor_storm_duplicate"`
+           - Stop here
+
+         **Check 9 – QA Batch Filing** (Jira only, issue type Bug):
+         - Use `jira:search_jira_issues` JQL to find recent batch filed tickets from same reporter
+         - If current is not the oldest → add `classification:qa-batch`, link to oldest
+         - Set `should_skip_rca: true`, `skip_reason: "qa_batch_filing"`
+         - Stop here
+         {% endif %}
+
+         **Check 10 – Staging Bug**: If summary contains "(staging)" or labels contain "staging-only"
+           {% if tracker | default('linear') == 'jira' %}
+           - Add label `classification:staging` via `jira:update_jira_issue`
+           {% else %}
+           - TODO (Linear write): Would add "classification:staging" label. Report: label not set — write tools pending.
+           {% endif %}
+           - Set `should_skip_rca: true`, `skip_reason: "staging_bug"`
+           - Stop here
+
+         **All checks passed**: Set `should_skip_rca: false`, `skip_reason: null`
+         {% if tracker | default('linear') == 'jira' %}
+         - Add "auto-rca-progressing" label using `jira:update_jira_issue` (only pass `issueKey` and `labels`)
+         {% else %}
+         - TODO (Linear write): Would add "auto-rca-progressing" label.
+           Report: "Starting RCA for {{ticket_key}} (Linear). auto-rca-progressing label not set — write tools pending."
+         {% endif %}
+
+      {% endif %}
+
+      {% if debug | default(false) %}
+      Write results to `.stored_answers/rca-{{ticket_key}}/should-skip-rca.yaml`:
+      ```yaml
+      ticket_key: {{ticket_key}}
+      tracker: {{ tracker | default('linear') }}
+      should_skip_rca: <true|false>
+      skip_reason: <reason or null>
+      ```
+      {% endif %}
+
+    outputs:
+      should_skip_rca:
+        type: boolean
+        description: Whether RCA should be skipped
+      issue_short_summary:
+        type: string
+        description: Short, concise summary (3-5 sentences) of the issue, markdown formatted.
+      skip_reason:
+        type: string
+        description: Reason for skipping - "unsupported_issue_type", "missing_required_label", "already_performed", "rca_in_progress", "resolved", "flaky_test", "config_data_request", "monitor_storm_duplicate", "qa_batch_filing", "staging_bug", or null
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:update_jira_issue
+      - jira:search_jira_issues
+      - linear:fetch_linear_issue
+      - linear:search_linear_issues
+
+    permission_mode: acceptEdits
+
+  notify_skipped:
+    description: Notify Samurai, post skip outcome, and update labels (terminal step when RCA is skipped)
+
+    depends_on:
+      - validate_state
+    when: validate_state.should_skip_rca == true
+
+    model: haiku
+
+    prompt: |
+      **Mandatory terminal step for skipped runs.** You MUST attempt every numbered action below, in order. The steps are **independent** — a failure in one step MUST NOT cause you to skip remaining steps.
+
+      RCA was skipped for issue `{{ticket_key}}` (tracker: {{ tracker | default('linear') }}). Skip reason code: `{{ validate_state.skip_reason }}`.
+
+      **1. Samurai response (always run, no tracker dependency):** Call `samurai:submit_samurai_response` with a **brief** plain-text message (one or two sentences) matching the skip reason code. Set `notification_sent: true` only after this call succeeds.
+
+      **2. Issue comment (attempt once, conditional on tracker)**:
+
+      {% if tracker | default('linear') == 'jira' %}
+      Call `jira:comment_on_jira_issue` **once** with the Markdown body below. If it fails, retry once; if still fails, set `jira_comment_added: false`.
+
+         ## Automated RCA — Skipped
+
+         **Reason code:** `{{ validate_state.skip_reason }}`
+
+         **What we did:** Plain-language summary of why automated RCA did not run.
+
+         **Details:** Reason-specific context.
+
+         **Re-run:** Remove wrong labels, add `run-rca`, or ask Samurai. Feedback: [#f-jira-rca-agent](https://faire.enterprise.slack.com/archives/C09FS83AK3Q).
+      {% else %}
+      TODO (Linear write): `linear:comment_on_linear_issue` not yet available.
+      Set `jira_comment_added: false` and note: "Linear comment skipped — write tools pending."
+      Report to the user what the comment *would* have contained (reason: {{ validate_state.skip_reason }}).
+      {% endif %}
+
+      **3. Label update (attempt once, conditional on tracker)**:
+      {% if tracker | default('linear') == 'jira' %}
+      Call `jira:update_jira_issue` with **labels only** (`issueKey` + `labels`):
+         - **Remove** `auto-rca-progressing` unless skip_reason == "rca_in_progress"
+         - Do **not** add `auto-rca` or `rca:*` labels (analysis did not complete)
+         - Do **not** pass `description`
+      {% else %}
+      TODO (Linear write): Would remove "auto-rca-progressing" label (unless skip_reason == "rca_in_progress").
+      Set `jira_labels_updated: false` and note: "Linear label update skipped — write tools pending."
+      {% endif %}
+
+      **Final outputs:** Always return `notification_sent`, `jira_comment_added`, and `jira_labels_updated`.
+
+    enabled_mcps:
+      - samurai:submit_samurai_response
+      - jira:comment_on_jira_issue
+      - jira:update_jira_issue
+
+    permission_mode: acceptEdits
+
+    outputs:
+      notification_sent:
+        type: boolean
+        description: Whether the Samurai response was successfully sent
+      skip_reason:
+        type: string
+        description: The reason RCA was skipped, passed through from validate_state
+      summary:
+        type: string
+        description: Brief description of what was attempted and any failures encountered
+      jira_comment_added:
+        type: boolean
+        description: Whether the issue skip comment was posted successfully
+      jira_labels_updated:
+        type: boolean
+        description: Whether the label update succeeded
+
+  classify_domain:
+    description: Classify issue domain (Frontend/Backend/Mobile/Infrastructure)
+
+    depends_on:
+      - validate_state
+    when: validate_state.should_skip_rca == false
+
+    prompt: |
+      Classify Domain for issue {{ticket_key}} (tracker: {{ tracker | default('linear') }})
+
+      Analyze the issue to determine if it's a frontend, backend, mobile (iOS/Android), or infrastructure problem.
+
+      ## FETCH STEPS:
+
+      {% if tracker | default('linear') == 'linear' %}
+      1. Use `linear:fetch_linear_issue` to get the full issue details:
+         - issueId: {{ticket_key}}
+         - Include comments and related pull requests
+      {% else %}
+      1. Use `jira:fetch_jira_issue` to get the full ticket details:
+         - issueKey: {{ticket_key}}
+         - includeComments: true
+         - includePullRequests: true
+         - github_pr_filter: "ALL"
+      {% endif %}
+
+      2. Extract and analyze:
+         - Issue title, description, and comments
+         - Error messages and stack traces
+         - File paths mentioned in the issue
+         - Related pull requests and code changes
+         - Current assignee (must be tracked for subsequent operations)
+         - Slack thread links (if present)
+
+      3. Use `github-remote:search_github_code` if specific file names or code patterns are mentioned to verify the domain.
+
+      4. Use `datadog:get_datadog_logs` if error logs are referenced to understand the technical context.
+
+      ## CLASSIFICATION GUIDELINES:
+
+      **FRONTEND**: UI/UX, React components, TypeScript, CSS, browser-specific behaviors, client-side web logic, frontend build tools, frontend tests, mobile web.
+
+      **BACKEND**: API endpoints, database schemas, server logic, Kotlin code, Datadog logs, database queries/migrations, authentication/authorization, backend performance, integration tests.
+
+      **IOS**: Explicitly mentions iOS/iPhone/iPad/App Store, iOS native app, Swift/Objective-C, iOS-specific bugs.
+
+      **ANDROID**: Explicitly mentions Android/Google Play, Android native app, Kotlin/Java Android, Android-specific bugs.
+
+      **MOBILE_CROSS_PLATFORM**: Mentions BOTH iOS and Android, cross-platform mobile framework issues.
+
+      **INFRASTRUCTURE**: CI/CD, Docker, Kubernetes, monitoring/alerting, DevOps, environment config.
+
+      **UNCLEAR**: Insufficient information, or requires more investigation.
+
+      ## PR ASSIGNEE RESOLUTION:
+
+      Resolve the PR assignee in this priority order:
+      1. If `assignee` input is provided ({{assignee}}): use it (strip @ prefix if present)
+      2. Use issue assignee from tracker
+      3. Use issue reporter/requester email
+      4. Fall back to: pr-bot@faire.com
+
+      Determine the target repository:
+      - [FE] / frontend / UI → frontend
+      - [BE] / backend / Kotlin → backend
+      - iOS → ios
+      - Android → android
+
+      {% if debug | default(false) %}
+      Write the response to `.stored_answers/rca-{{ticket_key}}/classification.yaml`.
+
+      {% if skip_existing %}
+      <IMPORTANT>Skip if output files already exist.</IMPORTANT>
+      {% endif %}
+      {% endif %}
+
+    enabled_mcps:
+      - jira:fetch_jira_issue
+      - jira:search_jira_issues
+      - linear:fetch_linear_issue
+      - linear:search_linear_issues
+      - github-remote:fetch_github_pull_request
+      - github-remote:search_github_pull_requests
+      - github-remote:search_github_code
+      - datadog:get_datadog_logs
+      - datadog:get_datadog_monitor_details
+      - slack:fetch_slack_thread
+
+    permission_mode: acceptEdits
+
+    outputs:
+      domain_classification:
+        type: string
+        description: Domain classification - FRONTEND, BACKEND, IOS, ANDROID, MOBILE_CROSS_PLATFORM, INFRASTRUCTURE, UNCLEAR
+      target_repository:
+        type: string
+        description: Target repo - frontend, backend, ios, android
+      assignee:
+        type: string
+        description: GitHub handle or email for PR assignment
+      confidence:
+        type: string
+        description: Confidence level - LOW, MEDIUM, HIGH
+
+  perform_rca:
+    description: Perform RCA
+
+    depends_on:
+      - classify_domain
+    when: validate_state.should_skip_rca == false
+
+    prompt: |
+      **Issue classification:**
+       - domain classification: {{ classify_domain.domain_classification }}
+       - assignee: {{ classify_domain.assignee }}
+
+       Use the appropriate RCA tool based on the domain classification:
+       - **BACKEND** → Use `backend:rca_router`
+         * Forward `rca_agent_used` and `rca_agent_type` verbatim from dispatcher.
+         * Fallback: `rca_agent_used: "backend:rca_router"`, `rca_agent_type: "generalist"`
+       - **FRONTEND** → Use `frontend:rca_dispatcher`
+         * Forward `rca_agent_used` and `rca_agent_type` verbatim from dispatcher.
+         * Fallback: `rca_agent_used: "frontend:rca_dispatcher"`, `rca_agent_type: "generalist"`
+       - **IOS** → Use `ios:rca_dispatcher`
+         * Forward values verbatim. Fallback: `rca_agent_used: "ios:rca_dispatcher"`, `rca_agent_type: "generalist"`
+       - **ANDROID** → Use `android:rca_dispatcher`
+         * Forward values verbatim. Fallback: `rca_agent_used: "android:rca_dispatcher"`, `rca_agent_type: "generalist"`
+       - **MOBILE_CROSS_PLATFORM** → Call BOTH `ios:rca_dispatcher` AND `android:rca_dispatcher`, merge results:
+         * Combine findings, use lower confidence, combine rca_agent_used comma-separated
+       - **INFRASTRUCTURE or UNCLEAR** → No domain-specific RCA delegate available, perform analysis directly:
+         * Set rca_agent_used: "faire_rca (generalist)"
+         * Set rca_agent_type: "generalist"
+
+       Provide the following values:
+       - ticket_key: {{ticket_key}}
+       - report_path: .reports/rca-{{ticket_key}}/
+       - prompt: |
+         ## OBJECTIVE
+         Perform root cause analysis for issue {{ticket_key}} and determine what caused this defect.
+
+         **Note:** This issue is assigned to {{ classify_domain.assignee }}. Include assignee context in your analysis.
+
+         ## STEP 1: INVESTIGATE THE DEFECT
+
+         1. Review the issue {{ticket_key}} context
+           - Analyze the description, comments, and linked resources
+           - Identify error patterns, stack traces, or symptoms
+
+         2. Investigate related monitoring data:
+           - Search Datadog monitors for related alerts using get_datadog_monitor_search
+           - Query logs around the incident timeframe using get_datadog_logs
+           - Check relevant metrics and dashboards using search_datadog_dashboards
+           - Query Snowflake to trace data state and event history relevant to the root cause.
+
+         3. Review code changes:
+           - Examine pull requests linked to the issue
+           - Look for recent changes in the affected area
+           - Identify potential culprit commits
+
+         4. Check related issues:
+           - Search for similar issues
+
+         ## STEP 2: PERFORM RCA ANALYSIS
+
+         Analyze all gathered information to determine:
+         - Root cause of the defect (with confidence level: LOW/MEDIUM/HIGH)
+         - Contributing factors
+         - Timeline of events
+         - Impact scope and affected systems
+         - Whether this is a symptom of a larger systemic issue
+
+         Focus on HIGH confidence, ACCURATE, and CONCISE findings.
+
+         ## STEP 3: CLASSIFY FIX DIFFICULTY
+
+         Based on the RCA findings, classify how difficult a fix would be: easy, medium, or hard.
+         Consider change type, lines of code estimate, component complexity, experiments/flags, blast radius, and scope clarity.
+
+       {% if debug | default(false) %}
+       <IMPORTANT>Write the response to `.stored_answers/rca-{{ticket_key}}/analysis.yaml`. Overwrite the file if it already exists.</IMPORTANT>
+
+       {% if skip_existing %}
+       <IMPORTANT>Skip if output files already exist.</IMPORTANT>
+       {% endif %}
+       {% endif %}
+
+    permission_mode: acceptEdits
+    outputs:
+      root_cause:
+        type: string
+        description: Brief summary of root cause, markdown formatted
+      analysis_file:
+        type: string
+        description: Path to the RCA analysis file
+      short_summary:
+        type: string
+        description: Short, concise summary (2-3 sentences) of the RCA analysis, markdown formatted.
+      confidence:
+        type: string
+        description: Confidence level - LOW, MEDIUM, HIGH
+      difficulty:
+        type: string
+        description: Estimated fix difficulty - easy, medium, hard
+        enum: [easy, medium, hard]
+      rca_agent_used:
+        type: string
+        description: Name of the RCA agent used (e.g., "backend:rca_router", "frontend:rca_dispatcher", "faire_rca (generalist)")
+      rca_agent_type:
+        type: string
+        description: Whether the agent is a "specialist" or "generalist"
+
+  try_autofix:
+    description: Delegate fix triage and creation to faire_fixer
+    depends_on:
+      - perform_rca
+
+    when: validate_state.should_skip_rca == false
+    prompt: |
+      Delegate fix triage and creation to faire_fixer for {{ticket_key}}.
+
+      Read {{ perform_rca.analysis_file }} to get the full RCA context for summarization.
+
+      ## DELEGATION TO FAIRE_FIXER:
+
+      If you have at least MEDIUM confidence in the root cause:
+      1. Delegate to faire_fixer using `faire_fixer`:
+         - ticket_key: "{{ticket_key}}"
+         - tracker: "{{ tracker | default('linear') }}"
+         - issue_description: {{ validate_state.issue_short_summary }}
+         - repository: {{ classify_domain.target_repository }}
+         - rca_summary: {{ perform_rca.short_summary }}
+         - pr_labels: "faire-fixer,autopilot"
+         - root_cause:
+           ```
+           {{ perform_rca.root_cause }}
+           ```
+         - confidence: "{{ perform_rca.confidence }}"
+
+      2. faire_fixer will:
+         - Perform its own investigation (which may leverage the RCA context to avoid redundancy)
+         - Classify difficulty (easy/medium/hard)
+         - Route to appropriate sub-agent (accessibility_fixer or generic_fixer)
+         - Create a Samurai task if appropriate
+         - Ensure fixer-created PRs use `faire-fixer` and `autopilot` during PR creation/planning, then add `agentic-testing` only after Write PR implementation changes are pushed
+         - Add issue comments and labels
+
+      3. Capture the response from faire_fixer, including which sub-agent was used:
+         - Extract fixer_agent_used (e.g., "accessibility_fixer", "generic_fixer")
+         - Extract fixer_agent_type ("specialist" for accessibility_fixer, "generalist" for generic_fixer)
+         - Return these fields along with the other faire_fixer outputs
+
+      If confidence is LOW:
+      - Skip fix creation entirely
+      - Set fixer_agent_used: "none"
+      - Set fixer_agent_type: "none"
+
+    permission_mode: acceptEdits
+
+    outputs:
+      delegated_to_fixer:
+        type: boolean
+        description: Whether fix triage was delegated to faire_fixer
+      fix_created:
+        type: boolean
+        description: Whether a fix task was created
+      task_url:
+        type: string
+        description: URL to the fix task if created
+      difficulty:
+        type: string
+        description: Difficulty classification from faire_fixer if available
+      fixer_agent_used:
+        type: string
+        description: Name of the fixer agent used (e.g., "accessibility_fixer", "generic_fixer", "none")
+      fixer_agent_type:
+        type: string
+        description: Whether the fixer is a "specialist", "generalist", or "none"
+
+  finalize_full_rca:
+    description: Post full RCA summary, update completion labels, and return summary (terminal step for successful analysis)
+
+    when: validate_state.should_skip_rca == false
+    depends_on:
+      - try_autofix
+
+    prompt: |
+      **Mandatory terminal step for successful runs.** Complete every numbered action.
+
+      Notify Stakeholders, Mark RCA Complete, and Summarize Results for {{ticket_key}} (tracker: {{ tracker | default('linear') }})
+
+      Use the outputs from previous operations:
+      - Classification: {{ classify_domain.domain_classification }}
+      - Confidence: {{ perform_rca.confidence }}
+      - RCA Difficulty: {{ perform_rca.difficulty }}
+      - Root cause:
+        ```
+        {{ perform_rca.root_cause }}
+        ```
+      - RCA Agent Used: {{ perform_rca.rca_agent_used }}
+      - RCA Agent Type: {{ perform_rca.rca_agent_type }}
+
+      Autofix delegation results:
+      - delegated_to_fixer: {{ try_autofix.delegated_to_fixer }}
+      - fix_created: {{ try_autofix.fix_created }}
+      - task_url: {{ try_autofix.task_url }}
+      - fixer_difficulty: {{ try_autofix.difficulty }}
+      - fixer_agent_used: {{ try_autofix.fixer_agent_used }}
+      - fixer_agent_type: {{ try_autofix.fixer_agent_type }}
+
+      **Resolve final difficulty**: Use `{{ try_autofix.difficulty }}` if available (fixer ran), otherwise fall back to `{{ perform_rca.difficulty }}`.
+
+      <IMPORTANT>Do NOT modify the original issue description. Only add a comment and update labels.</IMPORTANT>
+
+      1. Add a summary comment using the appropriate tool:
+
+         {% if tracker | default('linear') == 'jira' %}
+         Call `jira:comment_on_jira_issue` with the Markdown body below.
+         {% else %}
+         TODO (Linear write): `linear:comment_on_linear_issue` not yet available.
+         Output the comment body below to the user with note "(Linear comment pending write tools)".
+         Set `jira_comment_added: false`.
+         {% endif %}
+
+         ```markdown
+         ## RCA Workflow Summary
+
+         **Classification:** {{ classify_domain.domain_classification }}
+         **Confidence:** {{ perform_rca.confidence }}
+         **Difficulty:** [resolved difficulty value: easy, medium, or hard]
+
+         **Performed by:**
+         - RCA Analysis: {{ perform_rca.rca_agent_used }} ({{ perform_rca.rca_agent_type }})
+
+         **Root Cause:**
+
+         [2-3 concise sentences summarizing the root cause]
+
+         **Actions Taken:**
+         - RCA Analysis: Completed
+         - Fix Triage: {% if try_autofix.delegated_to_fixer %}Delegated to faire_fixer{% else %}Skipped (low confidence){% endif %}
+         - Fix Task: {% if try_autofix.task_url %}{{ try_autofix.task_url }}{% else %}Not created{% endif %}
+
+         {% if perform_rca.rca_agent_type == "generalist" or try_autofix.fixer_agent_type == "generalist" %}
+         💡 **Recommendation:** This analysis used a generalist agent. For more targeted analysis, consider requesting a specialist agent.
+         {% endif %}
+
+         **Next Steps:**
+         [CONCISE RECOMMENDATIONS based on whether fix was created, difficulty level, etc.]
+
+         -----
+
+         RCA was performed by SamurAI, an LLM-powered agent. Results are subject to human review and are not guaranteed to be 100% accurate.
+         Feedback? Please reach out in [#f-jira-rca-agent](https://faire.enterprise.slack.com/archives/C09FS83AK3Q).
+         ```
+
+      2. **Update labels to mark RCA as complete and flag confidence/difficulty**:
+
+         {% if tracker | default('linear') == 'jira' %}
+         Use `jira:update_jira_issue` to update labels ONLY:
+           * issueKey: {{ticket_key}}
+           * labels:
+             add: ["auto-rca", "<matching confidence label>", "<matching difficulty label>", "rca:<specialist or generalist>"]
+             remove: ["auto-rca-progressing", "<two non-matching confidence labels>", "<two non-matching difficulty labels>", "<non-matching agent type label>"]
+           * Confidence label: LOW → rca:low-confidence, MEDIUM → rca:medium-confidence, HIGH → rca:high-confidence
+           * Difficulty label: easy → rca:easy-difficulty, medium → rca:medium-difficulty, hard → rca:hard-difficulty
+           * Do NOT pass `description`
+         {% else %}
+         TODO (Linear write): Would add labels "auto-rca", confidence label, difficulty label, "rca:specialist/generalist" and remove "auto-rca-progressing" and the two non-matching labels.
+         Set `jira_labels_updated: false` and report: "Linear label update skipped — write tools pending."
+         State clearly which labels *would* have been added/removed.
+         {% endif %}
+
+      3. Return a concise, clear summary with the high-priority information.
+         - Include the specialist/generalist information in the summary
+         - Return outputs: summary, jira_comment_added, rca_agent_used, rca_agent_type, fixer_agent_used, fixer_agent_type
+
+      Focus on clear communication suitable for both technical and non-technical stakeholders.
+
+    enabled_mcps:
+      - jira:comment_on_jira_issue
+      - jira:fetch_jira_issue
+      - jira:update_jira_issue
+
+    permission_mode: acceptEdits
+
+    outputs:
+      summary:
+        type: string
+        description: Human-readable summary of RCA results including specialist info
+      jira_comment_added:
+        type: boolean
+        description: Whether issue comment was successfully added
+      rca_agent_used:
+        type: string
+        description: RCA agent that performed the analysis
+      rca_agent_type:
+        type: string
+        description: Whether the RCA agent is a "specialist" or "generalist"
+      fixer_agent_used:
+        type: string
+        description: Fixer agent used for remediation (or "none" if not delegated)
+      fixer_agent_type:
+        type: string
+        description: Whether the fixer is a "specialist", "generalist", or "none"

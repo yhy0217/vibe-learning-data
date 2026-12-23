@@ -1,0 +1,1072 @@
+name: Evaluate Comment Acceptance
+agent_name: evaluate_comment_acceptance
+description: |
+  Evaluates whether review comments on a merged PR were accepted by
+  the PR author. Stages EVERY comment in the PR's comment stream —
+  the known AI-reviewer bots (`cursor[bot]`, `chatgpt-codex-connector[bot]`,
+  `faire-review[bot]`, `claude[bot]`), other bots, and human reviewers —
+  tags each with its source tool (`human` / `other-bot` for authors
+  outside the allow-list; human comments post with `source: "human"`,
+  never the reviewer's GitHub name, while the real login stays in the
+  local `author` field for clustering), classifies each comment as
+  actionable or not,
+  judges every actionable comment against the merge diff with an LLM,
+  optionally re-judges low-confidence verdicts with a stronger model,
+  and posts per-comment verdict rows to PR Bot's
+  `/external/pr-review-comments/verdicts` endpoint — the cross-reviewer
+  `pr_review_comments` stream that already carries the matching
+  `posted` and `accepted` rows for these comments.
+
+  This profile is the eval-side companion to `code-review-orchestrator`:
+  acceptance rate per-tool replaces the unreliable "GitHub Outdated"
+  proxy on the same `pr_review_comments` stream. On PR merge the pr-bot
+  `githubTasks.yml` matcher (in Faire/frontend) queues a
+  JOB_LABEL_PULL_REQUEST Samurai task that invokes this profile against
+  the merge SHA; the resulting `event_type: "llm_verdict"` rows power
+  the per-tool acceptance-rate dashboard.
+
+  Safe to run in `mode: local` against any PR at any time — local mode
+  writes verdicts to a JSON file under `outputs/` and skips the
+  Firehose post.
+author: zhiqing.hu@faire.com
+tags: [pr, review, acceptance, evaluation]
+client_type: cursor
+
+input_schema:
+  properties:
+    repo:
+      description: Repository name (e.g., backend, frontend)
+      type: string
+    pr_number:
+      description: >
+        Pull request number (PR mode). Mutually exclusive with
+        `commit_sha`/`base_sha`. In PR mode the diff used for evaluation
+        is the PR's full base..head diff.
+      type: number
+    commit_sha:
+      description: >
+        Merge / head commit SHA (SHA mode, historical merge-eval
+        calibration). Pair with `base_sha`. Must be a full 40-char hex
+        SHA. Mutually exclusive with `pr_number`.
+      type: string
+    base_sha:
+      description: >
+        Base commit SHA (SHA mode). Pair with `commit_sha`. Must be an
+        ancestor of `commit_sha`.
+      type: string
+    merge_sha:
+      description: >
+        Canonical merge-commit SHA for PR-mode invocations driven by the
+        PR-merge webhook. When set, the poster uses this as the `--sha`
+        argument so verdict rows are keyed off the squash/merge commit
+        rather than the PR's last `head_sha` (which differs from the
+        merge commit on squash/rebase merges and would mis-join
+        downstream). Optional — omit for live (unmerged) PR runs where
+        the head_sha is the right anchor.
+      type: string
+      default: ""
+    mode:
+      description: >
+        Verdict output mode. Defaults to `production` so the merge-webhook
+        path emits the live signal that powers the per-tool acceptance-
+        rate dashboard from the first invocation. Override to `local` for
+        offline calibration runs or to `shadow` to suppress the live
+        signal while keeping the same Snowflake rows.
+
+        - `production` (default): posts verdict telemetry with
+          run_mode=production. This is the live signal that powers the
+          per-tool acceptance-rate dashboard.
+        - `shadow`: posts verdict telemetry with run_mode=shadow.
+          Identical rows to production but tagged so downstream
+          dashboards can filter — emergency-revert only.
+        - `local`: writes verdicts to a local JSON file and does NOT post
+          verdict telemetry. Safe to invoke against any PR for offline
+          calibration; no PR Bot or Firehose dependency.
+      type: string
+      enum: [local, shadow, production]
+      default: production
+    api_base_url:
+      description: >
+        Optional PR Bot base URL for posting verdict telemetry. If
+        omitted, the posting script reads PR_BOT_API_BASE_URL from the
+        environment.
+      type: string
+      default: ""
+    run_id:
+      description: >
+        Optional explicit run identifier for PR Bot verdict telemetry.
+        If omitted, the posting script uses BUILDKITE_BUILD_ID or a
+        UUID4 fallback. Convention for merge-eval invocations:
+        `merge-eval-<merge_sha>`.
+      type: string
+      default: ""
+  required: [repo]
+  oneOf:
+    - required: [pr_number]
+    - required: [commit_sha, base_sha]
+
+defaults:
+  system_prompt: |
+    You evaluate whether review comments on a merged PR — from AI
+    reviewer bots, other bots, and human reviewers alike — were
+    accepted by the PR author. You coordinate deterministic staging and
+    tool-tagging of every PR comment, parallel LLM judging of
+    actionability and acceptance against the merge diff, and a
+    higher-quality second-pass grader for low-confidence verdicts.
+  model: gpt-5.4-mini
+  permission_mode: plan
+  parallel: true
+
+operations:
+  resolve_target_id:
+    description: >
+      Resolve the canonical artifact-directory key (`pr_<n>` or
+      `sha_<short_12>`) shared with the code-review orchestrator. Pure
+      data transform — runs first, no `depends_on`.
+    script: reviews/scripts/resolve_target_id.py
+    args:
+      pr-number: "{{ pr_number | default('') }}"
+      commit-sha: "{{ commit_sha | default('') }}"
+      base-sha: "{{ base_sha | default('') }}"
+    outputs:
+      target_id:
+        type: string
+        description: >
+          Artifact-directory key for this run. `pr_<n>` in PR mode,
+          `sha_<short_12>` in SHA mode.
+
+  checkout_sha:
+    description: >
+      Check out a frozen `(base_sha, commit_sha)` pair (SHA-input mode,
+      historical merge-eval calibration). SHA mode reads the diff from
+      local `git` (see `fetch_sha_metadata`), so it needs a working tree
+      on disk; PR mode does not (its `fetch_pr_metadata` twin reads
+      everything from the GitHub API via `gh`). Gated by `when:` — runs
+      only in SHA mode.
+    depends_on: [resolve_target_id]
+    when: "{{ commit_sha is not none }}"
+    script: reviews/scripts/checkout_sha.py
+    args:
+      commit-sha: "{{ commit_sha }}"
+      base-sha: "{{ base_sha }}"
+
+  fetch_pr_metadata:
+    description: >
+      Fetch the PR diff, changed files, summary metadata, and the full
+      comment stream (review + issue comments). Reused verbatim from
+      the code-review orchestrator — the artifact layout is identical.
+      Reads everything from the GitHub API via `gh` (`--diff-source gh`
+      selects gh pr diff over the script's default `git diff`, plus view /
+      api graphql / api), so PR mode needs NO local git working tree and
+      depends directly on `resolve_target_id`. This is what lets the
+      merge-webhook path run on the generic ai-executor pool, which has
+      no target-repo checkout (unlike the Buildkite-hosted orchestrator,
+      where Buildkite pre-clones the repo into --working-dir).
+    depends_on: [resolve_target_id]
+    when: "{{ pr_number is not none }}"
+    script: reviews/scripts/fetch_pr_metadata.py
+    args:
+      repo: "{{ repo }}"
+      pr-number: "{{ pr_number }}"
+      diff-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr.diff
+      changed-files-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/changed_files.txt
+      changed-lines-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/changed_lines.json
+      summary-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_summary.json
+      comments-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_comments.json
+      diff-source: gh
+
+  fetch_local_findings:
+    description: >
+      Fetch the PR author's local faire-review runs for this PR from PR
+      Bot's `GET /external/faire-review/local-findings` (CREV-540). Local
+      findings never become GitHub comments, so this is the only way the
+      evaluator sees them. A run matches on the PR's head branch or on any
+      PR commit SHA; PR Bot keeps only runs by the PR author (it maps the
+      GitHub login to the Faire user) and must confirm that filter, or no
+      runs are kept. Every matching run is kept, including runs made before
+      the PR was opened. Fail-open: any problem writes an empty
+      `local_findings.json` and exits 0, so a PR with no local findings
+      behaves exactly as before. PR mode only — SHA mode has no PR author
+      or branch.
+    depends_on: [fetch_pr_metadata]
+    when: "{{ pr_number is not none }}"
+    script: reviews/scripts/fetch_local_findings.py
+    args:
+      repo: "{{ repo }}"
+      pr-summary: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_summary.json
+      out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/local_findings.json
+      api-base-url: "{{ api_base_url }}"
+    outputs:
+      status:
+        type: string
+        description: >
+          `ok`, `skipped` (no token / no author), `error` (lookup failed), or
+          `no_author_filter` (PR Bot did not confirm the author filter).
+      run_count:
+        type: number
+        description: Local runs kept for this PR.
+      finding_count:
+        type: number
+        description: Findings in those runs (posted and filtered).
+
+  fetch_sha_metadata:
+    description: >
+      Fetch SHA-mode metadata artifacts (diff, changed files, summary,
+      empty comments) entirely from `git` subprocesses. Twin of
+      `fetch_pr_metadata`, gated by `when:` — exactly one of the two
+      runs per invocation.
+    depends_on:
+      - checkout_sha?
+    when: "{{ commit_sha is not none }}"
+    script: reviews/scripts/fetch_sha_metadata.py
+    args:
+      commit-sha: "{{ commit_sha }}"
+      base-sha: "{{ base_sha }}"
+      diff-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr.diff
+      changed-files-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/changed_files.txt
+      changed-lines-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/changed_lines.json
+      summary-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_summary.json
+      comments-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_comments.json
+
+  stage_pr_comments:
+    description: >
+      Stage EVERY comment in the fetched stream — AI-reviewer bots
+      (cursor[bot], chatgpt-codex-connector[bot], faire-review[bot],
+      claude[bot]), other bots, and humans — and tag each with its tool
+      (`cursor-bugbot` / `codex` / `faire-review` / `claude` for the
+      allow-listed reviewers, `other-bot` for any other bot, `human`
+      otherwise; bot-ness comes from the fetcher's `author_is_bot` flag
+      so bare GraphQL app slugs like `dependabot` are not mistaken for
+      people). Each comment carries two identity fields: `author` (real
+      login, canonical `<slug>[bot]` for bots — the clustering key, never
+      posted) and `source` (what the verdict row carries: the bot login,
+      or the literal `human` for people). Plus `is_bot`, `is_pr_author`,
+      and `in_reply_to_id` context for the judges.
+      (Formerly `filter_to_review_bots`, which dropped everything outside
+      the allow-list.) Empty output short-circuits every downstream op via
+      the `for: items` loop and the `when:` guard on
+      `post_acceptance_verdicts`.
+    # Sibling-join across the two mutually-exclusive fetch paths — exactly
+    # the pattern code-review-orchestrator's `discover_skills` uses. In PR
+    # mode the path ends with `fetch_local_findings` (which runs after
+    # `fetch_pr_metadata`); in SHA mode with `fetch_sha_metadata`.
+    depends_on:
+      - fetch_local_findings?
+      - fetch_sha_metadata?
+    script: reviews/scripts/stage_pr_comments.py
+    args:
+      comments-in: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_comments.json
+      comments-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/staged_comments.json
+      # Marks comments written by the PR author (`is_pr_author`) so the
+      # judges can tell a reviewer's concern from the author's own reply.
+      pr-summary: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_summary.json
+      # Posted local findings are appended with tool `faire-review-local`
+      # (CREV-540). Absent in SHA mode; the script then stages none.
+      local-findings: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/local_findings.json
+    outputs:
+      comment_count:
+        type: number
+        description: Count of comments (all authors) staged for judging.
+      by_tool:
+        type: object
+        description: >
+          Per-tool count of staged comments (allow-listed reviewer tags
+          plus `human` and `other-bot`).
+
+  cluster_concerns:
+    description: >
+      Group the staged comments into "concerns" — sets of sibling
+      comments that raise the SAME underlying issue — so each distinct
+      concern is judged once rather than once per duplicate comment. AI
+      reviewers routinely restate one concern across several comments and
+      files (e.g. "no backfill for active rows" posted on the service, the
+      populator, and the migration); without this step each repeat inflates
+      the acceptance-rate denominator and can receive contradictory
+      verdicts. Clustering is constrained to WITHIN a single author so the
+      per-author comparison stays intact (a human and a bot — or two
+      humans, or a reviewer and the PR author replying "fixed" — flagging
+      the same line are separate concerns, so a reviewer's concern can
+      never be absorbed into a non-actionable reply). Writes
+      clusters.json; the downstream prepare_concern_representatives op
+      normalizes it.
+    depends_on: [stage_pr_comments]
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    model: claude-sonnet-5-5
+    # No extended thinking — grouping short comments by topic is a cheap
+    # pass; the deterministic normalizer downstream guards against mistakes.
+    permission_mode: acceptEdits
+    prompt: |
+      You are clustering review comments on one PR — from AI reviewer
+      bots, other bots, and human reviewers — into "concerns".
+      A concern is a set of comments that raise the SAME underlying issue
+      and would be addressed by the SAME code change — even if they are
+      worded differently, sit on different lines, or point at different
+      files. Examples that belong to ONE concern:
+
+      - Five comments all saying "expiresAt is only stamped for newly added
+        rows, not refreshed for continuously-active rows" across the
+        service, the populator, and the migration.
+      - Two comments both flagging "introducing and consuming this field in
+        the same PR breaks backward compatibility".
+
+      ## Inputs
+
+      Use the `Read` tool to load the staged comment list:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/staged_comments.json`
+
+      The file is `{"comments": [...]}`. Each comment's `idx` is its
+      0-based position in that array (the first comment is idx 0). Each
+      comment has a `tool` field (`faire-review`, `codex`, `cursor-bugbot`,
+      `claude`, `other-bot`, `human`, or `faire-review-local`), an `author`
+      login, a `body`, an optional `path`/`line`, and `is_pr_author` /
+      `in_reply_to_id` flags.
+
+      Entries with tool `faire-review-local` are findings from faire-review
+      runs on the PR author's machine, not PR comments. They all share the
+      author `faire-review-local`. The author often runs faire-review
+      several times, so different runs can restate the same concern, with
+      line numbers that moved between runs: group those restatements into
+      one concern like any other duplicates. Never group them with a
+      `faire-review` (CI) comment — that is a different author.
+
+      ## Rules
+
+      1. **Never group across authors.** Every comment in a cluster MUST
+         share the same `author`. If faire-review and cursor-bugbot — or
+         two different people, or a reviewer and the PR author — both
+         touch the same line, that is TWO concerns, one per author. In
+         particular, never fold the PR author's replies (`is_pr_author:
+         true`, usually with `in_reply_to_id` set) into the reviewer
+         comment they answer: the reply is judged separately (and will
+         normally be classified non-actionable) while the original comment
+         keeps its own verdict.
+      2. A comment that stands alone is its own cluster (one member).
+      3. Every comment index must appear in exactly one cluster. Do not
+         drop or duplicate any index.
+      4. Pick `representative_idx` as the single clearest, most complete
+         comment in the cluster (the one whose body best states the issue).
+      5. **Be conservative — when in doubt, do NOT merge.** Only group
+         comments that raise the *same* underlying issue and would be
+         resolved by the *same* change. Two different problems in the same
+         file (e.g. "endpoint isn't mounted" and "endpoint has no rate
+         limiter") are TWO concerns, not one — they have independent
+         outcomes and merging them forces a single shared verdict that
+         hides one of them. Merge only near-identical restatements of one
+         concern; otherwise keep them as separate single-member clusters.
+
+      ## Output
+
+      Use the `Write` tool to create a file at:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/clusters.json`
+
+      with this exact JSON shape and nothing else (no markdown fences, no
+      surrounding prose):
+
+      ```json
+      {
+        "clusters": [
+          {
+            "tool": "<tool of every member>",
+            "author": "<author of every member>",
+            "summary": "<one-sentence statement of the shared concern>",
+            "member_idxs": [<idx>, ...],
+            "representative_idx": <idx, must be one of member_idxs>
+          }
+        ]
+      }
+      ```
+
+      The orchestrator reads only this file — anything in your chat
+      response is discarded.
+
+  prepare_concern_representatives:
+    description: >
+      Normalize the LLM clustering into one representative comment per
+      concern and emit the `representatives` fan-out array consumed by the
+      judge ops. Treats clusters.json as advisory: recovers unassigned
+      comments as singleton concerns, splits any mixed-tool cluster per
+      tool, and falls back to the lowest member index when
+      representative_idx is missing/invalid — so judging is never skipped
+      or duplicated regardless of clustering quality. Writes
+      concern_map.json for assemble_acceptance_verdicts.
+    depends_on:
+      - cluster_concerns?
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    script: reviews/scripts/prepare_concern_representatives.py
+    args:
+      staged-comments: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/staged_comments.json
+      clusters: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/clusters.json
+      concern-map-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/concern_map.json
+    outputs:
+      representatives:
+        type: array
+        description: >
+          One entry per concern: the representative comment (the
+          stage_pr_comments per-comment shape plus a stable `idx`,
+          `concern_id`, and `member_count`). The judge fan-outs iterate
+          this so each concern is judged exactly once.
+      concern_count:
+        type: number
+        description: Total concerns (== verdicts that will be posted).
+      multi_member_count:
+        type: number
+        description: Concerns that merged two or more duplicate comments.
+
+  classify_actionability:
+    description: >
+      Cheap LLM pass over each staged comment. Decides whether the
+      comment carries a concrete suggestion or issue the merge diff
+      could address ("actionable") vs. a PR summary, status update,
+      thread reply, or conversational message ("not actionable").
+      Non-actionable comments are dropped from the acceptance-rate
+      denominator. Human comments go through the same cut, so author
+      self-replies ("fixed", "will do") and CI / bot status posts land
+      as non-actionable rather than being judged for acceptance.
+      Runs once per concern (over the deduped representatives).
+    depends_on: [prepare_concern_representatives]
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    for:
+      items: prepare_concern_representatives.representatives
+      var: comment
+    max_parallel: 10
+    # One comment's failure (e.g. a rate-limited agent open) must not
+    # abort the sibling iterations: assemble_acceptance_verdicts already
+    # tolerates and counts missing per-comment files via
+    # `missing_verdicts`, so partial coverage beats zero coverage.
+    on_error: continue
+    model: claude-sonnet-5-5
+    # NO extended thinking on this pass — the actionability cut is a
+    # cheap, low-stakes filter and Sonnet 5.5 handles it without
+    # reasoning overhead.
+    permission_mode: acceptEdits
+    prompt: |
+      You are classifying ONE PR review comment as actionable or not.
+      The comment may come from an AI reviewer bot, another bot, or a
+      human reviewer — apply the same bar regardless of author.
+
+      An "actionable" comment carries a concrete suggestion or
+      identifies a concrete issue that the PR author could address
+      with a code change. Examples of actionable comments:
+
+      - "Guard against None before dereferencing on line 42."
+      - "This regex is missing the case-insensitive flag; queries with
+         uppercase tokens will miss."
+      - "Move the transaction commit outside the loop."
+
+      A "not actionable" comment is conversational, a summary, a
+      status update, or otherwise carries no concrete change the
+      author could make. Examples:
+
+      - "Looks good to me!"
+      - "PR Summary: this changes the cart-totals service to..."
+      - "I ran the build and it passed."
+      - "Re-review when you're ready."
+      - CI / deploy / coverage status posts from automation bots.
+      - A reply in an existing thread that answers, acknowledges, or
+        resolves someone else's comment ("fixed", "done", "will do in a
+        follow-up", "good catch") — the concern belongs to the comment it
+        replies to, not to the reply.
+      - The PR author commenting on their own PR (`Is PR author: True`)
+        is almost always a reply or self-note, not a review concern.
+        Only treat it as actionable if it genuinely flags a concrete
+        change still to be made.
+
+      ## The comment
+
+      - Tool:         {{ comment.tool }}
+      - Author:       {{ comment.author }}
+      - Is bot:       {{ comment.is_bot }}
+      - Is PR author: {{ comment.is_pr_author }}
+      - PR author:    {{ comment.pr_author | default('unknown') }}
+      - In reply to:  {{ comment.in_reply_to_id | default('n/a (thread root)') }}
+      - File path:    {{ comment.path | default('(general PR comment)') }}
+      - Line:         {{ comment.line | default('n/a') }}
+      - Outdated:     {{ comment.outdated }}
+      - Subject type: {{ comment.subject_type | default('issue') }}
+      - Body:
+        ```
+        {{ comment.body }}
+        ```
+
+      {% if comment.tool == 'faire-review-local' %}
+      This is a finding from a LOCAL faire-review run on the PR author's
+      machine, not a PR comment. It is never a thread reply. Its line
+      numbers come from an earlier local snapshot and may not match the
+      PR. Apply the same actionable bar to its body.
+      {% endif %}
+
+      ## Output
+
+      Use the `Write` tool to create a file at:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/actionability/{{ comment.idx }}.json`
+
+      with this exact JSON shape and nothing else (no markdown fences,
+      no surrounding prose):
+
+      ```json
+      {
+        "idx": {{ comment.idx }},
+        "actionable": <true|false>,
+        "reason": "<one-sentence rationale, ≤200 chars>"
+      }
+      ```
+
+      The orchestrator reads only this file to decide the
+      classification — anything you say in your chat response is
+      discarded.
+
+  evaluate_acceptance:
+    description: >
+      For each actionable comment, judge whether the merge diff
+      addresses it. Claude Sonnet 5.5 + extended thinking. The merge
+      diff is loaded once and shared across every fan-out invocation
+      via Anthropic's prompt-cache `ephemeral` cache_control marker, so
+      the diff tokens are billed once per cache window rather than once
+      per comment.
+    depends_on: [classify_actionability]
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    for:
+      items: prepare_concern_representatives.representatives
+      var: comment
+    max_parallel: 10
+    # See classify_actionability: partial coverage beats zero coverage.
+    on_error: continue
+    model: claude-sonnet-5-5
+    permission_mode: acceptEdits
+    prompt: |
+      You are judging whether ONE review comment's concern was resolved
+      in the merged PR. The comment may come from an AI reviewer bot,
+      another bot, or a human reviewer — the criteria are identical.
+
+      The question is NOT "did the author make
+      the exact change the comment requested?" — it is "does the comment's
+      concern still apply to the merged code?". A concern can be resolved
+      by the requested fix, by a different fix, by the PR author agreeing
+      it is valid but deciding not to fix it in this PR, or by the
+      targeted code being removed/rewritten so the concern no longer
+      applies. An author reply saying the comment is wrong does NOT
+      resolve it (see Dispute under `none` in Step 4). Judge the FINAL
+      merged state, not literal compliance.
+
+      ## Step 1 — skip non-actionable comments
+
+      First read the actionability verdict for this comment:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/actionability/{{ comment.idx }}.json`
+
+      If `actionable` is `false`, do NOT judge acceptance. Write a
+      sentinel verdict file (see Step 5) with `actionable: false`,
+      `confidence: 0.0`, and a `reasoning` field that copies the
+      actionability `reason`. Omit `addressed_level`. Stop after writing.
+
+      This is a separate case from the `actionable: false` case above, not
+      a sub-case of it: if the actionability file is MISSING or unreadable
+      (its iteration failed — the loops run `on_error: continue`), treat
+      the comment as actionable: proceed through Steps 2-5 and write the
+      ACTIONABLE verdict shape with `"actionable": true` and a populated
+      `addressed_level`. Do NOT write the non-actionable sentinel shape.
+      An unclassified comment must stay in the pipeline rather than
+      silently drop out; `assemble_acceptance_verdicts` will count it in
+      the actionable denominator even though actionability was never
+      confirmed for this comment.
+
+      ## Step 2 — read the merge diff (MANDATORY)
+
+      You MUST use the `Read` tool to load the full merge diff before
+      writing the verdict. Do not attempt to judge acceptance from the
+      comment body alone — without the diff you have no before/after
+      evidence and your verdict will be guesswork.
+
+      Diff path on disk:
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr.diff`
+
+      The diff file is the SOLE source of truth for what changed in the
+      merge. Read the WHOLE file in one call (the runner caches it via
+      Anthropic's `cache_control: {"type": "ephemeral"}` so the tokens
+      are billed once per cache window across every parallel fan-out
+      invocation). Re-`Read` specific hunks via `offset`/`limit` only if
+      you need to re-anchor a moved hunk after the first pass.
+
+      Also load the full staged comment list at:
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/staged_comments.json`
+
+      so you can cross-reference sibling comments on the same anchor
+      (e.g. faire-review and Codex both flagging the same line) when
+      judging whether the merge addressed the concern.
+
+      For author replies in review threads, load the full comment stream at:
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_comments.json`
+
+      `pr_comments.json` includes every message in each review thread
+      (reviewer comments AND the PR author's replies). Match the comment
+      under evaluation by `id` (or by `path`/`line` when ids differ) and
+      read any later replies from the PR author — the login shown under
+      `PR author` below, NOT the reviewer who wrote the comment.
+
+      ## Step 3 — locate the comment's anchor and the FINAL merged state
+
+      For inline review comments, look for the file path and line number
+      in the diff hunks. The diff's post-image (the `+` side) is the
+      final merged state for any line that changed.
+
+      Also read the changed-files list:
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/changed_files.txt`
+
+      Use it to disambiguate the critical "file not in the diff" case:
+
+      - If the comment's file is NOT in `changed_files.txt`, the author
+        did not touch it — the concern, if still valid, was IGNORED
+        (`none`), UNLESS the concern was about code that the PR's scope
+        no longer includes (see `obsolete` below).
+      - If the file IS in the diff but the cited code was DELETED or
+        substantially rewritten, the original concern may no longer apply
+        (`obsolete`).
+
+      ### The `outdated` flag is the primary acceptance signal
+
+      GitHub marks a review comment `outdated: true` when the author changed
+      the code the comment was anchored to. This is the SAME signal the
+      legacy acceptance rate used, and it is the strongest evidence you have.
+
+      - **If `outdated: true`, classify `full` (accepted) by default.** The
+        author edited the flagged lines. Only override:
+        - to `none` if the post-image plainly STILL exhibits the exact
+          concern (the author touched the area but did not address it), or
+        - to `obsolete` if the anchored code was removed/dropped from scope
+          so there is nothing left to address.
+      - If `outdated: false`, judge from the merged code (Step 4) — outdated
+        being absent is NOT evidence of acceptance.
+
+      **Do NOT use the reviewer's own "marked this conversation as
+      resolved" / thread-resolution status as a signal.** A reviewer (bot
+      or human) resolving their own thread is self-reported — it tells you
+      nothing about whether the PR author actually addressed the concern.
+      Judge only from `outdated`, the merge diff, the changed-files list,
+      and explicit *PR author* replies. Ignore thread resolution entirely.
+
+      For general PR (issue) comments, there is no anchor. Search the
+      diff for the file paths or symbols mentioned in the comment body.
+
+      ## Step 4 — classify the outcome (four-way)
+
+      Choose exactly one `addressed_level`:
+
+      - **`full`** — the concern is fully resolved: the comment is
+        `outdated: true` (author changed the flagged code; see Step 3) and
+        the post-image does not still show the issue, the merge modifies the
+        cited code to address it, the reviewer's suggested change (or an
+        equivalent) is present, OR the *PR author* (not the reviewer who
+        wrote the comment) explicitly responded in the thread with a
+        decision that accepts the concern as real:
+        - **Decline** — the concern is valid but will not be fixed in
+          this PR: "won't fix", "out of scope", "not worth it here", etc.
+        - **Deferral** — commits to address elsewhere, e.g. "will address in
+          a follow-up PR", "fixing in a separate PR", "tracking for next PR",
+          "will tackle this in a follow up", or similar intent to fix later.
+        - **Acknowledgment** — affirms the concern is valid or important
+          without fixing it in this merge, e.g. "this seems important",
+          "yeah this is legit", "good catch", "valid point", "fair concern",
+          "agreed", or similar endorsement that the reviewer raised
+          something worth acting on.
+        These author responses count as `full` even when the merge diff
+        does not contain the fix. (Do NOT count the reviewer marking their
+        own thread resolved — see Step 3. Do NOT count bare non-committal
+        replies like "noted" or "thanks" with no endorsement of the
+        concern.)
+      - **`partial`** — the merge addresses PART of the concern but leaves
+        a piece unresolved (e.g. fixed one of two flagged call sites, or
+        changed the value but not the misleading message).
+      - **`none`** — the concern still applies to the merged code and was
+        not addressed: the cited code still exhibits the issue, or the
+        author silently ignored it (no change, no reply). Also use `none`
+        when you find no evidence either way — silence is the dominant
+        non-acceptance signal. Use LOW confidence in the no-evidence case.
+        - **Dispute** — also use `none` when the PR author says the
+          comment is wrong: its premise is false, the flagged behavior is
+          intended, or it is not a bug. Examples: "No it doesn't", "that's
+          by design", "this is intentional", "that's not how X works".
+          This holds even if the reply also says "won't fix". Use HIGH
+          confidence when the dispute is explicit. Do not judge whether
+          the author or the reviewer is right. If the merge diff still
+          fixes the concern, the diff wins (`full`/`partial`).
+      - **`obsolete`** — the concern no longer applies because the code it
+        targeted was removed, rewritten, or dropped from the PR's scope
+        mid-way (the author pivoted). The comment may have been valid when
+        posted, but there is nothing left to address. This is NOT a loss
+        for the tool and NOT an acceptance — it is excluded from the rate
+        downstream. Prefer `obsolete` over `none` whenever the targeted
+        code is simply gone rather than present-and-unfixed.
+
+      Decision aid: ask "is the thing the reviewer complained about still
+      present in the merged code?" If yes and unfixed → `none`, unless the
+      PR author agreed it is valid (decline, deferral, acknowledgment) →
+      `full`. If yes and fixed → `full`/`partial`. If it is gone
+      (removed/rewritten/out of scope) → `obsolete`.
+
+      ## The comment under evaluation
+
+      - Tool:         {{ comment.tool }}
+      - Author:       {{ comment.author }}
+      - Is bot:       {{ comment.is_bot }}
+      - Is PR author: {{ comment.is_pr_author }}
+      - PR author:    {{ comment.pr_author | default('unknown') }}
+      - In reply to:  {{ comment.in_reply_to_id | default('n/a (thread root)') }}
+      - File path:    {{ comment.path | default('(general PR comment)') }}
+      - Line:         {{ comment.line | default('n/a') }}
+      - Outdated:     {{ comment.outdated }}
+      - Subject type: {{ comment.subject_type | default('issue') }}
+      - Body:
+        ```
+        {{ comment.body }}
+        ```
+
+      {% if comment.tool == 'faire-review-local' %}
+      ## This is a LOCAL faire-review finding, not a PR comment
+
+      The PR author ran faire-review on their own machine and saw this
+      finding there. It was never posted on GitHub. So:
+
+      - The file path and line numbers come from an EARLIER LOCAL SNAPSHOT
+        of the code. That snapshot commit exists only on the author's
+        machine: it is not in the PR and you cannot diff against it. The
+        lines have often moved. Find the code the finding is about by its
+        CONTENT (the symbols, strings and logic the body describes), not by
+        the line number.
+      - There is no review thread and no author reply. `Outdated` is always
+        false and is NOT a signal here. Judge only from the merge diff, the
+        changed-files list and the merged code.
+      - The author may have fixed the concern before the PR's first commit.
+        That still counts: judge the FINAL merged code. If the code the
+        finding describes is in the merged state without the problem, the
+        concern was addressed.
+      {% endif %}
+
+      ## Step 5 — write the verdict file
+
+      Use the `Write` tool to create a file at:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/acceptance/{{ comment.idx }}.json`
+
+      with this exact JSON shape and nothing else (no markdown fences,
+      no surrounding prose):
+
+      For an ACTIONABLE comment:
+
+      ```json
+      {
+        "idx": {{ comment.idx }},
+        "actionable": true,
+        "addressed_level": "<full|partial|none|obsolete>",
+        "confidence": <float in [0.0, 1.0]>,
+        "reasoning": "<2-4 sentences citing concrete evidence from the diff, changed-files list, or comment thread>"
+      }
+      ```
+
+      For a NON-ACTIONABLE comment (from Step 1):
+
+      ```json
+      {
+        "idx": {{ comment.idx }},
+        "actionable": false,
+        "confidence": 0.0,
+        "reasoning": "<the actionability reason>"
+      }
+      ```
+
+      Confidence calibration:
+        1.0 = would stake reputation on it      0.8 = strong evidence
+        0.5 = possible; phrase as a question    0.3 = hunch
+
+      Commit to the evidence — do NOT default to exactly 0.7 as a hedge.
+      If the merged state clearly resolves (or clearly still exhibits) the
+      concern, use 0.8+. If you are genuinely unsure, use 0.6 or below so
+      the stronger second-pass judge picks it up. A verdict parked at
+      exactly 0.7 reads as "I didn't want to decide".
+
+      The orchestrator reads only this file to decide the verdict —
+      anything you say in your chat response is discarded.
+
+  prepare_regrade_inputs:
+    description: >
+      Pre-filter the regrade fan-out to concerns that actually have a
+      primary verdict on disk. evaluate_acceptance runs with
+      `on_error: continue`, so a rate-limited iteration leaves some
+      concerns with no acceptance/<idx>.json file; without this filter,
+      grade_low_confidence would still spend a Claude Opus CreateAgent
+      open per missing concern just to discover the file is gone and
+      stop — a guaranteed no-op that burns the same shared quota this
+      change is trying to protect.
+    depends_on: [evaluate_acceptance]
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    script: reviews/scripts/prepare_regrade_inputs.py
+    args:
+      concern-map: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/concern_map.json
+      acceptance-dir: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/acceptance
+    outputs:
+      regrade_inputs:
+        type: array
+        description: >
+          Representative comments (same shape as
+          prepare_concern_representatives.representatives) restricted
+          to concerns whose primary verdict file exists on disk.
+      skipped_missing_verdict:
+        type: number
+        description: Concerns excluded because evaluate_acceptance never wrote a verdict for them.
+
+  grade_low_confidence:
+    description: >
+      Second-pass re-judge for low-confidence verdicts using Claude
+      Opus 5.5 (1M context) + extended thinking. Mirrors the
+      `grade_finding` pattern in code-review-orchestrator.yaml.
+      Triggers only on verdicts with confidence < 0.7; high-confidence
+      verdicts pass through unchanged.
+    depends_on: [prepare_regrade_inputs]
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    for:
+      items: prepare_regrade_inputs.regrade_inputs
+      var: comment
+    max_parallel: 5
+    # See classify_actionability: partial coverage beats zero coverage.
+    on_error: continue
+    model: claude-opus-5-5
+    permission_mode: acceptEdits
+    prompt: |
+      You are re-judging ONE acceptance verdict that the primary judge
+      emitted with low confidence. Re-judge ONLY if the primary
+      verdict's `confidence <= 0.7`; otherwise pass through unchanged.
+      The gate is `<= 0.7` (not `< 0.7`) on purpose: primary judges tend
+      to park borderline calls at exactly 0.7, so a strict `<` would let
+      every hedged verdict skip the stronger second pass.
+
+      ## Step 1 — read the primary verdict
+
+      Read the primary judge's verdict file:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/acceptance/{{ comment.idx }}.json`
+
+      If the verdict's `confidence` field is `> 0.7`, do NOT
+      re-judge. Write a pass-through verdict (see Step 4) that copies
+      every field verbatim and marks `regraded: false`. Stop after
+      writing.
+
+      If the verdict's `actionable` field is `false`, also pass
+      through unchanged — non-actionable comments are not part of the
+      acceptance denominator and don't need a second-pass.
+
+      This step only runs for comments `prepare_regrade_inputs` already
+      confirmed have a primary verdict on disk, so the file should
+      always be there. If it is somehow still MISSING or unreadable
+      (e.g. a race with a concurrent write), do NOT fabricate a verdict
+      from scratch and do NOT write any output file. Stop immediately.
+      `assemble_acceptance_verdicts` will find no file in either
+      `acceptance_regraded/` or `acceptance/` and count this comment in
+      `missing_verdicts`.
+
+      ## Step 2 — re-evaluate the comment against the merge diff
+
+      Re-run the acceptance judgment from scratch. Read:
+
+      - The comment body, path, and line from the orchestrator-supplied
+        context below.
+      - The merge diff at
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr.diff`
+      - The full comment stream at
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_comments.json`
+        (for the PR author's replies in the thread — the comment may itself
+        be from a human reviewer, so key on the PR author's login from
+        `pr_summary.json`, not on human-vs-bot)
+      - The original code at the anchor (if any) via `Read`.
+
+      Apply the same acceptance criteria as the primary judge (see
+      `evaluate_acceptance` step 4). Use the extra context window to
+      check ALL of:
+
+      - the cited anchor lines in the diff,
+      - any nearby refactors that might address the concern indirectly,
+      - the comment thread for explicit author replies (including
+        deferrals like "will address in a follow-up PR" and affirmations
+        like "this seems important" / "yeah this is legit", which count as
+        `full` acceptance; do NOT count bare non-committal replies like
+        "noted" or "thanks" with no endorsement of the concern; a reply
+        that says the comment is wrong, e.g. "No it doesn't" or "that's
+        by design", is a dispute and counts as `none`),
+      - sibling files when the comment references a helper or contract.
+
+      ## The comment under evaluation
+
+      - Tool:         {{ comment.tool }}
+      - Author:       {{ comment.author }}
+      - Is bot:       {{ comment.is_bot }}
+      - Is PR author: {{ comment.is_pr_author }}
+      - PR author:    {{ comment.pr_author | default('unknown') }}
+      - In reply to:  {{ comment.in_reply_to_id | default('n/a (thread root)') }}
+      - File path:    {{ comment.path | default('(general PR comment)') }}
+      - Line:         {{ comment.line | default('n/a') }}
+      - Outdated:     {{ comment.outdated }}
+      - Subject type: {{ comment.subject_type | default('issue') }}
+      - Body:
+        ```
+        {{ comment.body }}
+        ```
+
+      {% if comment.tool == 'faire-review-local' %}
+      ## This is a LOCAL faire-review finding, not a PR comment
+
+      The PR author ran faire-review on their own machine and saw this
+      finding there. It was never posted on GitHub. So:
+
+      - The file path and line numbers come from an EARLIER LOCAL SNAPSHOT
+        of the code. That snapshot commit exists only on the author's
+        machine: it is not in the PR and you cannot diff against it. The
+        lines have often moved. Find the code the finding is about by its
+        CONTENT (the symbols, strings and logic the body describes), not by
+        the line number.
+      - There is no review thread and no author reply. `Outdated` is always
+        false and is NOT a signal here. Judge only from the merge diff, the
+        changed-files list and the merged code.
+      - The author may have fixed the concern before the PR's first commit.
+        That still counts: judge the FINAL merged code. If the code the
+        finding describes is in the merged state without the problem, the
+        concern was addressed.
+      {% endif %}
+
+      ## Step 3 — calibrate confidence
+
+      The primary judge already emitted a low-confidence verdict.
+      Increase your confidence above 0.7 only if the additional
+      reasoning lets you stake a clear position. If the evidence
+      remains ambiguous, hold confidence below 0.7 and surface that
+      uncertainty in `reasoning` — a calibrated low-confidence verdict
+      is still useful to downstream analytics.
+
+      ## Step 4 — write the regraded verdict
+
+      Use the `Write` tool to create a file at:
+
+        `.stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/acceptance_regraded/{{ comment.idx }}.json`
+
+      with this exact JSON shape and nothing else (no markdown fences,
+      no surrounding prose):
+
+      ```json
+      {
+        "idx": {{ comment.idx }},
+        "actionable": <copied from primary verdict>,
+        "addressed_level": "<full|partial|none|obsolete from your re-judgment>",
+        "confidence": <float in [0.0, 1.0] from your re-judgment>,
+        "reasoning": "<your re-judgment reasoning, 2-4 sentences>",
+        "regraded": true,
+        "primary_addressed_level": "<the primary verdict's `addressed_level`>",
+        "primary_confidence": <the primary verdict's `confidence` field>
+      }
+      ```
+
+      For pass-throughs (confidence > 0.7 or actionable == false),
+      copy all primary-verdict fields verbatim, set `regraded: false`,
+      and omit `primary_addressed_level`/`primary_confidence`. Use the same
+      four-way `addressed_level` semantics as the primary judge (Step 4 of
+      `evaluate_acceptance`): `full`/`partial` = addressed, `none` = still
+      applies and unfixed, `obsolete` = targeted code gone / out of scope.
+
+  assemble_acceptance_verdicts:
+    description: >
+      Fan-in step: collect per-comment verdicts from
+      `acceptance_regraded/` (with fallback to `acceptance/` when the
+      regrade was skipped) and emit a single ordered `verdicts.json`
+      artifact for the poster op to consume. Both actionable and
+      non-actionable comments are emitted (non-actionable carry
+      `verdict_actionable=false` and no acceptance signal) so the
+      classifier output is auditable; only verdicts with missing/malformed
+      payloads drop out. Each actionable verdict carries the four-way
+      `addressed_level` (full|partial|none|obsolete) plus the derived
+      `accepted` boolean and its `concern_id`. Mirrors
+      `merge_grading_verdicts` from code-review-orchestrator.yaml.
+    depends_on: [grade_low_confidence]
+    when: "{{ stage_pr_comments.comment_count > 0 }}"
+    script: reviews/scripts/assemble_acceptance_verdicts.py
+    args:
+      concern-map: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/concern_map.json
+      primary-dir: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/acceptance
+      regraded-dir: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/acceptance_regraded
+      verdicts-out: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/verdicts.json
+    outputs:
+      verdict_count:
+        type: number
+        description: >
+          Total verdict rows ready to post (actionable + non-actionable).
+      actionable_count:
+        type: number
+        description: Count of comments classified as actionable.
+      non_actionable_count:
+        type: number
+        description: Count of comments classified as non-actionable (dropped).
+      regraded_count:
+        type: number
+        description: Count of verdicts the Opus second-pass re-graded.
+      missing_verdicts:
+        type: number
+        description: >
+          Count of comments without a usable verdict file (missing /
+          malformed / required field absent). This is the alarm signal —
+          e.g. `missing_verdicts == comment_count` means the primary
+          judge collapsed and no verdicts were posted.
+
+  post_acceptance_verdicts:
+    description: >
+      Post the assembled per-comment verdict rows to PR Bot's
+      `/external/pr-review-comments/verdicts` endpoint as
+      `event_type: "llm_verdict"` rows on the cross-reviewer
+      `pr_review_comments` stream. Skipped entirely in `mode: local` —
+      the `verdicts.json` artifact on disk is the local deliverable.
+      Also short-circuits when zero comments were found.
+    depends_on:
+      - assemble_acceptance_verdicts?
+    when: "{{ mode != 'local' and stage_pr_comments.comment_count > 0 and assemble_acceptance_verdicts.verdict_count > 0 }}"
+    script: reviews/scripts/post_acceptance_verdicts.py
+    args:
+      verdicts: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/verdicts.json
+      pr-summary: .stored_answers/evaluate-comment-acceptance/{{ repo }}_{{ resolve_target_id.target_id }}/pr_summary.json
+      repo: "{{ repo }}"
+      pr-number: "{{ pr_number }}"
+      # Explicit `--sha` overrides the head_sha fallback in pr_summary.json
+      # so squash/rebase merges key verdicts off the actual merge commit.
+      # Empty string falls through to the head_sha fallback (live PR runs).
+      sha: "{{ merge_sha | default('') }}"
+      run-mode: "{{ 'production' if mode == 'production' else 'shadow' }}"
+      api-base-url: "{{ api_base_url }}"
+      run-id: "{{ run_id }}"
+    outputs:
+      run_id:
+        type: string
+        description: >
+          Unique run identifier sent to PR Bot. Defaults to
+          BUILDKITE_BUILD_ID or UUID4 when --run-id is omitted; the
+          orchestrator-supplied `run_id` input (e.g.
+          `merge-eval-<merge_sha>`) takes precedence when set.
+      run_mode:
+        type: string
+        description: API run mode, either shadow or production.
+      sent:
+        type: number
+        description: Count of verdict rows sent to PR Bot.
+      batches:
+        type: number
+        description: Number of API batches posted.
+      received:
+        type: number
+        description: Total verdict rows the PR Bot API reported receiving.
+      emitted:
+        type: number
+        description: Total verdict rows the PR Bot API reported emitting.
+      dropped:
+        type: number
+        description: Total verdict rows the PR Bot API reported dropping.
+      local_failed:
+        type: number
+        description: >
+          Count of local-finding verdict rows (keyed by `finding_id`) whose
+          batch PR Bot rejected or that failed in transit. These are logged
+          and skipped; comment verdicts are not affected.

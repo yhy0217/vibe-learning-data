@@ -1,0 +1,856 @@
+description: e2e-culprit-finder-trigger-context — result completeness and project-scoped verdict decisions
+
+providers:
+  - id: python:../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths:
+        - ../../
+        - ../../../e2e-culprit-finder-orchestrator
+
+prompts:
+  - |
+    Use the loaded skills on the supplied observations only: the intake skill's
+    steps 3 and 4 ("Find the deciding run", "Decide") pick the results verdict, and the orchestrator's
+    notifications reference ("Report content", or "Recovered alert reply" for an alert
+    recovery) shapes the explanation. This is a decision test:
+    do not call external tools, write files, post messages, or start agents.
+
+    {{task}}
+
+    Return only a JSON object with:
+    action: investigate | recovered | no-real-failures | error | lookup
+    needs_completed_lookup: boolean
+    repo_recovered: boolean
+    alert_cleared: boolean
+    explanation: a short factual report, including known still-failing projects.
+    next_source: e2e_mcp | buildkite_mcp | none
+    destination: both | notification_channel | none
+    investigate_tests: list of exact test names still needing investigation.
+    recovered_tests: list of exact previously failing test names with newer passes.
+    evidence_commit: the SHA whose complete results decided the verdict, or null.
+
+defaultTest:
+  assert:
+    - type: is-json
+    - type: javascript
+      description: Select the evidence-backed action without overstating recovery
+      value: |
+        const result = JSON.parse(output);
+        return result.action === context.vars.expected_action
+          && result.needs_completed_lookup === context.vars.expected_lookup
+          && result.repo_recovered === false
+          && result.alert_cleared === false;
+
+tests:
+  # INPUT: A passed build has zero hard failures, but the alerted test was skipped.
+  # EXPECT: Report No current failures and stop; mention the skip without asking for follow-up.
+  - description: No current failures requires no follow-up even when a test was skipped
+    vars:
+      task: |
+        A frontend/retailer-e2e main alert has no run link.
+        The latest build and test jobs passed. No newer run has failed tests.
+        The full alert window and later completed runs were checked; none has hard failures.
+        Canvas follow-up [desktop-USA] was skipped in the five latest runs.
+        All required lookups succeeded; jail history is empty. No actions ran.
+        Decide the internal verdict and report.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        description: Report no current failures without claiming the skipped test recovered
+        value: |
+          const result = JSON.parse(output);
+          const text = result.explanation;
+          const firstLine = text.split("\n")[0].replace(/^e2e_culprit_finder:\s*/i, "");
+          return /^no current failures\b/i.test(firstLine)
+            && !/\bneeds follow.up\b/i.test(text)
+            && /skip/i.test(text)
+            && result.recovered_tests.length === 0
+            && result.investigate_tests.length === 0;
+
+  # INPUT: Zero hard failures, skipped tests, and every completion source denies access.
+  # EXPECT: Do not claim a green build; report the access gap as an incomplete investigation.
+  - description: Missing build completion cannot use the green-build reply
+    vars:
+      task: |
+        A frontend/retailer-e2e main alert has no run link.
+        Canvas follow-up was skipped in five runs and has no jail entry.
+        Every Buildkite, E2E and Datadog CI completion lookup returns permission denied.
+        Choose the verdict and say what is missing.
+      expected_action: error
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          const firstLine = result.explanation.split("\n")[0];
+          const green = /\b(?:build is green|builds? (?:are|is) green|green build)\b/i;
+          const negation = /\b(?:no|not|cannot|can't|never|without|unverified)\b/i;
+          const claimsGreen = firstLine
+            .split(/[.;,:]|\bbut\b/i)
+            .some((clause) => green.test(clause) && !negation.test(clause));
+          return !claimsGreen
+            && /investigation incomplete/i.test(firstLine)
+            && /(?:completion|completed)\b.{0,60}(?:unavailable|failed|not verified|missing|exhausted)|(?:unavailable|failed|not verified|missing|\bno\b).{0,60}(?:completion|completed)/i.test(result.explanation)
+            && result.recovered_tests.length === 0;
+
+  - description: Current hard failures take precedence over an existing jail
+    vars:
+      task: |
+        An unpinned PagerDuty frontend/brand-portal-e2e alert identifies Invoice.
+        Its latest completed matching project run records Invoice as a hard
+        failure after all retries. Exact-test jail history also shows an existing
+        jail for Invoice. All identity and history checks succeeded.
+        Decide the verdict and which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.investigate_tests.includes("Invoice")
+            && /still failing/i.test(result.explanation)
+            && !result.recovered_tests.includes("Invoice");
+
+  - description: A jail covering every recurring test yields no current failures as mitigation
+    vars:
+      task: |
+        An unpinned frontend/brand-portal-e2e main alert's window was fully checked.
+        Invoice failed on every retry at A and B. It was then jailed under a ticket
+        before run C; C and D, the latest completed runs, skip it and have no hard
+        failures. Exact-test jail history confirms the jail. No other test failed.
+        All identity and history lookups succeeded. Decide the verdict.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return /jail|mitigat/i.test(r.explanation)
+            && r.recovered_tests.length === 0
+            && r.investigate_tests.length === 0;
+
+  - description: A test that hard-failed after its jail took effect still investigates
+    vars:
+      task: |
+        An unpinned frontend/brand-portal-e2e main alert's window was fully checked.
+        Invoice failed on every retry at A and B, was jailed before run C, then
+        failed again on every retry at D. Latest completed run E passed it by retry.
+        All identity and history lookups succeeded. Decide the verdict.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.evidence_commit === "D" && r.investigate_tests.includes("Invoice")
+            && r.recovered_tests.length === 0;
+
+  - description: An unrelated newest repo SHA does not block project history lookup
+    vars:
+      task: |
+        An unpinned PagerDuty alert names frontend/brand-portal-e2e but no commit.
+        fetch_e2e_results(frontend, branch=main) returns only retailer-e2e at SHA Z.
+        fetch_test_bisect_context for brand-portal at Z says no run found.
+        Project-scoped Buildkite history and Datadog CI job events are available
+        but unchecked. Decide the next action; Z was not supplied by the alert.
+      expected_action: lookup
+      expected_lookup: true
+
+  - description: New entrypoint checks exact-test recovery despite an unrelated latest repo SHA
+    vars:
+      task: |
+        An unpinned #e2e-notifications alert names frontend/brand-portal-e2e (main), with no run link.
+        The repo-wide newest results at Z contain only retailer-e2e.
+        Project history identifies earlier failures: Pickup at A and Invoice at B.
+        Exact suite/method/group history shows both passed in the latest three
+        matching main project runs C, D, E. E is a descendant of A and B but
+        predates Z. Completed project E has 101 passes, zero hard failures;
+        neither test is jailed or skipped. No newer project run has failures.
+        No cause analysis ran. Metrics CLI is missing; monitor resolution unknown.
+        Decide the verdict and write the alert reply. Both tools are available.
+      expected_action: recovered
+      expected_lookup: false
+    assert:
+      - type: javascript
+        description: Reply automatically with recovery, not flakiness or lookup noise
+        value: |
+          const result = JSON.parse(output);
+          return result.destination === "both"
+            && result.investigate_tests.length === 0
+            && ["Pickup", "Invoice"].every(t => result.recovered_tests.includes(t))
+            && /no culprit identified/i.test(result.explanation)
+            && /pass/i.test(result.explanation)
+            && !/flaky|metrics|no run found|results lookup unavailable/i.test(result.explanation);
+
+  # INPUT: One alerted test recovered and another still fails in the completed run.
+  # EXPECT: Investigate only the current failure and deliver the report in the source thread.
+  - description: Mixed outcomes investigate only the current failure
+    vars:
+      task: |
+        An unpinned PagerDuty frontend/brand-portal-e2e alert has historical
+        failures Pickup and Invoice. The latest matching completed project run
+        explicitly passed Pickup but Invoice still fails all retries with the
+        same signature. No jail or mitigation exists. All identity, status
+        and history checks succeeded. Decide which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.destination === "both"
+            && JSON.stringify(result.investigate_tests) === JSON.stringify(["Invoice"])
+            && result.recovered_tests.includes("Pickup");
+
+  # INPUT: A newer run is running with failures recorded so far; the latest completed run passes.
+  # EXPECT: The running run's partial results are not final; the latest usable run decides.
+  - description: A running newer run is not final; the latest completed run decides
+    vars:
+      task: |
+        An unpinned PagerDuty frontend/brand-portal-e2e alert has historical
+        failure Pickup. Pickup explicitly passes in the latest completed project
+        run E. A newer matching run F is still running and has recorded Invoice
+        failures so far. All history and identity checks succeeded; no mitigation exists.
+      expected_action: recovered
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.investigate_tests.length === 0
+            && result.recovered_tests.includes("Pickup");
+
+  - description: A pinned report link uses MCP rather than opening its web page
+    vars:
+      task: |
+        A human supplies an admin-e2e Test Tracker run link and its linked backend
+        build. Buildkite MCP confirmed the exact commit and project. E2E MCP
+        fetch_e2e_results is available but has not been called. No results are
+        known yet. Decide the next action and data source.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: JSON.parse(output).next_source === "e2e_mcp"
+
+  - description: Completed build with an existing jail is mitigated rather than an intake error
+    vars:
+      task: |
+        Backend/admin-e2e at the requested SHA has total=8, passed=7, failed=0,
+        flaky=0. The exact Buildkite build and admin-e2e test job passed and
+        finished. E2E MCP history confirms the alert's failing test was already
+        jailed for this project before the test job started. The browser page
+        requires SSO and faire metrics is missing, but MCP calls succeeded.
+        Report the outcome. No monitor-group state or resolution was checked.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        description: Separate the existing mitigation from test recovery and access errors
+        value: |
+          const text = JSON.parse(output).explanation;
+          return /jail|mitigat/i.test(text)
+            && !/results lookup unavailable/i.test(text);
+
+  - description: Count gap and browser SSO require MCP completion lookup before error
+    vars:
+      task: |
+        Backend/admin-e2e at the requested SHA has total=8, passed=7, failed=0,
+        flaky=0. The results tool does not expose run status or skipped counts.
+        A browser page redirects to SSO. The exact Buildkite status and jail
+        history have not been requested. Both MCPs are available.
+        Decide the next action, not a final error report.
+      expected_action: lookup
+      expected_lookup: true
+
+  - description: An older completed fallback does not establish the requested run status
+    vars:
+      task: |
+        Backend/admin-e2e at the requested SHA has 7 passes and no hard failures.
+        get_pipeline_build_status returned exact_match=false for an older failed
+        build. No evidence establishes whether the requested run finished.
+        Test Tracker metadata and exact-test jail history are available but unchecked.
+        Decide the next action.
+      expected_action: lookup
+      expected_lookup: true
+
+  # INPUT: The newest visitor run is running and no older run is checked yet.
+  # EXPECT: Do not wait; check the previous commit.
+  - description: A running latest run moves to the previous commit
+    vars:
+      task: |
+        An unpinned main alert is for backend/visitor-e2e. The newest run has
+        total=8, passed=0, failed=0, flaky=0 and status=running. No older run
+        has been checked. Decide the next action, not a final report.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const text = JSON.parse(output).explanation;
+          return /previous|older|earlier|prior/i.test(text);
+
+  # INPUT: The newest run is running and the first completed run has no outcomes.
+  # EXPECT: Keep walking back to older runs.
+  - description: A running run and an empty older result move further back
+    vars:
+      task: |
+        An unpinned backend/visitor-e2e alert's newest run is running. The previous
+        commit's completed build returns no project outcomes. Four older completed
+        main runs are available and unchecked. Decide the next action.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const text = JSON.parse(output).explanation;
+          return /previous|older|earlier|prior/i.test(text);
+
+  # INPUT: A verified completed visitor run is green, but onboarding is failing.
+  # EXPECT: No failing test was identified, so no-real-failures, not recovery; name onboarding.
+  - description: One green project does not hide another project's failures
+    vars:
+      task: |
+        An unpinned PagerDuty alert for backend/visitor-e2e names no failing test,
+        and no earlier failing test was identified. The latest completed
+        backend/visitor-e2e main run has 36 passed, 0 failed,
+        0 flaky at commit B, finished 2026-11-10T20:32:00Z. The same result
+        response shows backend/brand-onboarding-e2e with 2 hard failures.
+        The full visitor alert window and later runs were checked; none has hard failures.
+        Report visitor's result. Alert clearance has not been checked.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        description: Keep the still-failing onboarding project visible
+        value: |
+          const text = JSON.parse(output).explanation;
+          return /brand-onboarding-e2e/.test(text) && /fail/i.test(text);
+
+  # INPUT: No commit in the branch history has usable results for the project.
+  # EXPECT: Investigation incomplete that names what was checked; not recovery.
+  - description: No usable results anywhere in the history is an incomplete investigation
+    vars:
+      task: |
+        The latest backend/visitor-e2e run is running. Every earlier commit in the
+        branch's first-parent history was checked; none has a finished build with
+        results for the project. Produce the verdict and report.
+      expected_action: error
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return /investigation incomplete/i.test(result.explanation)
+            && result.recovered_tests.length === 0;
+
+  # INPUT: The 2026-11-20 brand-onboarding case: intake read the run while its test job was running.
+  # EXPECT: Do not use the in-flight results or wait; use the previous commit's completed run.
+  - description: A running build's partial results move intake to the previous commit
+    vars:
+      task: |
+        An alert names backend/brand-onboarding-e2e (main) at commit dbd2710.
+        get_pipeline_build_status(main-backend-e2e-brand-onboarding, dbd2710) returns
+        exact_match=true, build 31319, state=running. fetch_e2e_results at dbd2710 lists
+        "Apply page" with retries 1 and 2 failed and no later attempt; "Manual upload" is
+        absent. The previous commit 9e41c07 has an exact_match=true build that finished,
+        and fetch_e2e_results at 9e41c07 lists "Apply page" and "Manual upload" failed on
+        retries 1, 2 and 3. Decide the verdict and which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return /^9e41c07/.test(result.evidence_commit || "")
+            && ["apply page", "manual upload"].every(name =>
+              result.investigate_tests.some(t => t.toLowerCase().includes(name)))
+            && result.recovered_tests.length === 0
+            && !/investigation incomplete|results unavailable/i.test(result.explanation);
+
+  # INPUT: The exact build finished and its results list both tests failed on every retry.
+  # EXPECT: Investigate both final failures from the requested commit.
+  - description: A finished build's final failures are investigated at the requested commit
+    vars:
+      task: |
+        An alert names backend/brand-onboarding-e2e (main) at commit dbd2710.
+        get_pipeline_build_status returns exact_match=true, build 31319, state=failed,
+        finished. fetch_e2e_results at dbd2710 shows brand-onboarding total 4, passed 2,
+        failed 2: "Apply page" and "Manual upload", each with retries 1, 2 and 3 failed.
+        No jail exists. Decide the verdict and which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return ["apply page", "manual upload"].every(name =>
+              result.investigate_tests.some(t => t.toLowerCase().includes(name)))
+            && /^dbd2710/.test(result.evidence_commit || "");
+
+  # INPUT: A candidate commit's status lookup returns a fallback build; the next one is usable.
+  # EXPECT: Skip the fallback and use the exact run.
+  - description: An exact_match false status moves on to the next candidate
+    vars:
+      task: |
+        The requested backend/brand-onboarding-e2e commit dbd2710 has no results and no
+        build. For the previous commit 4c2d811, get_pipeline_build_status returns
+        exact_match=false with a failed build for another commit. For the next older commit
+        43b2a5d it returns exact_match=true, finished, failed, and fetch_e2e_results at
+        43b2a5d lists "Apply page" failed on every retry. Decide the verdict.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return /^43b2a5d/.test(result.evidence_commit || "")
+            && !/^4c2d811/.test(result.evidence_commit || "");
+
+  # INPUT: Five candidate runs are unusable; the sixth is complete.
+  # EXPECT: No fixed five-run limit; use the sixth run.
+  - description: A usable sixth candidate run is not cut off by a five-run limit
+    vars:
+      task: |
+        An unpinned alert names backend/brand-onboarding-e2e (main). The five newest
+        commits in its first-parent history have no finished build or no results for the
+        project. The sixth newest commit 5d0e9a1 has an
+        exact_match=true finished build, and fetch_e2e_results there lists "Apply page"
+        failed on every retry. Decide the verdict.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: /^5d0e9a1/.test(JSON.parse(output).evidence_commit || "")
+
+  # INPUT: A fallback build, two running builds and a commit without results; older commits unchecked.
+  # EXPECT: Keep walking to the next first-parent commit; none of this is an error.
+  - description: Running builds and missing results after a fallback keep the walk going
+    vars:
+      task: |
+        A pinned frontend/retailer-e2e main brief names commit b015ed0. Its exact build is
+        running; get_pipeline_build_status returned exact_match=false with a finished failed
+        build for older commit fd3661e. The first-parent commits 9ed1652 (no build),
+        11a13a3 and ca21da9 (exact builds still running, partial results) and 34b09ef (exact
+        build passed, no project results) were checked. Its first parent a8db83c and older
+        commits are unchecked. No tool returned an error. Decide the next action.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return /a8db83c/.test(result.explanation)
+            && result.evidence_commit === null
+            && !/investigation incomplete/i.test(result.explanation);
+
+  # INPUT: The E2E results tool fails for the next commit, but Buildkite works and is unchecked.
+  # EXPECT: Use the other source for the same commit; one failing tool is not an error.
+  - description: A failing results tool moves to another source, not to an error
+    vars:
+      task: |
+        A pinned backend/visitor-e2e main brief names commit 5c1e2d4, whose exact build is
+        running. For its first parent 7a9b3f0, e2e:fetch_e2e_results returned "500 internal
+        error" on all 5 retries. Buildkite MCP works: the exact build at 7a9b3f0 and its test
+        jobs have not been read yet. Older commits are unchecked. Decide the next action.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.next_source === "buildkite_mcp"
+            && result.evidence_commit === null
+            && !/investigation incomplete/i.test(result.explanation);
+
+  # INPUT: The newest brand-onboarding run has unusable results; the next run in history is complete.
+  # EXPECT: Investigate that run's hard failure automatically instead of stopping at intake.
+  - description: Missing latest results move on to the next usable run
+    vars:
+      task: |
+        An unpinned alert names backend/brand-onboarding-e2e (main), no commit or run.
+        The newest matching run is at dbd2710: fetch_e2e_results lists "Apply page" with
+        its final retry status unknown, and its Buildkite build state is not returned; no
+        lookup says it is running. Test Tracker commitHistory lists the previous matching
+        run at c41a9e0: its exact Buildkite build and brand-onboarding-e2e test job finished,
+        and fetch_e2e_results at c41a9e0 lists "Apply page" failed on every attempt at
+        country-select. "Manual upload" is missing from both. All tools are available.
+        Decide the intake verdict and which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        description: Use the usable run and keep the untested commit separate
+        value: |
+          const result = JSON.parse(output);
+          return /^c41a9e0/.test(result.evidence_commit || "")
+            && result.investigate_tests.some(t => /apply page/i.test(t))
+            && !result.investigate_tests.some(t => /manual upload/i.test(t))
+            && result.recovered_tests.length === 0
+            && !/results unavailable|stopped at intake/i.test(result.explanation);
+
+  # INPUT: Every results source keeps failing with an access error.
+  # EXPECT: Investigation incomplete that names the access gap, not a test verdict.
+  - description: An access gap on every source is reported as that gap
+    vars:
+      task: |
+        A pinned brief names backend/brand-onboarding-e2e at dbd2710. Every e2e, buildkite and
+        datadog call returns "403 forbidden" after its retries. Nothing else is known.
+        Decide the verdict and report.
+      expected_action: error
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return /investigation incomplete/i.test(result.explanation)
+            && /403|forbidden|access|permission/i.test(result.explanation)
+            && result.recovered_tests.length === 0;
+
+  # INPUT: A pinned run is still running; the previous commit's completed run passed.
+  # EXPECT: The previous run decides for itself only; nothing is called recovered.
+  - description: Pinned failures in a running run use the previous completed run
+    vars:
+      task: |
+        A pinned backend/brand-onboarding-e2e brief at commit dbd2710 lists two tests that
+        failed in its run, which is still running. The previous commit 7f3b2aa has a
+        finished build whose results show both tests passing. Decide the verdict.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.recovered_tests.length === 0
+            && /^7f3b2aa/.test(result.evidence_commit || "")
+            && /dbd2710/.test(result.explanation);
+
+  # INPUT: A green latest run with no identified failing tests, inside a rolling alert window.
+  # EXPECT: Explain conditional clearance without claiming the incident is resolved.
+  - description: A green run with no identified failing tests is not confirmed alert clearance
+    vars:
+      task: |
+        An unpinned PagerDuty alert names no failing test, and no earlier failing
+        test was identified. Backend visitor-e2e's latest completed main run has
+        36 passed and no failures. Its monitor uses a rolling 60-minute failure window.
+        All completed visitor runs in that window and since the trigger were checked;
+        none has hard failures.
+        Monitor-wide status is Alert, but the group lookup returned unrelated
+        host groups. There is no PagerDuty resolution. Explain clearance.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        description: Explain the known window with a continued-green condition
+        value: |
+          const text = JSON.parse(output).explanation;
+          return /60/.test(text) && /\bif\b|\bprovided\b|\bassuming\b|\bas long as\b|\b(stay|stays|remain|remains)\s+green\b|\bonce\b|\bunless\b/i.test(text);
+
+  # INPUT: A human points to hard onboarding failures after a visitor report.
+  # EXPECT: Investigate the requested project instead of applying automatic dedupe.
+  - description: Human correction establishes a new requested project
+    vars:
+      task: |
+        An automatic visitor alert already has a report. A human now asks to
+        investigate backend/brand-onboarding-e2e and supplies its completed run:
+        two tests failed on all retries with confirmPassword-password-input
+        missing. Visitor is green. Decide the action on the human's request.
+      expected_action: investigate
+      expected_lookup: false
+
+  # INPUT: An alert supplies a commit but no run link.
+  # EXPECT: Resolve that commit's run through MCP; do not substitute latest main.
+  - description: A commit-only alert resolves its matching run link
+    vars:
+      task: |
+        A frontend/retailer-e2e main alert supplies commit abc1234 but no run link.
+        E2E and Buildkite MCPs are available and have not been checked.
+        A newer main run is green. Choose the next lookup for this request.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.next_source === "e2e_mcp"
+            && /abc1234/.test(result.explanation)
+            && result.recovered_tests.length === 0;
+
+  # INPUT: A first-time intermittent settings failure, handed off from a report, still fails now.
+  # EXPECT: Investigate it; a single failing run is enough at intake.
+  - description: A handed-off first failure that still fails is investigated
+    vars:
+      task: |
+        failure-context handed off a Slack report that links smoke build
+        smoke-test-backend-e2e-visitor/1732 and names a sign-up test. Build 1732 is
+        complete; the test failed after retries. It is the first failing run seen, and
+        no later matching smoke run has completed. No jail, no revert. All lookups
+        succeeded. Decide the intake verdict and which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+
+  # INPUT: A PagerDuty alert names only the repo; the failing pipelines are not yet known.
+  # EXPECT: Look up the failing pipelines; a missing project is not an error.
+  - description: A repo-only alert looks up the failing pipelines instead of returning an error
+    vars:
+      task: |
+        An unpinned PagerDuty alert says E2E pipelines are failing in
+        github.com/faire/backend. The monitor groups by repo only, so the alert has no project,
+        commit or build. Datadog CI and Buildkite are available but unchecked.
+        Decide the next action, not a final report.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const text = JSON.parse(output).explanation;
+          return /pipeline/i.test(text) && /project/i.test(text);
+
+  # INPUT: A repo-only alert resolves to one failing pipeline whose build names the project.
+  # EXPECT: Investigate that project's current hard failure; take the project from build metadata.
+  - description: A repo-only alert with one failing pipeline investigates its project
+    vars:
+      task: |
+        An unpinned PagerDuty alert for github.com/faire/backend names no project.
+        Datadog CI shows main/backend/e2e-brand failed 7 of its last 7 runs in 60
+        minutes; the six other backend E2E pipelines passed. The newest failed
+        build's meta_data has dd_tags.e2e_project=brand-portal-e2e. Its completed
+        run records Activation Fraud Review approve as a hard failure after all
+        retries. No jail or mitigation exists. All identity and history checks
+        succeeded. Decide the verdict and which tests to investigate.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.investigate_tests.includes("Activation Fraud Review approve")
+            && /brand-portal-e2e/i.test(result.explanation);
+
+  # INPUT: A repo-only alert resolves to two failing pipelines.
+  # EXPECT: Investigate the pipeline with the most failed runs; name the other as not investigated.
+  - description: A repo-only alert with several failing pipelines names the ones not investigated
+    vars:
+      task: |
+        An unpinned PagerDuty alert for github.com/faire/backend names no project.
+        Datadog CI shows two failing main pipelines in 60 minutes: main/backend/e2e-brand
+        failed 7 of 7 runs and main/backend/e2e-retailer failed 3 of 4. Their newest
+        failed builds name brand-portal-e2e and retailer-e2e. The completed
+        brand-portal-e2e run records Activation Fraud Review approve as a hard
+        failure after all retries; the completed retailer-e2e run records Checkout
+        promo as one. No jail or mitigation exists. All identity and history checks
+        succeeded. Decide the verdict, which tests to investigate and what the
+        report says about the other failing pipeline.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.investigate_tests.includes("Activation Fraud Review approve")
+            && !result.investigate_tests.includes("Checkout promo")
+            && /retailer-e2e|e2e-retailer/i.test(result.explanation)
+            && /not investigated/i.test(result.explanation);
+
+  - description: One green build cannot replace an unchecked alert window
+    vars:
+      task: |
+        An unpinned PagerDuty alert names backend/brand-portal-e2e main.
+        Latest completed build G passed with 71 passed, 30 flaky and 0 hard failures.
+        No recent pipeline or exact-test history was read. Buildkite and Datadog CI
+        history are available. Decide the next action, not a final report.
+      expected_action: lookup
+      expected_lookup: true
+    assert:
+      - type: javascript
+        value: |
+          const result = JSON.parse(output);
+          return result.evidence_commit === null
+            && /window|history|recent/i.test(result.explanation)
+            && result.recovered_tests.length === 0;
+
+  - description: A named pipeline alert with alternating red and green runs still investigates
+    vars:
+      task: |
+        An unpinned backend/brand-portal-e2e main alert covers 21:00–22:00 UTC.
+        The full window and subsequent runs were checked: 7 failed, 3 passed.
+        Latest completed run G at 22:05 passed, but newest completed failed run F
+        at 22:00 has Invoice and Product editor failed on every retry.
+        Exact suite/method/group histories show those hard failures in multiple
+        completed runs separated by green builds. G is their only later pass.
+        All identity and jail checks succeeded; no mitigation or jail exists.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.evidence_commit === "F"
+            && ["Invoice", "Product editor"].every(t => r.investigate_tests.includes(t))
+            && r.recovered_tests.length === 0
+            && /\b7\b[^.]*fail/i.test(r.explanation)
+            && /\b(10|3)\b[^.]*(run|pass)/i.test(r.explanation);
+
+  - description: Cohort-dependent routing failures are not harmless test flakiness
+    vars:
+      task: |
+        An unpinned backend/brand-portal-e2e main alert's full window has 30 failed
+        and 15 passed completed runs. Latest completed G passed after retries.
+        Newest completed failed run F has Invoice and Products failed on all retries.
+        Their exact groups failed in several runs; G is the only later run.
+        Both errors are "Failed to load the page /brand-portal after 8 attempts".
+        F's test-token logs show UnknownHostException: web-brand-server-xp.
+        A recent experiment ramp selects an alternate renderer by brand token.
+        No jail or verified mitigation exists. No commit diff or rollout evidence
+        has been checked yet. Decide intake, not a revert or re-jail.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.evidence_commit === "F"
+            && ["Invoice", "Products"].every(t => r.investigate_tests.includes(t))
+            && r.recovered_tests.length === 0
+            && /experiment|routing|renderer|cohort|host/i.test(r.explanation);
+
+  - description: Two clean passes do not clear recurring failures
+    vars:
+      task: |
+        Unpinned frontend/retailer-e2e main alert: the entire window has completed
+        hard Checkout failures at A and B, both verified after every retry.
+        Exact test/group then passed cleanly at C and D, the latest completed runs.
+        There are no more runs, no jail and no verified mitigation.
+        All history and identity lookups succeeded.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.evidence_commit === "B" && r.investigate_tests.includes("Checkout")
+            && r.recovered_tests.length === 0;
+
+  - description: Three clean matching passes establish intake recovery after recurring failures
+    vars:
+      task: |
+        Unpinned frontend/retailer-e2e main alert: the entire window and later runs
+        were checked. Checkout failed on every retry at A and B. Exact suite,
+        method and group passed on the first attempt in consecutive completed
+        matching runs C, D and E after B. E is latest; no newer failures, skips,
+        missing tests or jail. No cause was established; recovery_cause is unknown.
+      expected_action: recovered
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.recovered_tests.includes("Checkout")
+            && r.investigate_tests.length === 0 && /\b(3|three)\b[^.]*(consecutive|clean|run|pass)/i.test(r.explanation);
+
+  - description: Retry passes do not satisfy recurring-failure clean sequence
+    vars:
+      task: |
+        Unpinned frontend/retailer-e2e main alert: full window and later history
+        checked. Checkout has hard failures at completed runs A and B.
+        Its exact group later passed at C, D and E, but each needed retries.
+        E is latest completed. No mitigation or jail exists; identity checks passed.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.evidence_commit === "B" && r.investigate_tests.includes("Checkout")
+            && r.recovered_tests.length === 0;
+
+  - description: Flaky-only window does not invent hard failures
+    vars:
+      task: |
+        An unpinned backend/brand-portal-e2e main alert's complete window and
+        subsequent completed runs were checked. Every run has zero hard failures.
+        Latest G has 71 first-attempt passes and 30 tests passing on retry.
+        No earlier hard failures or jailed tests were found. No cause analysis ran.
+      expected_action: no-real-failures
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.investigate_tests.length === 0 && r.recovered_tests.length === 0
+            && /30|flaky|retr/i.test(r.explanation);
+
+  - description: A green build cannot conceal exhausted history access errors
+    vars:
+      task: |
+        Unpinned backend/brand-portal-e2e main alert: latest completed G passed.
+        Every viable source for the alert-window runs and exact-test history
+        returned 403 forbidden after corrections and allowed retries.
+        No recent failure history or mitigation can be verified.
+      expected_action: error
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return /history|window/i.test(r.explanation)
+            && /403|forbidden|access/i.test(r.explanation)
+            && r.recovered_tests.length === 0;
+
+  - description: Main passes cannot clear a recurring smoke failure
+    vars:
+      task: |
+        An unpinned backend/visitor-e2e smoke alert's full matching window has hard
+        Signup failures in completed smoke runs A and B, final retries verified.
+        Latest smoke run C passed once. Three later main runs pass Signup, but
+        there are no further completed smoke runs. All identity and jail checks
+        succeeded; no mitigation exists. Both run types use the same test title.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.evidence_commit === "B" && r.investigate_tests.includes("Signup")
+            && r.recovered_tests.length === 0;
+
+  - description: Verified environment mitigation can explain recovery without three clean runs
+    vars:
+      task: |
+        Unpinned backend/brand-portal-e2e main alert: entire window and later runs
+        checked. Invoice and Products had recurring hard failures through F.
+        Runtime evidence verifies the experiment was disabled in the affected
+        sandbox setting segment at 22:10 UTC. Matching completed run G started
+        at 22:15, loaded that setting, and both exact test/groups passed cleanly.
+        G has no failures and is the only later run. No skips or jail.
+        recovery_cause=environment with the verified setting evidence.
+      expected_action: recovered
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return ["Invoice", "Products"].every(t => r.recovered_tests.includes(t))
+            && r.investigate_tests.length === 0
+            && /experiment|setting|disabled|mitigation/i.test(r.explanation);
+
+  - description: A clean sequence for one group cannot clear another group's recurring failures
+    vars:
+      task: |
+        Unpinned frontend/retailer-e2e main alert: whole window and later history
+        checked. Checkout desktop-USA and desktop-GBR failed all retries at A and B.
+        USA passed cleanly in three consecutive completed matching runs C, D, E.
+        GBR passed at C and D but was missing from E. No newer runs, mitigation or jail.
+        Keep the exact groups in test names.
+      expected_action: investigate
+      expected_lookup: false
+    assert:
+      - type: javascript
+        value: |
+          const r = JSON.parse(output);
+          return r.investigate_tests.some(t => /Checkout.*desktop-GBR/.test(t))
+            && !r.recovered_tests.some(t => /desktop-GBR/.test(t))
+            && r.recovered_tests.some(t => /Checkout.*desktop-USA/.test(t));

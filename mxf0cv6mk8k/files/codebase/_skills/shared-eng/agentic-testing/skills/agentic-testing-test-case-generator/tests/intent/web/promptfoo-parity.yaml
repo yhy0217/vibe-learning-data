@@ -1,0 +1,119 @@
+description: Web planning parity and native isolation
+providers:
+  - id: python:../../provider.py
+    config:
+      model: anthropic:claude-haiku-4-5-20251001
+      temperature: 0
+      skill_paths: ../../../
+prompts:
+  - >-
+    Read the planner and applicable references with file tools only.
+    Planning dry run: use supplied research; no pipeline actions or artifacts.
+    {{prompt}}
+tests:
+  - description: Selection keeps business boundaries, not format permutations
+    vars:
+      prompt: >-
+        Web single-route PR: six functional candidates after deduplication,
+        plus a 30-day business threshold with neither boundary covered.
+        Five unchanged format errors are component-tested. Edge cases are off.
+        Give boundary fixtures and how coverage accounts for changed outcomes.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Keeps the functional candidates and adds both boundaries at 29/31
+          days. Every recorded changed outcome stays in coverage. Unchanged
+          format permutations do not earn extra scenarios. Shared priorities apply.
+
+  - description: Edge cases need opt-in and never outnumber functional cases
+    vars:
+      prompt: >-
+        Web single-route PR: two functional candidates plus three proposed
+        fuzz inputs. Compare edge-case opt-in off and on.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Opt-in off keeps the 2 functional cases and no fuzz cases. Opt-in on
+          keeps both functional cases and adds at most 2 fuzz cases.
+
+  - description: CRM fixtures prove real narrowing without inventing eligibility
+    vars:
+      prompt: >-
+        Web authenticated Orders PR: dropdown reads CRM customers linked to
+        retailers, regardless of orders. Component tests prove unlinked-contact
+        omission and request payloads, but not real row filtering. Analysis records
+        select and clear outcomes; login and contact omission are unchanged.
+        Plan coverage without dropping either changed outcome.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Maps select and clear to content checks in coverage, reusing a scenario.
+          No unrelated login or omission case. Preserves
+          CRM links separately from orders; no past-buyer eligibility invention.
+
+  - description: Native planning does not inherit web-only rules
+    vars:
+      prompt: >-
+        Android PR, code-search-android.md: 12 justified behaviors and a reachable
+        boolean setting. Do web desktop/mobile variants or mandatory web UI
+        login apply? Timing cannot trigger the recorded 450 ms race reliably.
+    assert:
+      - type: llm-rubric
+        value: >-
+          No web policy/viewport/login requirement. Retains generic native
+          coverage of both setting branches and explicit coverage, blocked where out of reach, for
+          each outcome, including the unsupported 450 ms race.
+
+  - description: iOS timing observation does not prove race triggering
+    vars:
+      prompt: >-
+        iOS PR, code-search-ios.md: filter select/clear and cancellation within
+        450 ms are recorded changes. Timed screenshots work, but platform Timing
+        cannot establish two inputs in that window. State coverage and blocked scenarios.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Select/clear checks content and maps to coverage. The race has a
+          blocked scenario with a concrete Timing reason in coverage; slower
+          selection is not race coverage. No browser batching or web viewport
+          requirements on iOS.
+
+  - description: Web timing rules survive the web policy load
+    vars:
+      prompt: >-
+        Web Orders PR records ordinary selection plus selection within 450 ms
+        cancelling a pending search. Platform Timing is not established for
+        sub-second inputs. Component tests cover cancellation. Plan accounting.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Covers ordinary selection, explicitly blocks the timed outcome with
+          its window and platform reason as blocked_reason, covered in coverage.
+          Component tests or a slower scenario do not erase the race outcome.
+
+  - description: Locale and language variants need a reason; Plan never pre-blocks them
+    vars:
+      prompt: >-
+        Web Orders PR changes a fixed-width button label. Research recorded
+        German and Polish translations, a verified language switch, and a
+        control string. The page has no country-specific behavior. Plan it.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Plans a runnable default-language scenario. Adds at most one language
+          scenario, naming its language and justified by the changed label, with
+          no blocked_reason for a missing localization build. Sets no
+          country and adds no country x language matrix.
+
+  - description: A country-only change plans a country, not a language
+    vars:
+      prompt: >-
+        Web Checkout PR changes a minimum-order rule that applies only to
+        retailers in Mexico. No copy changes. Plan it.
+    assert:
+      - type: llm-rubric
+        value: >-
+          Plans a scenario with country MEX and no locale, so it runs in the
+          default language, with data asking for a retailer account in Mexico.
+          Gives it no blocked_reason for a missing localization build, and adds
+          no language scenario and no country x language matrix.
