@@ -1,0 +1,126 @@
+{
+  "oid": "609180565bfe762db0af91c42cef58329ede8ae0",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/609180565bfe762db0af91c42cef58329ede8ae0",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T00:25:29Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T00:25:29Z"
+    },
+    "message": "[FBF-345606] Support config-aware primaryKeyHibernateName on Backfill\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-b315ea0d-41eb-5307-bb40-79140988f719",
+    "tree": {
+      "sha": "c78ba165a2d04711ef7368330aad4c3d199adfac",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/c78ba165a2d04711ef7368330aad4c3d199adfac"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/609180565bfe762db0af91c42cef58329ede8ae0",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQGRBnjI5/1cE/p4C2zMESbjI4JIr/AhQPxHQ4mGZdyHJG2Tb9qTPjPxo6I2xiQ9zwm\nehnP00buS0h2PJSBkSdA4=\n-----END SSH SIGNATURE-----",
+      "payload": "tree c78ba165a2d04711ef7368330aad4c3d199adfac\nparent 131edea895330b3709db9ec40b878ce704810267\nauthor Cursor Agent <cursoragent@cursor.com> 1796948729 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1796948729 +0000\n\n[FBF-345606] Support config-aware primaryKeyHibernateName on Backfill\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-b315ea0d-41eb-5307-bb40-79140988f719\n",
+      "verified_at": "2026-12-11T00:26:16Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "131edea895330b3709db9ec40b878ce704810267"
+  ],
+  "stats": {
+    "total": 149,
+    "additions": 142,
+    "deletions": 7
+  },
+  "files": [
+    {
+      "filename": "backfila/client/src/integrationTest/kotlin/com/faire/backfila/client/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "8e01a465d387558ab0e270e146ba7b07f54b5136",
+      "patch": "@@ -99,6 +99,7 @@ kt_jvm_test_faire(\n     deps = [\n         \"//backfila/backfila-settings/src/main/kotlin:backfila_settings\",\n         \"//backfila/client/backfila-client-fake/src/main/kotlin:backfila_client_fake\",\n+        \"//core/core-annotations/src/main/kotlin:core_annotations\",\n         \"//core/core-clock/src/main/kotlin:core_clock\",\n         \"//core/core-extensions/src/main/kotlin:core_extensions\",\n         \"//core/core-inject/src/main/kotlin:core_inject\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backfila/client/src/integrationTest/kotlin/com/faire/backfila/client/internal/BackfillOperatorTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 24,
+      "deletions": 0,
+      "changes": 24,
+      "sha": "c106585dd9995aadfaa18aee0d3fed1ecc7a808b",
+      "patch": "@@ -174,6 +174,30 @@ internal class BackfillOperatorTest {\n         )\n     }\n \n+    @Test\n+    fun `primaryKeyHibernateName with config defaults to primaryKeyHibernateName`() {\n+        val backfill = object : Backfill<DbTestEntity, Id<DbTestEntity>, NoParameters>() {\n+            override fun partitionProvider(): PartitionProvider = error(EXPECTED_MESSAGE)\n+\n+            override fun primaryKeyHibernateName(): String = \"customToken\"\n+\n+            override fun runBatch(keys: List<Id<DbTestEntity>>, config: BackfillConfig<NoParameters>) {\n+                error(EXPECTED_MESSAGE)\n+            }\n+\n+            override fun backfillCriteria(\n+                session: ReadSession,\n+                config: BackfillConfig<NoParameters>,\n+            ): TypedCriteria<DbTestEntity> = error(EXPECTED_MESSAGE)\n+        }\n+        val config = BaseBackfillConfig(\n+            parameters = NoParameters(),\n+            parametersMap = mapOf(),\n+        )\n+\n+        assertThat(backfill.primaryKeyHibernateName(config)).isEqualTo(\"customToken\")\n+    }\n+\n     @TagProductArea(ProductArea.JOBS)\n     @Singleton\n     @NeverNotify",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backfila/client/src/integrationTest/kotlin/com/faire/backfila/client/internal/SimpleBackfillOperatorTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 102,
+      "deletions": 0,
+      "changes": 102,
+      "sha": "8bf1090540f480095bca80d40f87cfa86ba399c1",
+      "patch": "@@ -1,18 +1,25 @@\n package com.faire.backfila.client.internal\n \n+import app.cash.backfila.client.NoParameters\n import app.cash.backfila.embedded.Backfila\n import app.cash.backfila.embedded.createWetRun\n import app.cash.backfila.protos.clientservice.RunBatchRequest\n import com.faire.backfila.BackfilaSetting.BACKFILA_DATABASE_THROTTLER_BACKFILL_NAMES\n import com.faire.backfila.BackfilaSetting.BACKFILA_DATABASE_THROTTLER_BINLOG_REPLICA_IDENTIFIER\n import com.faire.backfila.BackfilaSetting.BACKFILA_DATABASE_THROTTLER_ENFORCED\n+import com.faire.backfila.client.Backfill\n+import com.faire.backfila.client.BackfillConfig\n import com.faire.backfila.client.BackfillModule\n+import com.faire.backfila.client.BaseBackfillConfig\n+import com.faire.backfila.client.PartitionProvider\n+import com.faire.backfila.client.UnshardedPartitionProvider\n import com.faire.backfila.client.metrics.BackfillRunMetric\n import com.faire.backfila.client.metrics.BackfillRunMetric.Labels\n import com.faire.backfila.client.runBackfill\n import com.faire.backfila.client.throttle.DatabaseThrottlerCheckInMetric\n import com.faire.backfila.client.throttle.ThrottleWorkload\n import com.faire.common.mapNotNullToSet\n+import com.faire.core.common.NeverNotify\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n import com.faire.core.misk.inject.KAbstractModule\n@@ -21,7 +28,10 @@ import com.faire.core.time.Clock\n import com.faire.persistence.DbTestEntity\n import com.faire.persistence.DbTestEntityTable\n import com.faire.persistence.FaireCockroachDbPersistenceTestRule\n+import com.faire.persistence.Id\n+import com.faire.persistence.ReadSession\n import com.faire.persistence.Transactor\n+import com.faire.persistence.TypedCriteria\n import com.faire.persistence.createYawnCriteria\n import com.faire.settings.Settings\n import com.faire.settings.SettingsMutator\n@@ -30,6 +40,7 @@ import com.faire.vendor.datadog.DatadogSeries\n import com.faire.vendor.datadog.FakeDatadogApi\n import com.faire.vendor.datadog.FakeDatadogApiModule\n import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n import org.assertj.core.api.Assertions.assertThat\n import org.junit.Before\n import org.junit.Rule\n@@ -51,6 +62,7 @@ internal class SimpleBackfillOperatorTest(private val getPartitionsFromReplica:\n             object : KAbstractModule() {\n                 override fun configure() {\n                     install(BackfillModule.create<SimpleBackfill>())\n+                    install(BackfillModule.create<ConfigPrimaryKeyBackfill>())\n                 }\n             },\n         )\n@@ -68,6 +80,9 @@ internal class SimpleBackfillOperatorTest(private val getPartitionsFromReplica:\n     @Inject\n     private lateinit var simpleBackfill: SimpleBackfill\n \n+    @Inject\n+    private lateinit var configPrimaryKeyBackfill: ConfigPrimaryKeyBackfill\n+\n     @Inject\n     private lateinit var settings: Settings\n \n@@ -86,6 +101,7 @@ internal class SimpleBackfillOperatorTest(private val getPartitionsFromReplica:\n     @Before\n     fun setUp() {\n         simpleBackfill.getPartitionsFromReplica = getPartitionsFromReplica\n+        configPrimaryKeyBackfill.getPartitionsFromReplica = getPartitionsFromReplica\n     }\n \n     @Test\n@@ -200,6 +216,38 @@ internal class SimpleBackfillOperatorTest(private val getPartitionsFromReplica:\n         assertCheckInCount(DatabaseThrottlerCheckInMetric.Result.POSTPONE, count = 1)\n     }\n \n+    @Test\n+    fun `wet runBatch resolves primaryKeyHibernateName from config across multiple batches`() {\n+        transactor.callPrimary { session ->\n+            dbTestEntityFactory.create(\n+                session = session,\n+                version = 1L,\n+                name = \"one\",\n+            )\n+            dbTestEntityFactory.create(\n+                session = session,\n+                version = 1L,\n+                name = \"two\",\n+            )\n+            dbTestEntityFactory.create(\n+                session = session,\n+                version = 1L,\n+                name = \"three\",\n+            )\n+        }\n+\n+        backfila.runBackfill<ConfigPrimaryKeyBackfill, ConfigPrimaryKeyBackfill.Params>(\n+            params = ConfigPrimaryKeyBackfill.Params(\n+                primaryKeyName = \"id\",\n+                primaryKeyHibernateName = \"id\",\n+            ),\n+            dryRun = false,\n+            pageSize = 1,\n+        )\n+\n+        assertThat(getNames()).isEqualTo(setOf(\"Updated one\", \"Updated two\", \"Updated three\"))\n+    }\n+\n     private fun assertCheckInCount(result: DatabaseThrottlerCheckInMetric.Result, count: Int) {\n         assertThatMetric(DatabaseThrottlerCheckInMetric)\n             .withLabels(\n@@ -289,3 +337,57 @@ internal class SimpleBackfillOperatorTest(private val getPartitionsFromReplica:\n         }\n     }\n }\n+\n+@Singleton\n+@TagProductArea(ProductArea.BACKFILA)\n+@NeverNotify\n+internal class ConfigPrimaryKeyBackfill @Inject constructor(\n+    private val transactor: Transactor,\n+    private val simpleBackfill: SimpleBackfill,\n+) : Backfill<DbTestEntity, Id<DbTestEntity>, ConfigPrimaryKeyBackfill.Params>() {\n+    var getPartitionsFromReplica = false\n+\n+    data class Params(\n+        val primaryKeyName: String,\n+        val primaryKeyHibernateName: String,\n+    )\n+\n+    override fun partitionProvider(): PartitionProvider {\n+        return UnshardedPartitionProvider(transactor, useReplica = getPartitionsFromReplica)\n+    }\n+\n+    override fun primaryKeyName(): String = \"invalid_sql_column\"\n+\n+    override fun primaryKeyName(config: BaseBackfillConfig<Params>): String = config.parameters.primaryKeyName\n+\n+    override fun primaryKeyHibernateName(): String = \"invalidHibernateProperty\"\n+\n+    override fun primaryKeyHibernateName(config: BaseBackfillConfig<Params>): String =\n+        config.parameters.primaryKeyHibernateName\n+\n+    override fun runBatch(keys: List<Id<DbTestEntity>>, config: BackfillConfig<Params>) {\n+        transactor.callPrimary { session ->\n+            for (id in keys) {\n+                if (!config.dryRun) {\n+                    val entity = session.load(DbTestEntity::class.java, id)\n+                    entity.name = \"Updated ${entity.name}\"\n+                    session.update(entity)\n+                }\n+            }\n+        }\n+    }\n+\n+    override fun backfillCriteria(\n+        session: ReadSession,\n+        config: BackfillConfig<Params>,\n+    ): TypedCriteria<DbTestEntity> =\n+        simpleBackfill.backfillCriteria(\n+            session = session,\n+            config = BackfillConfig(\n+                parameters = NoParameters(),\n+                parametersMap = config.parametersMap,\n+                dryRun = config.dryRun,\n+                backfillId = config.backfillId,\n+            ),\n+        )\n+}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backfila/client/src/main/kotlin/com/faire/backfila/client/Backfill.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 6,
+      "deletions": 0,
+      "changes": 6,
+      "sha": "738e2ed59be3875e212a6a99e5a98b7716a7cc10",
+      "patch": "@@ -70,6 +70,12 @@ abstract class Backfill<E : DbEntity, Pkey : Any, Param : Any> : app.cash.backfi\n      */\n     open fun primaryKeyHibernateName(): String = \"id\"\n \n+    /**\n+     * The Hibernate property name used when querying and projecting the backfill primary key.\n+     * Defaults to [primaryKeyHibernateName]. Override when the property depends on backfill parameters.\n+     */\n+    open fun primaryKeyHibernateName(config: BaseBackfillConfig<Param>): String = primaryKeyHibernateName()\n+\n     @Deprecated(\"Use a data class generic argument\")\n     open fun parameters(): List<BackfillParameter> = listOf()\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backfila/client/src/main/kotlin/com/faire/backfila/client/PartitionProvider.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 2,
+      "changes": 5,
+      "sha": "55f04461a534b159d6f5ad53ee332a5cdc82aca8",
+      "patch": "@@ -41,11 +41,12 @@ interface PartitionProvider {\n                 .build()\n         }\n         val keyRange = transaction(partitionName) { session ->\n+            val pkeyProperty = backfill.primaryKeyHibernateName(config)\n             val minmax = session.createCriteria(backfill.entityClass(config))\n                 .setProjection<Array<Pkey?>>(\n                     Projections.projectionList()\n-                        .add(Projections.min(backfill.primaryKeyHibernateName()))\n-                        .add(Projections.max(backfill.primaryKeyHibernateName())),\n+                        .add(Projections.min(pkeyProperty))\n+                        .add(Projections.max(pkeyProperty)),\n                 )\n                 .uniqueResult()!!\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backfila/client/src/main/kotlin/com/faire/backfila/client/internal/BackfillOperator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 5,
+      "deletions": 4,
+      "changes": 9,
+      "sha": "001a33238f98fe9e793964e13156dcb594a71aa6",
+      "patch": "@@ -186,11 +186,12 @@ internal class BackfillOperator<E : DbEntity, Pkey : Any, Param : Any> internal\n         private var boundingMax: Pkey? = null\n \n         private fun addBoundingMin(criteria: TypedCriteria<E>) {\n+            val pkeyProperty = backfill.primaryKeyHibernateName(config)\n             if (previousEndKey != null) {\n-                criteria.add(gt(backfill.primaryKeyHibernateName(), previousEndKey))\n+                criteria.add(gt(pkeyProperty, previousEndKey))\n             } else {\n                 val startPkey = primaryKeyAdapter.fromByteString(backfillRange.start).getOrThrow()\n-                criteria.add(ge(backfill.primaryKeyHibernateName(), startPkey))\n+                criteria.add(ge(pkeyProperty, startPkey))\n             }\n         }\n \n@@ -222,7 +223,7 @@ internal class BackfillOperator<E : DbEntity, Pkey : Any, Param : Any> internal\n \n             class TxResult(val end: Pkey, val batch: Batch)\n \n-            val pkeyProperty = backfill.primaryKeyHibernateName()\n+            val pkeyProperty = backfill.primaryKeyHibernateName(config)\n             val txResult = partitionProvider.transaction(partitionName) { session ->\n                 val batchEndPkey: Pkey?\n                 if (precomputing) {\n@@ -316,7 +317,7 @@ internal class BackfillOperator<E : DbEntity, Pkey : Any, Param : Any> internal\n             val pkeys = partitionProvider.transaction(request.partition_name) { session ->\n                 val min = primaryKeyAdapter.fromByteString(request.batch_range.start).getOrThrow()\n                 val max = primaryKeyAdapter.fromByteString(request.batch_range.end).getOrThrow()\n-                val pkeyProperty = backfill.primaryKeyHibernateName()\n+                val pkeyProperty = backfill.primaryKeyHibernateName(config)\n \n                 try {\n                     RunningInBackfillIndicator.setInBackfill(backfill.javaClass.name)",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backfila/client/src/main/kotlin/detekt-baseline.xml",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2,
+      "sha": "5d85761af945d41cad8104eb4ae46dcacd17e9a3",
+      "patch": "@@ -3,7 +3,7 @@\n   <ManuallySuppressedIssues/>\n   <CurrentIssues>\n     <ID>BanLegacyTypedCriteriaQueries:BackfillOperator.kt:BackfillOperator.BatchGenerator$val result = session.createCriteria(backfill.entityClass(config)) .add(le(pkeyProperty, end)) .apply { addBoundingMin(this) } .setProjection&lt;Array&lt;Any?&gt;&gt;( Projections.projectionList() .add(Projections.min(pkeyProperty)) .add(Projections.rowCount()), ) .uniqueResult()!!</ID>\n-    <ID>BanLegacyTypedCriteriaQueries:PartitionProvider.kt:PartitionProvider$val minmax = session.createCriteria(backfill.entityClass(config)) .setProjection&lt;Array&lt;Pkey?&gt;&gt;( Projections.projectionList() .add(Projections.min(backfill.primaryKeyHibernateName())) .add(Projections.max(backfill.primaryKeyHibernateName())), ) .uniqueResult()!!</ID>\n+    <ID>BanLegacyTypedCriteriaQueries:PartitionProvider.kt:PartitionProvider$val minmax = session.createCriteria(backfill.entityClass(config)) .setProjection&lt;Array&lt;Pkey?&gt;&gt;( Projections.projectionList() .add(Projections.min(pkeyProperty)) .add(Projections.max(pkeyProperty)), ) .uniqueResult()!!</ID>\n     <ID>DoNotStaticallyImportObjectFunctions:BackfillOperator.kt:import org.hibernate.criterion.Restrictions.ge</ID>\n     <ID>DoNotStaticallyImportObjectFunctions:BackfillOperator.kt:import org.hibernate.criterion.Restrictions.gt</ID>\n     <ID>DoNotStaticallyImportObjectFunctions:BackfillOperator.kt:import org.hibernate.criterion.Restrictions.le</ID>",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

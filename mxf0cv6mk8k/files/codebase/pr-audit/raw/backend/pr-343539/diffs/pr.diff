@@ -1,0 +1,553 @@
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+index c21addcb3e21c..31cbeb70496b5 100644
+--- a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+@@ -45,6 +45,7 @@ kt_jvm_component_test_faire(
+         "//core/core-persistence/src/main/kotlin:core_persistence",
+         "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+         "//core/core-phone/src/main/kotlin:core_phone",
++        "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
+         "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+         "//core/core-settings/src/testFixtures/kotlin:core_settings",
+         "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+@@ -95,6 +96,7 @@ shipping_detekt_test(
+         ":shipping_brand_shipping_carrier_batch_replicated_entity_event_consumer_test",
+         ":shipping_inventory_location_batch_replicated_entity_event_consumer_test",
+         ":shipping_product_batch_replicated_entity_event_consumer_test",
++        ":shipping_product_option_batch_replicated_entity_event_consumer_test",
+         ":shipping_retailer_batch_replicated_entity_event_consumer_test",
+         ":shipping_ship_with_faire_availability_services_override_batch_replicated_entity_event_consumer_test",
+         ":shipping_tracked_data_shipping_rate_batch_replicated_entity_event_consumer_test",
+@@ -112,6 +114,7 @@ shipping_detekt_test(
+         ":shipping_brand_shipping_carrier_batch_replicated_entity_event_consumer_test",
+         ":shipping_inventory_location_batch_replicated_entity_event_consumer_test",
+         ":shipping_product_batch_replicated_entity_event_consumer_test",
++        ":shipping_product_option_batch_replicated_entity_event_consumer_test",
+         ":shipping_retailer_batch_replicated_entity_event_consumer_test",
+         ":shipping_ship_with_faire_availability_services_override_batch_replicated_entity_event_consumer_test",
+         ":shipping_tracked_data_shipping_rate_batch_replicated_entity_event_consumer_test",
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
+new file mode 100644
+index 0000000000000..6da85c90bb624
+--- /dev/null
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
+@@ -0,0 +1,438 @@
++package com.faire.shipments.event_consumers
++
++import com.faire.catalogs.products.ProductOptionEvent
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.core.cache.FakeRedisOnlyCacheProvider
++import com.faire.core.cache.RedisOnlyCacheProvider
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.persistence.CrdbDefaultCustom
++import com.faire.persistence.CrdbReadWrite
++import com.faire.persistence.FaireCockroachDbPersistenceTestRule
++import com.faire.persistence.ReadSession
++import com.faire.persistence.SecretString
++import com.faire.persistence.TestCrdbDefaultCustomModuleAddOn
++import com.faire.persistence.Transactor
++import com.faire.persistence.createYawnCriteria
++import com.faire.product.GlobalTradeItemNumber
++import com.faire.proto.data.Product
++import com.faire.session.TestWriteModeAdjudicatorModule
++import com.faire.settings.FakeSettings
++import com.faire.settings.FulfillmentSetting
++import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202
++import com.faire.settings.Settings
++import com.faire.shipments.ShippingAppName.SHIPPING_CRDB_MIGRATION_PATH
++import com.faire.shipments.ShippingCrdbSchemaSuppressionsModule
++import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCacheHibernateModule
++import com.faire.shipping.fulfillment.persistence.entities.DbFulfillmentCredentials
++import com.faire.shipping.fulfillment.persistence.entities.FulfillmentEntitiesModule
++import com.faire.shipping.persistence.DbShippingProductOption
++import com.faire.shipping.persistence.DbShippingProductOptionTable
++import com.faire.shipping.persistence.ShippingProductReplicationEntitiesModule
++import com.faire.shipping.persistence.crdb.ShippingCatalogsEntitiesModule
++import com.faire.shipping.proto.FulfillmentVendor
++import com.faire.test.DisableInjectorCache
++import com.faire.test.FaireTestRule
++import com.google.inject.Provides
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++import org.assertj.core.api.Assertions.assertThat
++import org.joda.time.DateTime
++import org.junit.Rule
++import org.junit.Test
++
++private const val OPTION_NAME = "Blue / Large"
++private const val BACKFILL_OPTION_NAME = "Navy / Large"
++private const val UPDATED_OPTION_NAME = "Green / Medium"
++private const val STALE_OPTION_NAME = "Stale Option"
++private const val BRAND_CODE = "SKU-001"
++private const val UPDATED_BRAND_CODE = "SKU-002"
++private const val GTIN_CODE = "0123456789012"
++private const val UPDATED_GTIN_CODE = "9876543210987"
++private const val TARIFF_CODE = "6912.00.48"
++private const val UPDATED_TARIFF_CODE = "6912.00.50"
++private const val PREDICTED_TARIFF_CODE = "6912.00.49"
++private const val UPDATED_PREDICTED_TARIFF_CODE = "6912.00.51"
++private const val ENABLED_BUCKET = "enabled"
++private val NOW = DateTime.parse("2026-12-02T00:00:00Z")
++
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@DisableInjectorCache
++internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
++    @get:Rule
++    val rule: FaireTestRule = createPersistenceRule()
++
++    @Inject
++    private lateinit var consumer: ShippingProductOptionBatchReplicatedEntityEventConsumer
++
++    @Inject
++    private lateinit var settings: FakeSettings
++
++    @Inject
++    private lateinit var credentialsFactory: DbFulfillmentCredentials.Factory
++
++    @Inject
++    @CrdbReadWrite
++    private lateinit var crdbTransactor: Transactor
++
++    @Inject
++    @CrdbDefaultCustom
++    private lateinit var customTransactor: Transactor
++
++    @Test
++    fun `kill switch off drops option stream without writing to CRDB`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++        settings.writeSingleValue(ENABLE_SHIPPING_PRODUCT_REPLICATION_261202, false)
++
++        consumer.consumeBatch(listOf(buildOptionEvent(optionToken, productToken, brandToken)))
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            assertThat(findOptionOrNull(session, optionToken)).isNull()
++        }
++    }
++
++    @Test
++    fun `filters mixed batch by per-brand rollout and FBF brand membership`() {
++        val enabledFbfBrand = Token.generate<BRAND>()
++        val enabledNonFbfBrand = Token.generate<BRAND>()
++        val disabledFbfBrand = Token.generate<BRAND>()
++        seedFulfillmentCredentials(enabledFbfBrand)
++        seedFulfillmentCredentials(disabledFbfBrand)
++
++        settings.writeConfiguration(ENABLE_SHIPPING_PRODUCT_REPLICATION_261202) {
++            segments {
++                testSegment(ENABLED_BUCKET) { directValue { true } }
++                default { directValue { false } }
++            }
++        }
++        settings.override(enabledFbfBrand, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202, ENABLED_BUCKET)
++        settings.override(enabledNonFbfBrand, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202, ENABLED_BUCKET)
++
++        val productToken = Token.generate<PRODUCT>()
++        val enabledOptionA = Token.generate<PRODUCT_OPTION>()
++        val enabledOptionB = Token.generate<PRODUCT_OPTION>()
++        val nonFbfOption = Token.generate<PRODUCT_OPTION>()
++        val disabledBrandOption = Token.generate<PRODUCT_OPTION>()
++
++        consumer.consumeBatch(
++            listOf(
++                buildOptionEvent(enabledOptionA, productToken, enabledFbfBrand),
++                buildOptionEvent(nonFbfOption, productToken, enabledNonFbfBrand),
++                buildOptionEvent(disabledBrandOption, productToken, disabledFbfBrand),
++                buildOptionEvent(enabledOptionB, productToken, enabledFbfBrand),
++            ),
++        )
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            assertThat(findOptionOrNull(session, enabledOptionA)).isNotNull()
++            assertThat(findOptionOrNull(session, enabledOptionB)).isNotNull()
++            assertThat(findOptionOrNull(session, nonFbfOption)).isNull()
++            assertThat(findOptionOrNull(session, disabledBrandOption)).isNull()
++        }
++    }
++
++    @Test
++    fun `inserts, advances sourceVersion on unchanged updates, updates changes, transitions to SOFT_DELETED, and ignores stale versions`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++
++        val initial = buildOptionEvent(optionToken, productToken, brandToken, version = 1L)
++        consumer.consumeBatch(listOf(initial))
++        val insertedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->
++            val dbInserted = findOptionOrNull(session, optionToken)!!
++            with(dbInserted) {
++                assertThat(token).isEqualTo(optionToken)
++                assertThat(this.productToken).isEqualTo(productToken)
++                assertThat(this.brandToken).isEqualTo(brandToken)
++                assertThat(sourceVersion).isEqualTo(1L)
++                assertThat(version).isEqualTo(0L)
++                assertThat(name).isEqualTo(OPTION_NAME)
++                assertThat(brandCode).isEqualTo(BRAND_CODE)
++                assertThat(globalTradeItemNumber).isEqualTo(GTIN_CODE)
++                assertThat(tariffCode).isEqualTo(TARIFF_CODE)
++                assertThat(predictedTariffCode).isEqualTo(PREDICTED_TARIFF_CODE)
++                assertThat(hasTesters).isTrue()
++                assertThat(lifecycleState).isEqualTo(Product.LifecycleState.PUBLISHED)
++            }
++            dbInserted.version
++        }
++
++        val backfilled = initial.copy(version = 1L, name = BACKFILL_OPTION_NAME)
++        consumer.consumeBatch(listOf(backfilled))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterBackfill = findOptionOrNull(session, optionToken)!!
++            with(dbAfterBackfill) {
++                assertThat(sourceVersion).isEqualTo(1L)
++                assertThat(version).isGreaterThan(insertedDbVersion)
++                assertThat(name).isEqualTo(BACKFILL_OPTION_NAME)
++            }
++        }
++
++        consumer.consumeBatch(listOf(backfilled.copy(version = 2L, state = Product.State.SALES_PAUSED)))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterUnchangedUpdate = findOptionOrNull(session, optionToken)!!
++            with(dbAfterUnchangedUpdate) {
++                assertThat(sourceVersion).isEqualTo(2L)
++                assertThat(name).isEqualTo(BACKFILL_OPTION_NAME)
++            }
++        }
++
++        val relevantUpdate = backfilled.copy(
++            version = 3L,
++            name = UPDATED_OPTION_NAME,
++            brandCode = UPDATED_BRAND_CODE,
++            hasTesters = false,
++        )
++        consumer.consumeBatch(listOf(relevantUpdate))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterUpdate = findOptionOrNull(session, optionToken)!!
++            with(dbAfterUpdate) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(name).isEqualTo(UPDATED_OPTION_NAME)
++                assertThat(brandCode).isEqualTo(UPDATED_BRAND_CODE)
++                assertThat(hasTesters).isFalse()
++            }
++        }
++
++        consumer.consumeBatch(
++            listOf(relevantUpdate.copy(version = 4L, lifecycleState = Product.LifecycleState.SOFT_DELETED)),
++        )
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterSoftDelete = findOptionOrNull(session, optionToken)!!
++            with(dbAfterSoftDelete) {
++                assertThat(sourceVersion).isEqualTo(4L)
++                assertThat(lifecycleState).isEqualTo(Product.LifecycleState.SOFT_DELETED)
++            }
++        }
++
++        consumer.consumeBatch(listOf(initial.copy(version = 3L, name = STALE_OPTION_NAME)))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterStale = findOptionOrNull(session, optionToken)!!
++            with(dbAfterStale) {
++                assertThat(sourceVersion).isEqualTo(4L)
++                assertThat(name).isEqualTo(UPDATED_OPTION_NAME)
++                assertThat(lifecycleState).isEqualTo(Product.LifecycleState.SOFT_DELETED)
++            }
++        }
++    }
++
++    @Test
++    fun `advances sourceVersion on unchanged higher-version event and rejects delayed older version`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++
++        val v1 = buildOptionEvent(optionToken, productToken, brandToken, version = 1L, name = OPTION_NAME)
++        consumer.consumeBatch(listOf(v1))
++        consumer.consumeBatch(listOf(v1.copy(version = 3L, state = Product.State.SALES_PAUSED)))
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterV3 = findOptionOrNull(session, optionToken)!!
++            with(dbAfterV3) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(name).isEqualTo(OPTION_NAME)
++            }
++        }
++
++        consumer.consumeBatch(listOf(v1.copy(version = 2L, name = STALE_OPTION_NAME)))
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterDelayedV2 = findOptionOrNull(session, optionToken)!!
++            with(dbAfterDelayedV2) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(name).isEqualTo(OPTION_NAME)
++            }
++        }
++    }
++
++    @Test
++    fun `persists null hasTesters as false and updates when toggled to true`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++
++        val initial = buildOptionEvent(optionToken, productToken, brandToken, version = 1L, hasTesters = null)
++        consumer.consumeBatch(listOf(initial))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbInserted = findOptionOrNull(session, optionToken)!!
++            with(dbInserted) {
++                assertThat(sourceVersion).isEqualTo(1L)
++                assertThat(hasTesters).isFalse()
++            }
++        }
++
++        consumer.consumeBatch(listOf(initial.copy(version = 2L, hasTesters = false)))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterFalse = findOptionOrNull(session, optionToken)!!
++            with(dbAfterFalse) {
++                assertThat(sourceVersion).isEqualTo(2L)
++                assertThat(hasTesters).isFalse()
++            }
++        }
++
++        consumer.consumeBatch(listOf(initial.copy(version = 3L, hasTesters = true)))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterToggle = findOptionOrNull(session, optionToken)!!
++            with(dbAfterToggle) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(hasTesters).isTrue()
++            }
++        }
++    }
++
++    @Test
++    fun `persists individual updates and null clearing for gtin and tariff fields`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++
++        val initial = buildOptionEvent(optionToken, productToken, brandToken, version = 1L)
++        consumer.consumeBatch(listOf(initial))
++
++        val gtinUpdated = initial.copy(version = 2L, globalTradeItemNumber = GlobalTradeItemNumber(UPDATED_GTIN_CODE))
++        consumer.consumeBatch(listOf(gtinUpdated))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(2L)
++                assertThat(globalTradeItemNumber).isEqualTo(UPDATED_GTIN_CODE)
++            }
++        }
++
++        val gtinCleared = gtinUpdated.copy(version = 3L, globalTradeItemNumber = null)
++        consumer.consumeBatch(listOf(gtinCleared))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(globalTradeItemNumber).isNull()
++            }
++        }
++
++        val tariffUpdated = gtinCleared.copy(version = 4L, tariffCode = UPDATED_TARIFF_CODE)
++        consumer.consumeBatch(listOf(tariffUpdated))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(4L)
++                assertThat(tariffCode).isEqualTo(UPDATED_TARIFF_CODE)
++            }
++        }
++
++        val tariffCleared = tariffUpdated.copy(version = 5L, tariffCode = null)
++        consumer.consumeBatch(listOf(tariffCleared))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(5L)
++                assertThat(tariffCode).isNull()
++            }
++        }
++
++        val predictedTariffUpdated = tariffCleared.copy(version = 6L, predictedTariffCode = UPDATED_PREDICTED_TARIFF_CODE)
++        consumer.consumeBatch(listOf(predictedTariffUpdated))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(6L)
++                assertThat(predictedTariffCode).isEqualTo(UPDATED_PREDICTED_TARIFF_CODE)
++            }
++        }
++
++        val predictedTariffCleared = predictedTariffUpdated.copy(version = 7L, predictedTariffCode = null)
++        consumer.consumeBatch(listOf(predictedTariffCleared))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(7L)
++                assertThat(predictedTariffCode).isNull()
++            }
++        }
++    }
++
++    private fun createPersistenceRule(): FaireTestRule {
++        return FaireCockroachDbPersistenceTestRule.Builder()
++            .withMigrationResourcePath(SHIPPING_CRDB_MIGRATION_PATH)
++            .extraModules(
++                TestCrdbDefaultCustomModuleAddOn,
++                FulfillmentEntitiesModule,
++                FbfBrandReplicationCacheHibernateModule,
++                ShippingProductReplicationEntitiesModule,
++                ShippingCatalogsEntitiesModule,
++                ShippingCrdbSchemaSuppressionsModule,
++                TestWriteModeAdjudicatorModule,
++            )
++            .apply { overrideModules = listOf(TestProductOptionReplicationSupportModule) }
++            .build()
++    }
++
++    private fun seedFulfillmentCredentials(brandToken: Token<BRAND>) {
++        customTransactor.callPrimary { session ->
++            credentialsFactory.create(
++                session = session,
++                brandToken = brandToken,
++                fulfillmentVendor = FulfillmentVendor.SHIPBOB,
++                accessToken = SecretString("access-token"),
++                refreshToken = SecretString("refresh-token"),
++                accessTokenExpiresAt = NOW.plusDays(30),
++                refreshTokenExpiresAt = NOW.plusDays(90),
++                vendorChannelId = "12345",
++            )
++        }
++    }
++
++    private fun findOptionOrNull(
++        session: ReadSession,
++        optionToken: Token<PRODUCT_OPTION>,
++    ): DbShippingProductOption? {
++        return session.createYawnCriteria(DbShippingProductOptionTable) {
++            addEq(it.token, optionToken)
++        }.uniqueResult()
++    }
++
++    private fun buildOptionEvent(
++        optionToken: Token<PRODUCT_OPTION>,
++        productToken: Token<PRODUCT>,
++        brandToken: Token<BRAND>,
++        version: Long = 1L,
++        name: String = OPTION_NAME,
++        hasTesters: Boolean? = true,
++    ): ProductOptionEvent {
++        return ProductOptionEvent(
++            token = optionToken,
++            version = version,
++            lifecycleState = Product.LifecycleState.PUBLISHED,
++            state = Product.State.FOR_SALE,
++            productToken = productToken,
++            brandCode = BRAND_CODE,
++            globalTradeItemNumber = GlobalTradeItemNumber(GTIN_CODE),
++            prices = listOf(),
++            name = name,
++            brandToken = brandToken,
++            tariffCode = TARIFF_CODE,
++            predictedTariffCode = PREDICTED_TARIFF_CODE,
++            hasTesters = hasTesters,
++            productVariations = listOf(),
++        )
++    }
++}
++
++private object TestProductOptionReplicationSupportModule : KAbstractModule() {
++    @Provides
++    @Singleton
++    fun provideFakeSettings(): FakeSettings = FakeSettings.create(definitions = setOf(FulfillmentSetting))
++
++    @Provides
++    @Singleton
++    fun provideSettings(fakeSettings: FakeSettings): Settings = fakeSettings
++
++    @Provides
++    @Singleton
++    fun provideRedisOnlyCacheProvider(): RedisOnlyCacheProvider = FakeRedisOnlyCacheProvider()
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt b/shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt
+new file mode 100644
+index 0000000000000..2a436f8ef0756
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt
+@@ -0,0 +1,50 @@
++package com.faire.shipments.event_consumers
++
++import com.faire.catalogs.products.ProductOptionEvent
++import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.common.mapToSet
++import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202
++import com.faire.settings.Settings
++import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache
++import com.faire.shipping.persistence.DbShippingProductOption
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++
++/**
++ * Replicates FBF brands' `ProductOptionEvent` stream into shipping's CRDB `product_options` table,
++ * gated by a default-off kill switch and cached FBF brand membership.
++ */
++@Singleton
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++internal class ShippingProductOptionBatchReplicatedEntityEventConsumer @Inject constructor(
++    private val settings: Settings,
++    private val fbfBrandReplicationCache: FbfBrandReplicationCache,
++) : CrdbBatchReplicatedExposedEntityEventConsumer<
++    DbShippingProductOption,
++    ProductOptionEvent,
++    PRODUCT_OPTION,
++    >() {
++    override fun preFilter(events: List<ProductOptionEvent>): List<ProductOptionEvent> {
++        val brandTokens = events.mapToSet { it.brandToken }
++        if (brandTokens.isEmpty()) {
++            return listOf()
++        }
++
++        val enabledBrands = settings.batchRead(brandTokens, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)
++            .filterValues { it }
++            .keys
++        if (enabledBrands.isEmpty()) {
++            return listOf()
++        }
++
++        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(enabledBrands)
++        if (fbfBrands.isEmpty()) {
++            return listOf()
++        }
++
++        return events.filter { it.brandToken in fbfBrands }
++    }
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt
+index e574bc7ad6ce0..fe794c13e3b07 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt
+@@ -5,6 +5,7 @@ import com.faire.core.event.MultiRegionStrategy
+ import com.faire.core.logging.proto.ProductArea
+ import com.faire.core.misk.inject.KAbstractModule
+ import com.faire.shipments.event_consumers.ShippingProductBatchReplicatedEntityEventConsumer
++import com.faire.shipments.event_consumers.ShippingProductOptionBatchReplicatedEntityEventConsumer
+ 
+ private const val PRODUCT_REPLICATION_CONSUMER_BATCH_SIZE = 100
+ 
+@@ -20,5 +21,12 @@ internal object ShippingProductReplicationModule : KAbstractModule() {
+                 productArea = ProductArea.FULFILLED_BY_FAIRE,
+             ),
+         )
++        install(
++            BatchEventConsumerModule.create<ShippingProductOptionBatchReplicatedEntityEventConsumer>(
++                batchSize = PRODUCT_REPLICATION_CONSUMER_BATCH_SIZE,
++                multiRegionStrategy = MultiRegionStrategy.CONSUME_IN_PRIMARY_REGION,
++                productArea = ProductArea.FULFILLED_BY_FAIRE,
++            ),
++        )
+     }
+ }

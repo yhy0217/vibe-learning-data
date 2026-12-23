@@ -1,0 +1,546 @@
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+index d13eaf501a5d0..c21addcb3e21c 100644
+--- a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+@@ -5,6 +5,7 @@ kt_jvm_component_test_faire(
+     name = "shipping_shipments_event_consumers_component_test",
+     associates = [
+         "//shipping/src/main/kotlin:shipping",
++        "//shipping/src/main/kotlin/com/faire/shipping/fulfillment/persistence:shipping_fulfillment_persistence",
+         "//shipping/src/main/kotlin/com/faire/shipping/persistence:shipping_persistence",
+     ],
+     auto_expand = True,
+@@ -18,7 +19,12 @@ kt_jvm_component_test_faire(
+         "//shipping/src/main/resources:shipping_resources_lib",
+     ],
+     deps = [
++        "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_client_events",
++        "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_events_client",
+         "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client_events",
++        "//core/core-address/src/main/kotlin:core_address",
++        "//core/core-cache/core-cache-api/src/main/kotlin:core_cache_api",
++        "//core/core-cache/src/testFixtures/kotlin:core_cache",
+         "//core/core-clock/src/main/kotlin:core_clock",
+         "//core/core-clock/src/testFixtures/kotlin:core_clock",
+         "//core/core-datetime/src/main/kotlin:core_datetime",
+@@ -33,10 +39,14 @@ kt_jvm_component_test_faire(
+         "//core/core-jobs/src/testFixtures/kotlin:core_jobs",
+         "//core/core-logging/src/main/kotlin:core_logging",
+         "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
++        "//core/core-persistence/core-persistence-cockroachdb-custom-transactor/src/main/kotlin:core_persistence_cockroachdb_custom_transactor",
++        "//core/core-persistence/core-persistence-cockroachdb-custom-transactor/src/testFixtures/kotlin:core_persistence_cockroachdb_custom_transactor",
+         "//core/core-persistence/core-persistence-cockroachdb/src/testFixtures/kotlin:core_persistence_cockroachdb",
+         "//core/core-persistence/src/main/kotlin:core_persistence",
+         "//core/core-persistence/src/testFixtures/kotlin:core_persistence",
+         "//core/core-phone/src/main/kotlin:core_phone",
++        "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
++        "//core/core-settings/src/testFixtures/kotlin:core_settings",
+         "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+         "//core/core-test-infrastructure/core-test-infrastructure-api/src/main/kotlin:core_test_infrastructure_api",
+         "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+@@ -54,9 +64,12 @@ kt_jvm_component_test_faire(
+         "//protos/src/main/proto/faire/idv/core_idv:faire_idv_business_identifier_jar",
+         "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
+         "//protos/src/main/proto/faire/orders/brand_orders:faire_orders_brand_orders_core_brand_orders_jar",
++        "//protos/src/main/proto/faire/products:faire_products_products_core_jar",
++        "//protos/src/main/proto/faire/shipping:com_faire_shipping_proto",
+         "//protos/src/main/proto/faire/users/core_users:com_faire_proto_data_core_users",
+         "//shipping/shipping-migrating/shipping-migrating-api/src/main/kotlin:shipping_migrating_api",
+         "//shipping/shipping-migrating/shipping-migrating-persistence/src/main/kotlin:shipping_migrating_persistence",
++        "//shipping/shipping-settings/src/main/kotlin:shipping_settings",
+         "//shipping/src/testFixtures/kotlin:shipping",
+         "@maven//:com_faire_yawn_yawn_api",
+         "@maven//:com_google_inject_guice",
+@@ -81,6 +94,7 @@ shipping_detekt_test(
+         ":shipping_brand_order_batch_replicated_entity_event_consumer_test",
+         ":shipping_brand_shipping_carrier_batch_replicated_entity_event_consumer_test",
+         ":shipping_inventory_location_batch_replicated_entity_event_consumer_test",
++        ":shipping_product_batch_replicated_entity_event_consumer_test",
+         ":shipping_retailer_batch_replicated_entity_event_consumer_test",
+         ":shipping_ship_with_faire_availability_services_override_batch_replicated_entity_event_consumer_test",
+         ":shipping_tracked_data_shipping_rate_batch_replicated_entity_event_consumer_test",
+@@ -97,6 +111,7 @@ shipping_detekt_test(
+         ":shipping_brand_order_batch_replicated_entity_event_consumer_test",
+         ":shipping_brand_shipping_carrier_batch_replicated_entity_event_consumer_test",
+         ":shipping_inventory_location_batch_replicated_entity_event_consumer_test",
++        ":shipping_product_batch_replicated_entity_event_consumer_test",
+         ":shipping_retailer_batch_replicated_entity_event_consumer_test",
+         ":shipping_ship_with_faire_availability_services_override_batch_replicated_entity_event_consumer_test",
+         ":shipping_tracked_data_shipping_rate_batch_replicated_entity_event_consumer_test",
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt
+new file mode 100644
+index 0000000000000..de0e0fb85ec7e
+--- /dev/null
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt
+@@ -0,0 +1,328 @@
++package com.faire.shipments.event_consumers
++
++import com.faire.address.Country
++import com.faire.catalogs.products.ProductEvent
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.core.cache.FakeRedisOnlyCacheProvider
++import com.faire.core.cache.RedisOnlyCacheProvider
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.persistence.CrdbDefaultCustom
++import com.faire.persistence.CrdbReadWrite
++import com.faire.persistence.FaireCockroachDbPersistenceTestRule
++import com.faire.persistence.ReadSession
++import com.faire.persistence.SecretString
++import com.faire.persistence.TestCrdbDefaultCustomModuleAddOn
++import com.faire.persistence.Transactor
++import com.faire.persistence.createYawnCriteria
++import com.faire.proto.data.Product
++import com.faire.session.TestWriteModeAdjudicatorModule
++import com.faire.settings.FakeSettings
++import com.faire.settings.FulfillmentSetting
++import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202
++import com.faire.settings.Settings
++import com.faire.shipments.ShippingAppName.SHIPPING_CRDB_MIGRATION_PATH
++import com.faire.shipments.ShippingCrdbSchemaSuppressionsModule
++import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCacheHibernateModule
++import com.faire.shipping.fulfillment.persistence.entities.DbFulfillmentCredentials
++import com.faire.shipping.fulfillment.persistence.entities.FulfillmentEntitiesModule
++import com.faire.shipping.persistence.DbShippingProduct
++import com.faire.shipping.persistence.DbShippingProductTable
++import com.faire.shipping.persistence.ShippingProductReplicationEntitiesModule
++import com.faire.shipping.persistence.crdb.ShippingCatalogsEntitiesModule
++import com.faire.shipping.proto.FulfillmentVendor
++import com.faire.test.DisableInjectorCache
++import com.faire.test.FaireTestRule
++import com.google.inject.Provides
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++import org.assertj.core.api.Assertions.assertThat
++import org.joda.time.DateTime
++import org.junit.Rule
++import org.junit.Test
++
++private const val PRODUCT_NAME = "Ceramic Mug"
++private const val BACKFILL_PRODUCT_NAME = "Glazed Mug"
++private const val UPDATED_PRODUCT_NAME = "Stoneware Mug"
++private const val PRODUCT_DESCRIPTION = "Handcrafted mug"
++private const val ENABLED_BUCKET = "enabled"
++private val NOW = DateTime.parse("2026-12-02T00:00:00Z")
++
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@DisableInjectorCache
++internal class ShippingProductBatchReplicatedEntityEventConsumerTest {
++    @get:Rule
++    val rule: FaireTestRule = createPersistenceRule()
++
++    @Inject
++    private lateinit var consumer: ShippingProductBatchReplicatedEntityEventConsumer
++
++    @Inject
++    private lateinit var settings: FakeSettings
++
++    @Inject
++    private lateinit var credentialsFactory: DbFulfillmentCredentials.Factory
++
++    @Inject
++    @CrdbReadWrite
++    private lateinit var crdbTransactor: Transactor
++
++    @Inject
++    @CrdbDefaultCustom
++    private lateinit var customTransactor: Transactor
++
++    @Test
++    fun `kill switch off drops product stream without writing to CRDB`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        seedFulfillmentCredentials(brandToken)
++        settings.writeSingleValue(ENABLE_SHIPPING_PRODUCT_REPLICATION_261202, false)
++
++        consumer.consumeBatch(listOf(buildProductEvent(productToken, brandToken)))
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            assertThat(findProductOrNull(session, productToken)).isNull()
++        }
++    }
++
++    @Test
++    fun `filters mixed batch by per-brand rollout and FBF brand membership`() {
++        val enabledFbfBrand = Token.generate<BRAND>()
++        val enabledNonFbfBrand = Token.generate<BRAND>()
++        val disabledFbfBrand = Token.generate<BRAND>()
++        seedFulfillmentCredentials(enabledFbfBrand)
++        seedFulfillmentCredentials(disabledFbfBrand)
++
++        settings.writeConfiguration(ENABLE_SHIPPING_PRODUCT_REPLICATION_261202) {
++            segments {
++                testSegment(ENABLED_BUCKET) { directValue { true } }
++                default { directValue { false } }
++            }
++        }
++        settings.override(enabledFbfBrand, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202, ENABLED_BUCKET)
++        settings.override(enabledNonFbfBrand, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202, ENABLED_BUCKET)
++
++        val enabledProductA = Token.generate<PRODUCT>()
++        val enabledProductB = Token.generate<PRODUCT>()
++        val nonFbfProduct = Token.generate<PRODUCT>()
++        val disabledBrandProduct = Token.generate<PRODUCT>()
++
++        consumer.consumeBatch(
++            listOf(
++                buildProductEvent(enabledProductA, enabledFbfBrand),
++                buildProductEvent(nonFbfProduct, enabledNonFbfBrand),
++                buildProductEvent(disabledBrandProduct, disabledFbfBrand),
++                buildProductEvent(enabledProductB, enabledFbfBrand),
++            ),
++        )
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            assertThat(findProductOrNull(session, enabledProductA)).isNotNull()
++            assertThat(findProductOrNull(session, enabledProductB)).isNotNull()
++            assertThat(findProductOrNull(session, nonFbfProduct)).isNull()
++            assertThat(findProductOrNull(session, disabledBrandProduct)).isNull()
++        }
++    }
++
++    @Test
++    fun `inserts, advances sourceVersion on unchanged updates, updates changes, transitions to SOFT_DELETED, and ignores stale versions`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        seedFulfillmentCredentials(brandToken)
++
++        val initial = buildProductEvent(productToken, brandToken, version = 1L)
++        consumer.consumeBatch(listOf(initial))
++
++        val insertedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->
++            val inserted = findProductOrNull(session, productToken)!!
++            with(inserted) {
++                assertThat(token).isEqualTo(productToken)
++                assertThat(this.brandToken).isEqualTo(brandToken)
++                assertThat(sourceVersion).isEqualTo(1L)
++                assertThat(name).isEqualTo(PRODUCT_NAME)
++                assertThat(description).isEqualTo(PRODUCT_DESCRIPTION)
++                assertThat(unitMultiplier).isEqualTo(2L)
++                assertThat(madeInCountry).isEqualTo(Country.USA)
++                assertThat(lifecycleState).isEqualTo(Product.LifecycleState.PUBLISHED)
++                assertThat(allowSalesWhenOutOfStock).isTrue()
++            }
++            inserted.version
++        }
++
++        val sameVersionBackfill = initial.copy(version = 1L, name = BACKFILL_PRODUCT_NAME)
++        consumer.consumeBatch(listOf(sameVersionBackfill))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(1L)
++                assertThat(name).isEqualTo(BACKFILL_PRODUCT_NAME)
++                assertThat(version).isGreaterThan(insertedDbVersion)
++            }
++        }
++
++        consumer.consumeBatch(listOf(sameVersionBackfill.copy(version = 2L, score = 500L, preorderable = true)))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(2L)
++                assertThat(name).isEqualTo(BACKFILL_PRODUCT_NAME)
++            }
++        }
++
++        val relevantUpdate = sameVersionBackfill.copy(
++            version = 3L,
++            name = UPDATED_PRODUCT_NAME,
++            madeInCountry = Country.CAN,
++            allowSalesWhenOutOfStock = false,
++        )
++        consumer.consumeBatch(listOf(relevantUpdate))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(name).isEqualTo(UPDATED_PRODUCT_NAME)
++                assertThat(madeInCountry).isEqualTo(Country.CAN)
++                assertThat(allowSalesWhenOutOfStock).isFalse()
++            }
++        }
++
++        val softDeletedUpdate = relevantUpdate.copy(
++            version = 4L,
++            lifecycleState = Product.LifecycleState.SOFT_DELETED,
++        )
++        consumer.consumeBatch(listOf(softDeletedUpdate))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(4L)
++                assertThat(lifecycleState).isEqualTo(Product.LifecycleState.SOFT_DELETED)
++            }
++        }
++
++        consumer.consumeBatch(listOf(initial.copy(version = 2L, name = "Stale Name")))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(4L)
++                assertThat(name).isEqualTo(UPDATED_PRODUCT_NAME)
++                assertThat(lifecycleState).isEqualTo(Product.LifecycleState.SOFT_DELETED)
++            }
++        }
++    }
++
++    @Test
++    fun `advances sourceVersion on unchanged higher-version event and rejects delayed older version`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        seedFulfillmentCredentials(brandToken)
++
++        val v1 = buildProductEvent(productToken, brandToken, version = 1L, name = PRODUCT_NAME)
++        consumer.consumeBatch(listOf(v1))
++        consumer.consumeBatch(listOf(v1.copy(version = 3L, score = 500L)))
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(name).isEqualTo(PRODUCT_NAME)
++            }
++        }
++
++        consumer.consumeBatch(listOf(v1.copy(version = 2L, name = "Stale Name")))
++
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findProductOrNull(session, productToken)!!) {
++                assertThat(sourceVersion).isEqualTo(3L)
++                assertThat(name).isEqualTo(PRODUCT_NAME)
++            }
++        }
++    }
++
++    private fun createPersistenceRule(): FaireTestRule {
++        return FaireCockroachDbPersistenceTestRule.Builder()
++            .withMigrationResourcePath(SHIPPING_CRDB_MIGRATION_PATH)
++            .extraModules(
++                TestCrdbDefaultCustomModuleAddOn,
++                FulfillmentEntitiesModule,
++                FbfBrandReplicationCacheHibernateModule,
++                ShippingProductReplicationEntitiesModule,
++                ShippingCatalogsEntitiesModule,
++                ShippingCrdbSchemaSuppressionsModule,
++                TestWriteModeAdjudicatorModule,
++            )
++            .apply { overrideModules = listOf(TestProductReplicationSupportModule) }
++            .build()
++    }
++
++    private fun seedFulfillmentCredentials(brandToken: Token<BRAND>) {
++        customTransactor.callPrimary { session ->
++            credentialsFactory.create(
++                session = session,
++                brandToken = brandToken,
++                fulfillmentVendor = FulfillmentVendor.SHIPBOB,
++                accessToken = SecretString("access-token"),
++                refreshToken = SecretString("refresh-token"),
++                accessTokenExpiresAt = NOW.plusDays(30),
++                refreshTokenExpiresAt = NOW.plusDays(90),
++                vendorChannelId = "12345",
++            )
++        }
++    }
++
++    private fun findProductOrNull(session: ReadSession, productToken: Token<PRODUCT>): DbShippingProduct? {
++        return session.createYawnCriteria(DbShippingProductTable) {
++            addEq(it.token, productToken)
++        }.uniqueResult()
++    }
++
++    private fun buildProductEvent(
++        productToken: Token<PRODUCT>,
++        brandToken: Token<BRAND>,
++        version: Long = 1L,
++        name: String = PRODUCT_NAME,
++    ): ProductEvent {
++        return ProductEvent(
++            token = productToken,
++            version = version,
++            lifecycleState = Product.LifecycleState.PUBLISHED,
++            state = Product.State.FOR_SALE,
++            createdAt = NOW,
++            brandToken = brandToken,
++            preorderable = false,
++            bestImage = null,
++            score = 10L,
++            makerBestSeller = false,
++            taxonomyTypeToken = null,
++            name = name,
++            description = PRODUCT_DESCRIPTION,
++            machineTranslatedEnglishName = null,
++            machineTranslatedEnglishDescription = null,
++            madeInCountry = Country.USA,
++            hasActiveCustomizations = false,
++            firstPurchasableAt = null,
++            backorderedUntilDate = null,
++            expectedShipDate = null,
++            expectedShipWindowDays = null,
++            minOrderQuantity = 1L,
++            perStyleMinOrderQuantity = 1L,
++            unitMultiplier = 2L,
++            allowSalesWhenOutOfStock = true,
++            customizations = listOf(),
++            testerPrices = listOf(),
++            nonReturnableReason = null,
++            custom = false,
++            merchandisingType = Product.MerchandisingType.REGULAR,
++        )
++    }
++}
++
++private object TestProductReplicationSupportModule : KAbstractModule() {
++    @Provides
++    @Singleton
++    fun provideFakeSettings(): FakeSettings = FakeSettings.create(definitions = setOf(FulfillmentSetting))
++
++    @Provides
++    @Singleton
++    fun provideSettings(fakeSettings: FakeSettings): Settings = fakeSettings
++
++    @Provides
++    @Singleton
++    fun provideRedisOnlyCacheProvider(): RedisOnlyCacheProvider = FakeRedisOnlyCacheProvider()
++}
+diff --git a/shipping/src/main/kotlin/BUILD.bazel b/shipping/src/main/kotlin/BUILD.bazel
+index b53d83da91428..4aa29f888abb3 100644
+--- a/shipping/src/main/kotlin/BUILD.bazel
++++ b/shipping/src/main/kotlin/BUILD.bazel
+@@ -42,6 +42,7 @@ _SHIPPING_PERSISTENCE_APP_SRCS = [
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingCrdbReplicationModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingEntitiesModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingProductReplicationEntitiesModule.kt",
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingProductReplicationModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingReplicatedTable.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:crdb/CoreShippingEntitiesModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:crdb/EasyPostEntitiesModule.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt b/shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt
+new file mode 100644
+index 0000000000000..b7c495106c148
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt
+@@ -0,0 +1,50 @@
++package com.faire.shipments.event_consumers
++
++import com.faire.catalogs.products.ProductEvent
++import com.faire.common.TokenType.PRODUCT
++import com.faire.common.mapToSet
++import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202
++import com.faire.settings.Settings
++import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache
++import com.faire.shipping.persistence.DbShippingProduct
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++
++/**
++ * Replicates FBF brands' `ProductEvent` stream into shipping's CRDB `products` table, gated by a
++ * default-off kill switch and cached FBF brand membership.
++ */
++@Singleton
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++internal class ShippingProductBatchReplicatedEntityEventConsumer @Inject constructor(
++    private val settings: Settings,
++    private val fbfBrandReplicationCache: FbfBrandReplicationCache,
++) : CrdbBatchReplicatedExposedEntityEventConsumer<
++    DbShippingProduct,
++    ProductEvent,
++    PRODUCT,
++    >() {
++    override fun preFilter(events: List<ProductEvent>): List<ProductEvent> {
++        val brandTokens = events.mapToSet { it.brandToken }
++        if (brandTokens.isEmpty()) {
++            return listOf()
++        }
++
++        val enabledBrands = settings.batchRead(brandTokens, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)
++            .filterValues { it }
++            .keys
++        if (enabledBrands.isEmpty()) {
++            return listOf()
++        }
++
++        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(enabledBrands)
++        if (fbfBrands.isEmpty()) {
++            return listOf()
++        }
++
++        return events.filter { it.brandToken in fbfBrands }
++    }
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt b/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt
+index f0b2018b00bc5..9e68f68654070 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt
+@@ -34,6 +34,7 @@ import com.faire.shipping.pallet_shipping.persistence.brand_eligibility.Shipping
+ import com.faire.shipping.pallet_shipping.persistence.retailer_preferences.ShippingRetailerPalletPreferenceEntitiesModule
+ import com.faire.shipping.persistence.ShippingCrdbReplicationModule
+ import com.faire.shipping.persistence.ShippingProductReplicationEntitiesModule
++import com.faire.shipping.persistence.ShippingProductReplicationModule
+ import com.faire.shipping.ship_with_faire.ShippingReadOnlyShipWithFaireAvailabilityServicesOverrideWriter
+ import com.faire.vendor.dhl.FakeShippingDhlModule
+ import com.faire.vendor.dhl.ShippingDhlModule
+@@ -111,6 +112,7 @@ internal class ShippingModule(
+             ),
+         )
+         install(ShippingCrdbReplicationModule)
++        install(ShippingProductReplicationModule)
+         install(CrdbDefaultCustomTransactorModule(registerAsCrdbTransactorForFrameworks = false))
+         install(ShippingDtfInvoiceCostEntitiesModule)
+         install(ShippingPalletBrandEligibilityEntitiesModule)
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+index 74121f20c8347..9676364e274eb 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+@@ -16,6 +16,7 @@ exports_files(
+         "ShippingCrdbReplicationModule.kt",
+         "ShippingEntitiesModule.kt",
+         "ShippingProductReplicationEntitiesModule.kt",
++        "ShippingProductReplicationModule.kt",
+         "ShippingReplicatedTable.kt",
+         "crdb/CoreShippingEntitiesModule.kt",
+         "crdb/EasyPostEntitiesModule.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt
+index b05a259251133..351b0c697ac13 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt
+@@ -26,7 +26,7 @@ import javax.persistence.Version
+ @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
+ @Entity(name = "shipping_products")
+ @Table(name = "products")
+-class DbShippingProduct internal constructor() :
++internal class DbShippingProduct internal constructor() :
+     DbTimestampedEntity(),
+     DbExposedEntity<PRODUCT>,
+     DbReplicatedEntity<ProductEvent> {
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt
+new file mode 100644
+index 0000000000000..e574bc7ad6ce0
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt
+@@ -0,0 +1,24 @@
++package com.faire.shipping.persistence
++
++import com.faire.core.event.BatchEventConsumerModule
++import com.faire.core.event.MultiRegionStrategy
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.shipments.event_consumers.ShippingProductBatchReplicatedEntityEventConsumer
++
++private const val PRODUCT_REPLICATION_CONSUMER_BATCH_SIZE = 100
++
++/**
++ * Binds the CRDB-only FBF product replica event consumers.
++ */
++internal object ShippingProductReplicationModule : KAbstractModule() {
++    override fun configure() {
++        install(
++            BatchEventConsumerModule.create<ShippingProductBatchReplicatedEntityEventConsumer>(
++                batchSize = PRODUCT_REPLICATION_CONSUMER_BATCH_SIZE,
++                multiRegionStrategy = MultiRegionStrategy.CONSUME_IN_PRIMARY_REGION,
++                productArea = ProductArea.FULFILLED_BY_FAIRE,
++            ),
++        )
++    }
++}

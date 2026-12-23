@@ -1,0 +1,61 @@
+{
+  "oid": "0a3873399f35dd685423e87d3b2f008710e3a285",
+  "roles": [
+    "force_push_after",
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/0a3873399f35dd685423e87d3b2f008710e3a285",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T18:24:24Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T22:47:39Z"
+    },
+    "message": "[FBF-345538] Add CrdbDefaultCustom read-back test for fulfillment preferences consumer\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "42d1374fc7929a2eae2dbbc9ed4d48fedd37231f",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/42d1374fc7929a2eae2dbbc9ed4d48fedd37231f"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/0a3873399f35dd685423e87d3b2f008710e3a285",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQJJPJsKqLBVRt4ikBF5tjwHrVpowzDAYpCssJeUW8b8wdsqPv3A9EXHU9D1aDFv8WH\nEh+LQ3EXoyPpxQDdvCqAg=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 42d1374fc7929a2eae2dbbc9ed4d48fedd37231f\nparent 7d7369e4d866794901d198d04a35632ce286dbc0\nauthor Cursor Agent <cursoragent@cursor.com> 1797445464 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797461259 +0000\n\n[FBF-345538] Add CrdbDefaultCustom read-back test for fulfillment preferences consumer\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-16T22:50:49Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "7d7369e4d866794901d198d04a35632ce286dbc0"
+  ],
+  "stats": {
+    "total": 27,
+    "additions": 27,
+    "deletions": 0
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 27,
+      "deletions": 0,
+      "changes": 27,
+      "sha": "7133d865858ba1659114fe00f5fc80ad95ac09a1",
+      "patch": "@@ -386,6 +386,33 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n         }\n     }\n \n+    @Test\n+    fun `persisted fulfillment preferences and barcodes are readable via CrdbDefaultCustom transactor`() {\n+        val brandToken = Token.generate<BRAND>()\n+        val productToken = Token.generate<PRODUCT>()\n+        val optionToken = Token.generate<PRODUCT_OPTION>()\n+        seedFulfillmentCredentials(brandToken)\n+\n+        consumer.consumeBatch(\n+            listOf(\n+                buildPreferencesEvent(\n+                    optionToken = optionToken,\n+                    productToken = productToken,\n+                    brandToken = brandToken,\n+                    version = 1L,\n+                    barcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA),\n+                ),\n+            ),\n+        )\n+\n+        customTransactor.callPrimaryReadOnly { session ->\n+            val persisted = findPreferencesOrNull(session, optionToken)!!\n+            assertThat(persisted.productOptionToken).isEqualTo(optionToken)\n+            assertThat(persisted.barcodes.map { it.fulfillmentBarcode to it.ordering })\n+                .containsExactly(BARCODE_ZEBRA to 0, BARCODE_ALPHA to 1)\n+        }\n+    }\n+\n     @Test\n     fun `batch updates fetch child barcodes in batched queries without N+1 selects`() {\n         val brandToken = Token.generate<BRAND>()",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

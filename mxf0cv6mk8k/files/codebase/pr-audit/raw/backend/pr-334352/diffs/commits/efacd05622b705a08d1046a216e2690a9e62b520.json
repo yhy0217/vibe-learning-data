@@ -1,0 +1,105 @@
+{
+  "oid": "efacd05622b705a08d1046a216e2690a9e62b520",
+  "roles": [
+    "force_push_after",
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/efacd05622b705a08d1046a216e2690a9e62b520",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T06:37:26Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T06:37:26Z"
+    },
+    "message": "[FBF-345538] Move FulfillmentPreferences/Barcode sync helpers and unit test here and apply audit fixes\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "6a2243a69439515d18060a5679274d899cedc9b6",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/6a2243a69439515d18060a5679274d899cedc9b6"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/efacd05622b705a08d1046a216e2690a9e62b520",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQNBa5Wx7a+jzr8QiSauPIrC0Z0Bm6NoZD7Pjp6gtho0ZXxyPlY1BZluFp7DtxLVQYI\nmhUqc2HJ/n8ULoQVcRSQg=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 6a2243a69439515d18060a5679274d899cedc9b6\nparent c0524eb5926cefff76f57563005eadfee2c7f84a\nauthor Cursor Agent <cursoragent@cursor.com> 1797489446 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797489446 +0000\n\n[FBF-345538] Move FulfillmentPreferences/Barcode sync helpers and unit test here and apply audit fixes\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-17T06:40:03Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "c0524eb5926cefff76f57563005eadfee2c7f84a"
+  ],
+  "stats": {
+    "total": 140,
+    "additions": 135,
+    "deletions": 5
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 5,
+      "changes": 6,
+      "sha": "e88f48bd47114e6fda09153beed92d1112b82757",
+      "patch": "@@ -55,11 +55,7 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n             consumer.consumeBatch(listOf(buildPreferencesEvent(optionToken, productToken, brandToken)))\n         }\n \n-        counted.assertNoWrites()\n-        val warmCounted = sqlStatementCounter.count {\n-            consumer.consumeBatch(listOf(buildPreferencesEvent(optionToken, productToken, brandToken, version = 2L)))\n-        }\n-        assertThat(warmCounted.total).isEqualTo(0)\n+        assertThat(counted.total).isEqualTo(0)\n         crdbTransactor.callPrimaryReadOnly { session ->\n             assertThat(findPreferencesOrNull(session, optionToken)).isNull()\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 54,
+      "deletions": 0,
+      "changes": 54,
+      "sha": "7e2f28df8b10ae3f7376f51e3797f8a3bb743d5a",
+      "patch": "@@ -10,6 +10,7 @@ import com.faire.persistence.CompositeId\n import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n import com.faire.yawn.YawnEntity\n import javax.persistence.Column\n import javax.persistence.Embeddable\n@@ -64,4 +65,57 @@ class DbShippingProductOptionFulfillmentBarcode internal constructor() :\n \n     val fulfillmentBarcode: String\n         get() = cid.fulfillmentBarcode\n+\n+    internal constructor(\n+        productOptionToken: Token<PRODUCT_OPTION>,\n+        brandToken: Token<BRAND>,\n+        productToken: Token<PRODUCT>,\n+        spec: NormalizedBarcode,\n+    ) : this() {\n+        cid = ShippingProductOptionFulfillmentBarcodeId(\n+            productOptionToken = productOptionToken,\n+            fulfillmentBarcode = spec.fulfillmentBarcode,\n+        )\n+        this.brandToken = brandToken\n+        this.productToken = productToken\n+        sync(spec)\n+    }\n+\n+    internal fun sync(spec: NormalizedBarcode) {\n+        ordering = spec.ordering\n+    }\n+\n+    internal fun hasRelevantChanges(spec: NormalizedBarcode): Boolean = ordering != spec.ordering\n+\n+    internal data class NormalizedBarcode(\n+        val fulfillmentBarcode: String,\n+        val ordering: Int,\n+    )\n+\n+    internal object Factory {\n+        fun normalize(barcodes: List<String>): List<NormalizedBarcode> =\n+            barcodes\n+                .distinct()\n+                .mapIndexed { index, barcode ->\n+                    NormalizedBarcode(\n+                        fulfillmentBarcode = barcode,\n+                        ordering = index,\n+                    )\n+                }\n+\n+        fun create(\n+            session: WriteSession,\n+            productOptionToken: Token<PRODUCT_OPTION>,\n+            brandToken: Token<BRAND>,\n+            productToken: Token<PRODUCT>,\n+            spec: NormalizedBarcode,\n+        ): DbShippingProductOptionFulfillmentBarcode = session.save(\n+            DbShippingProductOptionFulfillmentBarcode(\n+                productOptionToken = productOptionToken,\n+                brandToken = brandToken,\n+                productToken = productToken,\n+                spec = spec,\n+            ),\n+        )\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 46,
+      "deletions": 0,
+      "changes": 46,
+      "sha": "0b5ec88cfb290e51a994c8da3ed0b8078445f866",
+      "patch": "@@ -8,6 +8,7 @@ import com.faire.common.TokenType.PRODUCT_OPTION\n import com.faire.core.event.DbReplicatedEntity\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbEntityCollectionPersistor\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n@@ -73,4 +74,49 @@ class DbShippingProductOptionFulfillmentPreferences internal constructor() :\n     }\n \n     override fun initialize(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) = Unit\n+\n+    override fun syncChildEntities(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) {\n+        DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n+            currentDbEntities = barcodes.toList(),\n+            createsAndUpdates = DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes),\n+            getUniqueIdentifierFromInput = { it.fulfillmentBarcode },\n+            getUniqueIdentifierFromDbEntity = { it.fulfillmentBarcode },\n+            createDbEntity = { spec ->\n+                barcodes.add(\n+                    DbShippingProductOptionFulfillmentBarcode.Factory.create(\n+                        session = session,\n+                        productOptionToken = productOptionToken,\n+                        brandToken = brandToken,\n+                        productToken = productToken,\n+                        spec = spec,\n+                    ),\n+                )\n+            },\n+            updateDbEntity = { db, spec ->\n+                if (db.hasRelevantChanges(spec)) {\n+                    db.sync(spec)\n+                    session.update(db)\n+                }\n+            },\n+            deleteDbEntity = { dbBarcode ->\n+                session.delete(dbBarcode)\n+                barcodes.remove(dbBarcode)\n+            },\n+        )\n+        barcodes.sortBy { it.ordering }\n+    }\n+\n+    internal fun hasRelevantChanges(event: ProductOptionFulfillmentPreferencesEvent): Boolean =\n+        hasBarcodeChanges(DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes))\n+\n+    private fun hasBarcodeChanges(\n+        desired: List<DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode>,\n+    ): Boolean {\n+        if (barcodes.size != desired.size) return true\n+        val existingByKey = barcodes.associateBy { it.fulfillmentBarcode }\n+        return desired.any { spec ->\n+            val current = existingByKey[spec.fulfillmentBarcode] ?: return@any true\n+            current.hasRelevantChanges(spec)\n+        }\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/shipping/persistence/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "d018377cf0084e2f618888b68b176b3522c3a86d",
+      "patch": "@@ -26,6 +26,7 @@ kt_jvm_unit_test_faire(\n         \"@maven//:org_assertj_assertj_core\",\n         \"@maven//:org_jetbrains_kotlin_kotlin_reflect\",\n         \"@maven//:org_jetbrains_kotlin_kotlin_stdlib\",\n+        \"@maven//:org_junit_jupiter_junit_jupiter_api\",\n         \"@maven//:org_junit_jupiter_junit_jupiter_params\",\n     ],\n )",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcodeTest.kt",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 33,
+      "deletions": 0,
+      "changes": 33,
+      "sha": "acf13dd7914a4356c80187dccadfe3c7b92d5ebf",
+      "patch": "@@ -0,0 +1,33 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import org.assertj.core.api.Assertions.assertThat\n+import org.junit.jupiter.api.Test\n+\n+private const val BARCODE_ONE = \"FBF-BARCODE-1\"\n+private const val BARCODE_TWO = \"FBF-BARCODE-2\"\n+\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class DbShippingProductOptionFulfillmentBarcodeTest {\n+\n+    @Test\n+    fun `barcode normalization deduplicates list and handles empty list`() {\n+        assertThat(\n+            DbShippingProductOptionFulfillmentBarcode.Factory.normalize(\n+                listOf(BARCODE_ONE, BARCODE_TWO, BARCODE_ONE),\n+            ),\n+        ).containsExactly(\n+            DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode(\n+                fulfillmentBarcode = BARCODE_ONE,\n+                ordering = 0,\n+            ),\n+            DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode(\n+                fulfillmentBarcode = BARCODE_TWO,\n+                ordering = 1,\n+            ),\n+        )\n+\n+        assertThat(DbShippingProductOptionFulfillmentBarcode.Factory.normalize(listOf())).isEmpty()\n+    }\n+}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

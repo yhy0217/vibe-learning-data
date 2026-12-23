@@ -1,0 +1,235 @@
+diff --git a/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt b/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt
+index 5f6c90211119b..9e081fe0e10e9 100644
+--- a/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt
++++ b/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt
+@@ -9,7 +9,6 @@ import com.faire.conductor.Conductor
+ import com.faire.conductor.ConductorTestUtils
+ import com.faire.conductor.CoreConductorSetting.FAIRE_PAY_SAVINGS_RECAP_CONDUCTOR_MODAL_260929
+ import com.faire.conductor.getConductorInterstitialModal
+-import com.faire.conductor.getConductorSDUIComponents
+ import com.faire.core.logging.TagProductArea
+ import com.faire.core.logging.proto.ProductArea
+ import com.faire.core.money.moneyOf
+@@ -18,7 +17,6 @@ import com.faire.core.time.TestClock
+ import com.faire.instruments.linkAchViaPlaid
+ import com.faire.payments.faire_pay.FairePayTestUtils
+ import com.faire.proto.data.ConductorCampaignIdentifier
+-import com.faire.proto.data.ConductorSurface.BOTTOM_SHEET_MODAL
+ import com.faire.proto.data.ConductorSurface.SITE_WIDE_MODAL
+ import com.faire.proto.data.ConductorTrigger
+ import com.faire.proto.data.ConductorTrigger.Type.FAIRE_PAY_SAVINGS_RECAP
+@@ -40,6 +38,8 @@ import org.junit.Rule
+ import org.junit.Test
+ 
+ private const val EXPECTED_BUTTON_TEXT = "Keep shopping"
++private const val EXPECTED_IMAGE_URL =
++    "https://cdn.faire.com/fastly/e8b27684001f579443c04bcff29a75af7258d4bc5d5c07ea63a71f67750e80a0.png"
+ 
+ @TagProductArea(ProductArea.FAIRE_PAY)
+ @ShareInjectorByModule(moduleName = "ConductorRenderersSharedModule", FakeConductorCampaignClientTestModule::class)
+@@ -125,7 +125,10 @@ internal class FairePaySavingsRecapModalConfigTest {
+         assertRenderedAppModal(
+             retailerUser = retailerUser,
+             expectedTitle = "Keep saving 3% this holiday season",
+-            expectedSubtitle = "You’ve already saved $250.90 with Faire Pay.\n\nYour Faire Pay credit limit is $12,345.",
++            expectedBodyTexts = listOf(
++                "You’ve already saved $250.90 with Faire Pay.",
++                "Your Faire Pay credit limit is $12,345.",
++            ),
+         )
+     }
+ 
+@@ -159,8 +162,10 @@ internal class FairePaySavingsRecapModalConfigTest {
+         assertRenderedAppModal(
+             retailerUser = retailerUser,
+             expectedTitle = "Keep saving 3% with Faire Pay",
+-            expectedSubtitle = "You’ve saved $215.90 in the last three months with Faire Pay.\n\n" +
++            expectedBodyTexts = listOf(
++                "You’ve saved $215.90 in the last three months with Faire Pay.",
+                 "Your Faire Pay credit limit is $10,000.",
++            ),
+         )
+     }
+ 
+@@ -194,6 +199,7 @@ internal class FairePaySavingsRecapModalConfigTest {
+             assertThat(title).isEqualTo(expectedTitle)
+             assertThat(bodyTexts.map { text -> text.slateTextSegments.joinToString("") { it.content.orEmpty() } })
+                 .containsExactlyElementsOf(expectedBodyTexts)
++            assertThat(imageUrl).isEqualTo(EXPECTED_IMAGE_URL)
+             assertThat(primaryButton!!.button!!.label).isEqualTo(EXPECTED_BUTTON_TEXT)
+         }
+     }
+@@ -201,18 +207,18 @@ internal class FairePaySavingsRecapModalConfigTest {
+     private fun assertRenderedAppModal(
+         retailerUser: RetailerUserTester,
+         expectedTitle: String,
+-        expectedSubtitle: String,
++        expectedBodyTexts: List<String>,
+     ) {
+         actionScopedRequestInformationProvider.asMobileClient(
+             appOs = APP_OS_IOS,
+             appId = RETAILER_APP_IDENTIFIER,
+-            appVersion = "26.1.0",
++            appVersion = "26.28.0",
+         ) {
+-            val headerComponent = retailerUser.getConductorSDUIComponents(BOTTOM_SHEET_MODAL)
+-                .single { it.headerComponent != null }
+-                .headerComponent!!
+-            assertThat(headerComponent.title!!.text).isEqualTo(expectedTitle)
+-            assertThat(headerComponent.subTitle!!.text).isEqualTo(expectedSubtitle)
++            assertRenderedModal(
++                retailerUser = retailerUser,
++                expectedTitle = expectedTitle,
++                expectedBodyTexts = expectedBodyTexts,
++            )
+         }
+     }
+ 
+diff --git a/comms-planner/comms-planner-conductor/comms-planner-conductor-configs/src/main/kotlin/com/faire/comms_planner/conductor/campaigns/FairePaySavingsRecapModalConfig.kt b/comms-planner/comms-planner-conductor/comms-planner-conductor-configs/src/main/kotlin/com/faire/comms_planner/conductor/campaigns/FairePaySavingsRecapModalConfig.kt
+index 9af229536cb33..041f8144d1fce 100644
+--- a/comms-planner/comms-planner-conductor/comms-planner-conductor-configs/src/main/kotlin/com/faire/comms_planner/conductor/campaigns/FairePaySavingsRecapModalConfig.kt
++++ b/comms-planner/comms-planner-conductor/comms-planner-conductor-configs/src/main/kotlin/com/faire/comms_planner/conductor/campaigns/FairePaySavingsRecapModalConfig.kt
+@@ -9,35 +9,25 @@ import com.faire.proto.data.Action
+ import com.faire.proto.data.ComponentEligibilityCondition.FAIRE_PAY_SAVINGS_RECAP_TYPE
+ import com.faire.proto.data.ComponentEligibilityCondition.FEATURE_TOGGLE_ELIGIBILITY
+ import com.faire.proto.data.ComponentEligibilityCondition.IN_APP_WEBVIEW
+-import com.faire.proto.data.ComponentEligibilityCondition.REQUEST_PLATFORM
+ import com.faire.proto.data.ConductorButtonElement
+ import com.faire.proto.data.ConductorCampaign.UserEligibilityPolicy
+ import com.faire.proto.data.ConductorCampaign.UserEligibilityPolicy.OWNER_ONLY
+ import com.faire.proto.data.ConductorCampaign.UserEnrollmentPolicy
+ import com.faire.proto.data.ConductorCampaign.UserEnrollmentPolicy.ENROLL_USERS_INDIVIDUALLY
+ import com.faire.proto.data.ConductorComponentType.INTERSTITIAL_AND_MARKETING_MODAL
+-import com.faire.proto.data.ConductorComponentType.MOBILE_MARKETING_MODAL
+ import com.faire.proto.data.ConductorImageElement
+ import com.faire.proto.data.ConductorInterstitialAndMarketingModal
+ import com.faire.proto.data.ConductorMarketingModal
+-import com.faire.proto.data.ConductorSurface.BOTTOM_SHEET_MODAL
+ import com.faire.proto.data.ConductorSurface.SITE_WIDE_MODAL
+ import com.faire.proto.data.ConductorTextElement
+ import com.faire.proto.data.ConductorTextElementMetadata
+ import com.faire.proto.data.ConductorTrigger
+ import com.faire.proto.data.ConductorTrigger.Type.FAIRE_PAY_SAVINGS_RECAP
+ import com.faire.proto.data.DismissAction
+-import com.faire.proto.data.DismissViewLayoutAction
+ import com.faire.proto.data.DynamicPlaceholderType.FAIRE_PAY_CURRENT_LIMIT_AMOUNT
+ import com.faire.proto.data.DynamicPlaceholderType.FAIRE_PAY_SAVINGS_AMOUNT
+-import com.faire.proto.data.Image
+-import com.faire.proto.data.MobileMarketingModalComponent
+-import com.faire.proto.data.ResponsiveImages
+ import com.faire.proto.data.SerializableConductorComponent
+ import com.faire.proto.data.SerializableConductorComponent.EligibilityConditionWithMetadata
+-import com.faire.proto.data.SerializableConductorComponent.EligibilityConditionWithMetadata.RequestPlatform.APP
+-import com.faire.proto.data.SerializableConductorComponent.EligibilityConditionWithMetadata.RequestPlatform.WEB
+-import com.faire.proto.data.TextElement.TextDecorator.EMPHASIS
+ import com.faire.proto.data.TextElement.TextElementStyle
+ import com.faire.proto.data.TextJustification.START
+ import com.faire.proto.data.TextStyle
+@@ -64,10 +54,8 @@ object FairePaySavingsRecapModalConfig : CampaignConfig {
+     )
+ 
+     override val templates: List<SerializableConductorComponent> = listOf(
+-        FairePaySavingsRecapModalTemplates.webModal(FairePaySavingsRecapVariant.LIFETIME_RECAP),
+-        FairePaySavingsRecapModalTemplates.webModal(FairePaySavingsRecapVariant.QUARTERLY_RECAP),
+-        FairePaySavingsRecapModalTemplates.mobileModal(FairePaySavingsRecapVariant.LIFETIME_RECAP),
+-        FairePaySavingsRecapModalTemplates.mobileModal(FairePaySavingsRecapVariant.QUARTERLY_RECAP),
++        FairePaySavingsRecapModalTemplates.modal(FairePaySavingsRecapVariant.LIFETIME_RECAP),
++        FairePaySavingsRecapModalTemplates.modal(FairePaySavingsRecapVariant.QUARTERLY_RECAP),
+     )
+ }
+ 
+@@ -76,7 +64,6 @@ private enum class FairePaySavingsRecapVariant(
+     val titleKey: String,
+     val savingsKey: String,
+     val creditLimitKey: String,
+-    val appSubtitleKey: String,
+     val displayName: String,
+ ) {
+     LIFETIME_RECAP(
+@@ -84,7 +71,6 @@ private enum class FairePaySavingsRecapVariant(
+         titleKey = stringKey("faire_pay.savings_recap.modal.lifetime.marketing_title"),
+         savingsKey = stringKey("faire_pay.savings_recap.modal.lifetime.savings"),
+         creditLimitKey = stringKey("faire_pay.savings_recap.modal.lifetime.credit_limit"),
+-        appSubtitleKey = stringKey("faire_pay.savings_recap.modal.lifetime.app_subtitle"),
+         displayName = "Lifetime",
+     ),
+     QUARTERLY_RECAP(
+@@ -92,7 +78,6 @@ private enum class FairePaySavingsRecapVariant(
+         titleKey = stringKey("faire_pay.savings_recap.modal.quarterly.marketing_title"),
+         savingsKey = stringKey("faire_pay.savings_recap.modal.quarterly.savings"),
+         creditLimitKey = stringKey("faire_pay.savings_recap.modal.quarterly.credit_limit"),
+-        appSubtitleKey = stringKey("faire_pay.savings_recap.modal.quarterly.app_subtitle"),
+         displayName = "Quarterly",
+     ),
+ }
+@@ -137,28 +122,12 @@ private object FairePaySavingsRecapModalTemplates {
+         fairePaySavingsRecapType = variant.recapType,
+     )
+ 
+-    private val MOBILE_TITLE_STYLE =
+-        TextElementStyle(decorator = EMPHASIS, type = TextStyleType.SUBHEADING, textJustification = START)
+-
+-    private val MOBILE_SUBTITLE_STYLE = TextElementStyle(type = TextStyleType.PARAGRAPH, textJustification = START)
+-
+-    private fun mobileTitle(variant: FairePaySavingsRecapVariant) = ConductorTextElement(
+-        textKey = variant.titleKey,
+-        style = MOBILE_TITLE_STYLE,
+-    )
+-
+-    private fun mobileSubtitle(variant: FairePaySavingsRecapVariant) = ConductorTextElement(
+-        textKey = variant.appSubtitleKey,
+-        style = MOBILE_SUBTITLE_STYLE,
+-        textKeyArgs = SAVINGS_ARGS + CURRENT_LIMIT_ARGS,
+-    )
+-
+     private fun marketingTitle(variant: FairePaySavingsRecapVariant) = ConductorTextElement(
+         textKey = variant.titleKey,
+         style = TextElementStyle(type = TextStyleType.DISPLAY_S_SERIF, textJustification = START),
+     )
+ 
+-    fun webModal(variant: FairePaySavingsRecapVariant): SerializableConductorComponent {
++    fun modal(variant: FairePaySavingsRecapVariant): SerializableConductorComponent {
+         val name = "Faire Pay Savings Recap ${variant.displayName} Modal"
+         return SerializableConductorComponent(
+             type = INTERSTITIAL_AND_MARKETING_MODAL,
+@@ -168,7 +137,6 @@ private object FairePaySavingsRecapModalTemplates {
+             startDelayMillis = 0L,
+             allowUnlimitedCreations = true,
+             eligibilityConditions = listOf(
+-                EligibilityConditionWithMetadata(condition = REQUEST_PLATFORM, requestPlatform = WEB),
+                 FEATURE_TOGGLE_CONDITION,
+                 recapTypeCondition(variant),
+             ),
+@@ -189,32 +157,4 @@ private object FairePaySavingsRecapModalTemplates {
+             ),
+         )
+     }
+-
+-    fun mobileModal(variant: FairePaySavingsRecapVariant): SerializableConductorComponent {
+-        val name = "Faire Pay Savings Recap ${variant.displayName} Mobile Modal"
+-        return SerializableConductorComponent(
+-            type = MOBILE_MARKETING_MODAL,
+-            uniqueId = name,
+-            name = name,
+-            surface = BOTTOM_SHEET_MODAL,
+-            startDelayMillis = 0L,
+-            allowUnlimitedCreations = true,
+-            eligibilityConditions = listOf(
+-                EligibilityConditionWithMetadata(condition = REQUEST_PLATFORM, requestPlatform = APP),
+-                FEATURE_TOGGLE_CONDITION,
+-                recapTypeCondition(variant),
+-            ),
+-            mobileMarketingModalComponent = MobileMarketingModalComponent(
+-                responsiveImages = ResponsiveImages(mobileAndAbove = listOf(Image(url = IMAGE_URL))),
+-                title = mobileTitle(variant),
+-                subtitle = mobileSubtitle(variant),
+-                primaryButton = ConductorButtonElement(
+-                    ctaTextElement = CTA,
+-                    actions = listOf(
+-                        Action(dismissViewLayoutAction = DismissViewLayoutAction(navigationDeeplink = null)),
+-                    ),
+-                ),
+-            ),
+-        )
+-    }
+ }

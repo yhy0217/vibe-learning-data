@@ -1,0 +1,196 @@
+{
+  "collectedAt": "2026-12-23T19:25:52.994Z",
+  "prNumber": 334352,
+  "threadsTotalCount": 2,
+  "threadsFetchedCount": 2,
+  "threadsPagesFetched": 1,
+  "nestedCommentExtraPagesFetched": 0,
+  "threadsPaginationComplete": true,
+  "resolvedThreadsCount": 1,
+  "unresolvedThreadsCount": 1,
+  "outdatedThreadsCount": 2,
+  "graphqlInlineCommentsCount": 3,
+  "restInlineCommentsCount": 3,
+  "inlineCommentCountsMatch": true,
+  "threads": [
+    {
+      "id": "PRRT_kwDOCNBgts7HMWUx",
+      "isResolved": true,
+      "isOutdated": true,
+      "isCollapsed": true,
+      "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer.kt",
+      "line": null,
+      "originalLine": 104,
+      "startLine": null,
+      "originalStartLine": 103,
+      "diffSide": "RIGHT",
+      "startDiffSide": "RIGHT",
+      "resolvedBy": {
+        "__typename": "User",
+        "login": "faire-review[bot]",
+        "url": "https://github.com/faire-review%5Bbot%5D"
+      },
+      "comments": {
+        "totalCount": 2,
+        "fetchedCount": 2,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKnITlg",
+            "databaseId": 5007086486,
+            "url": "https://github.com/Faire/backend/pull/334352#discussion_r5007086486",
+            "body": "<a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#priority-and-type\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/P1-State%20or%20timing-1b4b91?style=flat&amp;labelColor=da3633\"><img alt=\"P1: State or timing\" src=\"https://img.shields.io/badge/P1-State%20or%20timing-ddf4ff?style=flat&amp;labelColor=cf222e\"></picture></a> <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/general--review-6e7681?style=flat\"><img alt=\"general-review\" src=\"https://img.shields.io/badge/general--review-57606a?style=flat\"></picture> <a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#experiments\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/experiment-pi-1b4b91?style=flat&amp;labelColor=d1d9e0\"><img alt=\"experiment: pi\" src=\"https://img.shields.io/badge/experiment-pi-ddf4ff?style=flat&amp;labelColor=eaeef2\"></picture></a>\n\n> [!CAUTION]\n> **Problem:** Skipping newer no-op events allows stale barcodes to overwrite the replica.\n\n**Description:** The early return leaves `sourceVersion` unchanged even when a newer event has arrived. For example, after version 1 has barcode A, version 3 also has A and is skipped; a delayed version 2 with barcode B then passes the version check and replaces A, leaving the replica stale indefinitely. `BatchReplicatedEntityEventConsumer.kt:235` advances the watermark only when the update path runs.\n\n**Suggested action:** Persist the newer `sourceVersion` even when the barcode contents are unchanged, and add a test delivering versions 1, 3, then 2.\n\n<sub>[Feedback? #ai-code-review](https://faire.enterprise.slack.com/archives/C08RBQEQQ5U) · Reviewed by the pi engine (experiment). · Author can 👎🏼 to disable this finding and submit feedback.</sub>\n\n[//]: # (faire-review-finding-id: 11ee21e5-cf54-4ad0-a352-f85dd184c6af)\n[//]: # (faire-review-skill-id: cursor_review)\n[//]: # (faire-review-engine-trace: run_id=01a29a2b-8b7b-4df0-8abb-972003cc66f3 lens=cursor_review model=openai/gpt-6.1-terra prompt_hash=sha256:3aab83884e86599f98fff4b56240cfd4a3391e4f8fb94ac4aaaf9a4f7cf6c77b)\n[//]: # (faire-review-bot)\n\n[//]: # (faire-review-sig:v1:c7506c10d2f063326051cc50060d557cb2764dbcd5890755c43f1aaa3ee09f29)\n",
+            "createdAt": "2026-12-21T19:58:57Z",
+            "updatedAt": "2026-12-21T23:35:49Z",
+            "publishedAt": "2026-12-21T19:58:57Z",
+            "isMinimized": true,
+            "minimizedReason": "outdated",
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer.kt",
+            "position": 1,
+            "originalPosition": 104,
+            "line": null,
+            "originalLine": 104,
+            "startLine": null,
+            "originalStartLine": 103,
+            "diffHunk": "@@ -0,0 +1,108 @@\n+package com.faire.shipments.event_consumers\n+\n+import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.common.mapToSet\n+import com.faire.core.event.BatchReplicatedEntityEventConsumer\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.CrdbReadWrite\n+import com.faire.persistence.ReadSession\n+import com.faire.persistence.Transactor\n+import com.faire.persistence.WriteSession\n+import com.faire.persistence.createYawnCriteria\n+import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n+import com.faire.settings.Settings\n+import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferences\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferencesTable\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+\n+private const val FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE = 25\n+\n+/**\n+ * Replicates FBF brands' `ProductOptionFulfillmentPreferencesEvent` stream into shipping's CRDB\n+ * `product_option_fulfillment_preferences` table, keyed by `productOptionToken` and gated by a\n+ * default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ */\n+@Singleton\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer @Inject constructor(\n+    private val settings: Settings,\n+    private val fbfBrandReplicationCache: FbfBrandReplicationCache,\n+) : BatchReplicatedEntityEventConsumer<\n+    DbShippingProductOptionFulfillmentPreferences,\n+    ProductOptionFulfillmentPreferencesEvent,\n+    Token<PRODUCT_OPTION>,\n+    >() {\n+    @Inject\n+    @CrdbReadWrite\n+    override lateinit var transactor: Transactor\n+\n+    override fun preFilter(\n+        events: List<ProductOptionFulfillmentPreferencesEvent>,\n+    ): List<ProductOptionFulfillmentPreferencesEvent> {\n+        val brandTokens = events.mapToSet { it.brandToken }\n+        if (brandTokens.isEmpty()) {\n+            return listOf()\n+        }\n+\n+        val enabledBrands = settings.batchRead(brandTokens, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)\n+            .filterValues { it }\n+            .keys\n+        if (enabledBrands.isEmpty()) {\n+            return listOf()\n+        }\n+\n+        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(enabledBrands)\n+        if (fbfBrands.isEmpty()) {\n+            return listOf()\n+        }\n+\n+        return events.filter { it.brandToken in fbfBrands }\n+    }\n+\n+    override fun groupBatches(\n+        events: Map<Token<PRODUCT_OPTION>, ProductOptionFulfillmentPreferencesEvent>,\n+    ): Iterable<Map<Token<PRODUCT_OPTION>, ProductOptionFulfillmentPreferencesEvent>> {\n+        return events.values\n+            .sortedBy { it.productOptionToken.id }\n+            .chunked(FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE) { chunk ->\n+                chunk.associateBy { it.productOptionToken }\n+            }\n+    }\n+\n+    override fun toEntityKey(event: ProductOptionFulfillmentPreferencesEvent): Token<PRODUCT_OPTION> {\n+        return event.productOptionToken\n+    }\n+\n+    override fun getEntities(\n+        session: ReadSession,\n+        entityKeys: Collection<Token<PRODUCT_OPTION>>,\n+    ): Map<Token<PRODUCT_OPTION>, DbShippingProductOptionFulfillmentPreferences> {\n+        if (entityKeys.isEmpty()) return mapOf()\n+\n+        return session.createYawnCriteria(DbShippingProductOptionFulfillmentPreferencesTable) { prefs ->\n+            addIn(prefs.productOptionToken, entityKeys)\n+        }.list().associateBy { it.productOptionToken }\n+    }\n+\n+    override fun createOrUpdateExistingIfRelevant(\n+        session: WriteSession,\n+        dbExistingEntity: DbShippingProductOptionFulfillmentPreferences?,\n+        event: ProductOptionFulfillmentPreferencesEvent,\n+    ): DbShippingProductOptionFulfillmentPreferences? {\n+        if (dbExistingEntity == null) {\n+            return super.createOrUpdateExistingIfRelevant(session, null, event)\n+        }\n+        if (event.version < dbExistingEntity.sourceVersion) {\n+            return null\n+        }\n+        if (!dbExistingEntity.hasRelevantChanges(event)) {\n+            return null",
+            "author": {
+              "__typename": "Bot",
+              "login": "faire-review",
+              "url": "https://github.com/apps/faire-review"
+            },
+            "commit": {
+              "oid": "0d7c15885f59ce00964970e16943c78adc1024a9"
+            },
+            "originalCommit": {
+              "oid": "0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABgE5NoA",
+              "databaseId": 6447582624,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": "RIGHT"
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKoYzVw",
+            "databaseId": 5008405335,
+            "url": "https://github.com/Faire/backend/pull/334352#discussion_r5008405335",
+            "body": "Interesting. Maybe have an agent look deeper at this and see if this problem also exists with existing replications ",
+            "createdAt": "2026-12-21T21:46:55Z",
+            "updatedAt": "2026-12-21T21:46:55Z",
+            "publishedAt": "2026-12-21T21:46:55Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer.kt",
+            "position": 1,
+            "originalPosition": 104,
+            "line": null,
+            "originalLine": 104,
+            "startLine": null,
+            "originalStartLine": 103,
+            "diffHunk": "@@ -0,0 +1,108 @@\n+package com.faire.shipments.event_consumers\n+\n+import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.common.mapToSet\n+import com.faire.core.event.BatchReplicatedEntityEventConsumer\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.CrdbReadWrite\n+import com.faire.persistence.ReadSession\n+import com.faire.persistence.Transactor\n+import com.faire.persistence.WriteSession\n+import com.faire.persistence.createYawnCriteria\n+import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n+import com.faire.settings.Settings\n+import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferences\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferencesTable\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+\n+private const val FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE = 25\n+\n+/**\n+ * Replicates FBF brands' `ProductOptionFulfillmentPreferencesEvent` stream into shipping's CRDB\n+ * `product_option_fulfillment_preferences` table, keyed by `productOptionToken` and gated by a\n+ * default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ */\n+@Singleton\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer @Inject constructor(\n+    private val settings: Settings,\n+    private val fbfBrandReplicationCache: FbfBrandReplicationCache,\n+) : BatchReplicatedEntityEventConsumer<\n+    DbShippingProductOptionFulfillmentPreferences,\n+    ProductOptionFulfillmentPreferencesEvent,\n+    Token<PRODUCT_OPTION>,\n+    >() {\n+    @Inject\n+    @CrdbReadWrite\n+    override lateinit var transactor: Transactor\n+\n+    override fun preFilter(\n+        events: List<ProductOptionFulfillmentPreferencesEvent>,\n+    ): List<ProductOptionFulfillmentPreferencesEvent> {\n+        val brandTokens = events.mapToSet { it.brandToken }\n+        if (brandTokens.isEmpty()) {\n+            return listOf()\n+        }\n+\n+        val enabledBrands = settings.batchRead(brandTokens, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)\n+            .filterValues { it }\n+            .keys\n+        if (enabledBrands.isEmpty()) {\n+            return listOf()\n+        }\n+\n+        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(enabledBrands)\n+        if (fbfBrands.isEmpty()) {\n+            return listOf()\n+        }\n+\n+        return events.filter { it.brandToken in fbfBrands }\n+    }\n+\n+    override fun groupBatches(\n+        events: Map<Token<PRODUCT_OPTION>, ProductOptionFulfillmentPreferencesEvent>,\n+    ): Iterable<Map<Token<PRODUCT_OPTION>, ProductOptionFulfillmentPreferencesEvent>> {\n+        return events.values\n+            .sortedBy { it.productOptionToken.id }\n+            .chunked(FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE) { chunk ->\n+                chunk.associateBy { it.productOptionToken }\n+            }\n+    }\n+\n+    override fun toEntityKey(event: ProductOptionFulfillmentPreferencesEvent): Token<PRODUCT_OPTION> {\n+        return event.productOptionToken\n+    }\n+\n+    override fun getEntities(\n+        session: ReadSession,\n+        entityKeys: Collection<Token<PRODUCT_OPTION>>,\n+    ): Map<Token<PRODUCT_OPTION>, DbShippingProductOptionFulfillmentPreferences> {\n+        if (entityKeys.isEmpty()) return mapOf()\n+\n+        return session.createYawnCriteria(DbShippingProductOptionFulfillmentPreferencesTable) { prefs ->\n+            addIn(prefs.productOptionToken, entityKeys)\n+        }.list().associateBy { it.productOptionToken }\n+    }\n+\n+    override fun createOrUpdateExistingIfRelevant(\n+        session: WriteSession,\n+        dbExistingEntity: DbShippingProductOptionFulfillmentPreferences?,\n+        event: ProductOptionFulfillmentPreferencesEvent,\n+    ): DbShippingProductOptionFulfillmentPreferences? {\n+        if (dbExistingEntity == null) {\n+            return super.createOrUpdateExistingIfRelevant(session, null, event)\n+        }\n+        if (event.version < dbExistingEntity.sourceVersion) {\n+            return null\n+        }\n+        if (!dbExistingEntity.hasRelevantChanges(event)) {\n+            return null",
+            "author": {
+              "__typename": "User",
+              "login": "ttzhou",
+              "url": "https://github.com/ttzhou"
+            },
+            "commit": {
+              "oid": "0d7c15885f59ce00964970e16943c78adc1024a9"
+            },
+            "originalCommit": {
+              "oid": "0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABKnITlg",
+              "databaseId": 5007086486
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABgGbDRQ",
+              "databaseId": 6449185605,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 5007086486,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": "RIGHT"
+          }
+        ]
+      }
+    },
+    {
+      "id": "PRRT_kwDOCNBgts7Hpc3b",
+      "isResolved": false,
+      "isOutdated": true,
+      "isCollapsed": false,
+      "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "line": null,
+      "originalLine": 97,
+      "startLine": null,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": null,
+      "comments": {
+        "totalCount": 1,
+        "fetchedCount": 1,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKzNjaw",
+            "databaseId": 5019755371,
+            "url": "https://github.com/Faire/backend/pull/334352#discussion_r5019755371",
+            "body": "similar thing here - have the agent check if there's an issue with sourceVersion/mismatched events. I'm beginning to wonder if the layouts usage of this is problematic",
+            "createdAt": "2026-12-22T15:42:52Z",
+            "updatedAt": "2026-12-22T15:42:52Z",
+            "publishedAt": "2026-12-22T15:42:52Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+            "position": 1,
+            "originalPosition": 43,
+            "line": null,
+            "originalLine": 97,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -73,4 +76,34 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n     }\n \n     override fun initialize(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) = Unit\n+\n+    override fun syncChildEntities(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) {\n+        DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n+            currentDbEntities = barcodes.toList(),\n+            createsAndUpdates = event.fulfillmentBarcodes.distinct().withIndex().toList(),\n+            getUniqueIdentifierFromInput = { it.value },\n+            getUniqueIdentifierFromDbEntity = { it.fulfillmentBarcode },\n+            createDbEntity = { (ordering, fulfillmentBarcode) ->\n+                barcodes.add(\n+                    DbShippingProductOptionFulfillmentBarcode.Factory.create(\n+                        session = session,\n+                        preferences = this,\n+                        fulfillmentBarcode = fulfillmentBarcode,\n+                        ordering = ordering,\n+                    ),\n+                )\n+            },\n+            updateDbEntity = { dbBarcode, (ordering, _) ->\n+                if (dbBarcode.hasRelevantChanges(ordering)) {",
+            "author": {
+              "__typename": "User",
+              "login": "ttzhou",
+              "url": "https://github.com/ttzhou"
+            },
+            "commit": {
+              "oid": "1cbe99b589a299bbe3fe4c00eabd9ce54830bc18"
+            },
+            "originalCommit": {
+              "oid": "1cbe99b589a299bbe3fe4c00eabd9ce54830bc18"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABgT0iTg",
+              "databaseId": 6463234638,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    }
+  ],
+  "restInlineCommentsFallback": []
+}

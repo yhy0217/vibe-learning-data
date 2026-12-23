@@ -1,0 +1,190 @@
+diff --git a/shipping/src/main/kotlin/BUILD.bazel b/shipping/src/main/kotlin/BUILD.bazel
+index 8b4221b71aba1..4c2abb5212bc7 100644
+--- a/shipping/src/main/kotlin/BUILD.bazel
++++ b/shipping/src/main/kotlin/BUILD.bazel
+@@ -30,6 +30,7 @@ _SHIP_WITH_FAIRE_RATE_SORTER_SRCS = [
+ 
+ _SHIPPING_PERSISTENCE_APP_SRCS = [
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProduct.kt",
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOption.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionPrice.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionVariation.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentDocumentOwnerRouter.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+index dfc10d7768aa2..5b437a3557461 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+@@ -4,6 +4,7 @@ load("//shipping:detekt.bzl", "shipping_detekt_main")
+ exports_files(
+     [
+         "DbShippingProduct.kt",
++        "DbShippingProductOption.kt",
+         "DbShippingProductOptionPrice.kt",
+         "DbShippingProductOptionVariation.kt",
+         "ShipmentDocumentOwnerRouter.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
+new file mode 100644
+index 0000000000000..4210bacc73272
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
+@@ -0,0 +1,128 @@
++package com.faire.shipping.persistence
++
++import com.faire.catalogs.products.ProductOptionEvent
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.core.event.DbReplicatedEntity
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.DbExposedEntity
++import com.faire.persistence.DbTimestampedEntity
++import com.faire.persistence.Id
++import com.faire.persistence.WriteSession
++import com.faire.proto.data.Product
++import com.faire.yawn.YawnEntity
++import javax.persistence.Column
++import javax.persistence.Entity
++import javax.persistence.EnumType
++import javax.persistence.Enumerated
++import javax.persistence.FetchType
++import javax.persistence.JoinColumn
++import javax.persistence.OneToMany
++import javax.persistence.OrderBy
++import javax.persistence.Table
++import javax.persistence.Transient
++import javax.persistence.Version
++
++@YawnEntity
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@Entity(name = "shipping_product_options")
++@Table(name = "product_options")
++internal class DbShippingProductOption internal constructor() :
++    DbTimestampedEntity(),
++    DbExposedEntity<PRODUCT_OPTION>,
++    DbReplicatedEntity<ProductOptionEvent> {
++
++    @Transient
++    override val id: Id<DbShippingProductOption> = Id.of(0)
++
++    @Column
++    @Version
++    var version: Long = 0
++        protected set
++
++    @Column
++    override var sourceVersion: Long = 0
++
++    @javax.persistence.Id
++    @Column(nullable = false, updatable = false, unique = true, length = 32)
++    override lateinit var token: Token<PRODUCT_OPTION>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var productToken: Token<PRODUCT>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var brandToken: Token<BRAND>
++        protected set
++
++    @Column(nullable = false, length = 191)
++    lateinit var name: String
++        protected set
++
++    @Column(nullable = true, length = 191)
++    var brandCode: String? = null
++        protected set
++
++    @Column(name = "global_trade_item_number", nullable = true, length = 14)
++    var globalTradeItemNumber: String? = null
++        protected set
++
++    @Column(nullable = true, length = 32)
++    var tariffCode: String? = null
++        protected set
++
++    @Column(nullable = true, length = 32)
++    var predictedTariffCode: String? = null
++        protected set
++
++    @Column(nullable = false)
++    var hasTesters: Boolean = false
++        protected set
++
++    @Column(nullable = false, length = 100)
++    @Enumerated(EnumType.STRING)
++    lateinit var lifecycleState: Product.LifecycleState
++        protected set
++
++    @OneToMany(fetch = FetchType.LAZY, targetEntity = DbShippingProductOptionPrice::class)
++    @JoinColumn(
++        name = "product_option_token",
++        referencedColumnName = "token",
++        insertable = false,
++        updatable = false,
++        nullable = false,
++    )
++    var prices: MutableList<DbShippingProductOptionPrice> = mutableListOf()
++        protected set
++
++    @OneToMany(fetch = FetchType.LAZY, targetEntity = DbShippingProductOptionVariation::class)
++    @JoinColumn(
++        name = "product_option_token",
++        referencedColumnName = "token",
++        insertable = false,
++        updatable = false,
++        nullable = false,
++    )
++    @OrderBy("ordering ASC")
++    var variations: MutableList<DbShippingProductOptionVariation> = mutableListOf()
++        protected set
++
++    override fun sync(event: ProductOptionEvent) {
++        token = event.token
++        productToken = event.productToken
++        brandToken = event.brandToken
++        name = event.name
++        brandCode = event.brandCode
++        globalTradeItemNumber = event.globalTradeItemNumber?.code
++        tariffCode = event.tariffCode
++        predictedTariffCode = event.predictedTariffCode
++        hasTesters = event.hasTesters == true
++        lifecycleState = event.lifecycleState
++    }
++
++    override fun initialize(session: WriteSession, event: ProductOptionEvent) = Unit
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+index 68f68dd9134e6..e83ae8b5b49a3 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+@@ -12,6 +12,7 @@ import kotlin.reflect.KClass
+ object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {
+     override val entities: Set<KClass<out DbEntity>> = setOf(
+         DbShippingProduct::class,
++        DbShippingProductOption::class,
+         DbShippingProductOptionPrice::class,
+         DbShippingProductOptionVariation::class,
+     )
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+index 53e41fc91682a..d4a5c86c3a421 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+@@ -4,6 +4,7 @@ import com.faire.persistence.AbstractCrdbDefaultCustomEntitiesModule
+ import com.faire.persistence.DbEntity
+ import com.faire.persistence.PersistenceInternal
+ import com.faire.shipping.persistence.DbShippingProduct
++import com.faire.shipping.persistence.DbShippingProductOption
+ import com.faire.shipping.persistence.DbShippingProductOptionPrice
+ import com.faire.shipping.persistence.DbShippingProductOptionVariation
+ import com.faire.shipping.persistence.entities.DbShippingInventoryLocation
+@@ -14,6 +15,7 @@ internal object ShippingCatalogsEntitiesModule : AbstractCrdbDefaultCustomEntiti
+     override val entities: Set<KClass<out DbEntity>> = setOf(
+         DbShippingInventoryLocation::class,
+         DbShippingProduct::class,
++        DbShippingProductOption::class,
+         DbShippingProductOptionPrice::class,
+         DbShippingProductOptionVariation::class,
+     )

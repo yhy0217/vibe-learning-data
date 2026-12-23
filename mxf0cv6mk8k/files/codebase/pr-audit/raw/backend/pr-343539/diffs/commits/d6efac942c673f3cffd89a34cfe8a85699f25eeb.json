@@ -1,0 +1,83 @@
+{
+  "oid": "d6efac942c673f3cffd89a34cfe8a85699f25eeb",
+  "roles": [
+    "pr_commit",
+    "review_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/d6efac942c673f3cffd89a34cfe8a85699f25eeb",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T23:10:01Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T23:10:01Z"
+    },
+    "message": "[FBF-345538] Use default BatchReplicatedEntityEventConsumer version advancement\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-b845da3a-4371-57f9-a3e2-2c548e9288b1",
+    "tree": {
+      "sha": "41e0d83b37635bdfea1f253e244f87e1ebd1992f",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/41e0d83b37635bdfea1f253e244f87e1ebd1992f"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/d6efac942c673f3cffd89a34cfe8a85699f25eeb",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQKhmDoRAXWphb3c+guscVDn3TTE6po1Yk4DmmnMASF929n2Aar8GVrAfZrW7dNoQyw\nwpk302yLLELFWGGFvrXQQ=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 41e0d83b37635bdfea1f253e244f87e1ebd1992f\nparent 7f846c790072b485e6ade04e2c63415c7c7dad57\nauthor Cursor Agent <cursoragent@cursor.com> 1797894601 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797894601 +0000\n\n[FBF-345538] Use default BatchReplicatedEntityEventConsumer version advancement\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-b845da3a-4371-57f9-a3e2-2c548e9288b1\n",
+      "verified_at": "2026-12-21T23:11:44Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "7f846c790072b485e6ade04e2c63415c7c7dad57"
+  ],
+  "stats": {
+    "total": 115,
+    "additions": 50,
+    "deletions": 65
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 49,
+      "deletions": 36,
+      "changes": 85,
+      "sha": "6da85c90bb62475315af1e05fd29500b7c38d519",
+      "patch": "@@ -139,7 +139,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n     }\n \n     @Test\n-    fun `inserts, skips no-ops, applies backfill, updates relevant fields, soft-deletes, and ignores stale versions`() {\n+    fun `inserts, advances sourceVersion on unchanged updates, updates changes, transitions to SOFT_DELETED, and ignores stale versions`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n         val optionToken = Token.generate<PRODUCT_OPTION>()\n@@ -166,34 +166,24 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n             dbInserted.version\n         }\n \n-        consumer.consumeBatch(listOf(initial.copy(version = 1L, state = Product.State.SALES_PAUSED)))\n-        crdbTransactor.callPrimaryReadOnly { session ->\n-            val dbAfterSameVersionNoOp = findOptionOrNull(session, optionToken)!!\n-            with(dbAfterSameVersionNoOp) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(insertedDbVersion)\n-            }\n-        }\n-\n-        consumer.consumeBatch(listOf(initial.copy(version = 2L, state = Product.State.SALES_PAUSED)))\n-        crdbTransactor.callPrimaryReadOnly { session ->\n-            val dbAfterHigherVersionNoOp = findOptionOrNull(session, optionToken)!!\n-            with(dbAfterHigherVersionNoOp) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(insertedDbVersion)\n-            }\n-        }\n-\n         val backfilled = initial.copy(version = 1L, name = BACKFILL_OPTION_NAME)\n         consumer.consumeBatch(listOf(backfilled))\n-        val backfilledDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterBackfill = findOptionOrNull(session, optionToken)!!\n             with(dbAfterBackfill) {\n                 assertThat(sourceVersion).isEqualTo(1L)\n                 assertThat(version).isGreaterThan(insertedDbVersion)\n                 assertThat(name).isEqualTo(BACKFILL_OPTION_NAME)\n             }\n-            dbAfterBackfill.version\n+        }\n+\n+        consumer.consumeBatch(listOf(backfilled.copy(version = 2L, state = Product.State.SALES_PAUSED)))\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterUnchangedUpdate = findOptionOrNull(session, optionToken)!!\n+            with(dbAfterUnchangedUpdate) {\n+                assertThat(sourceVersion).isEqualTo(2L)\n+                assertThat(name).isEqualTo(BACKFILL_OPTION_NAME)\n+            }\n         }\n \n         val relevantUpdate = backfilled.copy(\n@@ -203,67 +193,91 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n             hasTesters = false,\n         )\n         consumer.consumeBatch(listOf(relevantUpdate))\n-        val updatedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterUpdate = findOptionOrNull(session, optionToken)!!\n             with(dbAfterUpdate) {\n                 assertThat(sourceVersion).isEqualTo(3L)\n-                assertThat(version).isGreaterThan(backfilledDbVersion)\n                 assertThat(name).isEqualTo(UPDATED_OPTION_NAME)\n                 assertThat(brandCode).isEqualTo(UPDATED_BRAND_CODE)\n                 assertThat(hasTesters).isFalse()\n             }\n-            dbAfterUpdate.version\n         }\n \n         consumer.consumeBatch(\n             listOf(relevantUpdate.copy(version = 4L, lifecycleState = Product.LifecycleState.SOFT_DELETED)),\n         )\n-        val softDeletedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterSoftDelete = findOptionOrNull(session, optionToken)!!\n             with(dbAfterSoftDelete) {\n                 assertThat(sourceVersion).isEqualTo(4L)\n-                assertThat(version).isGreaterThan(updatedDbVersion)\n                 assertThat(lifecycleState).isEqualTo(Product.LifecycleState.SOFT_DELETED)\n             }\n-            dbAfterSoftDelete.version\n         }\n \n         consumer.consumeBatch(listOf(initial.copy(version = 3L, name = STALE_OPTION_NAME)))\n         crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterStale = findOptionOrNull(session, optionToken)!!\n             with(dbAfterStale) {\n                 assertThat(sourceVersion).isEqualTo(4L)\n-                assertThat(version).isEqualTo(softDeletedDbVersion)\n                 assertThat(name).isEqualTo(UPDATED_OPTION_NAME)\n                 assertThat(lifecycleState).isEqualTo(Product.LifecycleState.SOFT_DELETED)\n             }\n         }\n     }\n \n     @Test\n-    fun `treats null and false hasTesters as equivalent and updates when toggled to true`() {\n+    fun `advances sourceVersion on unchanged higher-version event and rejects delayed older version`() {\n+        val brandToken = Token.generate<BRAND>()\n+        val productToken = Token.generate<PRODUCT>()\n+        val optionToken = Token.generate<PRODUCT_OPTION>()\n+        seedFulfillmentCredentials(brandToken)\n+\n+        val v1 = buildOptionEvent(optionToken, productToken, brandToken, version = 1L, name = OPTION_NAME)\n+        consumer.consumeBatch(listOf(v1))\n+        consumer.consumeBatch(listOf(v1.copy(version = 3L, state = Product.State.SALES_PAUSED)))\n+\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterV3 = findOptionOrNull(session, optionToken)!!\n+            with(dbAfterV3) {\n+                assertThat(sourceVersion).isEqualTo(3L)\n+                assertThat(name).isEqualTo(OPTION_NAME)\n+            }\n+        }\n+\n+        consumer.consumeBatch(listOf(v1.copy(version = 2L, name = STALE_OPTION_NAME)))\n+\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterDelayedV2 = findOptionOrNull(session, optionToken)!!\n+            with(dbAfterDelayedV2) {\n+                assertThat(sourceVersion).isEqualTo(3L)\n+                assertThat(name).isEqualTo(OPTION_NAME)\n+            }\n+        }\n+    }\n+\n+    @Test\n+    fun `persists null hasTesters as false and updates when toggled to true`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n         val optionToken = Token.generate<PRODUCT_OPTION>()\n         seedFulfillmentCredentials(brandToken)\n \n         val initial = buildOptionEvent(optionToken, productToken, brandToken, version = 1L, hasTesters = null)\n         consumer.consumeBatch(listOf(initial))\n-        val insertedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbInserted = findOptionOrNull(session, optionToken)!!\n             with(dbInserted) {\n                 assertThat(sourceVersion).isEqualTo(1L)\n                 assertThat(hasTesters).isFalse()\n             }\n-            dbInserted.version\n         }\n \n         consumer.consumeBatch(listOf(initial.copy(version = 2L, hasTesters = false)))\n         crdbTransactor.callPrimaryReadOnly { session ->\n-            val dbAfterNoOp = findOptionOrNull(session, optionToken)!!\n-            with(dbAfterNoOp) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(insertedDbVersion)\n+            val dbAfterFalse = findOptionOrNull(session, optionToken)!!\n+            with(dbAfterFalse) {\n+                assertThat(sourceVersion).isEqualTo(2L)\n+                assertThat(hasTesters).isFalse()\n             }\n         }\n \n@@ -272,7 +286,6 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n             val dbAfterToggle = findOptionOrNull(session, optionToken)!!\n             with(dbAfterToggle) {\n                 assertThat(sourceVersion).isEqualTo(3L)\n-                assertThat(version).isGreaterThan(insertedDbVersion)\n                 assertThat(hasTesters).isTrue()\n             }\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 19,
+      "changes": 20,
+      "sha": "c1d3ec1fb67faec24fbee47605cae166be840c14",
+      "patch": "@@ -7,7 +7,6 @@ import com.faire.common.mapToSet\n import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n-import com.faire.persistence.WriteSession\n import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n import com.faire.settings.Settings\n import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n@@ -17,7 +16,7 @@ import jakarta.inject.Singleton\n \n /**\n  * Replicates FBF brands' `ProductOptionEvent` stream into shipping's CRDB `product_options` table,\n- * gated by a default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ * gated by a default-off kill switch and cached FBF brand membership.\n  */\n @Singleton\n @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n@@ -62,23 +61,6 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumer @Inject c\n \n     override fun shouldUpdateAfterSyncingChildEntities(): Boolean = false\n \n-    override fun createOrUpdateExistingIfRelevant(\n-        session: WriteSession,\n-        dbExistingEntity: DbShippingProductOption?,\n-        event: ProductOptionEvent,\n-    ): DbShippingProductOption? {\n-        if (dbExistingEntity == null) {\n-            return super.createOrUpdateExistingIfRelevant(session, null, event)\n-        }\n-        if (event.version < dbExistingEntity.sourceVersion) {\n-            return null\n-        }\n-        if (!dbExistingEntity.hasRelevantChanges(event)) {\n-            return null\n-        }\n-        return doCreateOrUpdateEntity(session, dbExistingEntity, event)\n-    }\n-\n     companion object {\n         internal const val PRODUCT_OPTION_TXN_CHUNK_SIZE = 25\n     }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 10,
+      "changes": 10,
+      "sha": "4210bacc73272404724d84a459e6629aa249798e",
+      "patch": "@@ -125,14 +125,4 @@ internal class DbShippingProductOption internal constructor() :\n     }\n \n     override fun initialize(session: WriteSession, event: ProductOptionEvent) = Unit\n-\n-    internal fun hasRelevantChanges(event: ProductOptionEvent): Boolean {\n-        return name != event.name ||\n-            brandCode != event.brandCode ||\n-            globalTradeItemNumber != event.globalTradeItemNumber?.code ||\n-            tariffCode != event.tariffCode ||\n-            predictedTariffCode != event.predictedTariffCode ||\n-            hasTesters != (event.hasTesters == true) ||\n-            lifecycleState != event.lifecycleState\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

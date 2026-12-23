@@ -1,0 +1,104 @@
+{
+  "oid": "dbab987bc9604d25b9e322b7ba172a0f6dc0b6c2",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/dbab987bc9604d25b9e322b7ba172a0f6dc0b6c2",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-14T17:32:00Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T13:46:07Z"
+    },
+    "message": "[FBF-345538] Reuse Misk injector in persistence test, harden currency parsing, and remove removed scalar fulfillmentBarcode reference\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-ee7cea68-1c98-570f-9e46-69f046c01995",
+    "tree": {
+      "sha": "033b8ffe9656f5fc13f70b849695ea198a78a054",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/033b8ffe9656f5fc13f70b849695ea198a78a054"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/dbab987bc9604d25b9e322b7ba172a0f6dc0b6c2",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQKhDg2Q8PJx0pzD+1+F36f0uPVgPdALz3bPaKho3dzVQ5CYinRw2I3stFgCegstJi+\n27k0YsiunnTw8P0wA+og4=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 033b8ffe9656f5fc13f70b849695ea198a78a054\nparent 5f361437ba26ae4a0f306644d693b855c308c0a1\nauthor Cursor Agent <cursoragent@cursor.com> 1797269520 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797428767 +0000\n\n[FBF-345538] Reuse Misk injector in persistence test, harden currency parsing, and remove removed scalar fulfillmentBarcode reference\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-ee7cea68-1c98-570f-9e46-69f046c01995\n",
+      "verified_at": "2026-12-16T13:49:26Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "5f361437ba26ae4a0f306644d693b855c308c0a1"
+  ],
+  "stats": {
+    "total": 127,
+    "additions": 83,
+    "deletions": 44
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipping/persistence/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "a03ea79067c9b5bd9c5d8e48d5f56cd8a52972bb",
+      "patch": "@@ -13,6 +13,7 @@ kt_jvm_component_test_faire(\n         \"--add-opens=java.base/java.lang=ALL-UNNAMED\",\n         \"--add-opens=java.base/java.util=ALL-UNNAMED\",\n     ],\n+    misk_reuse_injector = True,\n     runtime_deps = [\n         \"//core/core-test-infrastructure/src/main/resources:core_test_infrastructure_resources_lib\",\n         \"//shipping/src/main/resources:shipping_resources_lib\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipping/persistence/DbShippingProductReplicaPersistenceTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 26,
+      "deletions": 27,
+      "changes": 53,
+      "sha": "99366f4690bc71fbeb255f6c5334f6c8e94276d4",
+      "patch": "@@ -13,7 +13,6 @@ import com.faire.common.TokenType.PRODUCT_OPTION\n import com.faire.core.inject.typeLiteral\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n-import com.faire.core.misk.inject.KAbstractModule\n import com.faire.misk.common.BaseFaireMiskTestModule\n import com.faire.persistence.CrdbDefaultCustom\n import com.faire.persistence.CrdbReadWrite\n@@ -44,6 +43,7 @@ import com.google.inject.multibindings.Multibinder\n import jakarta.inject.Inject\n import misk.config.ConfigModule\n import misk.config.MiskConfig\n+import misk.inject.ReusableTestModule\n import misk.testing.MiskTest\n import misk.testing.MiskTestModule\n import org.assertj.core.api.Assertions.assertThat\n@@ -56,29 +56,7 @@ import wisp.deployment.TESTING\n @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n internal class DbShippingProductReplicaPersistenceTest {\n     @MiskTestModule\n-    val module = object : KAbstractModule() {\n-        override fun configure() {\n-            val config = MiskConfig.load<ShippingAppConfig>(SHIPPING_APP_NAME, TESTING)\n-            install(ConfigModule.create(SHIPPING_APP_NAME, config))\n-            install(\n-                BaseFaireMiskTestModule(\n-                    serviceName = SHIPPING_APP_NAME,\n-                    webConfig = config.web,\n-                    installSettings = true,\n-                    installNoopStringTranslator = true,\n-                ),\n-            )\n-            install(TestCockroachDbModule(SHIPPING_APP_NAME, migrationResourcePath = SHIPPING_CRDB_MIGRATION_PATH))\n-            install(TestCrdbDefaultCustomModuleAddOn)\n-            install(ShippingProductReplicationEntitiesModule)\n-            install(ShippingCatalogsEntitiesModule)\n-            install(ShippingCrdbSchemaSuppressionsModule)\n-            Multibinder.newSetBinder(\n-                binder(),\n-                typeLiteral<DisplayableEntityFinder<DbDisplayableEntity<DbImageEntity>, DbImageEntity>>(),\n-            )\n-        }\n-    }\n+    val module = TestShippingProductReplicaModule()\n \n     @Inject\n     @CrdbReadWrite\n@@ -442,7 +420,6 @@ internal class DbShippingProductReplicaPersistenceTest {\n \n         val updatedEvent = initialEvent.copy(\n             version = 3L,\n-            fulfillmentBarcode = \"Y-BARCODE-8\",\n             fulfillmentBarcodes = listOf(\"Y-BARCODE-8\", \"A-BARCODE-1\", \"B-BARCODE-2\"),\n         )\n         transactor.callPrimary { session ->\n@@ -474,7 +451,6 @@ internal class DbShippingProductReplicaPersistenceTest {\n \n         val clearedEvent = updatedEvent.copy(\n             version = 4L,\n-            fulfillmentBarcode = null,\n             fulfillmentBarcodes = listOf(),\n         )\n         transactor.callPrimary { session ->\n@@ -671,8 +647,31 @@ internal class DbShippingProductReplicaPersistenceTest {\n         productToken = productToken,\n         brandToken = brandToken,\n         version = version,\n-        fulfillmentBarcode = barcodes.firstOrNull(),\n         fulfilledByFaireOutOfStockBehavior = FulfilledByFaireOutOfStockBehavior.STOP_SELLING,\n         fulfillmentBarcodes = barcodes,\n     )\n }\n+\n+internal class TestShippingProductReplicaModule : ReusableTestModule() {\n+    override fun configure() {\n+        val config = MiskConfig.load<ShippingAppConfig>(SHIPPING_APP_NAME, TESTING)\n+        install(ConfigModule.create(SHIPPING_APP_NAME, config))\n+        install(\n+            BaseFaireMiskTestModule(\n+                serviceName = SHIPPING_APP_NAME,\n+                webConfig = config.web,\n+                installSettings = true,\n+                installNoopStringTranslator = true,\n+            ),\n+        )\n+        install(TestCockroachDbModule(SHIPPING_APP_NAME, migrationResourcePath = SHIPPING_CRDB_MIGRATION_PATH))\n+        install(TestCrdbDefaultCustomModuleAddOn)\n+        install(ShippingProductReplicationEntitiesModule)\n+        install(ShippingCatalogsEntitiesModule)\n+        install(ShippingCrdbSchemaSuppressionsModule)\n+        Multibinder.newSetBinder(\n+            binder(),\n+            typeLiteral<DisplayableEntityFinder<DbDisplayableEntity<DbImageEntity>, DbImageEntity>>(),\n+        )\n+    }\n+}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 4,
+      "changes": 6,
+      "sha": "7e90ac3a081b30c9fa6ad0f6e36256844e0e9fb3",
+      "patch": "@@ -94,17 +94,15 @@ class DbShippingProductOptionFulfillmentBarcode internal constructor() :\n     )\n \n     internal object Factory {\n-        fun normalize(event: ProductOptionFulfillmentPreferencesEvent): List<NormalizedBarcode> {\n-            val barcodes = event.fulfillmentBarcodes.ifEmpty { listOfNotNull(event.fulfillmentBarcode) }\n-            return barcodes\n+        fun normalize(event: ProductOptionFulfillmentPreferencesEvent): List<NormalizedBarcode> =\n+            event.fulfillmentBarcodes\n                 .distinct()\n                 .mapIndexed { index, barcode ->\n                     NormalizedBarcode(\n                         fulfillmentBarcode = barcode,\n                         ordering = index,\n                     )\n                 }\n-        }\n \n         fun create(\n             session: WriteSession,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 5,
+      "deletions": 2,
+      "changes": 7,
+      "sha": "ac3b28bc4b8cb7fd43f0f73f1f58bc37a05ffe50",
+      "patch": "@@ -138,11 +138,14 @@ class DbShippingProductOptionPrice internal constructor() :\n                     country = country,\n                     countryGroup = countryGroup,\n                     wholesalePriceCents = price.wholesalePrice?.amountCents,\n-                    currency = price.wholesalePrice?.currency?.let { CurrencyUnit.of(it) }\n-                        ?: price.retailPrice?.currency?.let { CurrencyUnit.of(it) },\n+                    currency = parseCurrency(price.wholesalePrice?.currency)\n+                        ?: parseCurrency(price.retailPrice?.currency),\n                 )\n             }.distinctBy { it.geoKey }\n \n+        private fun parseCurrency(code: String?): CurrencyUnit? =\n+            code?.takeIf { it.isNotBlank() }?.let { runCatching { CurrencyUnit.of(it) }.getOrNull() }\n+\n         fun create(\n             session: WriteSession,\n             productOptionToken: Token<PRODUCT_OPTION>,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductReplicaEntitiesTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 49,
+      "deletions": 11,
+      "changes": 60,
+      "sha": "7b8193068019b07848e3a1de7020632c28da268b",
+      "patch": "@@ -114,6 +114,53 @@ internal class DbShippingProductReplicaEntitiesTest {\n         )\n     }\n \n+    @Test\n+    fun `price normalization falls back to retail currency or null when currency code is blank or invalid`() {\n+        val normalized = DbShippingProductOptionPrice.Factory.normalize(\n+            listOf(\n+                ProductOption.Price(\n+                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.USA),\n+                    wholesalePrice = FaireMoney(amountCents = 1200L, currency = \"\"),\n+                    retailPrice = FaireMoney(amountCents = 2400L, currency = \"USD\"),\n+                ),\n+                ProductOption.Price(\n+                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.CAN),\n+                    wholesalePrice = FaireMoney(amountCents = 1500L, currency = \"INVALID\"),\n+                    retailPrice = FaireMoney(amountCents = 3000L, currency = \"CAD\"),\n+                ),\n+                ProductOption.Price(\n+                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.GBR),\n+                    wholesalePrice = FaireMoney(amountCents = 1800L, currency = \"   \"),\n+                    retailPrice = FaireMoney(amountCents = 3600L, currency = \"NOT_ISO\"),\n+                ),\n+            ),\n+        )\n+\n+        assertThat(normalized).containsExactly(\n+            DbShippingProductOptionPrice.NormalizedPrice(\n+                geoKey = \"country:USA\",\n+                country = Country.USA,\n+                countryGroup = null,\n+                wholesalePriceCents = 1200L,\n+                currency = CurrencyUnit.USD,\n+            ),\n+            DbShippingProductOptionPrice.NormalizedPrice(\n+                geoKey = \"country:CAN\",\n+                country = Country.CAN,\n+                countryGroup = null,\n+                wholesalePriceCents = 1500L,\n+                currency = CurrencyUnit.CAD,\n+            ),\n+            DbShippingProductOptionPrice.NormalizedPrice(\n+                geoKey = \"country:GBR\",\n+                country = Country.GBR,\n+                countryGroup = null,\n+                wholesalePriceCents = 1800L,\n+                currency = null,\n+            ),\n+        )\n+    }\n+\n     @Test\n     fun `variation normalization deduplicates by name and value and preserves ordering`() {\n         val normalized = DbShippingProductOptionVariation.Factory.normalize(\n@@ -141,13 +188,12 @@ internal class DbShippingProductReplicaEntitiesTest {\n     }\n \n     @Test\n-    fun `barcode normalization deduplicates list and falls back to single fulfillmentBarcode when list is empty`() {\n+    fun `barcode normalization deduplicates list and handles empty list`() {\n         val baseEvent = ProductOptionFulfillmentPreferencesEvent(\n             productOptionToken = Token.generate(),\n             productToken = Token.generate(),\n             brandToken = Token.generate(),\n             version = 1L,\n-            fulfillmentBarcode = BARCODE_ONE,\n             fulfilledByFaireOutOfStockBehavior = null,\n             fulfillmentBarcodes = listOf(BARCODE_ONE, BARCODE_TWO, BARCODE_ONE),\n         )\n@@ -163,15 +209,7 @@ internal class DbShippingProductReplicaEntitiesTest {\n             ),\n         )\n \n-        val fallbackEvent = baseEvent.copy(fulfillmentBarcodes = listOf(), fulfillmentBarcode = BARCODE_TWO)\n-        assertThat(DbShippingProductOptionFulfillmentBarcode.Factory.normalize(fallbackEvent)).containsExactly(\n-            DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode(\n-                fulfillmentBarcode = BARCODE_TWO,\n-                ordering = 0,\n-            ),\n-        )\n-\n-        val emptyEvent = baseEvent.copy(fulfillmentBarcodes = listOf(), fulfillmentBarcode = null)\n+        val emptyEvent = baseEvent.copy(fulfillmentBarcodes = listOf())\n         assertThat(DbShippingProductOptionFulfillmentBarcode.Factory.normalize(emptyEvent)).isEmpty()\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,355 @@
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+index d5e4b9b09a9f0..bcb9ed320d527 100644
+--- a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+@@ -69,6 +69,7 @@ kt_jvm_component_test_faire(
+         "//protos/src/main/proto/faire/money:faire_money_money_jar",
+         "//protos/src/main/proto/faire/orders/brand_orders:faire_orders_brand_orders_core_brand_orders_jar",
+         "//protos/src/main/proto/faire/products:faire_products_products_core_jar",
++        "//protos/src/main/proto/faire/products:faire_products_products_variations_jar",
+         "//protos/src/main/proto/faire/shipping:com_faire_shipping_proto",
+         "//protos/src/main/proto/faire/users/core_users:com_faire_proto_data_core_users",
+         "//shipping/shipping-migrating/shipping-migrating-api/src/main/kotlin:shipping_migrating_api",
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
+index 96fec023d053e..719e527216c95 100644
+--- a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
+@@ -2,6 +2,7 @@ package com.faire.shipments.event_consumers
+ 
+ import com.faire.address.Country
+ import com.faire.catalogs.products.ProductOptionEvent
++import com.faire.catalogs.products.ProductOptionEvent.ProductVariation
+ import com.faire.common.Token
+ import com.faire.common.TokenType.BRAND
+ import com.faire.common.TokenType.PRODUCT
+@@ -26,6 +27,7 @@ import com.faire.proto.data.CountryGroup
+ import com.faire.proto.data.FaireMoney
+ import com.faire.proto.data.Product
+ import com.faire.proto.data.ProductOption
++import com.faire.proto.data.ProductVariationType
+ import com.faire.proto.geo.GeoConstraint
+ import com.faire.proto.iso3166.ISO3166Alpha3
+ import com.faire.session.TestWriteModeAdjudicatorModule
+@@ -49,6 +51,7 @@ import com.google.inject.Provides
+ import jakarta.inject.Inject
+ import jakarta.inject.Singleton
+ import org.assertj.core.api.Assertions.assertThat
++import org.assertj.core.api.Assertions.tuple
+ import org.joda.money.CurrencyUnit
+ import org.joda.time.DateTime
+ import org.junit.Rule
+@@ -87,6 +90,12 @@ private const val RETAIL_PRICE_CENTS = 2400L
+ private const val UPDATED_RETAIL_PRICE_CENTS = 3000L
+ private const val INITIAL_BATCH_PRICE_BASE_CENTS = 1000L
+ private const val UPDATED_BATCH_PRICE_BASE_CENTS = 2000L
++private const val SIZE_NAME = "Size"
++private const val LARGE_VALUE = "Large"
++private const val COLOR_NAME = "Color"
++private const val BLUE_VALUE = "Blue"
++private const val MATERIAL_NAME = "Material"
++private const val STONEWARE_VALUE = "Stoneware"
+ private val NOW = DateTime.parse("2026-12-02T00:00:00Z")
+ 
+ @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
+@@ -576,7 +585,121 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+     }
+ 
+     @Test
+-    fun `batch-fetches option prices without N+1 selects`() {
++    fun `replicates ordered variations, skips no-ops, reorders, updates, deletes removed, and clears`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++
++        val sizeVariation = ProductVariation(name = SIZE_NAME, value = LARGE_VALUE, type = ProductVariationType.SIZE)
++        val colorVariation = ProductVariation(name = COLOR_NAME, value = BLUE_VALUE, type = ProductVariationType.COLOR)
++        val initial = buildOptionEvent(
++            optionToken = optionToken,
++            productToken = productToken,
++            brandToken = brandToken,
++            version = 1L,
++            productVariations = listOf(
++                sizeVariation,
++                sizeVariation.copy(type = ProductVariationType.CUSTOM),
++                colorVariation,
++            ),
++        )
++        consumer.consumeBatch(listOf(initial))
++
++        val insertedVariationVersions = crdbTransactor.callPrimaryReadOnly { session ->
++            val dbInserted = findOptionOrNull(session, optionToken)!!
++            assertThat(dbInserted.variations)
++                .extracting({ it.name }, { it.value }, { it.variationType }, { it.ordering })
++                .containsExactly(
++                    tuple(SIZE_NAME, LARGE_VALUE, ProductVariationType.SIZE, 0),
++                    tuple(COLOR_NAME, BLUE_VALUE, ProductVariationType.COLOR, 1),
++                )
++            dbInserted.variations.associate { Pair(it.name, it.value) to it.version }
++        }
++
++        consumer.consumeBatch(
++            listOf(
++                initial.copy(
++                    version = 2L,
++                    state = Product.State.SALES_PAUSED,
++                    productVariations = listOf(sizeVariation, colorVariation),
++                ),
++            ),
++        )
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterUnchangedVariations = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterUnchangedVariations.sourceVersion).isEqualTo(2L)
++            assertThat(dbAfterUnchangedVariations.variations.associate { Pair(it.name, it.value) to it.version })
++                .isEqualTo(insertedVariationVersions)
++        }
++
++        val reordered = initial.copy(
++            version = 3L,
++            productVariations = listOf(colorVariation, sizeVariation),
++        )
++        consumer.consumeBatch(listOf(reordered))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterReorder = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterReorder.sourceVersion).isEqualTo(3L)
++            assertThat(dbAfterReorder.variations)
++                .extracting({ it.name }, { it.value }, { it.variationType }, { it.ordering })
++                .containsExactly(
++                    tuple(COLOR_NAME, BLUE_VALUE, ProductVariationType.COLOR, 0),
++                    tuple(SIZE_NAME, LARGE_VALUE, ProductVariationType.SIZE, 1),
++                )
++        }
++
++        val updated = reordered.copy(
++            version = 4L,
++            productVariations = listOf(
++                ProductVariation(name = MATERIAL_NAME, value = STONEWARE_VALUE, type = null),
++                sizeVariation.copy(type = ProductVariationType.CUSTOM),
++            ),
++        )
++        consumer.consumeBatch(listOf(updated))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterUpdate = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterUpdate.sourceVersion).isEqualTo(4L)
++            assertThat(dbAfterUpdate.variations)
++                .extracting({ it.name }, { it.value }, { it.variationType }, { it.ordering })
++                .containsExactly(
++                    tuple(MATERIAL_NAME, STONEWARE_VALUE, null, 0),
++                    tuple(SIZE_NAME, LARGE_VALUE, ProductVariationType.CUSTOM, 1),
++                )
++        }
++
++        consumer.consumeBatch(listOf(updated.copy(version = 6L)))
++        consumer.consumeBatch(
++            listOf(
++                updated.copy(
++                    version = 5L,
++                    productVariations = listOf(sizeVariation),
++                ),
++            ),
++        )
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterDelayed = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterDelayed.sourceVersion).isEqualTo(6L)
++            assertThat(dbAfterDelayed.variations)
++                .extracting({ it.name }, { it.value }, { it.variationType }, { it.ordering })
++                .containsExactly(
++                    tuple(MATERIAL_NAME, STONEWARE_VALUE, null, 0),
++                    tuple(SIZE_NAME, LARGE_VALUE, ProductVariationType.CUSTOM, 1),
++                )
++        }
++
++        consumer.consumeBatch(listOf(updated.copy(version = 7L, productVariations = listOf())))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterClear = findOptionOrNull(session, optionToken)!!
++            with(dbAfterClear) {
++                assertThat(sourceVersion).isEqualTo(7L)
++                assertThat(variations).isEmpty()
++            }
++        }
++    }
++
++    @Test
++    fun `batch-fetches child collections without N+1 selects`() {
+         val brandToken = Token.generate<BRAND>()
+         val productToken = Token.generate<PRODUCT>()
+         seedFulfillmentCredentials(brandToken)
+@@ -589,6 +712,9 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+                 brandToken = brandToken,
+                 version = 1L,
+                 prices = listOf(countryPrice(ISO3166Alpha3.USA, INITIAL_BATCH_PRICE_BASE_CENTS + index, USD)),
++                productVariations = listOf(
++                    ProductVariation(name = SIZE_NAME, value = "S$index", type = ProductVariationType.SIZE),
++                ),
+             )
+         }
+         consumer.consumeBatch(initialEvents)
+@@ -597,11 +723,14 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+             event.copy(
+                 version = 2L,
+                 prices = listOf(countryPrice(ISO3166Alpha3.USA, UPDATED_BATCH_PRICE_BASE_CENTS + index, USD)),
++                productVariations = listOf(
++                    ProductVariation(name = SIZE_NAME, value = "L$index", type = ProductVariationType.SIZE),
++                ),
+             )
+         }
+         val counted = sqlStatementCounter.count { consumer.consumeBatch(updateEvents) }
+ 
+-        assertThat(counted.selects).isEqualTo(2)
++        assertThat(counted.selects).isEqualTo(3)
+         crdbTransactor.callPrimaryReadOnly { session ->
+             val dbOptionsByToken = session.createYawnCriteria(DbShippingProductOptionTable) {
+                 addIn(it.token, optionTokens)
+@@ -610,6 +739,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+                 with(dbOptionsByToken.getValue(optionToken)) {
+                     assertThat(sourceVersion).isEqualTo(2L)
+                     assertThat(prices.single().wholesalePriceCents).isEqualTo(UPDATED_BATCH_PRICE_BASE_CENTS + index)
++                    assertThat(variations.single().value).isEqualTo("L$index")
+                 }
+             }
+         }
+@@ -671,6 +801,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+         name: String = OPTION_NAME,
+         hasTesters: Boolean? = true,
+         prices: List<ProductOption.Price> = listOf(),
++        productVariations: List<ProductVariation> = listOf(),
+     ): ProductOptionEvent {
+         return ProductOptionEvent(
+             token = optionToken,
+@@ -686,7 +817,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+             tariffCode = TARIFF_CODE,
+             predictedTariffCode = PREDICTED_TARIFF_CODE,
+             hasTesters = hasTesters,
+-            productVariations = listOf(),
++            productVariations = productVariations,
+         )
+     }
+ }
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
+index 15523f325d802..b4324705ba985 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
+@@ -1,6 +1,7 @@
+ package com.faire.shipping.persistence
+ 
+ import com.faire.catalogs.products.ProductOptionEvent
++import com.faire.catalogs.products.ProductOptionEvent.ProductVariation
+ import com.faire.common.Token
+ import com.faire.common.TokenType.BRAND
+ import com.faire.common.TokenType.PRODUCT
+@@ -157,6 +158,32 @@ internal class DbShippingProductOption internal constructor() :
+                 prices.remove(dbPrice)
+             },
+         )
++
++        DbEntityCollectionPersistor.updateByUniqueIdentifiers(
++            currentDbEntities = variations.toList(),
++            createsAndUpdates = validateProductOptionVariations(event.productVariations),
++            getUniqueIdentifierFromInput = { (_, variation) -> Pair(variation.name, variation.value) },
++            getUniqueIdentifierFromDbEntity = { Pair(it.name, it.value) },
++            createDbEntity = { (ordering, variation) ->
++                variations.add(
++                    DbShippingProductOptionVariation.Factory.create(
++                        session = session,
++                        productOption = this,
++                        variation = variation,
++                        ordering = ordering,
++                    ),
++                )
++            },
++            updateDbEntity = { dbVariation, (ordering, variation) ->
++                dbVariation.sync(variation, ordering)
++                session.update(dbVariation)
++            },
++            deleteDbEntity = { dbVariation ->
++                session.delete(dbVariation)
++                variations.remove(dbVariation)
++            },
++        )
++        variations.sortBy { it.ordering }
+     }
+ 
+     private fun validateProductOptionPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {
+@@ -179,4 +206,10 @@ internal class DbShippingProductOption internal constructor() :
+             }
+         }
+     }
++
++    private fun validateProductOptionVariations(
++        variations: List<ProductVariation>,
++    ): List<IndexedValue<ProductVariation>> {
++        return variations.distinctBy { Pair(it.name, it.value) }.withIndex().toList()
++    }
+ }
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt
+index 21135e1fe610e..1427d4bf2cd62 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt
+@@ -1,5 +1,6 @@
+ package com.faire.shipping.persistence
+ 
++import com.faire.catalogs.products.ProductOptionEvent.ProductVariation
+ import com.faire.common.Token
+ import com.faire.common.TokenType.BRAND
+ import com.faire.common.TokenType.PRODUCT
+@@ -10,6 +11,7 @@ import com.faire.persistence.CompositeId
+ import com.faire.persistence.DbCompositeKeyEntity
+ import com.faire.persistence.DbTimestampedEntity
+ import com.faire.persistence.Id
++import com.faire.persistence.WriteSession
+ import com.faire.proto.data.ProductVariationType
+ import com.faire.shipping.persistence.DbShippingProductOptionVariation.ShippingProductOptionVariationId
+ import com.faire.yawn.YawnEntity
+@@ -26,8 +28,8 @@ import javax.persistence.Version
+ @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
+ @Entity(name = "shipping_product_option_variations")
+ @Table(name = "product_option_variations")
+-internal class DbShippingProductOptionVariation internal constructor() :
+-    DbTimestampedEntity(),
++internal class DbShippingProductOptionVariation :
++    DbTimestampedEntity,
+     DbCompositeKeyEntity<ShippingProductOptionVariationId, DbShippingProductOptionVariation> {
+ 
+     @Embeddable
+@@ -79,4 +81,41 @@ internal class DbShippingProductOptionVariation internal constructor() :
+ 
+     val value: String
+         get() = cid.value
++
++    private constructor(
++        productOption: DbShippingProductOption,
++        variation: ProductVariation,
++        ordering: Int,
++    ) : super() {
++        cid = ShippingProductOptionVariationId(
++            productOptionToken = productOption.token,
++            name = variation.name,
++            value = variation.value,
++        )
++        brandToken = productOption.brandToken
++        productToken = productOption.productToken
++        sync(variation, ordering)
++    }
++
++    internal fun sync(variation: ProductVariation, ordering: Int) {
++        variationType = variation.type
++        this.ordering = ordering
++    }
++
++    internal object Factory {
++        fun create(
++            session: WriteSession,
++            productOption: DbShippingProductOption,
++            variation: ProductVariation,
++            ordering: Int,
++        ): DbShippingProductOptionVariation {
++            return session.save(
++                DbShippingProductOptionVariation(
++                    productOption = productOption,
++                    variation = variation,
++                    ordering = ordering,
++                ),
++            )
++        }
++    }
+ }

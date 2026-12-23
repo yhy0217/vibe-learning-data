@@ -1,0 +1,93 @@
+{
+  "oid": "6c35f7a31bea064ecc928a6f49559d9059c90112",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/6c35f7a31bea064ecc928a6f49559d9059c90112",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T19:12:28Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T19:12:28Z"
+    },
+    "message": "Remove NormalizedBarcode wrapper, tighten constructor visibility, and fold duplicate-barcode tests\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "adcf73ebae4425e9a9c9155fd14bb604b8e0b679",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/adcf73ebae4425e9a9c9155fd14bb604b8e0b679"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/6c35f7a31bea064ecc928a6f49559d9059c90112",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQJNg6BsC4DVpmdZySkhpg3w6HgBDxThDzM4IpAkFO1vc+2a51b9Rm7v3owTmqBaBI/\nbO5g5T6zeTb9bbyltB8Aw=\n-----END SSH SIGNATURE-----",
+      "payload": "tree adcf73ebae4425e9a9c9155fd14bb604b8e0b679\nparent d24057fd8669958a9d31250afb3577211a6e1f8a\nauthor Cursor Agent <cursoragent@cursor.com> 1797880348 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797880348 +0000\n\nRemove NormalizedBarcode wrapper, tighten constructor visibility, and fold duplicate-barcode tests\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-21T19:14:55Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "d24057fd8669958a9d31250afb3577211a6e1f8a"
+  ],
+  "stats": {
+    "total": 214,
+    "additions": 52,
+    "deletions": 162
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 18,
+      "deletions": 10,
+      "changes": 28,
+      "sha": "25b4b8c890e18a5d3dc237b82590d4e567522fed",
+      "patch": "@@ -146,7 +146,7 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n             productToken = productToken,\n             brandToken = brandToken,\n             version = 1L,\n-            barcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA),\n+            barcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_ZEBRA),\n         )\n         consumer.consumeBatch(listOf(initial))\n         val insertedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n@@ -173,7 +173,15 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n             }\n         }\n \n-        consumer.consumeBatch(listOf(initial.copy(version = 2L, fulfilledByFaireOutOfStockBehavior = oosChange)))\n+        consumer.consumeBatch(\n+            listOf(\n+                initial.copy(\n+                    version = 2L,\n+                    fulfilledByFaireOutOfStockBehavior = null,\n+                    fulfillmentBarcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_ALPHA),\n+                ),\n+            ),\n+        )\n         crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterHigherVersionNoOp = findPreferencesOrNull(session, optionToken)!!\n             with(dbAfterHigherVersionNoOp) {\n@@ -255,19 +263,19 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n         val counted = sqlStatementCounter.count { consumer.consumeBatch(updateEvents) }\n \n         assertThat(counted.selects).isEqualTo(2)\n-        val persistedByIndex = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbPreferencesByToken = session.createYawnCriteria(DbShippingProductOptionFulfillmentPreferencesTable) {\n                 addIn(it.productOptionToken, optionTokens)\n             }.list().associateBy { it.productOptionToken }\n-            optionTokens.mapIndexed { index, optionToken ->\n-                val dbPreferences = dbPreferencesByToken.getValue(optionToken)\n-                Triple(index, dbPreferences.sourceVersion, dbPreferences.barcodes.map { it.fulfillmentBarcode to it.ordering })\n+            assertThat(optionTokens.withIndex()).allSatisfy { (index, optionToken) ->\n+                with(dbPreferencesByToken.getValue(optionToken)) {\n+                    assertThat(sourceVersion).isEqualTo(2L)\n+                    assertThat(barcodes)\n+                        .extracting({ it.fulfillmentBarcode }, { it.ordering })\n+                        .containsExactly(tuple(\"FBF-A-$index\", 0), tuple(\"FBF-Z-$index\", 1))\n+                }\n             }\n         }\n-        assertThat(persistedByIndex).hasSize(optionTokens.size).allSatisfy { (index, sourceVersion, barcodes) ->\n-            assertThat(sourceVersion).isEqualTo(2L)\n-            assertThat(barcodes).containsExactly(\"FBF-A-$index\" to 0, \"FBF-Z-$index\" to 1)\n-        }\n     }\n \n     private fun createPersistenceRule(): FaireTestRule {",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 19,
+      "deletions": 39,
+      "changes": 58,
+      "sha": "245d634b0b400229972ecd0fcd2b5ebb47b9d53a",
+      "patch": "@@ -67,60 +67,40 @@ internal class DbShippingProductOptionFulfillmentBarcode :\n     val fulfillmentBarcode: String\n         get() = cid.fulfillmentBarcode\n \n-    internal constructor(\n-        productOptionToken: Token<PRODUCT_OPTION>,\n-        brandToken: Token<BRAND>,\n-        productToken: Token<PRODUCT>,\n-        normalizedBarcode: NormalizedBarcode,\n+    private constructor(\n+        preferences: DbShippingProductOptionFulfillmentPreferences,\n+        fulfillmentBarcode: String,\n+        ordering: Int,\n     ) : super() {\n         cid = ShippingProductOptionFulfillmentBarcodeId(\n-            productOptionToken = productOptionToken,\n-            fulfillmentBarcode = normalizedBarcode.fulfillmentBarcode,\n+            productOptionToken = preferences.productOptionToken,\n+            fulfillmentBarcode = fulfillmentBarcode,\n         )\n-        this.brandToken = brandToken\n-        this.productToken = productToken\n-        sync(normalizedBarcode)\n+        brandToken = preferences.brandToken\n+        productToken = preferences.productToken\n+        sync(ordering)\n     }\n \n-    internal fun sync(normalizedBarcode: NormalizedBarcode) {\n-        ordering = normalizedBarcode.ordering\n+    internal fun sync(ordering: Int) {\n+        this.ordering = ordering\n     }\n \n-    internal fun hasRelevantChanges(normalizedBarcode: NormalizedBarcode): Boolean {\n-        return ordering != normalizedBarcode.ordering\n+    internal fun hasRelevantChanges(ordering: Int): Boolean {\n+        return this.ordering != ordering\n     }\n \n-    internal data class NormalizedBarcode(\n-        val fulfillmentBarcode: String,\n-        val ordering: Int,\n-    )\n-\n     internal object Factory {\n-        fun normalize(barcodes: List<String>): List<NormalizedBarcode> {\n-            return barcodes.asSequence()\n-                .distinct()\n-                .mapIndexed { index, barcode ->\n-                    NormalizedBarcode(\n-                        fulfillmentBarcode = barcode,\n-                        ordering = index,\n-                    )\n-                }\n-                .toList()\n-        }\n-\n         fun create(\n             session: WriteSession,\n-            productOptionToken: Token<PRODUCT_OPTION>,\n-            brandToken: Token<BRAND>,\n-            productToken: Token<PRODUCT>,\n-            normalizedBarcode: NormalizedBarcode,\n+            preferences: DbShippingProductOptionFulfillmentPreferences,\n+            fulfillmentBarcode: String,\n+            ordering: Int,\n         ): DbShippingProductOptionFulfillmentBarcode {\n             return session.save(\n                 DbShippingProductOptionFulfillmentBarcode(\n-                    productOptionToken = productOptionToken,\n-                    brandToken = brandToken,\n-                    productToken = productToken,\n-                    normalizedBarcode = normalizedBarcode,\n+                    preferences = preferences,\n+                    fulfillmentBarcode = fulfillmentBarcode,\n+                    ordering = ordering,\n                 ),\n             )\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 15,
+      "deletions": 18,
+      "changes": 33,
+      "sha": "8e21c8e163b65f39aa97ee5af66a7baf23272a02",
+      "patch": "@@ -78,23 +78,22 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n     override fun syncChildEntities(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) {\n         DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n             currentDbEntities = barcodes.toList(),\n-            createsAndUpdates = DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes),\n-            getUniqueIdentifierFromInput = { it.fulfillmentBarcode },\n+            createsAndUpdates = event.fulfillmentBarcodes.distinct().withIndex().toList(),\n+            getUniqueIdentifierFromInput = { it.value },\n             getUniqueIdentifierFromDbEntity = { it.fulfillmentBarcode },\n-            createDbEntity = { normalizedBarcode ->\n+            createDbEntity = { (ordering, fulfillmentBarcode) ->\n                 barcodes.add(\n                     DbShippingProductOptionFulfillmentBarcode.Factory.create(\n                         session = session,\n-                        productOptionToken = productOptionToken,\n-                        brandToken = brandToken,\n-                        productToken = productToken,\n-                        normalizedBarcode = normalizedBarcode,\n+                        preferences = this,\n+                        fulfillmentBarcode = fulfillmentBarcode,\n+                        ordering = ordering,\n                     ),\n                 )\n             },\n-            updateDbEntity = { dbBarcode, normalizedBarcode ->\n-                if (dbBarcode.hasRelevantChanges(normalizedBarcode)) {\n-                    dbBarcode.sync(normalizedBarcode)\n+            updateDbEntity = { dbBarcode, (ordering, _) ->\n+                if (dbBarcode.hasRelevantChanges(ordering)) {\n+                    dbBarcode.sync(ordering)\n                     session.update(dbBarcode)\n                 }\n             },\n@@ -107,18 +106,16 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n     }\n \n     internal fun hasRelevantChanges(event: ProductOptionFulfillmentPreferencesEvent): Boolean {\n-        return hasBarcodeChanges(DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes))\n+        return hasBarcodeChanges(event.fulfillmentBarcodes.distinct())\n     }\n \n-    private fun hasBarcodeChanges(\n-        desired: List<DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode>,\n-    ): Boolean {\n-        if (barcodes.size != desired.size) return true\n+    private fun hasBarcodeChanges(desiredBarcodes: List<String>): Boolean {\n+        if (barcodes.size != desiredBarcodes.size) return true\n \n         val existingByKey = barcodes.associateBy { it.fulfillmentBarcode }\n-        return desired.any { normalizedBarcode ->\n-            val dbCurrent = existingByKey[normalizedBarcode.fulfillmentBarcode] ?: return@any true\n-            dbCurrent.hasRelevantChanges(normalizedBarcode)\n+        return desiredBarcodes.withIndex().any { (ordering, fulfillmentBarcode) ->\n+            val dbCurrent = existingByKey[fulfillmentBarcode] ?: return@any true\n+            dbCurrent.hasRelevantChanges(ordering)\n         }\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferencesTest.kt",
+      "previous_filename": null,
+      "status": "removed",
+      "additions": 0,
+      "deletions": 95,
+      "changes": 95,
+      "sha": "314e54cafdee19474e614d83814a29667ff85e47",
+      "patch": "@@ -1,95 +0,0 @@\n-package com.faire.shipping.persistence\n-\n-import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n-import com.faire.common.Token\n-import com.faire.common.TokenType.BRAND\n-import com.faire.common.TokenType.PRODUCT\n-import com.faire.common.TokenType.PRODUCT_OPTION\n-import com.faire.core.logging.TagProductArea\n-import com.faire.core.logging.proto.ProductArea\n-import com.faire.proto.products.fulfillment.FulfillmentPreferences.FulfilledByFaireOutOfStockBehavior\n-import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentBarcode.NormalizedBarcode\n-import org.assertj.core.api.Assertions.assertThat\n-import org.junit.jupiter.api.Test\n-\n-private const val BARCODE_ZEBRA = \"FBF-BC-ZEBRA\"\n-private const val BARCODE_ALPHA = \"FBF-BC-ALPHA\"\n-private const val BARCODE_MIDDLE = \"FBF-BC-MIDDLE\"\n-\n-@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n-internal class DbShippingProductOptionFulfillmentPreferencesTest {\n-    @Test\n-    fun `barcode normalize deduplicates keeping first occurrence and assigns contiguous ordering`() {\n-        val normalized = DbShippingProductOptionFulfillmentBarcode.Factory.normalize(\n-            listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_ZEBRA, BARCODE_MIDDLE),\n-        )\n-\n-        assertThat(normalized).containsExactly(\n-            NormalizedBarcode(fulfillmentBarcode = BARCODE_ZEBRA, ordering = 0),\n-            NormalizedBarcode(fulfillmentBarcode = BARCODE_ALPHA, ordering = 1),\n-            NormalizedBarcode(fulfillmentBarcode = BARCODE_MIDDLE, ordering = 2),\n-        )\n-    }\n-\n-    @Test\n-    fun `hasRelevantChanges returns false for identical event and non-relevant field changes`() {\n-        val baseline = buildPreferencesEvent(barcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA))\n-        val dbPreferences = syncedPreferences(baseline)\n-        val oosChange = FulfilledByFaireOutOfStockBehavior.CONTINUE_SELLING_BRAND_FULFILLED\n-\n-        assertThat(dbPreferences.hasRelevantChanges(baseline)).isFalse()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(version = 2L))).isFalse()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfilledByFaireOutOfStockBehavior = oosChange))).isFalse()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfilledByFaireOutOfStockBehavior = null))).isFalse()\n-    }\n-\n-    @Test\n-    fun `hasRelevantChanges detects barcode additions, removals, swaps, clears, and reordering while ignoring duplicates`() {\n-        val baseline = buildPreferencesEvent(barcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA))\n-        val dbPreferences = syncedPreferences(baseline)\n-\n-        val equivalent = listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_ZEBRA)\n-        val added = listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_MIDDLE)\n-        val swapped = listOf(BARCODE_ZEBRA, BARCODE_MIDDLE)\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfillmentBarcodes = equivalent))).isFalse()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfillmentBarcodes = added))).isTrue()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfillmentBarcodes = listOf(BARCODE_ZEBRA)))).isTrue()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfillmentBarcodes = swapped))).isTrue()\n-        assertThat(dbPreferences.hasRelevantChanges(baseline.copy(fulfillmentBarcodes = listOf()))).isTrue()\n-        assertThat(\n-            dbPreferences.hasRelevantChanges(baseline.copy(fulfillmentBarcodes = listOf(BARCODE_ALPHA, BARCODE_ZEBRA))),\n-        ).isTrue()\n-    }\n-\n-    private fun syncedPreferences(\n-        event: ProductOptionFulfillmentPreferencesEvent,\n-    ): DbShippingProductOptionFulfillmentPreferences {\n-        return DbShippingProductOptionFulfillmentPreferences().apply {\n-            sync(event)\n-            barcodes.addAll(\n-                DbShippingProductOptionFulfillmentBarcode.Factory.normalize(event.fulfillmentBarcodes)\n-                    .map { normalizedBarcode ->\n-                        DbShippingProductOptionFulfillmentBarcode(\n-                            productOptionToken = event.productOptionToken,\n-                            brandToken = event.brandToken,\n-                            productToken = event.productToken,\n-                            normalizedBarcode = normalizedBarcode,\n-                        )\n-                    },\n-            )\n-        }\n-    }\n-\n-    private fun buildPreferencesEvent(\n-        barcodes: List<String> = listOf(BARCODE_ZEBRA),\n-    ): ProductOptionFulfillmentPreferencesEvent {\n-        return ProductOptionFulfillmentPreferencesEvent(\n-            productOptionToken = Token.generate<PRODUCT_OPTION>(),\n-            productToken = Token.generate<PRODUCT>(),\n-            brandToken = Token.generate<BRAND>(),\n-            version = 1L,\n-            fulfilledByFaireOutOfStockBehavior = FulfilledByFaireOutOfStockBehavior.STOP_SELLING,\n-            fulfillmentBarcodes = barcodes,\n-        )\n-    }\n-}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

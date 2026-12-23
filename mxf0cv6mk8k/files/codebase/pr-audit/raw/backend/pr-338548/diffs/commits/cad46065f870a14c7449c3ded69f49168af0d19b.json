@@ -1,0 +1,84 @@
+{
+  "oid": "cad46065f870a14c7449c3ded69f49168af0d19b",
+  "roles": [
+    "review_commit",
+    "force_push_after",
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/cad46065f870a14c7449c3ded69f49168af0d19b",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T18:14:22Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T18:14:22Z"
+    },
+    "message": "[FBF-345538] Align consumer tests with wholesale-only currency and CrdbDefaultCustom read-back\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-aac9e6fb-05bc-5b71-9b6e-366f2d5f98a7",
+    "tree": {
+      "sha": "208885a4862d3e1295a52c114114ec0706e051fa",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/208885a4862d3e1295a52c114114ec0706e051fa"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/cad46065f870a14c7449c3ded69f49168af0d19b",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQF16kvplZbtb1/W3s0L7C9SPiX8Le/km06ddkfwE/1j/n8nXeKSOANtggSdYY4oV+m\nzqZJfXLJWI7mMFkdLEnwE=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 208885a4862d3e1295a52c114114ec0706e051fa\nparent 40e54ef243aa68a3ce9ed3f1a3812ce5da7cb2bd\nauthor Cursor Agent <cursoragent@cursor.com> 1797444862 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797444862 +0000\n\n[FBF-345538] Align consumer tests with wholesale-only currency and CrdbDefaultCustom read-back\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-aac9e6fb-05bc-5b71-9b6e-366f2d5f98a7\n",
+      "verified_at": "2026-12-16T18:16:55Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "40e54ef243aa68a3ce9ed3f1a3812ce5da7cb2bd"
+  ],
+  "stats": {
+    "total": 58,
+    "additions": 52,
+    "deletions": 6
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 15,
+      "deletions": 0,
+      "changes": 15,
+      "sha": "0ea936e52912eaa2448d2a67aa017ba15119be76",
+      "patch": "@@ -279,6 +279,21 @@ internal class ShippingProductBatchReplicatedEntityEventConsumerTest :\n         }\n     }\n \n+    @Test\n+    fun `persisted product is readable via CrdbDefaultCustom transactor`() {\n+        val brandToken = Token.generate<BRAND>()\n+        val productToken = Token.generate<PRODUCT>()\n+        seedFulfillmentCredentials(brandToken)\n+\n+        consumer.consumeBatch(listOf(buildProductEvent(productToken, brandToken, version = 1L)))\n+\n+        customTransactor.callPrimaryReadOnly { session ->\n+            val persisted = findProductOrNull(session, productToken)!!\n+            assertThat(persisted.token).isEqualTo(productToken)\n+            assertThat(persisted.name).isEqualTo(PRODUCT_NAME)\n+        }\n+    }\n+\n     private fun findProductOrNull(session: ReadSession, productToken: Token<PRODUCT>): DbShippingProduct? =\n         session.createYawnCriteria(DbShippingProductTable) {\n             addEq(it.token, productToken)",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 35,
+      "deletions": 6,
+      "changes": 41,
+      "sha": "60dc803d2bdb808118a5c16a110fecfb17e2ebe3",
+      "patch": "@@ -356,18 +356,18 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n     }\n \n     @Test\n-    fun `handles wholesalePrice with null currency by falling back to retailPrice currency or null without failing the batch`() {\n+    fun `persists null currency when wholesalePrice currency is missing without falling back to retailPrice currency`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n-        val fallbackOptionToken = Token.generate<PRODUCT_OPTION>()\n+        val retailPresentOptionToken = Token.generate<PRODUCT_OPTION>()\n         val nullCurrencyOptionToken = Token.generate<PRODUCT_OPTION>()\n         val normalOptionToken = Token.generate<PRODUCT_OPTION>()\n         seedFulfillmentCredentials(brandToken)\n \n         consumer.consumeBatch(\n             listOf(\n                 buildProductOptionEvent(\n-                    optionToken = fallbackOptionToken,\n+                    optionToken = retailPresentOptionToken,\n                     productToken = productToken,\n                     brandToken = brandToken,\n                     version = 1L,\n@@ -402,9 +402,9 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n         )\n \n         crdbTransactor.callPrimaryReadOnly { session ->\n-            val fallbackPrice = findProductOptionOrNull(session, fallbackOptionToken)!!.prices.single()\n-            assertThat(fallbackPrice.wholesalePriceCents).isEqualTo(1200L)\n-            assertThat(fallbackPrice.currency).isEqualTo(CurrencyUnit.USD)\n+            val retailPresentPrice = findProductOptionOrNull(session, retailPresentOptionToken)!!.prices.single()\n+            assertThat(retailPresentPrice.wholesalePriceCents).isEqualTo(1200L)\n+            assertThat(retailPresentPrice.currency).isNull()\n \n             val nullCurrencyPrice = findProductOptionOrNull(session, nullCurrencyOptionToken)!!.prices.single()\n             assertThat(nullCurrencyPrice.wholesalePriceCents).isEqualTo(1500L)\n@@ -414,6 +414,35 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n         }\n     }\n \n+    @Test\n+    fun `persisted product option and child tables are readable via CrdbDefaultCustom transactor`() {\n+        val brandToken = Token.generate<BRAND>()\n+        val productToken = Token.generate<PRODUCT>()\n+        val optionToken = Token.generate<PRODUCT_OPTION>()\n+        seedFulfillmentCredentials(brandToken)\n+\n+        consumer.consumeBatch(\n+            listOf(\n+                buildProductOptionEvent(\n+                    optionToken = optionToken,\n+                    productToken = productToken,\n+                    brandToken = brandToken,\n+                    version = 1L,\n+                    productVariations = listOf(\n+                        ProductVariation(name = \"Color\", value = \"Blue\", type = ProductVariationType.COLOR),\n+                    ),\n+                ),\n+            ),\n+        )\n+\n+        customTransactor.callPrimaryReadOnly { session ->\n+            val persisted = findProductOptionOrNull(session, optionToken)!!\n+            assertThat(persisted.token).isEqualTo(optionToken)\n+            assertThat(persisted.prices.map { it.geoKey }).containsExactly(\"country:USA\")\n+            assertThat(persisted.variations.map { it.name to it.value }).containsExactly(\"Color\" to \"Blue\")\n+        }\n+    }\n+\n     @Test\n     fun `batch-fetches child collections without N+1 selects`() {\n         val brandToken = Token.generate<BRAND>()",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductReplicationConsumerTestSupport.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2,
+      "sha": "7a648d6d4babebff9c567597c435b0cadc10dbbb",
+      "patch": "@@ -25,6 +25,7 @@ import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n import com.faire.shipping.fulfillment.persistence.entities.DbFulfillmentCredentials\n import com.faire.shipping.fulfillment.persistence.entities.FulfillmentEntitiesModule\n import com.faire.shipping.persistence.ShippingProductReplicationEntitiesModule\n+import com.faire.shipping.persistence.crdb.ShippingCatalogsEntitiesModule\n import com.faire.shipping.proto.FulfillmentVendor\n import com.faire.test.FaireTestRule\n import com.google.inject.Provides\n@@ -60,6 +61,7 @@ internal abstract class ShippingProductReplicationConsumerTestSupport {\n             FulfillmentEntitiesModule,\n             FbfBrandReplicationCacheHibernateModule,\n             ShippingProductReplicationEntitiesModule,\n+            ShippingCatalogsEntitiesModule,\n             ShippingCrdbSchemaSuppressionsModule,\n             TestWriteModeAdjudicatorModule,\n             SqlStatementCountTestModule,",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

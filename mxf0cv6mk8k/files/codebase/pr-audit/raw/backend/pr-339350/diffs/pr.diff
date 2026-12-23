@@ -1,0 +1,1092 @@
+diff --git a/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel b/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel
+index 40e35f6f1514e..5d1b18173cfd3 100644
+--- a/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel
++++ b/core/core-events/src/componentTest/kotlin/com/faire/core/event/BUILD.bazel
+@@ -122,6 +122,7 @@ kt_jvm_component_test_faire(
+         "@maven//:com_squareup_misk_misk_api",
+         "@maven//:com_squareup_misk_misk_inject",
+         "@maven//:com_squareup_okio_okio_jvm",
++        "@maven//:com_squareup_wire_wire_runtime_jvm",
+         "@maven//:commons_codec_commons_codec",
+         "@maven//:io_opentracing_opentracing_api",
+         "@maven//:io_opentracing_opentracing_mock",
+diff --git a/core/core-events/src/componentTest/kotlin/com/faire/core/event/NamedEventBackfillFilterModuleTest.kt b/core/core-events/src/componentTest/kotlin/com/faire/core/event/NamedEventBackfillFilterModuleTest.kt
+new file mode 100644
+index 0000000000000..a4b0f9508fe82
+--- /dev/null
++++ b/core/core-events/src/componentTest/kotlin/com/faire/core/event/NamedEventBackfillFilterModuleTest.kt
+@@ -0,0 +1,68 @@
++package com.faire.core.event
++
++import com.faire.common.Token
++import com.faire.common.TokenType.TEST_TYPE
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.persistence.ReadSession
++import com.faire.yawn.criteria.builder.EntityYawnQueryBuilder
++import com.google.inject.Guice
++import jakarta.inject.Inject
++import org.assertj.core.api.Assertions.assertThat
++import org.junit.jupiter.api.Test
++import kotlin.reflect.KClass
++
++@TagProductArea(ProductArea.EVENTS)
++internal class NamedEventBackfillFilterModuleTest {
++    @Test
++    fun `injects empty filter map into @Inject constructor when no filters are registered`() {
++        val injector = Guice.createInjector(NamedEventBackfillFilterModule)
++
++        val consumer = injector.getInstance(FilterRegistryConsumer::class.java)
++
++        assertThat(consumer.filters).isEmpty()
++    }
++
++    @Test
++    fun `injects populated filter map into @Inject constructor when service registers filters`() {
++        val injector = Guice.createInjector(
++            NamedEventBackfillFilterModule,
++            object : KAbstractModule() {
++                override fun configure() {
++                    NamedEventBackfillFilterModule.bindFilter<SampleNamedFilter>(
++                        binder = binder(),
++                        filterName = SampleNamedFilter.FILTER_NAME,
++                    )
++                }
++            },
++        )
++
++        val consumer = injector.getInstance(FilterRegistryConsumer::class.java)
++
++        assertThat(consumer.filters).containsOnlyKeys(SampleNamedFilter.FILTER_NAME)
++        assertThat(consumer.filters[SampleNamedFilter.FILTER_NAME]).isInstanceOf(SampleNamedFilter::class.java)
++    }
++
++    private class FilterRegistryConsumer @Inject constructor(
++        val filters: Map<String, NamedEventBackfillFilter<*, *, *>>,
++    )
++
++    private class SampleNamedFilter :
++        NamedEventBackfillFilter<DbTestPublishableEntity, Token<TEST_TYPE>, TestEventProtoPayload> {
++        override val name: String = FILTER_NAME
++        override val entityClass: KClass<DbTestPublishableEntity> = DbTestPublishableEntity::class
++        override val parametersClass: KClass<TestEventProtoPayload> = TestEventProtoPayload::class
++
++        override fun buildCriteria(
++            session: ReadSession,
++            params: TestEventProtoPayload,
++        ): EntityYawnQueryBuilder<DbTestPublishableEntity, *> {
++            throw NotImplementedError()
++        }
++
++        companion object {
++            const val FILTER_NAME = "SAMPLE_FILTER"
++        }
++    }
++}
+diff --git a/core/core-events/src/main/kotlin/BUILD.bazel b/core/core-events/src/main/kotlin/BUILD.bazel
+index fa4ce54522d91..2e19e5fd9c104 100644
+--- a/core/core-events/src/main/kotlin/BUILD.bazel
++++ b/core/core-events/src/main/kotlin/BUILD.bazel
+@@ -17,7 +17,6 @@ kt_jvm_library_with_faire_plugins(
+         "@maven//:com_squareup_okio_okio_jvm",
+         "@maven//:com_squareup_retrofit2_converter_moshi",
+         "@maven//:com_squareup_retrofit2_retrofit",
+-        "@maven//:com_squareup_wire_wire_moshi_adapter",
+         "@maven//:io_opentracing_opentracing_util",
+         "@maven//:jakarta_inject_jakarta_inject_api",
+         "@maven//:javax_persistence_javax_persistence_api",
+@@ -64,6 +63,7 @@ kt_jvm_library_with_faire_plugins(
+         "//core/core-service-extraction/src/main/kotlin:migrating_entity_product_area_override_api",
+         "//core/core-session/core-session-api/src/main/kotlin:core_session_api",
+         "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
++        "//core/core-validation/src/main/kotlin:core_validation",
+         "//core/core-webserver/core-webserver-api/src/main/kotlin:core_webserver_api",
+         "//core/vendor/amazon/dynamodb/dynamodb-events/src/main/kotlin:dynamodb_events",
+         "//core/vendor/amazon/s3/src/main/kotlin:s3",
+@@ -78,14 +78,17 @@ kt_jvm_library_with_faire_plugins(
+         "@maven//:app_cash_backfila_client",
+         "@maven//:app_cash_backfila_client_s3",
+         "@maven//:com_amazonaws_dynamodb_streams_kinesis_adapter",
++        "@maven//:com_faire_yawn_yawn_api",
+         "@maven//:com_google_code_gson_gson",
+         "@maven//:com_google_guava_guava",
+         "@maven//:com_google_inject_extensions_guice_assistedinject",
+         "@maven//:com_google_inject_guice",
+         "@maven//:com_squareup_misk_misk_inject",
++        "@maven//:com_squareup_moshi_moshi",
+         "@maven//:com_squareup_okio_okio_jvm",
+         "@maven//:com_squareup_retrofit2_retrofit",
+         "@maven//:com_squareup_wire_wire_grpc_client_jvm",
++        "@maven//:com_squareup_wire_wire_moshi_adapter",
+         "@maven//:com_squareup_wire_wire_runtime_jvm",
+         "@maven//:io_opentracing_opentracing_api",
+         "@maven//:jakarta_inject_jakarta_inject_api",
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilter.kt b/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilter.kt
+new file mode 100644
+index 0000000000000..1ef7480465250
+--- /dev/null
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilter.kt
+@@ -0,0 +1,191 @@
++package com.faire.core.event
++
++import com.faire.common.Token
++import com.faire.common.TokenType
++import com.faire.common.concurrentMapOf
++import com.faire.common.toSnakeCase
++import com.faire.persistence.DbEntity
++import com.faire.persistence.DbExposedEntity
++import com.faire.persistence.ReadSession
++import com.faire.persistence.SerializablePrimaryKey
++import com.faire.persistence.SerializablePrimaryKeyToken
++import com.faire.yawn.criteria.builder.EntityYawnQueryBuilder
++import com.squareup.wire.Message
++import javax.persistence.Column
++import javax.persistence.Id
++import kotlin.reflect.KClass
++import kotlin.reflect.full.findAnnotation
++import kotlin.reflect.full.memberProperties
++import kotlin.reflect.jvm.javaField
++
++/**
++ * Derived primary key metadata for a [NamedEventBackfillFilter]'s entity class.
++ */
++data class NamedEventBackfillPrimaryKey(
++    val hibernateName: String,
++    val columnName: String,
++)
++
++/**
++ * Contract for source-service-registered Yawn filters used by named entity event backfills.
++ */
++interface NamedEventBackfillFilter<E : DbEntity, Pkey : Any, M : Message<M, *>> {
++    val name: String
++    val entityClass: KClass<E>
++    val parametersClass: KClass<M>
++    val batchSize: Long get() = 50
++    val numThreads: Int get() = 5
++    val extraSleepMs: Long? get() = null
++    val primaryKey: NamedEventBackfillPrimaryKey
++        get() = NamedEventBackfillPrimaryKeyResolver.resolve(entityClass)
++
++    fun buildCriteria(session: ReadSession, params: M): EntityYawnQueryBuilder<E, *>
++
++    fun loadBatch(session: ReadSession, keys: List<Pkey>): List<E> {
++        return NamedEventBackfillDefaultBatchLoader.loadBatch(
++            session = session,
++            entityClass = entityClass,
++            primaryKey = primaryKey,
++            keys = keys,
++        )
++    }
++}
++
++/**
++ * Resolves the Hibernate property name and SQL column name for a [NamedEventBackfillFilter]'s entity class.
++ */
++object NamedEventBackfillPrimaryKeyResolver {
++    private const val EXPOSED_ENTITY_PRIMARY_KEY_NAME = "token"
++
++    private val primaryKeyCache = concurrentMapOf<KClass<out DbEntity>, NamedEventBackfillPrimaryKey>()
++    private val idPropertyNamesCache = concurrentMapOf<KClass<out DbEntity>, Set<String>>()
++
++    fun resolve(entityClass: KClass<out DbEntity>): NamedEventBackfillPrimaryKey {
++        return primaryKeyCache.getOrPut(entityClass) { computePrimaryKey(entityClass) }
++    }
++
++    internal fun isHibernateIdProperty(
++        entityClass: KClass<out DbEntity>,
++        propertyName: String,
++    ): Boolean {
++        return propertyName in getIdPropertyNames(entityClass)
++    }
++
++    private fun computePrimaryKey(entityClass: KClass<out DbEntity>): NamedEventBackfillPrimaryKey {
++        if (DbExposedEntity::class.java.isAssignableFrom(entityClass.java)) {
++            val columnName = resolveColumnName(entityClass, EXPOSED_ENTITY_PRIMARY_KEY_NAME)
++                ?: EXPOSED_ENTITY_PRIMARY_KEY_NAME
++            return NamedEventBackfillPrimaryKey(
++                hibernateName = EXPOSED_ENTITY_PRIMARY_KEY_NAME,
++                columnName = columnName,
++            )
++        }
++
++        val idProperties = getIdPropertyNames(entityClass)
++        require(idProperties.isNotEmpty()) {
++            "No @Id primary key found for ${entityClass.qualifiedName}"
++        }
++        require(idProperties.size == 1) {
++            "Expected a single @Id primary key for ${entityClass.qualifiedName}, found: ${idProperties.joinToString()}"
++        }
++
++        val hibernateName = idProperties.single()
++        val columnName = resolveColumnName(entityClass, hibernateName) ?: hibernateName.toSnakeCase()
++        return NamedEventBackfillPrimaryKey(
++            hibernateName = hibernateName,
++            columnName = columnName,
++        )
++    }
++
++    private fun getIdPropertyNames(entityClass: KClass<out DbEntity>): Set<String> {
++        return idPropertyNamesCache.getOrPut(entityClass) { findIdPropertyNames(entityClass) }
++    }
++
++    private fun findIdPropertyNames(entityClass: KClass<out DbEntity>): Set<String> {
++        val names = linkedSetOf<String>()
++
++        classHierarchy(entityClass.java).forEach { clazz ->
++            clazz.declaredFields
++                .filter { it.isAnnotationPresent(Id::class.java) }
++                .forEach { names.add(it.name) }
++        }
++
++        entityClass.memberProperties
++            .filter { property ->
++                property.findAnnotation<Id>() != null ||
++                    property.getter.findAnnotation<Id>() != null ||
++                    property.javaField?.isAnnotationPresent(Id::class.java) == true
++            }
++            .forEach { names.add(it.name) }
++
++        return names.toSet()
++    }
++
++    private fun resolveColumnName(
++        entityClass: KClass<out DbEntity>,
++        propertyName: String,
++    ): String? {
++        classHierarchy(entityClass.java).forEach { clazz ->
++            val field = clazz.declaredFields.firstOrNull { it.name == propertyName }
++            val columnName = field?.getAnnotation(Column::class.java)?.name?.takeIf { it.isNotBlank() }
++            if (columnName != null) {
++                return columnName
++            }
++        }
++
++        val property = entityClass.memberProperties.firstOrNull { it.name == propertyName }
++        val annotation = property?.findAnnotation<Column>()
++            ?: property?.getter?.findAnnotation<Column>()
++            ?: property?.javaField?.getAnnotation(Column::class.java)
++        return annotation?.name?.takeIf { it.isNotBlank() }
++    }
++
++    private fun classHierarchy(clazz: Class<*>): Sequence<Class<*>> {
++        return generateSequence(clazz) { it.superclass }
++    }
++}
++
++internal object NamedEventBackfillDefaultBatchLoader {
++    fun <E : DbEntity, Pkey : Any> loadBatch(
++        session: ReadSession,
++        entityClass: KClass<E>,
++        primaryKey: NamedEventBackfillPrimaryKey,
++        keys: List<Pkey>,
++    ): List<E> {
++        if (keys.isEmpty()) return listOf()
++
++        if (NamedEventBackfillPrimaryKeyResolver.isHibernateIdProperty(entityClass, primaryKey.hibernateName)) {
++            val serializableKeys = keys.map { key -> toSerializablePrimaryKey<E>(entityClass, key) }
++            return session.get(entityClass.java, serializableKeys)
++        }
++
++        if (DbExposedEntity::class.java.isAssignableFrom(entityClass.java) && keys.all { it is Token<*> }) {
++            return loadExposedByTokens(session, entityClass, keys)
++        }
++
++        error(
++            "Default loadBatch cannot load ${entityClass.qualifiedName} by non-@Id property '${primaryKey.hibernateName}'",
++        )
++    }
++
++    private fun <E : DbEntity> toSerializablePrimaryKey(
++        entityClass: KClass<E>,
++        key: Any,
++    ): SerializablePrimaryKey<E> {
++        return when (key) {
++            is Token<*> -> SerializablePrimaryKeyToken(key)
++            is SerializablePrimaryKey<*> -> key as SerializablePrimaryKey<E>
++            else -> error("Unsupported primary key type ${key::class.qualifiedName} for ${entityClass.qualifiedName}")
++        }
++    }
++
++    private fun <E : DbEntity, Pkey : Any> loadExposedByTokens(
++        session: ReadSession,
++        entityClass: KClass<E>,
++        keys: List<Pkey>,
++    ): List<E> {
++        val exposedClass = entityClass.java as Class<DbExposedEntity<TokenType>>
++        val tokens = keys.map { it as Token<TokenType> }
++        return session.getByTokens(exposedClass, tokens) as List<E>
++    }
++}
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilterModule.kt b/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilterModule.kt
+new file mode 100644
+index 0000000000000..76856fa7f8d9a
+--- /dev/null
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilterModule.kt
+@@ -0,0 +1,40 @@
++package com.faire.core.event
++
++import com.faire.core.inject.typeLiteral
++import com.faire.core.misk.inject.KAbstractModule
++import com.google.inject.Binder
++import com.google.inject.multibindings.MapBinder
++import kotlin.reflect.KClass
++
++/**
++ * Registers an empty Guice [MapBinder] for [NamedEventBackfillFilter] entries so services with no
++ * registered filters can still inject the filter registry map.
++ */
++object NamedEventBackfillFilterModule : KAbstractModule() {
++    override fun configure() {
++        mapBinder(binder())
++    }
++
++    fun mapBinder(binder: Binder): MapBinder<String, NamedEventBackfillFilter<*, *, *>> {
++        return MapBinder.newMapBinder(
++            binder,
++            typeLiteral<String>(),
++            typeLiteral<NamedEventBackfillFilter<*, *, *>>(),
++        )
++    }
++
++    fun bindFilter(
++        binder: Binder,
++        filterName: String,
++        filterClass: KClass<out NamedEventBackfillFilter<*, *, *>>,
++    ) {
++        mapBinder(binder).addBinding(filterName).to(filterClass.java)
++    }
++
++    inline fun <reified F : NamedEventBackfillFilter<*, *, *>> bindFilter(
++        binder: Binder,
++        filterName: String,
++    ) {
++        bindFilter(binder, filterName, F::class)
++    }
++}
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilterParamsDecoder.kt b/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilterParamsDecoder.kt
+new file mode 100644
+index 0000000000000..0442960b68144
+--- /dev/null
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/NamedEventBackfillFilterParamsDecoder.kt
+@@ -0,0 +1,85 @@
++package com.faire.core.event
++
++import com.faire.api.ApiException
++import com.faire.validation.interceptor.ValidationExecutor
++import com.faire.validation.models.ValidationError
++import com.squareup.moshi.JsonDataException
++import com.squareup.moshi.Moshi
++import com.squareup.wire.Message
++import com.squareup.wire.WireJsonAdapterFactory
++import jakarta.inject.Inject
++import jakarta.inject.Singleton
++import java.io.IOException
++import kotlin.reflect.KClass
++
++private const val FILTER_PARAMS_JSON_FIELD = "filterParamsJson"
++
++/**
++ * Decodes JSON-encoded Wire proto parameters for a [NamedEventBackfillFilter] and validates them
++ * with Faire's proto validator, failing fast with [com.faire.api.BadRequestException].
++ */
++@Singleton
++class NamedEventBackfillFilterParamsDecoder @Inject internal constructor(
++    private val validationExecutor: ValidationExecutor,
++) {
++    private val moshi: Moshi = Moshi.Builder()
++        .add(WireJsonAdapterFactory())
++        .build()
++
++    fun <M : Message<M, *>> decodeAndValidate(
++        filter: NamedEventBackfillFilter<*, *, M>,
++        filterParamsJson: String,
++    ): M = decodeAndValidate(filter.parametersClass, filterParamsJson)
++
++    fun <M : Message<M, *>> decodeAndValidate(
++        parametersClass: KClass<M>,
++        filterParamsJson: String,
++    ): M {
++        val messageName = parametersClass.simpleName ?: parametersClass.java.simpleName
++        if (filterParamsJson.isBlank()) {
++            throw ApiException.badRequest(
++                message = "$FILTER_PARAMS_JSON_FIELD must not be blank",
++                fieldName = FILTER_PARAMS_JSON_FIELD,
++            )
++        }
++
++        val decoded = try {
++            moshi.adapter(parametersClass.java).failOnUnknown().fromJson(filterParamsJson)
++        } catch (e: JsonDataException) {
++            throw ApiException.badRequest(
++                message = "Invalid $FILTER_PARAMS_JSON_FIELD for $messageName: ${e.message}",
++                fieldName = FILTER_PARAMS_JSON_FIELD,
++            )
++        } catch (e: IOException) {
++            throw ApiException.badRequest(
++                message = "Invalid $FILTER_PARAMS_JSON_FIELD for $messageName: ${e.message}",
++                fieldName = FILTER_PARAMS_JSON_FIELD,
++            )
++        } ?: throw ApiException.badRequest(
++            message = "$FILTER_PARAMS_JSON_FIELD must not decode to null for $messageName",
++            fieldName = FILTER_PARAMS_JSON_FIELD,
++        )
++
++        val validationErrors = validationExecutor.validate(decoded)
++        if (validationErrors.isNotEmpty()) {
++            val formattedErrors = validationErrors.joinToString(", ") { formatValidationError(it) }
++            throw ApiException.badRequest(
++                message = "Invalid $FILTER_PARAMS_JSON_FIELD for $messageName: $formattedErrors",
++                fieldName = FILTER_PARAMS_JSON_FIELD,
++            )
++        }
++
++        return decoded
++    }
++
++    private fun formatValidationError(error: ValidationError): String = when (error) {
++        is ValidationError.RequiredFieldMissing -> "${error.field}: required"
++        is ValidationError.TooShort -> "${error.field}: must be at least ${error.min}"
++        is ValidationError.TooLong -> "${error.field}: must be at most ${error.max}"
++        is ValidationError.BelowMinimum -> "${error.field}: must be at least ${error.minimum}"
++        is ValidationError.AboveMaximum -> "${error.field}: must be at most ${error.maximum}"
++        is ValidationError.InvalidFormat -> "${error.field}: invalid format (${error.format})"
++        is ValidationError.MockError -> "${error.field}: ${error.reason}"
++        is ValidationError.SystemError -> "${error.field}: ${error.message}"
++    }
++}
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt b/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt
+index a73900141c38f..20dced2cc850e 100644
+--- a/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityBackfillModule.kt
+@@ -11,6 +11,7 @@ object PublishableEntityBackfillModule : KAbstractModule() {
+         install(BackfillModule.create<MakeMigratingPublishableEntityVersionGtSourceVersionBackfill>())
+         install(BackfillModule.create<MakeMigratingTokenKeyedEntityVersionGtSourceVersionBackfill>())
+         install(S3DatasourceBackfillModule.create<S3SourcedPublishableEntityBackfill>())
++        install(NamedEventBackfillFilterModule)
+ 
+         install(RealEventBackfillClientFactoryModule)
+         install(DirectEventPublisherModule)
+diff --git a/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityEventSubmitter.kt b/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityEventSubmitter.kt
+index 3df589b926033..cfab3b38a2bd7 100644
+--- a/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityEventSubmitter.kt
++++ b/core/core-events/src/main/kotlin/com/faire/core/event/PublishableEntityEventSubmitter.kt
+@@ -17,8 +17,17 @@ internal class PublishableEntityEventSubmitter @Inject internal constructor(
+      *
+      * @param serviceName The name of the service to publish events to. If null or blank, publishes to the default stream.
+      * @param events The list of events to publish.
++     * @param excludedConsumerNames Consumers on the target service to skip; must be empty when [serviceName] is null or blank.
+      */
+-    fun <E : Event> publishEventsToService(serviceName: String?, events: List<E>) {
++    fun <E : Event> publishEventsToService(
++        serviceName: String?,
++        events: List<E>,
++        excludedConsumerNames: Set<String> = setOf(),
++    ) {
++        require(!serviceName.isNullOrBlank() || excludedConsumerNames.isEmpty()) {
++            "excludedConsumerNames is only supported when targeting a specific service"
++        }
++
+         if (events.isEmpty()) return
+ 
+         val now = clock.currentDateTime()
+@@ -27,7 +36,7 @@ internal class PublishableEntityEventSubmitter @Inject internal constructor(
+             eventPublisher.publishBatch(events, now)
+         } else {
+             // Publish to a single service to avoid polluting the stream for all services.
+-            directEventPublisher.publishBatch(ServiceName(serviceName), events, now)
++            directEventPublisher.publishBatch(ServiceName(serviceName), events, now, excludedConsumerNames)
+         }
+     }
+ }
+diff --git a/core/core-events/src/test/kotlin/com/faire/core/event/BUILD.bazel b/core/core-events/src/test/kotlin/com/faire/core/event/BUILD.bazel
+index b1a5097373c5e..fad29b4bcf734 100644
+--- a/core/core-events/src/test/kotlin/com/faire/core/event/BUILD.bazel
++++ b/core/core-events/src/test/kotlin/com/faire/core/event/BUILD.bazel
+@@ -12,26 +12,34 @@ kt_jvm_unit_test_faire(
+         "//core/core-cache/core-cache-api/src/main/kotlin:core_cache_api",
+         "//core/core-clock/src/main/kotlin:core_clock",
+         "//core/core-clock/src/testFixtures/kotlin:core_clock",
++        "//core/core-endpoints/src/main/kotlin:core_endpoints",
+         "//core/core-env/src/main/kotlin:core_env",
+         "//core/core-env/src/testFixtures/kotlin:core_env",
+         "//core/core-events/core-events-api/src/main/kotlin:core_events_api",
+         "//core/core-events/core-events-api/src/testFixtures/kotlin:core_events_api",
+         "//core/core-events/core-events-settings/src/main/kotlin:core_events_settings",
+         "//core/core-ids/src/main/kotlin:core_ids",
++        "//core/core-inject/src/main/kotlin:core_inject",
+         "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+         "//core/core-localization/core-localization-api/src/main/kotlin:core_localization_api",
+         "//core/core-logging/src/main/kotlin:core_logging",
+         "//core/core-observability/src/main/kotlin:core_observability",
++        "//core/core-owned-tokens/core-owned-tokens-api/src/main/kotlin:core_owned_tokens_api",
+         "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
+         "//core/core-persistence/src/main/kotlin:core_persistence",
+         "//core/core-settings/core-settings-api/src/main/kotlin:core_settings_api",
+         "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
++        "//core/core-validation/src/main/kotlin:core_validation",
+         "//protos/src/main/proto/faire/event:faire_event_event_backfill_service_jar",
+         "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
++        "@maven//:com_faire_yawn_yawn_api",
+         "@maven//:com_google_code_gson_gson",
+         "@maven//:com_google_inject_guice",
++        "@maven//:com_squareup_misk_misk_inject",
++        "@maven//:com_squareup_wire_wire_runtime_jvm",
+         "@maven//:io_mockk_mockk_dsl_jvm",
+         "@maven//:io_mockk_mockk_jvm",
++        "@maven//:javax_persistence_javax_persistence_api",
+         "@maven//:joda_time_joda_time",
+         "@maven//:org_assertj_assertj_core",
+         "@maven//:org_hibernate_hibernate_core",
+diff --git a/core/core-events/src/test/kotlin/com/faire/core/event/NamedEventBackfillFilterParamsDecoderTest.kt b/core/core-events/src/test/kotlin/com/faire/core/event/NamedEventBackfillFilterParamsDecoderTest.kt
+new file mode 100644
+index 0000000000000..910f60b702d99
+--- /dev/null
++++ b/core/core-events/src/test/kotlin/com/faire/core/event/NamedEventBackfillFilterParamsDecoderTest.kt
+@@ -0,0 +1,139 @@
++package com.faire.core.event
++
++import com.faire.api.isBadRequest
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.misk.inject.KAbstractModule
++import com.faire.owned_tokens.OwnedTokenHandlerService
++import com.faire.validation.interceptor.RealValidationExecutor
++import com.faire.validation.interceptor.ValidationExecutor
++import com.faire.validation.models.ValidationError
++import com.google.inject.Guice
++import io.mockk.every
++import io.mockk.mockk
++import org.assertj.core.api.Assertions.assertThat
++import org.assertj.core.api.Assertions.assertThatThrownBy
++import org.junit.jupiter.api.Test
++
++@TagProductArea(ProductArea.EVENTS)
++internal class NamedEventBackfillFilterParamsDecoderTest {
++    private val realDecoder: NamedEventBackfillFilterParamsDecoder = Guice.createInjector(
++        object : KAbstractModule() {
++            override fun configure() {
++                bind<OwnedTokenHandlerService>().toInstance(mockk())
++                bind<ValidationExecutor>().to<RealValidationExecutor>()
++            }
++        },
++    ).getInstance(NamedEventBackfillFilterParamsDecoder::class.java)
++
++    @Test
++    fun `decodes and validates valid Wire JSON`() {
++        val json = """{"eventStreamName":"products","excludedConsumerNames":["ConsumerA","ConsumerB"]}"""
++
++        val decoded = realDecoder.decodeAndValidate(PostEventsRequest::class, json)
++
++        assertThat(decoded).isEqualTo(
++            PostEventsRequest(
++                eventStreamName = "products",
++                excludedConsumerNames = listOf("ConsumerA", "ConsumerB"),
++            ),
++        )
++    }
++
++    @Test
++    fun `rejects blank JSON with BadRequestException`() {
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, "   ")
++        }.isBadRequest(
++            message = "filterParamsJson must not be blank",
++            field = "filterParamsJson",
++        )
++    }
++
++    @Test
++    fun `rejects malformed JSON with BadRequestException`() {
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, "{not valid json")
++        }
++            .isBadRequest()
++            .hasMessageContaining("Invalid filterParamsJson for PostEventsRequest")
++            .extracting("fieldName")
++            .isEqualTo("filterParamsJson")
++    }
++
++    @Test
++    fun `rejects null JSON literal with BadRequestException`() {
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, "null")
++        }.isBadRequest(
++            message = "filterParamsJson must not decode to null for PostEventsRequest",
++            field = "filterParamsJson",
++        )
++    }
++
++    @Test
++    fun `rejects unknown JSON keys with BadRequestException`() {
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, """{"unknownField":"value"}""")
++        }
++            .isBadRequest()
++            .hasMessageContaining("Invalid filterParamsJson for PostEventsRequest")
++            .hasMessageContaining("unknownField")
++            .extracting("fieldName")
++            .isEqualTo("filterParamsJson")
++    }
++
++    @Test
++    fun `rejects trailing JSON tokens with BadRequestException`() {
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, """{} trailing""")
++        }
++            .isBadRequest()
++            .hasMessageContaining("Invalid filterParamsJson for PostEventsRequest")
++            .extracting("fieldName")
++            .isEqualTo("filterParamsJson")
++    }
++
++    @Test
++    fun `rejects wrong field type JSON with BadRequestException`() {
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, """{"excludedConsumerNames":"not-a-list"}""")
++        }
++            .isBadRequest()
++            .hasMessageContaining("Invalid filterParamsJson for PostEventsRequest")
++            .extracting("fieldName")
++            .isEqualTo("filterParamsJson")
++    }
++
++    @Test
++    fun `rejects proto validation violation from Faire ValidationExecutor with BadRequestException`() {
++        val tooManyConsumers = (1..51).joinToString(",") { "\"Consumer$it\"" }
++        val json = """{"excludedConsumerNames":[$tooManyConsumers]}"""
++
++        assertThatThrownBy {
++            realDecoder.decodeAndValidate(PostEventsRequest::class, json)
++        }.isBadRequest(
++            message = "Invalid filterParamsJson for PostEventsRequest: excludedConsumerNames: must be at most 50",
++            field = "filterParamsJson",
++        )
++    }
++
++    @Test
++    fun `formats all validation errors returned by ValidationExecutor`() {
++        val validationExecutor = mockk<ValidationExecutor>()
++        every { validationExecutor.validate(any()) } returns listOf(
++            ValidationError.RequiredFieldMissing("brandTokens"),
++            ValidationError.TooShort("brandTokens", min = 1),
++            ValidationError.InvalidFormat("brandTokens[0]", "BRAND"),
++        )
++        val decoder = NamedEventBackfillFilterParamsDecoder(validationExecutor)
++
++        assertThatThrownBy {
++            decoder.decodeAndValidate(PostEventsRequest::class, "{}")
++        }.isBadRequest(
++            message = "Invalid filterParamsJson for PostEventsRequest: " +
++                "brandTokens: required, brandTokens: must be at least 1, brandTokens[0]: invalid format (BRAND)",
++            field = "filterParamsJson",
++        )
++    }
++}
+diff --git a/core/core-events/src/test/kotlin/com/faire/core/event/NamedEventBackfillFilterTest.kt b/core/core-events/src/test/kotlin/com/faire/core/event/NamedEventBackfillFilterTest.kt
+new file mode 100644
+index 0000000000000..fc10ee849de82
+--- /dev/null
++++ b/core/core-events/src/test/kotlin/com/faire/core/event/NamedEventBackfillFilterTest.kt
+@@ -0,0 +1,248 @@
++package com.faire.core.event
++
++import com.faire.api.isIllegalArgumentException
++import com.faire.common.Token
++import com.faire.common.TokenType.TEST_TYPE
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.DbEntity
++import com.faire.persistence.DbExposedEntity
++import com.faire.persistence.Id
++import com.faire.persistence.ReadSession
++import com.faire.persistence.SerializablePrimaryKeyToken
++import com.faire.yawn.criteria.builder.EntityYawnQueryBuilder
++import io.mockk.every
++import io.mockk.mockk
++import org.assertj.core.api.Assertions.assertThat
++import org.assertj.core.api.Assertions.assertThatThrownBy
++import org.junit.jupiter.api.Test
++import javax.persistence.Column
++import kotlin.reflect.KClass
++import javax.persistence.Id as JpaId
++
++@TagProductArea(ProductArea.EVENTS)
++internal class NamedEventBackfillFilterTest {
++    @Test
++    fun `derives token primary key for DbExposedEntity`() {
++        val primaryKey = NamedEventBackfillPrimaryKeyResolver.resolve(DbTestPublishableEntity::class)
++
++        assertThat(primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "token",
++                columnName = "token",
++            ),
++        )
++    }
++
++    @Test
++    fun `derives remapped SQL column name for DbExposedEntity with @Column override`() {
++        val primaryKey = NamedEventBackfillPrimaryKeyResolver.resolve(DbTestPublishableEntityWithRemappedToken::class)
++
++        assertThat(primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "token",
++                columnName = "brand_token",
++            ),
++        )
++    }
++
++    @Test
++    fun `derives @Id property and explicit @Column name for non-exposed entity`() {
++        val primaryKey = NamedEventBackfillPrimaryKeyResolver.resolve(DbExplicitColumnIdEntity::class)
++
++        assertThat(primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "productOptionToken",
++                columnName = "product_option_token",
++            ),
++        )
++    }
++
++    @Test
++    fun `derives snake_case SQL column name when @Column name is omitted on non-exposed entity`() {
++        val primaryKey = NamedEventBackfillPrimaryKeyResolver.resolve(DbImplicitColumnIdEntity::class)
++
++        assertThat(primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "productOptionToken",
++                columnName = "product_option_token",
++            ),
++        )
++    }
++
++    @Test
++    fun `derives getter-annotated @Id and @Column for non-exposed entity`() {
++        val primaryKey = NamedEventBackfillPrimaryKeyResolver.resolve(DbGetterAnnotatedIdEntity::class)
++
++        assertThat(primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "productOptionToken",
++                columnName = "getter_option_token",
++            ),
++        )
++    }
++
++    @Test
++    fun `derives @Id property from superclass for non-exposed entity`() {
++        val primaryKey = NamedEventBackfillPrimaryKeyResolver.resolve(DbInheritedIdEntity::class)
++
++        assertThat(primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "parentToken",
++                columnName = "parent_token",
++            ),
++        )
++    }
++
++    @Test
++    fun `throws when non-exposed entity has no @Id annotation`() {
++        assertThatThrownBy {
++            NamedEventBackfillPrimaryKeyResolver.resolve(DbMissingIdEntity::class)
++        }
++            .isIllegalArgumentException()
++            .hasMessageContaining("No @Id primary key found")
++    }
++
++    @Test
++    fun `throws when non-exposed entity has multiple @Id annotations`() {
++        assertThatThrownBy {
++            NamedEventBackfillPrimaryKeyResolver.resolve(DbCompositeIdEntity::class)
++        }
++            .isIllegalArgumentException()
++            .hasMessageContaining("Expected a single @Id primary key")
++    }
++
++    @Test
++    fun `provides expected default tuning properties and derived primaryKey`() {
++        val filter = TestNonExposedFilter()
++
++        assertThat(filter.batchSize).isEqualTo(50L)
++        assertThat(filter.numThreads).isEqualTo(5)
++        assertThat(filter.extraSleepMs).isNull()
++        assertThat(filter.primaryKey).isEqualTo(
++            NamedEventBackfillPrimaryKey(
++                hibernateName = "productOptionToken",
++                columnName = "product_option_token",
++            ),
++        )
++    }
++
++    @Test
++    fun `default loadBatch returns empty list without querying session when keys are empty`() {
++        val session = mockk<ReadSession>()
++        val filter = TestNonExposedFilter()
++
++        val result = filter.loadBatch(session, listOf())
++
++        assertThat(result).isEmpty()
++    }
++
++    @Test
++    fun `default loadBatch uses session get with SerializablePrimaryKeyToken for @Id token entity`() {
++        val token = Token.generate<TEST_TYPE>()
++        val entity = DbExplicitColumnIdEntity(token)
++        val session = mockk<ReadSession>()
++        val expectedKeys = listOf(SerializablePrimaryKeyToken<DbExplicitColumnIdEntity, TEST_TYPE>(token))
++        every { session.get(DbExplicitColumnIdEntity::class.java, expectedKeys) } returns listOf(entity)
++
++        val result = TestNonExposedFilter().loadBatch(session, listOf(token))
++
++        assertThat(result).containsExactly(entity)
++    }
++
++    @Test
++    fun `default loadBatch uses session getByTokens for DbExposedEntity whose @Id is not token`() {
++        val token = Token.generate<TEST_TYPE>()
++        val entity = DbExposedWithSeparateId(token)
++        val session = mockk<ReadSession>()
++        every { session.getByTokens(DbExposedWithSeparateId::class.java, listOf(token)) } returns listOf(entity)
++
++        val result = TestExposedFilter().loadBatch(session, listOf(token))
++
++        assertThat(result).containsExactly(entity)
++    }
++
++    private open class DbBaseTokenIdEntity(
++        @JpaId
++        @Column(name = "parent_token")
++        val parentToken: Token<TEST_TYPE>,
++    ) : DbEntity {
++        override lateinit var id: Id<DbBaseTokenIdEntity>
++    }
++
++    private class DbInheritedIdEntity(
++        parentToken: Token<TEST_TYPE>,
++    ) : DbBaseTokenIdEntity(parentToken)
++
++    private class DbExplicitColumnIdEntity(
++        @JpaId
++        @Column(name = "product_option_token")
++        val productOptionToken: Token<TEST_TYPE>,
++    ) : DbEntity {
++        override lateinit var id: Id<DbExplicitColumnIdEntity>
++    }
++
++    private class DbImplicitColumnIdEntity(
++        @JpaId
++        @Column
++        val productOptionToken: Token<TEST_TYPE>,
++    ) : DbEntity {
++        override lateinit var id: Id<DbImplicitColumnIdEntity>
++    }
++
++    private class DbGetterAnnotatedIdEntity(
++        @get:JpaId
++        @get:Column(name = "getter_option_token")
++        val productOptionToken: Token<TEST_TYPE>,
++    ) : DbEntity {
++        override lateinit var id: Id<DbGetterAnnotatedIdEntity>
++    }
++
++    private class DbMissingIdEntity : DbEntity {
++        override lateinit var id: Id<DbMissingIdEntity>
++    }
++
++    private class DbCompositeIdEntity(
++        @JpaId
++        val firstKey: String,
++        @JpaId
++        val secondKey: String,
++    ) : DbEntity {
++        override lateinit var id: Id<DbCompositeIdEntity>
++    }
++
++    private class DbExposedWithSeparateId(
++        override val token: Token<TEST_TYPE>,
++    ) : DbExposedEntity<TEST_TYPE> {
++        @JpaId
++        override lateinit var id: Id<DbExposedWithSeparateId>
++    }
++
++    private class TestNonExposedFilter :
++        NamedEventBackfillFilter<DbExplicitColumnIdEntity, Token<TEST_TYPE>, PostEventsRequest> {
++        override val name: String = "TEST_NON_EXPOSED"
++        override val entityClass: KClass<DbExplicitColumnIdEntity> = DbExplicitColumnIdEntity::class
++        override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++        override fun buildCriteria(
++            session: ReadSession,
++            params: PostEventsRequest,
++        ): EntityYawnQueryBuilder<DbExplicitColumnIdEntity, *> {
++            throw NotImplementedError()
++        }
++    }
++
++    private class TestExposedFilter :
++        NamedEventBackfillFilter<DbExposedWithSeparateId, Token<TEST_TYPE>, PostEventsRequest> {
++        override val name: String = "TEST_EXPOSED"
++        override val entityClass: KClass<DbExposedWithSeparateId> = DbExposedWithSeparateId::class
++        override val parametersClass: KClass<PostEventsRequest> = PostEventsRequest::class
++
++        override fun buildCriteria(
++            session: ReadSession,
++            params: PostEventsRequest,
++        ): EntityYawnQueryBuilder<DbExposedWithSeparateId, *> {
++            throw NotImplementedError()
++        }
++    }
++}
+diff --git a/core/core-events/src/test/kotlin/com/faire/core/event/PublishableEntityEventSubmitterTest.kt b/core/core-events/src/test/kotlin/com/faire/core/event/PublishableEntityEventSubmitterTest.kt
+new file mode 100644
+index 0000000000000..20b312c697f07
+--- /dev/null
++++ b/core/core-events/src/test/kotlin/com/faire/core/event/PublishableEntityEventSubmitterTest.kt
+@@ -0,0 +1,146 @@
++package com.faire.core.event
++
++import com.faire.api.isIllegalArgumentException
++import com.faire.core.env.ServiceName
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.core.time.TestClock
++import com.google.inject.Guice
++import org.assertj.core.api.Assertions.assertThat
++import org.assertj.core.api.Assertions.assertThatThrownBy
++import org.joda.time.DateTime
++import org.junit.jupiter.api.Test
++
++@TagProductArea(ProductArea.EVENTS)
++internal class PublishableEntityEventSubmitterTest {
++    private val clock = TestClock()
++    private val directEventPublisher = FakeDirectEventPublisher()
++    private val eventPublisher = Guice.createInjector().getInstance(RecordingEventPublisher::class.java)
++    private val submitter = PublishableEntityEventSubmitter(
++        clock = clock,
++        directEventPublisher = directEventPublisher,
++        eventPublisher = eventPublisher,
++    )
++
++    @Test
++    fun `forwards excludedConsumerNames to DirectEventPublisher when targeting a service`() {
++        val events = listOf(SampleEvent("1"))
++        val excluded = setOf("ShipBobPushConsumer", "LiveSyncConsumer")
++
++        submitter.publishEventsToService(
++            serviceName = "shipping",
++            events = events,
++            excludedConsumerNames = excluded,
++        )
++
++        assertThat(directEventPublisher.publishedBatches).containsExactly(
++            PublishedBatch(
++                targetServiceName = ServiceName("shipping"),
++                events = events,
++                publishedAt = clock.currentDateTime(),
++                excludedConsumerNames = excluded,
++            ),
++        )
++        assertThat(eventPublisher.takePublishedEvents()).isEmpty()
++    }
++
++    @Test
++    fun `defaults excludedConsumerNames to empty set for existing callers`() {
++        val events = listOf(SampleEvent("1"))
++
++        submitter.publishEventsToService(
++            serviceName = "shipping",
++            events = events,
++        )
++
++        assertThat(directEventPublisher.publishedBatches).containsExactly(
++            PublishedBatch(
++                targetServiceName = ServiceName("shipping"),
++                events = events,
++                publishedAt = clock.currentDateTime(),
++                excludedConsumerNames = setOf(),
++            ),
++        )
++    }
++
++    @Test
++    fun `publishes to EventPublisher when serviceName is null and excludedConsumerNames is empty`() {
++        val events = listOf(SampleEvent("1"))
++
++        submitter.publishEventsToService(
++            serviceName = null,
++            events = events,
++        )
++
++        assertThat(eventPublisher.takePublishedEvents()).containsExactlyElementsOf(events)
++        assertThat(directEventPublisher.publishedBatches).isEmpty()
++    }
++
++    @Test
++    fun `rejects non-empty excludedConsumerNames when serviceName is null or blank`() {
++        val events = listOf(SampleEvent("1"))
++
++        assertThatThrownBy {
++            submitter.publishEventsToService(
++                serviceName = null,
++                events = events,
++                excludedConsumerNames = setOf("ShipBobPushConsumer"),
++            )
++        }.isIllegalArgumentException("excludedConsumerNames is only supported when targeting a specific service")
++
++        assertThatThrownBy {
++            submitter.publishEventsToService(
++                serviceName = "  ",
++                events = events,
++                excludedConsumerNames = setOf("ShipBobPushConsumer"),
++            )
++        }.isIllegalArgumentException("excludedConsumerNames is only supported when targeting a specific service")
++    }
++
++    @Test
++    fun `does not publish when events list is empty`() {
++        submitter.publishEventsToService(
++            serviceName = "shipping",
++            events = listOf<SampleEvent>(),
++            excludedConsumerNames = setOf("ShipBobPushConsumer"),
++        )
++
++        assertThat(directEventPublisher.publishedBatches).isEmpty()
++        assertThat(eventPublisher.takePublishedEvents()).isEmpty()
++    }
++
++    private data class SampleEvent(
++        val id: String,
++    ) : Event {
++        override fun shardingKey(): String = id
++    }
++
++    private data class PublishedBatch(
++        val targetServiceName: ServiceName,
++        val events: List<Event>,
++        val publishedAt: DateTime,
++        val excludedConsumerNames: Set<String>,
++    )
++
++    private class FakeDirectEventPublisher : DirectEventPublisher {
++        val publishedBatches = mutableListOf<PublishedBatch>()
++
++        override fun <E : Event> publish(targetServiceName: ServiceName, event: E) {
++            throw NotImplementedError()
++        }
++
++        override fun <E : Event> publishBatch(
++            targetServiceName: ServiceName,
++            events: List<E>,
++            publishedAt: DateTime,
++            excludedConsumerNames: Set<String>,
++        ) {
++            publishedBatches += PublishedBatch(
++                targetServiceName = targetServiceName,
++                events = events,
++                publishedAt = publishedAt,
++                excludedConsumerNames = excludedConsumerNames,
++            )
++        }
++    }
++}

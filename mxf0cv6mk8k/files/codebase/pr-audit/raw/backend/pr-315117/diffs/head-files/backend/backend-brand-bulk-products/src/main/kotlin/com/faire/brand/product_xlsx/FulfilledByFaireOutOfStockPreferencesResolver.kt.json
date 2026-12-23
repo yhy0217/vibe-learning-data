@@ -1,0 +1,8 @@
+{
+  "path": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/FulfilledByFaireOutOfStockPreferencesResolver.kt",
+  "ref": "16fceca3842027c7d00677f721ec9e706f9ce474",
+  "sha": "4cd340bb78b5ba5efffd77cf38f8388fd87cd3a6",
+  "size": 1204,
+  "source": "github_contents_api",
+  "content": "package com.faire.brand.product_xlsx\n\nimport com.faire.brand.BrandQueries\nimport com.faire.common.Token\nimport com.faire.common.TokenType.BRAND\nimport com.faire.fbf.FaireFulfillmentEligibilityChecker\nimport com.faire.persistence.Transactor\nimport com.faire.settings.FulfilledByFaireSetting.ENABLE_FBF_OOS_PREFERENCES_260611\nimport com.faire.settings.Settings\nimport jakarta.inject.Inject\nimport jakarta.inject.Singleton\n\n@Singleton\ninternal class FulfilledByFaireOutOfStockPreferencesResolver @Inject constructor(\n    private val settings: Settings,\n    private val transactor: Transactor,\n    private val faireFulfillmentEligibilityChecker: FaireFulfillmentEligibilityChecker,\n) {\n    fun isEnabledForBrand(brandToken: Token<BRAND>): Boolean {\n        if (!settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611)) return false\n\n        return isFulfilledByFaireBrand(brandToken)\n    }\n\n    fun isFulfilledByFaireBrand(brandToken: Token<BRAND>): Boolean {\n        return transactor.callReplicaReadOnly { session ->\n            faireFulfillmentEligibilityChecker.isFbfBrandStatusType(\n                BrandQueries.getFulfilledByFaireStatusByToken(session, brandToken),\n            )\n        }\n    }\n}\n"
+}

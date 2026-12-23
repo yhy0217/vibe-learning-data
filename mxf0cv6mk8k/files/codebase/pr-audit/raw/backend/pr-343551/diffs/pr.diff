@@ -1,0 +1,532 @@
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+index 31cbeb70496b5..d5e4b9b09a9f0 100644
+--- a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel
+@@ -61,9 +61,12 @@ kt_jvm_component_test_faire(
+         "//protos/src/main/proto/faire/backend_shipping:faire_shipping_profile_api_jar",
+         "//protos/src/main/proto/faire/brands/core_brands:faire_brands_brand_jar",
+         "//protos/src/main/proto/faire/core/address:faire_users_address_jar",
++        "//protos/src/main/proto/faire/geography:faire_geography_country_group_jar",
+         "//protos/src/main/proto/faire/geography:faire_geography_geo_jar",
++        "//protos/src/main/proto/faire/geography:faire_geography_iso3166_jar",
+         "//protos/src/main/proto/faire/idv/core_idv:faire_idv_business_identifier_jar",
+         "//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar",
++        "//protos/src/main/proto/faire/money:faire_money_money_jar",
+         "//protos/src/main/proto/faire/orders/brand_orders:faire_orders_brand_orders_core_brand_orders_jar",
+         "//protos/src/main/proto/faire/products:faire_products_products_core_jar",
+         "//protos/src/main/proto/faire/shipping:com_faire_shipping_proto",
+diff --git a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
+index 6da85c90bb624..96fec023d053e 100644
+--- a/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
++++ b/shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt
+@@ -1,5 +1,6 @@
+ package com.faire.shipments.event_consumers
+ 
++import com.faire.address.Country
+ import com.faire.catalogs.products.ProductOptionEvent
+ import com.faire.common.Token
+ import com.faire.common.TokenType.BRAND
+@@ -15,11 +16,18 @@ import com.faire.persistence.CrdbReadWrite
+ import com.faire.persistence.FaireCockroachDbPersistenceTestRule
+ import com.faire.persistence.ReadSession
+ import com.faire.persistence.SecretString
++import com.faire.persistence.SqlStatementCountTestModule
++import com.faire.persistence.SqlStatementCounter
+ import com.faire.persistence.TestCrdbDefaultCustomModuleAddOn
+ import com.faire.persistence.Transactor
+ import com.faire.persistence.createYawnCriteria
+ import com.faire.product.GlobalTradeItemNumber
++import com.faire.proto.data.CountryGroup
++import com.faire.proto.data.FaireMoney
+ import com.faire.proto.data.Product
++import com.faire.proto.data.ProductOption
++import com.faire.proto.geo.GeoConstraint
++import com.faire.proto.iso3166.ISO3166Alpha3
+ import com.faire.session.TestWriteModeAdjudicatorModule
+ import com.faire.settings.FakeSettings
+ import com.faire.settings.FulfillmentSetting
+@@ -41,6 +49,7 @@ import com.google.inject.Provides
+ import jakarta.inject.Inject
+ import jakarta.inject.Singleton
+ import org.assertj.core.api.Assertions.assertThat
++import org.joda.money.CurrencyUnit
+ import org.joda.time.DateTime
+ import org.junit.Rule
+ import org.junit.Test
+@@ -58,6 +67,26 @@ private const val UPDATED_TARIFF_CODE = "6912.00.50"
+ private const val PREDICTED_TARIFF_CODE = "6912.00.49"
+ private const val UPDATED_PREDICTED_TARIFF_CODE = "6912.00.51"
+ private const val ENABLED_BUCKET = "enabled"
++private const val USD = "USD"
++private const val LOWERCASE_USD = "usd"
++private const val EUR = "EUR"
++private const val CAD = "CAD"
++private const val BLANK_CURRENCY = "   "
++private const val INVALID_CURRENCY = "INVALID"
++private const val USA_GEO_KEY = "country:USA"
++private const val EU_GEO_KEY = "countryGroup:EUROPEAN_UNION"
++private const val GBR_GEO_KEY = "country:GBR"
++private const val CAN_GEO_KEY = "country:CAN"
++private const val USA_PRICE_CENTS = 1200L
++private const val UPDATED_USA_PRICE_CENTS = 1550L
++private const val EU_PRICE_CENTS = 1100L
++private const val CAN_PRICE_CENTS = 2100L
++private const val ZERO_PRICE_CENTS = 0L
++private const val DUPLICATE_PRICE_CENTS = 9999L
++private const val RETAIL_PRICE_CENTS = 2400L
++private const val UPDATED_RETAIL_PRICE_CENTS = 3000L
++private const val INITIAL_BATCH_PRICE_BASE_CENTS = 1000L
++private const val UPDATED_BATCH_PRICE_BASE_CENTS = 2000L
+ private val NOW = DateTime.parse("2026-12-02T00:00:00Z")
+ 
+ @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
+@@ -83,6 +112,9 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+     @CrdbDefaultCustom
+     private lateinit var customTransactor: Transactor
+ 
++    @Inject
++    private lateinit var sqlStatementCounter: SqlStatementCounter
++
+     @Test
+     fun `kill switch off drops option stream without writing to CRDB`() {
+         val brandToken = Token.generate<BRAND>()
+@@ -356,6 +388,233 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+         }
+     }
+ 
++    @Test
++    fun `replicates valid wholesale prices, skips invalid entries, and updates, deletes, or clears rows`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        val optionToken = Token.generate<PRODUCT_OPTION>()
++        seedFulfillmentCredentials(brandToken)
++
++        val validUsaPrice = ProductOption.Price(
++            geoConstraint = GeoConstraint(
++                country = ISO3166Alpha3.USA,
++                countryGroup = CountryGroup.EUROPEAN_UNION,
++            ),
++            wholesalePrice = FaireMoney(amountCents = USA_PRICE_CENTS, currency = LOWERCASE_USD),
++        )
++        val validEuPrice = ProductOption.Price(
++            geoConstraint = GeoConstraint(countryGroup = CountryGroup.EUROPEAN_UNION),
++            wholesalePrice = FaireMoney(amountCents = EU_PRICE_CENTS, currency = EUR),
++        )
++        val validZeroCentGbrPrice = countryPrice(ISO3166Alpha3.GBR, ZERO_PRICE_CENTS, USD)
++        val initial = buildOptionEvent(
++            optionToken = optionToken,
++            productToken = productToken,
++            brandToken = brandToken,
++            version = 1L,
++            prices = listOf(
++                validUsaPrice,
++                countryPrice(ISO3166Alpha3.USA, DUPLICATE_PRICE_CENTS, USD),
++                validEuPrice,
++                validZeroCentGbrPrice,
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.CAN),
++                    wholesalePrice = null,
++                    retailPrice = FaireMoney(amountCents = RETAIL_PRICE_CENTS, currency = USD),
++                ),
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.AUS),
++                    wholesalePrice = FaireMoney(amountCents = null, currency = USD),
++                ),
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.FRA),
++                    wholesalePrice = FaireMoney(amountCents = USA_PRICE_CENTS, currency = null),
++                ),
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.DEU),
++                    wholesalePrice = FaireMoney(amountCents = USA_PRICE_CENTS, currency = BLANK_CURRENCY),
++                ),
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(country = ISO3166Alpha3.ITA),
++                    wholesalePrice = FaireMoney(amountCents = USA_PRICE_CENTS, currency = INVALID_CURRENCY),
++                ),
++                ProductOption.Price(
++                    geoConstraint = null,
++                    wholesalePrice = FaireMoney(amountCents = USA_PRICE_CENTS, currency = USD),
++                ),
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(),
++                    wholesalePrice = FaireMoney(amountCents = USA_PRICE_CENTS, currency = USD),
++                ),
++            ),
++        )
++        consumer.consumeBatch(listOf(initial))
++
++        val insertedPriceVersions = crdbTransactor.callPrimaryReadOnly { session ->
++            val dbInserted = findOptionOrNull(session, optionToken)!!
++            val dbPrices = dbInserted.prices.associateBy { it.geoKey }
++            assertThat(dbPrices.keys).containsExactlyInAnyOrder(USA_GEO_KEY, EU_GEO_KEY, GBR_GEO_KEY)
++            with(dbPrices.getValue(USA_GEO_KEY)) {
++                assertThat(country).isEqualTo(Country.USA)
++                assertThat(countryGroup).isNull()
++                assertThat(wholesalePriceCents).isEqualTo(USA_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.USD)
++            }
++            with(dbPrices.getValue(EU_GEO_KEY)) {
++                assertThat(country).isNull()
++                assertThat(countryGroup).isEqualTo(CountryGroup.EUROPEAN_UNION)
++                assertThat(wholesalePriceCents).isEqualTo(EU_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.EUR)
++            }
++            with(dbPrices.getValue(GBR_GEO_KEY)) {
++                assertThat(country).isEqualTo(Country.GBR)
++                assertThat(countryGroup).isNull()
++                assertThat(wholesalePriceCents).isEqualTo(ZERO_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.USD)
++            }
++            dbPrices.mapValues { it.value.version }
++        }
++
++        consumer.consumeBatch(
++            listOf(
++                initial.copy(
++                    version = 2L,
++                    state = Product.State.SALES_PAUSED,
++                    prices = listOf(
++                        validUsaPrice,
++                        validEuPrice,
++                        validZeroCentGbrPrice,
++                        ProductOption.Price(
++                            geoConstraint = GeoConstraint(country = ISO3166Alpha3.CAN),
++                            wholesalePrice = null,
++                            retailPrice = FaireMoney(amountCents = UPDATED_RETAIL_PRICE_CENTS, currency = USD),
++                        ),
++                    ),
++                ),
++            ),
++        )
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterUnchangedPrices = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterUnchangedPrices.sourceVersion).isEqualTo(2L)
++            assertThat(dbAfterUnchangedPrices.prices.associate { it.geoKey to it.version })
++                .isEqualTo(insertedPriceVersions)
++        }
++
++        val currencyAndRemovalUpdate = initial.copy(
++            version = 3L,
++            prices = listOf(
++                countryPrice(ISO3166Alpha3.USA, USA_PRICE_CENTS, CAD),
++                ProductOption.Price(
++                    geoConstraint = GeoConstraint(countryGroup = CountryGroup.EUROPEAN_UNION),
++                    wholesalePrice = null,
++                ),
++                countryPrice(ISO3166Alpha3.CAN, CAN_PRICE_CENTS, CAD),
++            ),
++        )
++        consumer.consumeBatch(listOf(currencyAndRemovalUpdate))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterUpdate = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterUpdate.sourceVersion).isEqualTo(3L)
++            val dbPrices = dbAfterUpdate.prices.associateBy { it.geoKey }
++            assertThat(dbPrices.keys).containsExactlyInAnyOrder(USA_GEO_KEY, CAN_GEO_KEY)
++            with(dbPrices.getValue(USA_GEO_KEY)) {
++                assertThat(wholesalePriceCents).isEqualTo(USA_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.CAD)
++            }
++            with(dbPrices.getValue(CAN_GEO_KEY)) {
++                assertThat(country).isEqualTo(Country.CAN)
++                assertThat(wholesalePriceCents).isEqualTo(CAN_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.CAD)
++            }
++        }
++
++        val amountUpdate = currencyAndRemovalUpdate.copy(
++            version = 4L,
++            prices = listOf(
++                countryPrice(ISO3166Alpha3.USA, UPDATED_USA_PRICE_CENTS, CAD),
++                countryPrice(ISO3166Alpha3.CAN, CAN_PRICE_CENTS, CAD),
++            ),
++        )
++        consumer.consumeBatch(listOf(amountUpdate))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterAmountUpdate = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterAmountUpdate.sourceVersion).isEqualTo(4L)
++            val dbPrices = dbAfterAmountUpdate.prices.associateBy { it.geoKey }
++            with(dbPrices.getValue(USA_GEO_KEY)) {
++                assertThat(wholesalePriceCents).isEqualTo(UPDATED_USA_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.CAD)
++            }
++        }
++
++        consumer.consumeBatch(listOf(amountUpdate.copy(version = 6L)))
++        consumer.consumeBatch(
++            listOf(
++                amountUpdate.copy(
++                    version = 5L,
++                    prices = listOf(countryPrice(ISO3166Alpha3.USA, USA_PRICE_CENTS, USD)),
++                ),
++            ),
++        )
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbAfterDelayed = findOptionOrNull(session, optionToken)!!
++            assertThat(dbAfterDelayed.sourceVersion).isEqualTo(6L)
++            val dbPrices = dbAfterDelayed.prices.associateBy { it.geoKey }
++            assertThat(dbPrices.keys).containsExactlyInAnyOrder(USA_GEO_KEY, CAN_GEO_KEY)
++            with(dbPrices.getValue(USA_GEO_KEY)) {
++                assertThat(wholesalePriceCents).isEqualTo(UPDATED_USA_PRICE_CENTS)
++                assertThat(currency).isEqualTo(CurrencyUnit.CAD)
++            }
++        }
++
++        consumer.consumeBatch(listOf(amountUpdate.copy(version = 7L, prices = listOf())))
++        crdbTransactor.callPrimaryReadOnly { session ->
++            with(findOptionOrNull(session, optionToken)!!) {
++                assertThat(sourceVersion).isEqualTo(7L)
++                assertThat(prices).isEmpty()
++            }
++        }
++    }
++
++    @Test
++    fun `batch-fetches option prices without N+1 selects`() {
++        val brandToken = Token.generate<BRAND>()
++        val productToken = Token.generate<PRODUCT>()
++        seedFulfillmentCredentials(brandToken)
++
++        val optionTokens = List(5) { Token.generate<PRODUCT_OPTION>() }
++        val initialEvents = optionTokens.mapIndexed { index, optionToken ->
++            buildOptionEvent(
++                optionToken = optionToken,
++                productToken = productToken,
++                brandToken = brandToken,
++                version = 1L,
++                prices = listOf(countryPrice(ISO3166Alpha3.USA, INITIAL_BATCH_PRICE_BASE_CENTS + index, USD)),
++            )
++        }
++        consumer.consumeBatch(initialEvents)
++
++        val updateEvents = initialEvents.mapIndexed { index, event ->
++            event.copy(
++                version = 2L,
++                prices = listOf(countryPrice(ISO3166Alpha3.USA, UPDATED_BATCH_PRICE_BASE_CENTS + index, USD)),
++            )
++        }
++        val counted = sqlStatementCounter.count { consumer.consumeBatch(updateEvents) }
++
++        assertThat(counted.selects).isEqualTo(2)
++        crdbTransactor.callPrimaryReadOnly { session ->
++            val dbOptionsByToken = session.createYawnCriteria(DbShippingProductOptionTable) {
++                addIn(it.token, optionTokens)
++            }.list().associateBy { it.token }
++            assertThat(optionTokens.withIndex()).allSatisfy { (index, optionToken) ->
++                with(dbOptionsByToken.getValue(optionToken)) {
++                    assertThat(sourceVersion).isEqualTo(2L)
++                    assertThat(prices.single().wholesalePriceCents).isEqualTo(UPDATED_BATCH_PRICE_BASE_CENTS + index)
++                }
++            }
++        }
++    }
++
+     private fun createPersistenceRule(): FaireTestRule {
+         return FaireCockroachDbPersistenceTestRule.Builder()
+             .withMigrationResourcePath(SHIPPING_CRDB_MIGRATION_PATH)
+@@ -367,6 +626,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+                 ShippingCatalogsEntitiesModule,
+                 ShippingCrdbSchemaSuppressionsModule,
+                 TestWriteModeAdjudicatorModule,
++                SqlStatementCountTestModule,
+             )
+             .apply { overrideModules = listOf(TestProductOptionReplicationSupportModule) }
+             .build()
+@@ -387,6 +647,13 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+         }
+     }
+ 
++    private fun countryPrice(country: ISO3166Alpha3, amountCents: Long, currency: String): ProductOption.Price {
++        return ProductOption.Price(
++            geoConstraint = GeoConstraint(country = country),
++            wholesalePrice = FaireMoney(amountCents = amountCents, currency = currency),
++        )
++    }
++
+     private fun findOptionOrNull(
+         session: ReadSession,
+         optionToken: Token<PRODUCT_OPTION>,
+@@ -403,6 +670,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+         version: Long = 1L,
+         name: String = OPTION_NAME,
+         hasTesters: Boolean? = true,
++        prices: List<ProductOption.Price> = listOf(),
+     ): ProductOptionEvent {
+         return ProductOptionEvent(
+             token = optionToken,
+@@ -412,7 +680,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {
+             productToken = productToken,
+             brandCode = BRAND_CODE,
+             globalTradeItemNumber = GlobalTradeItemNumber(GTIN_CODE),
+-            prices = listOf(),
++            prices = prices,
+             name = name,
+             brandToken = brandToken,
+             tariffCode = TARIFF_CODE,
+diff --git a/shipping/src/main/kotlin/BUILD.bazel b/shipping/src/main/kotlin/BUILD.bazel
+index 4aa29f888abb3..0b77139e1c362 100644
+--- a/shipping/src/main/kotlin/BUILD.bazel
++++ b/shipping/src/main/kotlin/BUILD.bazel
+@@ -155,6 +155,7 @@ kt_jvm_library_with_faire_plugins(
+             "//core/core-phone/src/main/kotlin:core_phone",
+             "//core/core-producers/src/main/kotlin:core_producers",
+             "//core/core-products/core-products-api/src/main/kotlin:core_products_api",
++            "//core/core-products/src/main/kotlin:core_products",
+             "//core/core-risk/src/main/kotlin:core_risk",
+             "//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api",
+             "//core/core-shipments/core-shipments-settings/src/main/kotlin/com/faire/shipments/ups_dap:ups_dap_shipping_setting",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
+index 4210bacc73272..15523f325d802 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt
+@@ -5,14 +5,19 @@ import com.faire.common.Token
+ import com.faire.common.TokenType.BRAND
+ import com.faire.common.TokenType.PRODUCT
+ import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.common.toCurrencyUnit
+ import com.faire.core.event.DbReplicatedEntity
+ import com.faire.core.logging.TagProductArea
+ import com.faire.core.logging.proto.ProductArea
++import com.faire.core.protos.getCountry
++import com.faire.persistence.DbEntityCollectionPersistor
+ import com.faire.persistence.DbExposedEntity
+ import com.faire.persistence.DbTimestampedEntity
+ import com.faire.persistence.Id
+ import com.faire.persistence.WriteSession
++import com.faire.product.PricingGeoKey
+ import com.faire.proto.data.Product
++import com.faire.proto.data.ProductOption
+ import com.faire.yawn.YawnEntity
+ import javax.persistence.Column
+ import javax.persistence.Entity
+@@ -125,4 +130,53 @@ internal class DbShippingProductOption internal constructor() :
+     }
+ 
+     override fun initialize(session: WriteSession, event: ProductOptionEvent) = Unit
++
++    override fun syncChildEntities(session: WriteSession, event: ProductOptionEvent) {
++        val desiredByGeoKey = validateProductOptionPrices(event.prices)
++        DbEntityCollectionPersistor.updateByUniqueIdentifiers(
++            currentDbEntities = prices.toList(),
++            createsAndUpdates = desiredByGeoKey.entries.toList(),
++            getUniqueIdentifierFromInput = { it.key },
++            getUniqueIdentifierFromDbEntity = { it.geoKey },
++            createDbEntity = { (geoKey, price) ->
++                prices.add(
++                    DbShippingProductOptionPrice.Factory.create(
++                        session = session,
++                        productOption = this,
++                        price = price,
++                        geoKey = geoKey,
++                    ),
++                )
++            },
++            updateDbEntity = { dbPrice, (_, price) ->
++                dbPrice.sync(price)
++                session.update(dbPrice)
++            },
++            deleteDbEntity = { dbPrice ->
++                session.delete(dbPrice)
++                prices.remove(dbPrice)
++            },
++        )
++    }
++
++    private fun validateProductOptionPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {
++        return buildMap {
++            for (price in prices) {
++                val geoConstraint = price.geoConstraint ?: continue
++                val country = geoConstraint.getCountry()
++                val countryGroup = if (country != null) null else geoConstraint.countryGroup
++                if (country == null && countryGroup == null) {
++                    continue
++                }
++
++                val wholesalePrice = price.wholesalePrice
++                if (wholesalePrice?.amountCents == null || wholesalePrice.currency?.toCurrencyUnit() == null) {
++                    continue
++                }
++
++                val geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup)
++                putIfAbsent(geoKey, price)
++            }
++        }
++    }
+ }
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt
+index 0c8503f851b85..9d979c4507af4 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt
+@@ -5,13 +5,17 @@ import com.faire.common.Token
+ import com.faire.common.TokenType.BRAND
+ import com.faire.common.TokenType.PRODUCT
+ import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.common.toCurrencyUnit
+ import com.faire.core.logging.TagProductArea
+ import com.faire.core.logging.proto.ProductArea
++import com.faire.core.protos.getCountry
+ import com.faire.persistence.CompositeId
+ import com.faire.persistence.DbCompositeKeyEntity
+ import com.faire.persistence.DbTimestampedEntity
+ import com.faire.persistence.Id
++import com.faire.persistence.WriteSession
+ import com.faire.proto.data.CountryGroup
++import com.faire.proto.data.ProductOption.Price
+ import com.faire.shipping.persistence.DbShippingProductOptionPrice.ShippingProductOptionPriceId
+ import com.faire.yawn.YawnEntity
+ import org.joda.money.CurrencyUnit
+@@ -28,8 +32,8 @@ import javax.persistence.Version
+ @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
+ @Entity(name = "shipping_product_option_prices")
+ @Table(name = "product_option_prices")
+-internal class DbShippingProductOptionPrice internal constructor() :
+-    DbTimestampedEntity(),
++internal class DbShippingProductOptionPrice :
++    DbTimestampedEntity,
+     DbCompositeKeyEntity<ShippingProductOptionPriceId, DbShippingProductOptionPrice> {
+ 
+     @Embeddable
+@@ -84,4 +88,43 @@ internal class DbShippingProductOptionPrice internal constructor() :
+ 
+     val geoKey: String
+         get() = cid.geoKey
++
++    private constructor(
++        productOption: DbShippingProductOption,
++        price: Price,
++        geoKey: String,
++    ) : super() {
++        cid = ShippingProductOptionPriceId(
++            productOptionToken = productOption.token,
++            geoKey = geoKey,
++        )
++        brandToken = productOption.brandToken
++        productToken = productOption.productToken
++        val geoConstraint = price.geoConstraint
++        country = geoConstraint?.getCountry()
++        countryGroup = if (country != null) null else geoConstraint?.countryGroup
++        sync(price)
++    }
++
++    internal fun sync(price: Price) {
++        wholesalePriceCents = price.wholesalePrice?.amountCents
++        currency = price.wholesalePrice?.currency?.toCurrencyUnit()
++    }
++
++    internal object Factory {
++        fun create(
++            session: WriteSession,
++            productOption: DbShippingProductOption,
++            price: Price,
++            geoKey: String,
++        ): DbShippingProductOptionPrice {
++            return session.save(
++                DbShippingProductOptionPrice(
++                    productOption = productOption,
++                    price = price,
++                    geoKey = geoKey,
++                ),
++            )
++        }
++    }
+ }

@@ -1,0 +1,82 @@
+{
+  "oid": "c45ee1ec670719c868a518c5f014c92072932537",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/c45ee1ec670719c868a518c5f014c92072932537",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-13T20:58:28Z"
+    },
+    "committer": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-14T15:27:37Z"
+    },
+    "message": "add impression component tests & add renderable product tiles count check",
+    "tree": {
+      "sha": "a9410ffbd602cb4949584a0a857dc7d58f5fcad7",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/a9410ffbd602cb4949584a0a857dc7d58f5fcad7"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/c45ee1ec670719c868a518c5f014c92072932537",
+    "comment_count": 0,
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "73b522a7c47f6dc4d58b3ebe3de6d6f2c19195e2"
+  ],
+  "stats": {
+    "total": 86,
+    "additions": 76,
+    "deletions": 10
+  },
+  "files": [
+    {
+      "filename": "backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 6,
+      "deletions": 0,
+      "changes": 6,
+      "sha": "e445464425092c7c14d99876ef4024fd93deb8f3",
+      "patch": "@@ -23,18 +23,24 @@ kt_jvm_backend_h2_component_test_faire(\n         \"//core/core-email/src/main/kotlin:core_email\",\n         \"//core/core-email/src/testFixtures/kotlin:core_email\",\n         \"//core/core-events/src/testFixtures/kotlin:core_events\",\n+        \"//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api\",\n         \"//core/core-ids/src/main/kotlin:core_ids\",\n         \"//core/core-impressions/core-impressions-api/src/main/kotlin:core_impressions_api\",\n         \"//core/core-impressions/core-impressions-api/src/testFixtures/kotlin:core_impressions_api\",\n+        \"//core/core-impressions/src/main/kotlin:core_impressions\",\n+        \"//core/core-impressions/src/testFixtures/kotlin:core_impressions\",\n         \"//core/core-inject/src/main/kotlin:core_inject\",\n         \"//core/core-jobs/src/testFixtures/kotlin:core_jobs\",\n         \"//core/core-localization/src/main/kotlin:core_localization\",\n         \"//core/core-localization/src/testFixtures/kotlin:core_localization_test_fixtures\",\n         \"//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api\",\n         \"//core/core-money/core-money-api/src/main/kotlin:core_money_api\",\n         \"//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api\",\n+        \"//core/core-products/src/main/kotlin:core_products\",\n         \"//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4\",\n         \"//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure\",\n+        \"//core/core-urls/src/main/kotlin:core_urls\",\n+        \"//core/vendor/amazon/kinesis-firehose/src/testFixtures/kotlin:kinesis_firehose\",\n         \"//email-sender/email-sender-shared/src/testFixtures/kotlin:email_sender_shared\",\n         \"//protos/protos-backend-logging/src/main/proto:faire_logging_product_area_jar\",\n         \"//protos/protos-backend-settings/src/main/proto:indigofair_settings_jar\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 66,
+      "deletions": 9,
+      "changes": 75,
+      "sha": "1ee570eb2700f16c032a51755117697fe5352a82",
+      "patch": "@@ -23,8 +23,8 @@ import com.faire.email.marketing.providers.product.FakeEmailProductProviderCalle\n import com.faire.email_renderer.TestEmailRendererClientModule\n import com.faire.email_renderer.templates.RenderRTUsa2609FairePaySavingsRecapRequest\n import com.faire.email_renderer.templates.RetailerPromotionProductTile\n-import com.faire.events.ImpressionsRecorder\n-import com.faire.events.NoopImpressionsRecorder\n+import com.faire.events.ImpressionTester\n+import com.faire.events.ImpressionsRecorderModule\n import com.faire.faire_pay.DbFairePay\n import com.faire.faire_pay.FairePayDbSeeder\n import com.faire.jobqueue.TestJobPublisher\n@@ -50,6 +50,7 @@ import com.faire.users.DbUser\n import com.faire.users.DbUserRole\n import com.faire.users.RetailerDbSeeder\n import com.faire.users.retailerToken\n+import com.faire.vendor.amazon.TestAmazonKinesisModule\n import io.mockk.every\n import io.mockk.mockk\n import jakarta.inject.Inject\n@@ -60,6 +61,8 @@ import org.junit.Rule\n import org.junit.Test\n \n private const val IDEMPOTENCE_TOKEN = \"savings-recap\"\n+private const val UNRENDERABLE_PRODUCT_TOKEN = \"p_unrenderable\"\n+private val RECOMMENDATION_PRODUCT_TOKENS = listOf(\"p_one\", \"p_two\", \"p_three\")\n \n @TagProductArea(ProductArea.FAIRE_PAY)\n internal class FairePaySavingsRecapEmailCompilerTest {\n@@ -78,6 +81,7 @@ internal class FairePaySavingsRecapEmailCompilerTest {\n             DbUserRole::class,\n         )\n         .addModules(BackendDbInfraTestModule, TestFairePayEventConsumerModule)\n+        .addModules(ImpressionsRecorderModule(bindDefaultImpressionFilters = false), TestAmazonKinesisModule)\n         .addModules(\n             object : KAbstractModule() {\n                 override fun configure() {\n@@ -94,11 +98,15 @@ internal class FairePaySavingsRecapEmailCompilerTest {\n                                     productOptionPriceSortByType = any(),\n                                 )\n                             } answers {\n-                                RetailerPromotionProductTile(token = firstArg<Product>().token)\n+                                val product = firstArg<Product>()\n+                                if (product.token == UNRENDERABLE_PRODUCT_TOKEN) {\n+                                    null\n+                                } else {\n+                                    RetailerPromotionProductTile(token = product.token)\n+                                }\n                             }\n                         },\n                     )\n-                    bind<ImpressionsRecorder>().toInstance(NoopImpressionsRecorder)\n                     install(NoopEventPublisherModule)\n                     install(TestBackendEmailSendingModule)\n                     install(TestEmailRendererClientModule)\n@@ -146,6 +154,9 @@ internal class FairePaySavingsRecapEmailCompilerTest {\n     @Inject\n     private lateinit var emailProductProviderCaller: FakeEmailProductProviderCaller\n \n+    @Inject\n+    private lateinit var impressionTester: ImpressionTester\n+\n     private lateinit var retailerToken: Token<RETAILER>\n \n     @Before\n@@ -211,18 +222,60 @@ internal class FairePaySavingsRecapEmailCompilerTest {\n             savingsAmount = moneyOf(500_00L, USD),\n             availableCredit = moneyOf(1_000_00L, USD),\n         )\n-        emailProductProviderCaller.products = listOf(\n-            Product(token = \"p_one\", name = \"One\"),\n-            Product(token = \"p_two\", name = \"Two\"),\n-            Product(token = \"p_three\", name = \"Three\"),\n+        setRecommendationProducts(RECOMMENDATION_PRODUCT_TOKENS)\n+\n+        sendSavingsRecap()\n+\n+        outgoingEmailService.assertLastEmail(EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP)\n+            .withJson<RenderRTUsa2609FairePaySavingsRecapRequest> {\n+                assertThat(recommendedProducts.map { it.token }).containsExactlyElementsOf(RECOMMENDATION_PRODUCT_TOKENS)\n+            }\n+    }\n+\n+    @Test\n+    fun `records one product impression per rendered recommendation`() {\n+        recordSavingsRecap(\n+            recapType = RecapType.LIFETIME,\n+            savingsAmount = moneyOf(500_00L, USD),\n+            availableCredit = moneyOf(1_000_00L, USD),\n         )\n+        setRecommendationProducts(RECOMMENDATION_PRODUCT_TOKENS)\n+\n+        sendSavingsRecap()\n+\n+        val outgoingEmailToken = outgoingEmailService\n+            .getLastSent(template = EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP)!!\n+            .outgoingEmailToken!!\n+        val productEmailImpressions = impressionTester.getProductEmailImpressions()\n+        assertThat(productEmailImpressions).hasSize(RECOMMENDATION_PRODUCT_TOKENS.size)\n+        impressionTester.verifyProductEmailImpressions(\n+            productEmailImpressions = productEmailImpressions,\n+            emailTemplate = EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP,\n+            productTokens = RECOMMENDATION_PRODUCT_TOKENS,\n+            retailerToken = retailerToken.id,\n+        )\n+        assertThat(productEmailImpressions.map { it.requestId }).containsOnly(outgoingEmailToken.id)\n+        assertThat(productEmailImpressions.map { it.productToken })\n+            .containsExactlyElementsOf(RECOMMENDATION_PRODUCT_TOKENS)\n+        assertThat(productEmailImpressions.map { it.position }).containsExactly(1, 2, 3)\n+    }\n+\n+    @Test\n+    fun `renders no recommendations or impressions when fewer than two product tiles can be built`() {\n+        recordSavingsRecap(\n+            recapType = RecapType.LIFETIME,\n+            savingsAmount = moneyOf(500_00L, USD),\n+            availableCredit = moneyOf(1_000_00L, USD),\n+        )\n+        setRecommendationProducts(listOf(RECOMMENDATION_PRODUCT_TOKENS.first(), UNRENDERABLE_PRODUCT_TOKEN))\n \n         sendSavingsRecap()\n \n         outgoingEmailService.assertLastEmail(EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP)\n             .withJson<RenderRTUsa2609FairePaySavingsRecapRequest> {\n-                assertThat(recommendedProducts.map { it.token }).containsExactly(\"p_one\", \"p_two\", \"p_three\")\n+                assertThat(recommendedProducts).isEmpty()\n             }\n+        assertThat(impressionTester.getProductEmailImpressions()).isEmpty()\n     }\n \n     @Test\n@@ -290,6 +343,10 @@ internal class FairePaySavingsRecapEmailCompilerTest {\n         }\n     }\n \n+    private fun setRecommendationProducts(productTokens: List<String>) {\n+        emailProductProviderCaller.products = productTokens.map { Product(token = it, name = it) }\n+    }\n+\n     private fun sendSavingsRecap() {\n         emailSender.sendNow(\n             template = EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 1,
+      "changes": 5,
+      "sha": "c8803c0b02a34dd61070b69f0c0f23048d58eedb",
+      "patch": "@@ -140,7 +140,7 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(\n             val urlFactory = urlFactoryBuilder.get()\n                 .forOutgoingEmail(outgoingEmailCompileData.outgoingEmailToken)\n                 .build(viewOnTheWeb)\n-            val productTiles = dataFetchResult.recommendedProducts.mapNotNull { product ->\n+            val renderableProductTiles = dataFetchResult.recommendedProducts.mapNotNull { product ->\n                 val productToken = product.token ?: return@mapNotNull null\n                 val productUrlFactory = createUtmUrlFactory(\n                     outgoingEmailCompileData = outgoingEmailCompileData,\n@@ -157,6 +157,9 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(\n                     emailLinkedName = \"home_feed_products\",\n                 )\n             }\n+            val productTiles = renderableProductTiles.takeIf {\n+                it.size >= MIN_PRODUCT_RECOMMENDATIONS_COUNT\n+            } ?: listOf()\n \n             val renderRequest = RenderRTUsa2609FairePaySavingsRecapRequest(\n                 headerAndFooter = standardRetailerHeaderAndFooter(urlFactory),",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

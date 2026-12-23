@@ -1,0 +1,83 @@
+{
+  "oid": "70d29ceec492e89113e49fac95974264ead762a7",
+  "roles": [
+    "pr_commit",
+    "review_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/70d29ceec492e89113e49fac95974264ead762a7",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-22T17:08:09Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-22T17:08:09Z"
+    },
+    "message": "[FBF-345538] Remove groupBatches chunking and child hasRelevantChanges in fulfillment preferences consumer\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "b34a2c2755a236b0c9337f2c34263c40e77c37ca",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/b34a2c2755a236b0c9337f2c34263c40e77c37ca"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/70d29ceec492e89113e49fac95974264ead762a7",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQO+4eyqBxgf6vpo5gXaY/5SzZ0dkJVnhw471TWnB2e8sI5dkNNoDp1K883l3qJYlvV\nLRBiACd2+b+iu1QosRkAs=\n-----END SSH SIGNATURE-----",
+      "payload": "tree b34a2c2755a236b0c9337f2c34263c40e77c37ca\nparent 40166bf9972b3909888ab642c61055d958a40b75\nauthor Cursor Agent <cursoragent@cursor.com> 1797959289 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797959289 +0000\n\n[FBF-345538] Remove groupBatches chunking and child hasRelevantChanges in fulfillment preferences consumer\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-22T17:10:45Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "40166bf9972b3909888ab642c61055d958a40b75"
+  ],
+  "stats": {
+    "total": 22,
+    "additions": 2,
+    "deletions": 20
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 12,
+      "changes": 12,
+      "sha": "a89427e2c58ce26b0f88cd69401c1ac819171389",
+      "patch": "@@ -19,8 +19,6 @@ import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferen\n import jakarta.inject.Inject\n import jakarta.inject.Singleton\n \n-private const val FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE = 25\n-\n /**\n  * Replicates FBF brands' `ProductOptionFulfillmentPreferencesEvent` stream into shipping's CRDB\n  * `product_option_fulfillment_preferences` table, keyed by `productOptionToken` and gated by a\n@@ -63,16 +61,6 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n         return events.filter { it.brandToken in fbfBrands }\n     }\n \n-    override fun groupBatches(\n-        events: Map<Token<PRODUCT_OPTION>, ProductOptionFulfillmentPreferencesEvent>,\n-    ): Iterable<Map<Token<PRODUCT_OPTION>, ProductOptionFulfillmentPreferencesEvent>> {\n-        return events.values\n-            .sortedBy { it.productOptionToken.id }\n-            .chunked(FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE) { chunk ->\n-                chunk.associateBy { it.productOptionToken }\n-            }\n-    }\n-\n     override fun toEntityKey(event: ProductOptionFulfillmentPreferencesEvent): Token<PRODUCT_OPTION> {\n         return event.productOptionToken\n     }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 4,
+      "changes": 4,
+      "sha": "e94c9121a43897591c5ddb892d96a870b28ed9b4",
+      "patch": "@@ -85,10 +85,6 @@ internal class DbShippingProductOptionFulfillmentBarcode :\n         this.ordering = ordering\n     }\n \n-    internal fun hasRelevantChanges(ordering: Int): Boolean {\n-        return this.ordering != ordering\n-    }\n-\n     internal object Factory {\n         fun create(\n             session: WriteSession,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 4,
+      "changes": 6,
+      "sha": "78565f12b8cb660d2e9ecf670e6c2fa8ae5df2a9",
+      "patch": "@@ -94,10 +94,8 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n                 )\n             },\n             updateDbEntity = { dbBarcode, (ordering, _) ->\n-                if (dbBarcode.hasRelevantChanges(ordering)) {\n-                    dbBarcode.sync(ordering)\n-                    session.update(dbBarcode)\n-                }\n+                dbBarcode.sync(ordering)\n+                session.update(dbBarcode)\n             },\n             deleteDbEntity = { dbBarcode ->\n                 session.delete(dbBarcode)",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "oid": "0d7c15885f59ce00964970e16943c78adc1024a9",
+  "roles": [
+    "pr_commit",
+    "review_commit",
+    "comment_current_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/0d7c15885f59ce00964970e16943c78adc1024a9",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:58:38Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:58:38Z"
+    },
+    "message": "Merge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-variation-consumer-sync' into hanyu.yao/fbf-345538-shipping-product-replica-consumers\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "88a5f74b72774ecfb15f71193f3c818c414f7133",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/88a5f74b72774ecfb15f71193f3c818c414f7133"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/0d7c15885f59ce00964970e16943c78adc1024a9",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQMYo31e3+nl7ZoVeGEDl3uJCgjwH5n8HrDAnauH/2/C4QzqmourCZMCQxVz9S3rfs2\nxX8TPcxDaT+KCknKG7cAY=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 88a5f74b72774ecfb15f71193f3c818c414f7133\nparent fd612999b4b1913257c4d723b495055251167cc8\nparent e0f3cfb56ec591e69ca8ed93411a9c94da68ab3f\nauthor Cursor Agent <cursoragent@cursor.com> 1797886718 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797886718 +0000\n\nMerge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-variation-consumer-sync' into hanyu.yao/fbf-345538-shipping-product-replica-consumers\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-21T21:02:53Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "fd612999b4b1913257c4d723b495055251167cc8",
+    "e0f3cfb56ec591e69ca8ed93411a9c94da68ab3f"
+  ],
+  "stats": {
+    "total": 33,
+    "additions": 16,
+    "deletions": 17
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 16,
+      "deletions": 1,
+      "changes": 17,
+      "sha": "edf898dc254530a9c55948bbbdfa82c7f929af0c",
+      "patch": "@@ -6,14 +6,17 @@ import com.faire.common.Token\n import com.faire.common.TokenType.BRAND\n import com.faire.common.TokenType.PRODUCT\n import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.common.toCurrencyUnit\n import com.faire.core.event.DbReplicatedEntity\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.protos.getCountry\n import com.faire.persistence.DbEntityCollectionPersistor\n import com.faire.persistence.DbExposedEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n+import com.faire.product.PricingGeoKey\n import com.faire.proto.data.Product\n import com.faire.proto.data.ProductOption\n import com.faire.yawn.YawnEntity\n@@ -216,7 +219,19 @@ internal class DbShippingProductOption internal constructor() :\n     private fun validateProductOptionPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {\n         return buildMap {\n             for (price in prices) {\n-                val geoKey = price.validWholesaleGeoKeyOrNull() ?: continue\n+                val geoConstraint = price.geoConstraint ?: continue\n+                val country = geoConstraint.getCountry()\n+                val countryGroup = if (country != null) null else geoConstraint.countryGroup\n+                if (country == null && countryGroup == null) {\n+                    continue\n+                }\n+\n+                val wholesalePrice = price.wholesalePrice\n+                if (wholesalePrice?.amountCents == null || wholesalePrice.currency?.toCurrencyUnit() == null) {\n+                    continue\n+                }\n+\n+                val geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup)\n                 putIfAbsent(geoKey, price)\n             }\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 16,
+      "changes": 16,
+      "sha": "4728ec25d4c3678a05f0053e045c2bf9af4d613b",
+      "patch": "@@ -14,7 +14,6 @@ import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n-import com.faire.product.PricingGeoKey\n import com.faire.proto.data.CountryGroup\n import com.faire.proto.data.ProductOption.Price\n import com.faire.shipping.persistence.DbShippingProductOptionPrice.ShippingProductOptionPriceId\n@@ -134,18 +133,3 @@ internal class DbShippingProductOptionPrice :\n         }\n     }\n }\n-\n-internal fun Price.validWholesaleGeoKeyOrNull(): String? {\n-    val geoConstraint = geoConstraint ?: return null\n-    val country = geoConstraint.getCountry()\n-    val countryGroup = if (country != null) null else geoConstraint.countryGroup\n-    if (country == null && countryGroup == null) {\n-        return null\n-    }\n-\n-    if (wholesalePrice?.amountCents == null || wholesalePrice?.currency?.toCurrencyUnit() == null) {\n-        return null\n-    }\n-\n-    return PricingGeoKey.of(country = country, countryGroup = countryGroup)\n-}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

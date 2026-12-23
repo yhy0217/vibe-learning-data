@@ -1,0 +1,217 @@
+diff --git a/shipping/src/main/kotlin/BUILD.bazel b/shipping/src/main/kotlin/BUILD.bazel
+index 4c2abb5212bc7..b53d83da91428 100644
+--- a/shipping/src/main/kotlin/BUILD.bazel
++++ b/shipping/src/main/kotlin/BUILD.bazel
+@@ -31,6 +31,8 @@ _SHIP_WITH_FAIRE_RATE_SORTER_SRCS = [
+ _SHIPPING_PERSISTENCE_APP_SRCS = [
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProduct.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOption.kt",
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionFulfillmentBarcode.kt",
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionFulfillmentPreferences.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionPrice.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionVariation.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentDocumentOwnerRouter.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+index 5b437a3557461..74121f20c8347 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+@@ -5,6 +5,8 @@ exports_files(
+     [
+         "DbShippingProduct.kt",
+         "DbShippingProductOption.kt",
++        "DbShippingProductOptionFulfillmentBarcode.kt",
++        "DbShippingProductOptionFulfillmentPreferences.kt",
+         "DbShippingProductOptionPrice.kt",
+         "DbShippingProductOptionVariation.kt",
+         "ShipmentDocumentOwnerRouter.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt
+new file mode 100644
+index 0000000000000..48ca85b7afa19
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt
+@@ -0,0 +1,68 @@
++package com.faire.shipping.persistence
++
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.CompositeId
++import com.faire.persistence.DbCompositeKeyEntity
++import com.faire.persistence.DbTimestampedEntity
++import com.faire.persistence.Id
++import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentBarcode.ShippingProductOptionFulfillmentBarcodeId
++import com.faire.yawn.YawnEntity
++import javax.persistence.Column
++import javax.persistence.Embeddable
++import javax.persistence.EmbeddedId
++import javax.persistence.Entity
++import javax.persistence.Table
++import javax.persistence.Version
++
++@YawnEntity
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@Entity(name = "shipping_product_option_fulfillment_barcodes")
++@Table(name = "product_option_fulfillment_barcodes")
++internal class DbShippingProductOptionFulfillmentBarcode internal constructor() :
++    DbTimestampedEntity(),
++    DbCompositeKeyEntity<ShippingProductOptionFulfillmentBarcodeId, DbShippingProductOptionFulfillmentBarcode> {
++
++    @Embeddable
++    internal data class ShippingProductOptionFulfillmentBarcodeId(
++        @Column(name = "product_option_token", nullable = false, updatable = false, length = 32)
++        var productOptionToken: Token<PRODUCT_OPTION>,
++
++        @Column(name = "fulfillment_barcode", nullable = false, updatable = false, length = 128)
++        var fulfillmentBarcode: String,
++    ) : CompositeId<DbShippingProductOptionFulfillmentBarcode> {
++        override val id: Id<DbShippingProductOptionFulfillmentBarcode>
++            get() = Id.of(0)
++    }
++
++    @EmbeddedId
++    override lateinit var cid: ShippingProductOptionFulfillmentBarcodeId
++        protected set
++
++    @Column
++    @Version
++    var version: Long = 0
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var brandToken: Token<BRAND>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var productToken: Token<PRODUCT>
++        protected set
++
++    @Column(nullable = false)
++    var ordering: Int = 0
++        protected set
++
++    val productOptionToken: Token<PRODUCT_OPTION>
++        get() = cid.productOptionToken
++
++    val fulfillmentBarcode: String
++        get() = cid.fulfillmentBarcode
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt
+new file mode 100644
+index 0000000000000..606f0d6046a5f
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt
+@@ -0,0 +1,76 @@
++package com.faire.shipping.persistence
++
++import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.core.event.DbReplicatedEntity
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.DbTimestampedEntity
++import com.faire.persistence.Id
++import com.faire.persistence.WriteSession
++import com.faire.yawn.YawnEntity
++import javax.persistence.Column
++import javax.persistence.Entity
++import javax.persistence.FetchType
++import javax.persistence.JoinColumn
++import javax.persistence.OneToMany
++import javax.persistence.OrderBy
++import javax.persistence.Table
++import javax.persistence.Transient
++import javax.persistence.Version
++
++@YawnEntity
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@Entity(name = "shipping_product_option_fulfillment_preferences")
++@Table(name = "product_option_fulfillment_preferences")
++internal class DbShippingProductOptionFulfillmentPreferences internal constructor() :
++    DbTimestampedEntity(),
++    DbReplicatedEntity<ProductOptionFulfillmentPreferencesEvent> {
++
++    @Transient
++    override val id: Id<DbShippingProductOptionFulfillmentPreferences> = Id.of(0)
++
++    @Column
++    @Version
++    var version: Long = 0
++        protected set
++
++    @Column
++    override var sourceVersion: Long = 0
++
++    @javax.persistence.Id
++    @Column(name = "product_option_token", nullable = false, updatable = false, unique = true, length = 32)
++    lateinit var productOptionToken: Token<PRODUCT_OPTION>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var brandToken: Token<BRAND>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var productToken: Token<PRODUCT>
++        protected set
++
++    @OneToMany(fetch = FetchType.LAZY, targetEntity = DbShippingProductOptionFulfillmentBarcode::class)
++    @JoinColumn(
++        name = "product_option_token",
++        referencedColumnName = "product_option_token",
++        insertable = false,
++        updatable = false,
++        nullable = false,
++    )
++    @OrderBy("ordering ASC")
++    var barcodes: MutableList<DbShippingProductOptionFulfillmentBarcode> = mutableListOf()
++        protected set
++
++    override fun sync(event: ProductOptionFulfillmentPreferencesEvent) {
++        productOptionToken = event.productOptionToken
++        brandToken = event.brandToken
++        productToken = event.productToken
++    }
++
++    override fun initialize(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) = Unit
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+index e83ae8b5b49a3..38c88a72dec3c 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+@@ -13,6 +13,8 @@ object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {
+     override val entities: Set<KClass<out DbEntity>> = setOf(
+         DbShippingProduct::class,
+         DbShippingProductOption::class,
++        DbShippingProductOptionFulfillmentBarcode::class,
++        DbShippingProductOptionFulfillmentPreferences::class,
+         DbShippingProductOptionPrice::class,
+         DbShippingProductOptionVariation::class,
+     )
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+index d4a5c86c3a421..ed968bdde8aef 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+@@ -5,6 +5,8 @@ import com.faire.persistence.DbEntity
+ import com.faire.persistence.PersistenceInternal
+ import com.faire.shipping.persistence.DbShippingProduct
+ import com.faire.shipping.persistence.DbShippingProductOption
++import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentBarcode
++import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferences
+ import com.faire.shipping.persistence.DbShippingProductOptionPrice
+ import com.faire.shipping.persistence.DbShippingProductOptionVariation
+ import com.faire.shipping.persistence.entities.DbShippingInventoryLocation
+@@ -16,6 +18,8 @@ internal object ShippingCatalogsEntitiesModule : AbstractCrdbDefaultCustomEntiti
+         DbShippingInventoryLocation::class,
+         DbShippingProduct::class,
+         DbShippingProductOption::class,
++        DbShippingProductOptionFulfillmentBarcode::class,
++        DbShippingProductOptionFulfillmentPreferences::class,
+         DbShippingProductOptionPrice::class,
+         DbShippingProductOptionVariation::class,
+     )

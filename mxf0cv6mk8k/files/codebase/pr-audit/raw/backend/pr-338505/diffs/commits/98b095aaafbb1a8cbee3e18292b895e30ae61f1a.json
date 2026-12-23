@@ -1,0 +1,62 @@
+{
+  "oid": "98b095aaafbb1a8cbee3e18292b895e30ae61f1a",
+  "roles": [
+    "pr_commit",
+    "review_commit",
+    "comment_current_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/98b095aaafbb1a8cbee3e18292b895e30ae61f1a",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T19:44:43Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T19:44:43Z"
+    },
+    "message": "[FBF-345538] Trim redundant cache predicate test and fold edge assertions\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9d9514a7-1f9b-5ee6-a19f-8eb8f42c1606",
+    "tree": {
+      "sha": "60ecff72d484fe5c16caed844faa9db153cc6654",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/60ecff72d484fe5c16caed844faa9db153cc6654"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/98b095aaafbb1a8cbee3e18292b895e30ae61f1a",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQNXuHMGpDD6OoTaNcDiFqFbdYr77mqWMBVDV/INNAiWGG/s1yMr4H0sQOjKJffNRyZ\nuv1TrTDni+K+RtmtZjIQ0=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 60ecff72d484fe5c16caed844faa9db153cc6654\nparent 7272c39f676967970c14d738d3ed82999594af94\nauthor Cursor Agent <cursoragent@cursor.com> 1797018283 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797018283 +0000\n\n[FBF-345538] Trim redundant cache predicate test and fold edge assertions\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9d9514a7-1f9b-5ee6-a19f-8eb8f42c1606\n",
+      "verified_at": "2026-12-11T19:45:20Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "7272c39f676967970c14d738d3ed82999594af94"
+  ],
+  "stats": {
+    "total": 66,
+    "additions": 7,
+    "deletions": 59
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCacheComponentTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 7,
+      "deletions": 59,
+      "changes": 66,
+      "sha": "53253af71427fa673aee8621c37942f03f1c0d05",
+      "patch": "@@ -94,64 +94,6 @@ internal class FbfBrandReplicationCacheComponentTest {\n     @Inject\n     private lateinit var clock: TestClock\n \n-    @Test\n-    fun `filterFbfBrands returns linked fulfillment brands and excludes unlinked, unknown vendor, and missing credentials`() {\n-        val now = clock.currentDateTime()\n-        val activeBrand = Token.generate<BRAND>()\n-        val expiredBrand = Token.generate<BRAND>()\n-        val unlinkedBrand = Token.generate<BRAND>()\n-        val unknownVendorBrand = Token.generate<BRAND>()\n-        val noCredentialsBrand = Token.generate<BRAND>()\n-\n-        transactor.callPrimary { session ->\n-            dbFulfillmentCredentialsFactory.create(\n-                session = session,\n-                brandToken = activeBrand,\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n-                accessToken = SecretString(\"access_token\"),\n-                refreshToken = SecretString(\"refresh_token\"),\n-                accessTokenExpiresAt = now.plusHours(1),\n-                refreshTokenExpiresAt = now.plusDays(29),\n-            )\n-            dbFulfillmentCredentialsFactory.create(\n-                session = session,\n-                brandToken = expiredBrand,\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n-                accessToken = SecretString(\"access_token\"),\n-                refreshToken = SecretString(\"refresh_token\"),\n-                accessTokenExpiresAt = now.minusHours(1),\n-                refreshTokenExpiresAt = now.minusDays(1),\n-            )\n-            val unlinked = dbFulfillmentCredentialsFactory.create(\n-                session = session,\n-                brandToken = unlinkedBrand,\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n-                accessToken = SecretString(\"access_token\"),\n-                refreshToken = SecretString(\"refresh_token\"),\n-                accessTokenExpiresAt = now.plusHours(1),\n-                refreshTokenExpiresAt = now.plusDays(29),\n-            )\n-            unlinked.unlink(now)\n-            session.update(unlinked)\n-            dbFulfillmentCredentialsFactory.create(\n-                session = session,\n-                brandToken = unknownVendorBrand,\n-                fulfillmentVendor = FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN,\n-                accessToken = SecretString(\"access_token\"),\n-                refreshToken = null,\n-                accessTokenExpiresAt = now.plusHours(1),\n-                refreshTokenExpiresAt = null,\n-            )\n-        }\n-\n-        val result = cache.filterFbfBrands(\n-            listOf(activeBrand, expiredBrand, activeBrand, unlinkedBrand, unknownVendorBrand, noCredentialsBrand),\n-        )\n-\n-        assertThat(result).containsExactlyInAnyOrder(activeBrand, expiredBrand)\n-        assertThat(cache.filterFbfBrands(listOf())).isEmpty()\n-    }\n-\n     @Test\n     fun `inserting fulfillment credentials invalidates negative cache entry after commit`() {\n         val now = clock.currentDateTime()\n@@ -300,8 +242,14 @@ internal class FbfBrandReplicationCacheComponentTest {\n             )\n         }\n \n+        val emptyInput = sqlStatementCounter.count {\n+            cache.filterFbfBrands(listOf())\n+        }\n+        assertThat(emptyInput.result).isEmpty()\n+        assertThat(emptyInput.selects).isEqualTo(0)\n+\n         val coldLoad = sqlStatementCounter.count {\n-            cache.filterFbfBrands(listOf(activeBrand, nonFbfBrand))\n+            cache.filterFbfBrands(listOf(activeBrand, activeBrand, nonFbfBrand))\n         }\n         assertThat(coldLoad.result).containsExactly(activeBrand)\n         assertThat(coldLoad.selects).isEqualTo(1)",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

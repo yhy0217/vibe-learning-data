@@ -1,0 +1,83 @@
+{
+  "oid": "74c1b25000a8d07af0d8da7b7c2fe6138123b8a1",
+  "roles": [
+    "pr_commit",
+    "review_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/74c1b25000a8d07af0d8da7b7c2fe6138123b8a1",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T19:04:06Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T19:04:06Z"
+    },
+    "message": "Remove NormalizedVariation wrapper, tighten constructor visibility, and cover pure variation reorder\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-51888b5d-6315-577e-91ce-5773c9e8dc74",
+    "tree": {
+      "sha": "8e74381405e27d613cafc1432449e8790bddc533",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/8e74381405e27d613cafc1432449e8790bddc533"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/74c1b25000a8d07af0d8da7b7c2fe6138123b8a1",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQBUmZW3qpXldiWbgtfNhW/w2Ol1bymDF2KyGNML+5uazOw46kwP2cR1m6rKiK3KeM8\nE76OX4FylOpkOHcIB+JA0=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 8e74381405e27d613cafc1432449e8790bddc533\nparent da176ac6643748d6342bad5477d36e0d77582160\nauthor Cursor Agent <cursoragent@cursor.com> 1797879846 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797879846 +0000\n\nRemove NormalizedVariation wrapper, tighten constructor visibility, and cover pure variation reorder\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-51888b5d-6315-577e-91ce-5773c9e8dc74\n",
+      "verified_at": "2026-12-21T19:05:54Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "da176ac6643748d6342bad5477d36e0d77582160"
+  ],
+  "stats": {
+    "total": 158,
+    "additions": 81,
+    "deletions": 77
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 37,
+      "deletions": 10,
+      "changes": 47,
+      "sha": "9e5a2e713a458c9327c7f90664b933c10e6a8f3b",
+      "patch": "@@ -558,14 +558,17 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n         val optionToken = Token.generate<PRODUCT_OPTION>()\n         seedFulfillmentCredentials(brandToken)\n \n+        val sizeVariation = ProductVariation(name = SIZE_NAME, value = LARGE_VALUE, type = ProductVariationType.SIZE)\n+        val colorVariation = ProductVariation(name = COLOR_NAME, value = BLUE_VALUE, type = ProductVariationType.COLOR)\n         val initial = buildOptionEvent(\n             optionToken = optionToken,\n             productToken = productToken,\n             brandToken = brandToken,\n             version = 1L,\n             productVariations = listOf(\n-                ProductVariation(name = SIZE_NAME, value = LARGE_VALUE, type = ProductVariationType.SIZE),\n-                ProductVariation(name = COLOR_NAME, value = BLUE_VALUE, type = ProductVariationType.COLOR),\n+                sizeVariation,\n+                sizeVariation.copy(type = ProductVariationType.CUSTOM),\n+                colorVariation,\n             ),\n         )\n         consumer.consumeBatch(listOf(initial))\n@@ -581,7 +584,15 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n             dbInserted.version\n         }\n \n-        consumer.consumeBatch(listOf(initial.copy(version = 2L, state = Product.State.SALES_PAUSED)))\n+        consumer.consumeBatch(\n+            listOf(\n+                initial.copy(\n+                    version = 2L,\n+                    state = Product.State.SALES_PAUSED,\n+                    productVariations = listOf(sizeVariation, colorVariation),\n+                ),\n+            ),\n+        )\n         crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterNoOp = findOptionOrNull(session, optionToken)!!\n             with(dbAfterNoOp) {\n@@ -590,30 +601,46 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest {\n             }\n         }\n \n-        val updated = initial.copy(\n+        val reordered = initial.copy(\n             version = 3L,\n+            productVariations = listOf(colorVariation, sizeVariation),\n+        )\n+        consumer.consumeBatch(listOf(reordered))\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterReorder = findOptionOrNull(session, optionToken)!!\n+            assertThat(dbAfterReorder.sourceVersion).isEqualTo(3L)\n+            assertThat(dbAfterReorder.variations)\n+                .extracting({ it.name }, { it.value }, { it.variationType }, { it.ordering })\n+                .containsExactly(\n+                    tuple(COLOR_NAME, BLUE_VALUE, ProductVariationType.COLOR, 0),\n+                    tuple(SIZE_NAME, LARGE_VALUE, ProductVariationType.SIZE, 1),\n+                )\n+        }\n+\n+        val updated = reordered.copy(\n+            version = 4L,\n             productVariations = listOf(\n-                ProductVariation(name = MATERIAL_NAME, value = STONEWARE_VALUE, type = ProductVariationType.CUSTOM),\n-                ProductVariation(name = SIZE_NAME, value = LARGE_VALUE, type = ProductVariationType.CUSTOM),\n+                ProductVariation(name = MATERIAL_NAME, value = STONEWARE_VALUE, type = null),\n+                sizeVariation.copy(type = ProductVariationType.CUSTOM),\n             ),\n         )\n         consumer.consumeBatch(listOf(updated))\n         crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterUpdate = findOptionOrNull(session, optionToken)!!\n-            assertThat(dbAfterUpdate.sourceVersion).isEqualTo(3L)\n+            assertThat(dbAfterUpdate.sourceVersion).isEqualTo(4L)\n             assertThat(dbAfterUpdate.variations)\n                 .extracting({ it.name }, { it.value }, { it.variationType }, { it.ordering })\n                 .containsExactly(\n-                    tuple(MATERIAL_NAME, STONEWARE_VALUE, ProductVariationType.CUSTOM, 0),\n+                    tuple(MATERIAL_NAME, STONEWARE_VALUE, null, 0),\n                     tuple(SIZE_NAME, LARGE_VALUE, ProductVariationType.CUSTOM, 1),\n                 )\n         }\n \n-        consumer.consumeBatch(listOf(updated.copy(version = 4L, productVariations = listOf())))\n+        consumer.consumeBatch(listOf(updated.copy(version = 5L, productVariations = listOf())))\n         crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterClear = findOptionOrNull(session, optionToken)!!\n             with(dbAfterClear) {\n-                assertThat(sourceVersion).isEqualTo(4L)\n+                assertThat(sourceVersion).isEqualTo(5L)\n                 assertThat(variations).isEmpty()\n             }\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 23,
+      "deletions": 19,
+      "changes": 42,
+      "sha": "66a5d92cef6ced859cc5e2dbe64fc77e76451568",
+      "patch": "@@ -1,6 +1,7 @@\n package com.faire.shipping.persistence\n \n import com.faire.catalogs.products.ProductOptionEvent\n+import com.faire.catalogs.products.ProductOptionEvent.ProductVariation\n import com.faire.common.Token\n import com.faire.common.TokenType.BRAND\n import com.faire.common.TokenType.PRODUCT\n@@ -159,23 +160,22 @@ internal class DbShippingProductOption internal constructor() :\n \n         DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n             currentDbEntities = variations.toList(),\n-            createsAndUpdates = DbShippingProductOptionVariation.Factory.normalize(event.productVariations),\n-            getUniqueIdentifierFromInput = { it.key },\n-            getUniqueIdentifierFromDbEntity = { it.name to it.value },\n-            createDbEntity = { normalizedVariation ->\n+            createsAndUpdates = distinctIndexedVariations(event.productVariations),\n+            getUniqueIdentifierFromInput = { (_, variation) -> Pair(variation.name, variation.value) },\n+            getUniqueIdentifierFromDbEntity = { Pair(it.name, it.value) },\n+            createDbEntity = { (ordering, variation) ->\n                 variations.add(\n                     DbShippingProductOptionVariation.Factory.create(\n                         session = session,\n-                        productOptionToken = token,\n-                        brandToken = brandToken,\n-                        productToken = productToken,\n-                        normalizedVariation = normalizedVariation,\n+                        productOption = this,\n+                        variation = variation,\n+                        ordering = ordering,\n                     ),\n                 )\n             },\n-            updateDbEntity = { dbVariation, normalizedVariation ->\n-                if (dbVariation.hasRelevantChanges(normalizedVariation)) {\n-                    dbVariation.sync(normalizedVariation)\n+            updateDbEntity = { dbVariation, (ordering, variation) ->\n+                if (dbVariation.hasRelevantChanges(variation, ordering)) {\n+                    dbVariation.sync(variation, ordering)\n                     session.update(dbVariation)\n                 }\n             },\n@@ -200,7 +200,7 @@ internal class DbShippingProductOption internal constructor() :\n     internal fun hasRelevantChanges(event: ProductOptionEvent): Boolean {\n         return hasParentFieldChanges(event) ||\n             hasPriceChanges(validDistinctPrices(event.prices)) ||\n-            hasVariationChanges(DbShippingProductOptionVariation.Factory.normalize(event.productVariations))\n+            hasVariationChanges(distinctIndexedVariations(event.productVariations))\n     }\n \n     private fun hasPriceChanges(desiredByGeoKey: Map<String, ProductOption.Price>): Boolean {\n@@ -222,15 +222,19 @@ internal class DbShippingProductOption internal constructor() :\n         }\n     }\n \n-    private fun hasVariationChanges(\n-        desired: List<DbShippingProductOptionVariation.NormalizedVariation>,\n-    ): Boolean {\n+    private fun distinctIndexedVariations(\n+        variations: List<ProductVariation>,\n+    ): List<IndexedValue<ProductVariation>> {\n+        return variations.distinctBy { Pair(it.name, it.value) }.withIndex().toList()\n+    }\n+\n+    private fun hasVariationChanges(desired: List<IndexedValue<ProductVariation>>): Boolean {\n         if (variations.size != desired.size) return true\n \n-        val existingByKey = variations.associateBy { it.name to it.value }\n-        return desired.any { normalizedVariation ->\n-            val dbCurrent = existingByKey[normalizedVariation.key] ?: return@any true\n-            dbCurrent.hasRelevantChanges(normalizedVariation)\n+        val existingByKey = variations.associateBy { Pair(it.name, it.value) }\n+        return desired.any { (ordering, variation) ->\n+            val dbCurrent = existingByKey[Pair(variation.name, variation.value)] ?: return@any true\n+            dbCurrent.hasRelevantChanges(variation, ordering)\n         }\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 21,
+      "deletions": 48,
+      "changes": 69,
+      "sha": "30886daae92a7bb752f4c8bf3ae59410fd4d10d3",
+      "patch": "@@ -82,69 +82,42 @@ internal class DbShippingProductOptionVariation :\n     val value: String\n         get() = cid.value\n \n-    internal constructor(\n-        productOptionToken: Token<PRODUCT_OPTION>,\n-        brandToken: Token<BRAND>,\n-        productToken: Token<PRODUCT>,\n-        normalizedVariation: NormalizedVariation,\n+    private constructor(\n+        productOption: DbShippingProductOption,\n+        variation: ProductVariation,\n+        ordering: Int,\n     ) : super() {\n         cid = ShippingProductOptionVariationId(\n-            productOptionToken = productOptionToken,\n-            name = normalizedVariation.name,\n-            value = normalizedVariation.value,\n+            productOptionToken = productOption.token,\n+            name = variation.name,\n+            value = variation.value,\n         )\n-        this.brandToken = brandToken\n-        this.productToken = productToken\n-        sync(normalizedVariation)\n+        brandToken = productOption.brandToken\n+        productToken = productOption.productToken\n+        sync(variation, ordering)\n     }\n \n-    internal fun sync(normalizedVariation: NormalizedVariation) {\n-        variationType = normalizedVariation.type\n-        ordering = normalizedVariation.ordering\n+    internal fun sync(variation: ProductVariation, ordering: Int) {\n+        variationType = variation.type\n+        this.ordering = ordering\n     }\n \n-    internal fun hasRelevantChanges(normalizedVariation: NormalizedVariation): Boolean {\n-        return variationType != normalizedVariation.type || ordering != normalizedVariation.ordering\n-    }\n-\n-    internal data class NormalizedVariation(\n-        val name: String,\n-        val value: String,\n-        val type: ProductVariationType?,\n-        val ordering: Int,\n-    ) {\n-        val key: Pair<String, String>\n-            get() = name to value\n+    internal fun hasRelevantChanges(variation: ProductVariation, ordering: Int): Boolean {\n+        return variationType != variation.type || this.ordering != ordering\n     }\n \n     internal object Factory {\n-        fun normalize(variations: List<ProductVariation>): List<NormalizedVariation> {\n-            return variations.asSequence()\n-                .distinctBy { it.name to it.value }\n-                .mapIndexed { index, variation ->\n-                    NormalizedVariation(\n-                        name = variation.name,\n-                        value = variation.value,\n-                        type = variation.type,\n-                        ordering = index,\n-                    )\n-                }\n-                .toList()\n-        }\n-\n         fun create(\n             session: WriteSession,\n-            productOptionToken: Token<PRODUCT_OPTION>,\n-            brandToken: Token<BRAND>,\n-            productToken: Token<PRODUCT>,\n-            normalizedVariation: NormalizedVariation,\n+            productOption: DbShippingProductOption,\n+            variation: ProductVariation,\n+            ordering: Int,\n         ): DbShippingProductOptionVariation {\n             return session.save(\n                 DbShippingProductOptionVariation(\n-                    productOptionToken = productOptionToken,\n-                    brandToken = brandToken,\n-                    productToken = productToken,\n-                    normalizedVariation = normalizedVariation,\n+                    productOption = productOption,\n+                    variation = variation,\n+                    ordering = ordering,\n                 ),\n             )\n         }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

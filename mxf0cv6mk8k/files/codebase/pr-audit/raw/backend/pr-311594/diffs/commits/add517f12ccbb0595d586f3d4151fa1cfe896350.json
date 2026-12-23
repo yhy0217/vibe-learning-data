@@ -1,0 +1,94 @@
+{
+  "oid": "add517f12ccbb0595d586f3d4151fa1cfe896350",
+  "roles": [
+    "pr_commit",
+    "force_push_after"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/add517f12ccbb0595d586f3d4151fa1cfe896350",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-19T20:04:26Z"
+    },
+    "committer": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-19T20:25:04Z"
+    },
+    "message": "PAY-370: align Faire Pay savings recap modal\n\nAI-Conversation-Id: cursor 4fa2512f-70de-458e-bc6c-13ab73b66f99",
+    "tree": {
+      "sha": "d38416c6879a75a70f72914ab14e2948f9e59617",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/d38416c6879a75a70f72914ab14e2948f9e59617"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/add517f12ccbb0595d586f3d4151fa1cfe896350",
+    "comment_count": 0,
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "bbc667311bf86b36d0835b7115ef2d23cdb5386d"
+  ],
+  "stats": {
+    "total": 113,
+    "additions": 81,
+    "deletions": 32
+  },
+  "files": [
+    {
+      "filename": "backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 26,
+      "deletions": 16,
+      "changes": 42,
+      "sha": "6dc03ea730eeb80d74e1a27cf79c622c9b68c4d2",
+      "patch": "@@ -10,6 +10,8 @@ import com.faire.conductor.getConductorInterstitialModal\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n import com.faire.core.time.TestClock\n+import com.faire.instruments.linkAchViaPlaid\n+import com.faire.payments.faire_pay.FairePayTestUtils\n import com.faire.proto.data.ConductorCampaignIdentifier\n import com.faire.proto.data.ConductorSurface.SITE_WIDE_MODAL\n import com.faire.proto.data.ConductorTrigger\n@@ -20,6 +22,7 @@ import com.faire.proto.data.UserData.FairePaySavingsRecapType.LIFETIME\n import com.faire.proto.data.UserData.FairePaySavingsRecapType.TRAILING_THREE_MONTHS\n import com.faire.settings.SettingsMutator\n import com.faire.test.FaireBackendTestRule\n+import com.faire.test.RunJobs\n import com.faire.test.ShareInjectorByModule\n import com.faire.users.RetailerUserTester\n import jakarta.inject.Inject\n@@ -28,7 +31,6 @@ import org.junit.Before\n import org.junit.Rule\n import org.junit.Test\n \n-private const val EXPECTED_DESCRIPTION = \"Pay with Faire Pay at checkout to keep saving on every order.\"\n private const val EXPECTED_BUTTON_TEXT = \"Keep shopping\"\n \n @TagProductArea(ProductArea.FAIRE_PAY)\n@@ -57,6 +59,9 @@ internal class FairePaySavingsRecapModalConfigTest {\n     @Inject\n     private lateinit var settingsMutator: SettingsMutator\n \n+    @Inject\n+    private lateinit var fairePayTestUtils: FairePayTestUtils\n+\n     @Before\n     fun setup() {\n         conductorTestUtils.setUpConductorTables()\n@@ -65,38 +70,47 @@ internal class FairePaySavingsRecapModalConfigTest {\n     }\n \n     @Test\n-    fun `lifetime recap renders the lifetime headline with savings and available credit`() {\n+    @RunJobs\n+    fun `lifetime recap renders the lifetime headline with savings and total credit`() {\n         val retailerUser = retailerUserTesterFactory.signUp()\n+        fairePayTestUtils.enableFairePay(retailerUser.getRetailerToken())\n+        fairePayTestUtils.enroll(retailerUser, payoffInstrument = retailerUser.linkAchViaPlaid())\n \n         enrollRecap(\n             retailerUser = retailerUser,\n             recapType = LIFETIME,\n-            savingsMinorAmount = 250_00L,\n+            savingsMinorAmount = 250_90L,\n             availableCreditMinorAmount = 4_000_00L,\n         )\n \n         assertRenderedModal(\n             retailerUser = retailerUser,\n-            expectedTitle = \"You’ve saved $250 so far using Faire Pay!\",\n-            expectedAvailableCredit = \"You have $4,000 in Faire Pay credit available\",\n+            expectedTitle = \"Keep saving 3% this holiday season\",\n+            expectedBodyTexts = listOf(\n+                \"You’ve already saved $250.90 with Faire Pay.\",\n+                \"Your Faire Pay credit limit is $20,000.\",\n+            ),\n         )\n     }\n \n     @Test\n-    fun `quarterly recap renders the quarterly headline with savings and available credit`() {\n+    fun `quarterly recap renders the quarterly headline with savings and total credit`() {\n         val retailerUser = retailerUserTesterFactory.signUp()\n \n         enrollRecap(\n             retailerUser = retailerUser,\n             recapType = TRAILING_THREE_MONTHS,\n-            savingsMinorAmount = 120_00L,\n+            savingsMinorAmount = 120_90L,\n             availableCreditMinorAmount = 6_500_00L,\n         )\n \n         assertRenderedModal(\n             retailerUser = retailerUser,\n-            expectedTitle = \"You saved $120 in the last three months with Faire Pay!\",\n-            expectedAvailableCredit = \"You have $6,500 in Faire Pay credit available\",\n+            expectedTitle = \"You saved $120.90 in the last three months with Faire Pay!\",\n+            expectedBodyTexts = listOf(\n+                \"You have $6,500 in Faire Pay credit available\",\n+                \"Pay with Faire Pay at checkout to keep saving on every order.\",\n+            ),\n         )\n     }\n \n@@ -122,18 +136,14 @@ internal class FairePaySavingsRecapModalConfigTest {\n     private fun assertRenderedModal(\n         retailerUser: RetailerUserTester,\n         expectedTitle: String,\n-        expectedAvailableCredit: String,\n+        expectedBodyTexts: List<String>,\n     ) {\n         val siteWideModal = retailerUser.getConductorInterstitialModal(SITE_WIDE_MODAL)\n-        with(siteWideModal.interstitialModalComponent!!) {\n-            assertThat(title).isEqualTo(expectedTitle)\n-            assertThat(description!!.slateTextSegments.single().content).isEqualTo(expectedAvailableCredit)\n-            assertThat(buttonLabel).isEqualTo(EXPECTED_BUTTON_TEXT)\n-        }\n+        assertThat(siteWideModal.interstitialModalComponent).isNull()\n         with(siteWideModal.marketingModalComponent!!) {\n             assertThat(title).isEqualTo(expectedTitle)\n             assertThat(bodyTexts.map { it.slateTextSegments.single().content })\n-                .containsExactly(expectedAvailableCredit, EXPECTED_DESCRIPTION)\n+                .containsExactlyElementsOf(expectedBodyTexts)\n             assertThat(primaryButton!!.button!!.label).isEqualTo(EXPECTED_BUTTON_TEXT)\n         }\n     }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-conductor/src/main/kotlin/com/faire/conductor/renderers/ConductorTextRenderer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 11,
+      "deletions": 1,
+      "changes": 12,
+      "sha": "67caeea80e5a67d0b8faeb2a1dabcfb3c5049b6c",
+      "patch": "@@ -90,6 +90,10 @@ private const val OPENING_SOON_CONDITIONAL_APPROVAL_BODY_KEY =\n     \"opening_soon.conditional_approval.modal.body\"\n private const val OPENING_SOON_CONDITIONAL_APPROVAL_CTA_KEY =\n     \"opening_soon.conditional_approval.modal.cta\"\n+private const val FAIRE_PAY_SAVINGS_RECAP_LIFETIME_CREDIT_LIMIT_KEY =\n+    \"faire_pay.savings_recap.modal.lifetime.credit_limit\"\n+private const val FAIRE_PAY_SAVINGS_RECAP_LIFETIME_SAVINGS_KEY =\n+    \"faire_pay.savings_recap.modal.lifetime.savings\"\n \n private val OPENING_SOON_CONDITIONAL_APPROVAL_NAMED_ARG_KEYS = setOf(\n     OPENING_SOON_CONDITIONAL_APPROVAL_TITLE_KEY,\n@@ -148,6 +152,12 @@ private val NAMED_DYNAMIC_PLACEHOLDER_ARGS_BY_TEXT_KEY = mapOf(\n         DynamicPlaceholderType.TIER_OFFER_BASE_MAX_AMOUNT to \"tierOfferBaseMaxAmount\",\n         DynamicPlaceholderType.TIER_OFFER_NEXT_GATED_ADDITIONAL_AMOUNT to \"tierOfferNextGatedAdditionalAmount\",\n     ),\n+    FAIRE_PAY_SAVINGS_RECAP_LIFETIME_CREDIT_LIMIT_KEY to mapOf(\n+        DynamicPlaceholderType.FAIRE_PAY_CURRENT_LIMIT_AMOUNT to \"creditLimit\",\n+    ),\n+    FAIRE_PAY_SAVINGS_RECAP_LIFETIME_SAVINGS_KEY to mapOf(\n+        DynamicPlaceholderType.FAIRE_PAY_SAVINGS_AMOUNT to \"savingsAmount\",\n+    ),\n )\n \n @Singleton\n@@ -611,7 +621,7 @@ internal class ConductorTextRenderer @Inject constructor(\n             DynamicPlaceholderType.FAIRE_PAY_CURRENT_LIMIT_AMOUNT ->\n                 hydratedUserData.fairePayCurrentLimit?.let { moneyFormatter.format(it, showCents = NEVER) } ?: \"\"\n             DynamicPlaceholderType.FAIRE_PAY_SAVINGS_AMOUNT ->\n-                hydratedUserData.fairePaySavings?.let { moneyFormatter.format(it, showCents = NEVER) } ?: \"\"\n+                hydratedUserData.fairePaySavings?.let { moneyFormatter.format(it, showCents = NONZERO) } ?: \"\"\n             DynamicPlaceholderType.FAIRE_PAY_AVAILABLE_CREDIT_AMOUNT ->\n                 hydratedUserData.fairePayAvailableCredit?.let { moneyFormatter.format(it, showCents = NEVER) } ?: \"\"\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "comms-planner/comms-planner-conductor/comms-planner-conductor-configs/src/main/kotlin/com/faire/comms_planner/conductor/campaigns/FairePaySavingsRecapModalConfig.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 38,
+      "deletions": 15,
+      "changes": 53,
+      "sha": "6ca2371b5dee8615c1e596265a9e9e83e1253380",
+      "patch": "@@ -19,7 +19,6 @@ import com.faire.proto.data.ConductorComponentType.INTERSTITIAL_AND_MARKETING_MO\n import com.faire.proto.data.ConductorComponentType.MOBILE_MARKETING_MODAL\n import com.faire.proto.data.ConductorImageElement\n import com.faire.proto.data.ConductorInterstitialAndMarketingModal\n-import com.faire.proto.data.ConductorInterstitialModal\n import com.faire.proto.data.ConductorMarketingModal\n import com.faire.proto.data.ConductorSurface.BOTTOM_SHEET_MODAL\n import com.faire.proto.data.ConductorSurface.SITE_WIDE_MODAL\n@@ -30,6 +29,7 @@ import com.faire.proto.data.ConductorTrigger.Type.FAIRE_PAY_SAVINGS_RECAP\n import com.faire.proto.data.DismissAction\n import com.faire.proto.data.DismissViewLayoutAction\n import com.faire.proto.data.DynamicPlaceholderType.FAIRE_PAY_AVAILABLE_CREDIT_AMOUNT\n+import com.faire.proto.data.DynamicPlaceholderType.FAIRE_PAY_CURRENT_LIMIT_AMOUNT\n import com.faire.proto.data.DynamicPlaceholderType.FAIRE_PAY_SAVINGS_AMOUNT\n import com.faire.proto.data.Image\n import com.faire.proto.data.MobileMarketingModalComponent\n@@ -114,6 +114,20 @@ private object FairePaySavingsRecapModalTemplates {\n         textStyle = TextStyle(type = TextStyleType.PARAGRAPH),\n     )\n \n+    private val LIFETIME_CREDIT_LIMIT = ConductorTextElement(\n+        textKey = stringKey(\"faire_pay.savings_recap.modal.lifetime.credit_limit\"),\n+        textStyle = TextStyle(type = TextStyleType.PARAGRAPH),\n+        textKeyArgs = listOf(\n+            ConductorTextElementMetadata(dynamicPlaceholderType = FAIRE_PAY_CURRENT_LIMIT_AMOUNT),\n+        ),\n+    )\n+\n+    private val LIFETIME_SAVINGS = ConductorTextElement(\n+        textKey = stringKey(\"faire_pay.savings_recap.modal.lifetime.savings\"),\n+        textStyle = TextStyle(type = TextStyleType.PARAGRAPH),\n+        textKeyArgs = TITLE_ARGS,\n+    )\n+\n     private val MOBILE_SUBTITLE = ConductorTextElement(\n         textKey = stringKey(\"faire_pay.savings_recap.modal.available_credit\"),\n         style = TextElementStyle(type = TextStyleType.PARAGRAPH, textJustification = START),\n@@ -140,11 +154,27 @@ private object FairePaySavingsRecapModalTemplates {\n         textKeyArgs = TITLE_ARGS,\n     )\n \n-    private fun marketingTitle(variant: FairePaySavingsRecapVariant) = ConductorTextElement(\n-        textKey = variant.titleKey,\n-        style = TextElementStyle(type = TextStyleType.DISPLAY_S_SERIF, textJustification = START),\n-        textKeyArgs = TITLE_ARGS,\n-    )\n+    private fun marketingTitle(variant: FairePaySavingsRecapVariant) = when (variant) {\n+        FairePaySavingsRecapVariant.LIFETIME_RECAP -> ConductorTextElement(\n+            textKey = stringKey(\"faire_pay.savings_recap.modal.lifetime.marketing_title\"),\n+            style = TextElementStyle(type = TextStyleType.DISPLAY_S_SERIF, textJustification = START),\n+        )\n+        FairePaySavingsRecapVariant.QUARTERLY_RECAP -> ConductorTextElement(\n+            textKey = variant.titleKey,\n+            style = TextElementStyle(type = TextStyleType.DISPLAY_S_SERIF, textJustification = START),\n+            textKeyArgs = TITLE_ARGS,\n+        )\n+    }\n+\n+    private fun marketingBodyText(variant: FairePaySavingsRecapVariant) = when (variant) {\n+        FairePaySavingsRecapVariant.LIFETIME_RECAP -> listOf(LIFETIME_SAVINGS)\n+        FairePaySavingsRecapVariant.QUARTERLY_RECAP -> listOf(AVAILABLE_CREDIT_STAT)\n+    }\n+\n+    private fun marketingBodyText2(variant: FairePaySavingsRecapVariant) = when (variant) {\n+        FairePaySavingsRecapVariant.LIFETIME_RECAP -> listOf(LIFETIME_CREDIT_LIMIT)\n+        FairePaySavingsRecapVariant.QUARTERLY_RECAP -> listOf(DESCRIPTION)\n+    }\n \n     fun webModal(variant: FairePaySavingsRecapVariant): SerializableConductorComponent {\n         val name = \"Faire Pay Savings Recap ${variant.displayName} Modal\"\n@@ -164,17 +194,10 @@ private object FairePaySavingsRecapModalTemplates {\n                 EligibilityConditionWithMetadata(condition = IN_APP_WEBVIEW),\n             ),\n             interstitialModalAndMarketingModalComponent = ConductorInterstitialAndMarketingModal(\n-                interstitialModal = ConductorInterstitialModal(\n-                    title = interstitialTitle(variant),\n-                    description = listOf(AVAILABLE_CREDIT_STAT),\n-                    buttonLabel = CTA,\n-                    onButtonClick = DISMISS_ACTIONS,\n-                    backgroundImage = ConductorImageElement(defaultImageUrl = IMAGE_URL),\n-                ),\n                 marketingModal = ConductorMarketingModal(\n                     title = marketingTitle(variant),\n-                    bodyText = listOf(AVAILABLE_CREDIT_STAT),\n-                    bodyText2 = listOf(DESCRIPTION),\n+                    bodyText = marketingBodyText(variant),\n+                    bodyText2 = marketingBodyText2(variant),\n                     image = ConductorImageElement(defaultImageUrl = IMAGE_URL),\n                     primaryButton = ConductorButtonElement(\n                         ctaTextElement = CTA,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "core/core-conductor/src/main/resources/core_conductor/strings_en.properties",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 6,
+      "deletions": 0,
+      "changes": 6,
+      "sha": "2c67e74310cc56ff428f3ecbf7cb3ef3ae47445f",
+      "patch": "@@ -14,6 +14,12 @@ faire_pay.savings_recap.modal.available_credit=You have {0} in Faire Pay credit\n faire_pay.savings_recap.modal.cta=Keep shopping\n # {\"description\": \"Body text on the Faire Pay savings recap modal, shown below the available-credit line\"}\n faire_pay.savings_recap.modal.description=Pay with Faire Pay at checkout to keep saving on every order.\n+# {\"description\": \"Credit-limit line on the first (lifetime) Faire Pay savings recap modal. {creditLimit} is the retailer's current Faire Pay credit limit.\"}\n+faire_pay.savings_recap.modal.lifetime.credit_limit=Your Faire Pay credit limit is {creditLimit}.\n+# {\"description\": \"Title on the web marketing-modal version of the first (lifetime) Faire Pay savings recap\"}\n+faire_pay.savings_recap.modal.lifetime.marketing_title=Keep saving 3% this holiday season\n+# {\"description\": \"Savings line on the first (lifetime) Faire Pay savings recap modal. {savingsAmount} is the total amount the retailer has saved with Faire Pay, including the intro credit.\"}\n+faire_pay.savings_recap.modal.lifetime.savings=You\\u2019ve already saved {savingsAmount} with Faire Pay.\n # {\"description\": \"Title on the first (lifetime) Faire Pay savings recap modal. {0} is the total amount the retailer has saved with Faire Pay, including the intro credit.\", \"placeholders\": [\"money\"]}\n faire_pay.savings_recap.modal.lifetime.title=You’ve saved {0} so far using Faire Pay!\n # {\"description\": \"Title on the quarterly Faire Pay savings recap modal. {0} is the amount the retailer saved with Faire Pay in the last three months.\", \"placeholders\": [\"money\"]}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

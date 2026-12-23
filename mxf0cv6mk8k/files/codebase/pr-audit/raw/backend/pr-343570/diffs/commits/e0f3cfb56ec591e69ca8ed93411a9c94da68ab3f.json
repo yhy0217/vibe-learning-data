@@ -1,0 +1,73 @@
+{
+  "oid": "e0f3cfb56ec591e69ca8ed93411a9c94da68ab3f",
+  "roles": [
+    "pr_commit",
+    "review_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/e0f3cfb56ec591e69ca8ed93411a9c94da68ab3f",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:53:37Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:53:37Z"
+    },
+    "message": "Merge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-price-consumer-sync' into hanyu.yao/fbf-345538-product-option-variation-consumer-sync\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-51888b5d-6315-577e-91ce-5773c9e8dc74",
+    "tree": {
+      "sha": "18a3301fa72ed5a0f4ab57a5348dec867900a10d",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/18a3301fa72ed5a0f4ab57a5348dec867900a10d"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/e0f3cfb56ec591e69ca8ed93411a9c94da68ab3f",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQB9UKiNfBfZwFhOW6jOf08HLMxdU6F0zIkto9z6YXh8wkcqkNjiuNvYGtaq4pe1jf8\n1hVe5j+Iqg8bePy8HpvgU=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 18a3301fa72ed5a0f4ab57a5348dec867900a10d\nparent 3518da8fa1e1effc33af05165a7857938923598a\nparent 575f07ef6cca0ccefe0823381b298c0eaa07c206\nauthor Cursor Agent <cursoragent@cursor.com> 1797886417 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797886417 +0000\n\nMerge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-price-consumer-sync' into hanyu.yao/fbf-345538-product-option-variation-consumer-sync\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-51888b5d-6315-577e-91ce-5773c9e8dc74\n",
+      "verified_at": "2026-12-21T20:57:52Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "3518da8fa1e1effc33af05165a7857938923598a",
+    "575f07ef6cca0ccefe0823381b298c0eaa07c206"
+  ],
+  "stats": {
+    "total": 33,
+    "additions": 16,
+    "deletions": 17
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 16,
+      "deletions": 1,
+      "changes": 17,
+      "sha": "edf898dc254530a9c55948bbbdfa82c7f929af0c",
+      "patch": "@@ -6,14 +6,17 @@ import com.faire.common.Token\n import com.faire.common.TokenType.BRAND\n import com.faire.common.TokenType.PRODUCT\n import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.common.toCurrencyUnit\n import com.faire.core.event.DbReplicatedEntity\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.protos.getCountry\n import com.faire.persistence.DbEntityCollectionPersistor\n import com.faire.persistence.DbExposedEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n+import com.faire.product.PricingGeoKey\n import com.faire.proto.data.Product\n import com.faire.proto.data.ProductOption\n import com.faire.yawn.YawnEntity\n@@ -216,7 +219,19 @@ internal class DbShippingProductOption internal constructor() :\n     private fun validateProductOptionPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {\n         return buildMap {\n             for (price in prices) {\n-                val geoKey = price.validWholesaleGeoKeyOrNull() ?: continue\n+                val geoConstraint = price.geoConstraint ?: continue\n+                val country = geoConstraint.getCountry()\n+                val countryGroup = if (country != null) null else geoConstraint.countryGroup\n+                if (country == null && countryGroup == null) {\n+                    continue\n+                }\n+\n+                val wholesalePrice = price.wholesalePrice\n+                if (wholesalePrice?.amountCents == null || wholesalePrice.currency?.toCurrencyUnit() == null) {\n+                    continue\n+                }\n+\n+                val geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup)\n                 putIfAbsent(geoKey, price)\n             }\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 16,
+      "changes": 16,
+      "sha": "4728ec25d4c3678a05f0053e045c2bf9af4d613b",
+      "patch": "@@ -14,7 +14,6 @@ import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n-import com.faire.product.PricingGeoKey\n import com.faire.proto.data.CountryGroup\n import com.faire.proto.data.ProductOption.Price\n import com.faire.shipping.persistence.DbShippingProductOptionPrice.ShippingProductOptionPriceId\n@@ -134,18 +133,3 @@ internal class DbShippingProductOptionPrice :\n         }\n     }\n }\n-\n-internal fun Price.validWholesaleGeoKeyOrNull(): String? {\n-    val geoConstraint = geoConstraint ?: return null\n-    val country = geoConstraint.getCountry()\n-    val countryGroup = if (country != null) null else geoConstraint.countryGroup\n-    if (country == null && countryGroup == null) {\n-        return null\n-    }\n-\n-    if (wholesalePrice?.amountCents == null || wholesalePrice?.currency?.toCurrencyUnit() == null) {\n-        return null\n-    }\n-\n-    return PricingGeoKey.of(country = country, countryGroup = countryGroup)\n-}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

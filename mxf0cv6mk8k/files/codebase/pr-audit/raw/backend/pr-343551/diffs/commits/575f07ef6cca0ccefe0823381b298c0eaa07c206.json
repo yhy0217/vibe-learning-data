@@ -1,0 +1,72 @@
+{
+  "oid": "575f07ef6cca0ccefe0823381b298c0eaa07c206",
+  "roles": [
+    "pr_commit",
+    "review_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/575f07ef6cca0ccefe0823381b298c0eaa07c206",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:49:43Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:49:43Z"
+    },
+    "message": "[FBF-345538] Inline price geo-key validation into validateProductOptionPrices\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-74739d34-d693-58c6-81d2-87b4ae2ed819",
+    "tree": {
+      "sha": "bbee8b471213c6bc31104389197c4bb9d1724302",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/bbee8b471213c6bc31104389197c4bb9d1724302"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/575f07ef6cca0ccefe0823381b298c0eaa07c206",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQOA4cJyCSHF7j/AV68c9QY97yySHFr213q8YqhgNri6/qZa0Uz6/1YcpQ8yJJ11Jn8\nyY9zDwKYKnkR0VflJ/wwg=\n-----END SSH SIGNATURE-----",
+      "payload": "tree bbee8b471213c6bc31104389197c4bb9d1724302\nparent f445d3c6029a1a6c5e75f9242e4ea091e05dd05a\nauthor Cursor Agent <cursoragent@cursor.com> 1797886183 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797886183 +0000\n\n[FBF-345538] Inline price geo-key validation into validateProductOptionPrices\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-74739d34-d693-58c6-81d2-87b4ae2ed819\n",
+      "verified_at": "2026-12-21T20:52:47Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "f445d3c6029a1a6c5e75f9242e4ea091e05dd05a"
+  ],
+  "stats": {
+    "total": 33,
+    "additions": 16,
+    "deletions": 17
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 16,
+      "deletions": 1,
+      "changes": 17,
+      "sha": "8b43e677552496087f173bfc630b437bcd3e5d99",
+      "patch": "@@ -5,14 +5,17 @@ import com.faire.common.Token\n import com.faire.common.TokenType.BRAND\n import com.faire.common.TokenType.PRODUCT\n import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.common.toCurrencyUnit\n import com.faire.core.event.DbReplicatedEntity\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.protos.getCountry\n import com.faire.persistence.DbEntityCollectionPersistor\n import com.faire.persistence.DbExposedEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n+import com.faire.product.PricingGeoKey\n import com.faire.proto.data.Product\n import com.faire.proto.data.ProductOption\n import com.faire.yawn.YawnEntity\n@@ -185,7 +188,19 @@ internal class DbShippingProductOption internal constructor() :\n     private fun validateProductOptionPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {\n         return buildMap {\n             for (price in prices) {\n-                val geoKey = price.validWholesaleGeoKeyOrNull() ?: continue\n+                val geoConstraint = price.geoConstraint ?: continue\n+                val country = geoConstraint.getCountry()\n+                val countryGroup = if (country != null) null else geoConstraint.countryGroup\n+                if (country == null && countryGroup == null) {\n+                    continue\n+                }\n+\n+                val wholesalePrice = price.wholesalePrice\n+                if (wholesalePrice?.amountCents == null || wholesalePrice.currency?.toCurrencyUnit() == null) {\n+                    continue\n+                }\n+\n+                val geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup)\n                 putIfAbsent(geoKey, price)\n             }\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 16,
+      "changes": 16,
+      "sha": "4728ec25d4c3678a05f0053e045c2bf9af4d613b",
+      "patch": "@@ -14,7 +14,6 @@ import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n-import com.faire.product.PricingGeoKey\n import com.faire.proto.data.CountryGroup\n import com.faire.proto.data.ProductOption.Price\n import com.faire.shipping.persistence.DbShippingProductOptionPrice.ShippingProductOptionPriceId\n@@ -134,18 +133,3 @@ internal class DbShippingProductOptionPrice :\n         }\n     }\n }\n-\n-internal fun Price.validWholesaleGeoKeyOrNull(): String? {\n-    val geoConstraint = geoConstraint ?: return null\n-    val country = geoConstraint.getCountry()\n-    val countryGroup = if (country != null) null else geoConstraint.countryGroup\n-    if (country == null && countryGroup == null) {\n-        return null\n-    }\n-\n-    if (wholesalePrice?.amountCents == null || wholesalePrice?.currency?.toCurrencyUnit() == null) {\n-        return null\n-    }\n-\n-    return PricingGeoKey.of(country = country, countryGroup = countryGroup)\n-}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

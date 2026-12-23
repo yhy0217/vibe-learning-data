@@ -1,0 +1,61 @@
+{
+  "oid": "0ac2f5152b5d8f4e775a27228cb9b196808b8833",
+  "roles": [
+    "pr_commit",
+    "force_push_after"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/0ac2f5152b5d8f4e775a27228cb9b196808b8833",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T03:54:22Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T03:54:22Z"
+    },
+    "message": "[FBF-345606] Use isBadRequest() and Token.generate() in TokenNamedPublishableEntityBackfillTest\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-cdae065b-8f75-5177-94b7-31a3af54af0e",
+    "tree": {
+      "sha": "51bd6c45cd52f940b11b6e7b49e9ee68b2a571f5",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/51bd6c45cd52f940b11b6e7b49e9ee68b2a571f5"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/0ac2f5152b5d8f4e775a27228cb9b196808b8833",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQC29loEeL5sRPOCtO2AgAMWdNhB32qENNo83d3zkh3dkFOTiza75U5lNyIOrzt9MaH\n9prbhi0xqCGR/I7fCQoAo=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 51bd6c45cd52f940b11b6e7b49e9ee68b2a571f5\nparent 8433cc03682a914a32a029f44d5785767c863281\nauthor Cursor Agent <cursoragent@cursor.com> 1796961262 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1796961262 +0000\n\n[FBF-345606] Use isBadRequest() and Token.generate() in TokenNamedPublishableEntityBackfillTest\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-cdae065b-8f75-5177-94b7-31a3af54af0e\n",
+      "verified_at": "2026-12-11T03:55:20Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "8433cc03682a914a32a029f44d5785767c863281"
+  ],
+  "stats": {
+    "total": 14,
+    "additions": 6,
+    "deletions": 8
+  },
+  "files": [
+    {
+      "filename": "core/core-events/src/componentTest/kotlin/com/faire/core/event/TokenNamedPublishableEntityBackfillTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 6,
+      "deletions": 8,
+      "changes": 14,
+      "sha": "10819361548ec510ac5aabb55734ab9a144f6733",
+      "patch": "@@ -4,12 +4,10 @@ import app.cash.backfila.embedded.Backfila\n import app.cash.backfila.embedded.createDryRun\n import app.cash.backfila.embedded.createWetRun\n import com.faire.address.Country\n-import com.faire.api.BadRequestException\n import com.faire.api.isBadRequest\n import com.faire.backfila.client.FakeFaireBackfilaModule\n import com.faire.common.Token\n import com.faire.common.TokenType.TEST_TYPE\n-import com.faire.common.toToken\n import com.faire.core.cache.UncachedWireAdapter\n import com.faire.core.cache.WireAdapter\n import com.faire.core.env.ConfigVars\n@@ -164,8 +162,8 @@ internal class TokenNamedPublishableEntityBackfillTest {\n     @Test\n     @RunJobs\n     fun `backfills non-exposed entity keyed by custom @Id token property`() {\n-        val canToken = \"ttt_opt1\".toToken<TEST_TYPE>()\n-        val usaToken = \"ttt_opt2\".toToken<TEST_TYPE>()\n+        val canToken = Token.generate<TEST_TYPE>()\n+        val usaToken = Token.generate<TEST_TYPE>()\n         createCustomIdTokenEntity(name = \"pref-can\", country = Country.CAN, token = canToken)\n         createCustomIdTokenEntity(name = \"pref-usa\", country = Country.USA, token = usaToken)\n \n@@ -211,7 +209,7 @@ internal class TokenNamedPublishableEntityBackfillTest {\n     fun `forwards excludedConsumerNames over RPC to target service`() {\n         configVars.overrideConfigValue(CoreConfigKey.AWS_REGION, \"test-region\")\n \n-        val token = \"ttt_123\".toToken<TEST_TYPE>()\n+        val token = Token.generate<TEST_TYPE>()\n         createExposedEntity(name = \"foo\", country = Country.CAN, token = token)\n \n         runBackfill(\n@@ -304,7 +302,7 @@ internal class TokenNamedPublishableEntityBackfillTest {\n                 targetServiceName = ALL_SERVICES_UNSAFE,\n             )\n         }\n-            .isInstanceOf(BadRequestException::class.java)\n+            .isBadRequest()\n             .hasMessageContaining(\"filterParamsJson must not be blank\")\n \n         assertThatThrownBy {\n@@ -314,7 +312,7 @@ internal class TokenNamedPublishableEntityBackfillTest {\n                 targetServiceName = ALL_SERVICES_UNSAFE,\n             )\n         }\n-            .isInstanceOf(BadRequestException::class.java)\n+            .isBadRequest()\n             .hasMessageContaining(\"Invalid filterParamsJson for PostEventsRequest\")\n \n         val tooManyConsumers = (1..51).joinToString(\",\") { \"\\\"Consumer$it\\\"\" }\n@@ -325,7 +323,7 @@ internal class TokenNamedPublishableEntityBackfillTest {\n                 targetServiceName = ALL_SERVICES_UNSAFE,\n             )\n         }\n-            .isInstanceOf(BadRequestException::class.java)\n+            .isBadRequest()\n             .hasMessageContaining(\"excludedConsumerNames: must be at most 50\")\n     }\n ",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

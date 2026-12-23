@@ -1,0 +1,61 @@
+{
+  "oid": "fd612999b4b1913257c4d723b495055251167cc8",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/fd612999b4b1913257c4d723b495055251167cc8",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:44:33Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T20:44:33Z"
+    },
+    "message": "Merge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-variation-consumer-sync' into hanyu.yao/fbf-345538-shipping-product-replica-consumers\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "5a34d42175a614728bba8057b84399f78a930562",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/5a34d42175a614728bba8057b84399f78a930562"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/fd612999b4b1913257c4d723b495055251167cc8",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQLFcVAI9QfC7mQ3F7/T/WeTbRdcXcSJTvbQjepe/09Im9jgepZUDbI7OFGUBP9mobM\nu4L/MtuNxyMK2O5tPW+go=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 5a34d42175a614728bba8057b84399f78a930562\nparent 0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c\nparent 3518da8fa1e1effc33af05165a7857938923598a\nauthor Cursor Agent <cursoragent@cursor.com> 1797885873 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797885873 +0000\n\nMerge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-variation-consumer-sync' into hanyu.yao/fbf-345538-shipping-product-replica-consumers\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-21T20:46:58Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c",
+    "3518da8fa1e1effc33af05165a7857938923598a"
+  ],
+  "stats": {
+    "total": 12,
+    "additions": 6,
+    "deletions": 6
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 6,
+      "deletions": 6,
+      "changes": 12,
+      "sha": "bdeec963bc391252b1df00f6599ea2010eb4cc63",
+      "patch": "@@ -130,7 +130,7 @@ internal class DbShippingProductOption internal constructor() :\n     override fun initialize(session: WriteSession, event: ProductOptionEvent) = Unit\n \n     override fun syncChildEntities(session: WriteSession, event: ProductOptionEvent) {\n-        val desiredByGeoKey = validDistinctPrices(event.prices)\n+        val desiredByGeoKey = validateProductOptionPrices(event.prices)\n         DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n             currentDbEntities = prices.toList(),\n             createsAndUpdates = desiredByGeoKey.entries.toList(),\n@@ -160,7 +160,7 @@ internal class DbShippingProductOption internal constructor() :\n \n         DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n             currentDbEntities = variations.toList(),\n-            createsAndUpdates = distinctIndexedVariations(event.productVariations),\n+            createsAndUpdates = validateProductOptionVariations(event.productVariations),\n             getUniqueIdentifierFromInput = { (_, variation) -> Pair(variation.name, variation.value) },\n             getUniqueIdentifierFromDbEntity = { Pair(it.name, it.value) },\n             createDbEntity = { (ordering, variation) ->\n@@ -199,8 +199,8 @@ internal class DbShippingProductOption internal constructor() :\n \n     internal fun hasRelevantChanges(event: ProductOptionEvent): Boolean {\n         return hasParentFieldChanges(event) ||\n-            hasPriceChanges(validDistinctPrices(event.prices)) ||\n-            hasVariationChanges(distinctIndexedVariations(event.productVariations))\n+            hasPriceChanges(validateProductOptionPrices(event.prices)) ||\n+            hasVariationChanges(validateProductOptionVariations(event.productVariations))\n     }\n \n     private fun hasPriceChanges(desiredByGeoKey: Map<String, ProductOption.Price>): Boolean {\n@@ -213,7 +213,7 @@ internal class DbShippingProductOption internal constructor() :\n         }\n     }\n \n-    private fun validDistinctPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {\n+    private fun validateProductOptionPrices(prices: List<ProductOption.Price>): Map<String, ProductOption.Price> {\n         return buildMap {\n             for (price in prices) {\n                 val geoKey = price.validWholesaleGeoKeyOrNull() ?: continue\n@@ -222,7 +222,7 @@ internal class DbShippingProductOption internal constructor() :\n         }\n     }\n \n-    private fun distinctIndexedVariations(\n+    private fun validateProductOptionVariations(\n         variations: List<ProductVariation>,\n     ): List<IndexedValue<ProductVariation>> {\n         return variations.distinctBy { Pair(it.name, it.value) }.withIndex().toList()",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

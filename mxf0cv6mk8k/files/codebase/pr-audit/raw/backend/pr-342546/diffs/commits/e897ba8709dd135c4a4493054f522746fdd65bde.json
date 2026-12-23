@@ -1,0 +1,118 @@
+{
+  "oid": "e897ba8709dd135c4a4493054f522746fdd65bde",
+  "roles": [
+    "review_commit",
+    "comment_original_commit",
+    "force_push_after",
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/e897ba8709dd135c4a4493054f522746fdd65bde",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T18:03:38Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T19:43:52Z"
+    },
+    "message": "[FBF-345538] Add fulfillment preferences CRDB replica entities\n\nCo-authored-by: hanyu.yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-72a8421c-075a-5d6e-8f4a-dada6d93d0b3\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>",
+    "tree": {
+      "sha": "c66fd5487a47eb4a9950b0dcebf5fde916f9b803",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/c66fd5487a47eb4a9950b0dcebf5fde916f9b803"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/e897ba8709dd135c4a4493054f522746fdd65bde",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQDy++OF6y2lZ1L1aaw6y1uG8JvS+F3h7kIbHe208SveC4kjzK5oWCJ34XLWrweFan6\nRMn6p35MWG6afI9+RrYAU=\n-----END SSH SIGNATURE-----",
+      "payload": "tree c66fd5487a47eb4a9950b0dcebf5fde916f9b803\nparent 8033af1e7b569c9dab7578f16693b9b06fe5bd50\nauthor Cursor Agent <cursoragent@cursor.com> 1797444218 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797536632 +0000\n\n[FBF-345538] Add fulfillment preferences CRDB replica entities\n\nCo-authored-by: hanyu.yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-72a8421c-075a-5d6e-8f4a-dada6d93d0b3\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n",
+      "verified_at": "2026-12-17T19:46:33Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "8033af1e7b569c9dab7578f16693b9b06fe5bd50"
+  ],
+  "stats": {
+    "total": 154,
+    "additions": 154,
+    "deletions": 0
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2,
+      "sha": "46f69de3e2b7ae72466ccb4472f548a2543957bc",
+      "patch": "@@ -12,6 +12,8 @@ _SHIP_WITH_FAIRE_RATE_SORTER_SRCS = [\n _SHIPPING_PERSISTENCE_APP_SRCS = [\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProduct.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOption.kt\",\n+    \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionFulfillmentBarcode.kt\",\n+    \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionFulfillmentPreferences.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionPrice.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionVariation.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentDocumentOwnerRouter.kt\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2,
+      "sha": "74121f20c834768c0319b4033a26c8453890f0a4",
+      "patch": "@@ -5,6 +5,8 @@ exports_files(\n     [\n         \"DbShippingProduct.kt\",\n         \"DbShippingProductOption.kt\",\n+        \"DbShippingProductOptionFulfillmentBarcode.kt\",\n+        \"DbShippingProductOptionFulfillmentPreferences.kt\",\n         \"DbShippingProductOptionPrice.kt\",\n         \"DbShippingProductOptionVariation.kt\",\n         \"ShipmentDocumentOwnerRouter.kt\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentBarcode.kt",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 68,
+      "deletions": 0,
+      "changes": 68,
+      "sha": "8b00873c0b03ac24e9e96284e714d3af7fe394ec",
+      "patch": "@@ -0,0 +1,68 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.CompositeId\n+import com.faire.persistence.DbCompositeKeyEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentBarcode.ShippingProductOptionFulfillmentBarcodeId\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Embeddable\n+import javax.persistence.EmbeddedId\n+import javax.persistence.Entity\n+import javax.persistence.Table\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_fulfillment_barcodes\")\n+@Table(name = \"product_option_fulfillment_barcodes\")\n+class DbShippingProductOptionFulfillmentBarcode internal constructor() :\n+    DbTimestampedEntity(),\n+    DbCompositeKeyEntity<ShippingProductOptionFulfillmentBarcodeId, DbShippingProductOptionFulfillmentBarcode> {\n+\n+    @Embeddable\n+    data class ShippingProductOptionFulfillmentBarcodeId(\n+        @Column(name = \"product_option_token\", nullable = false, updatable = false, length = 32)\n+        var productOptionToken: Token<PRODUCT_OPTION>,\n+\n+        @Column(name = \"fulfillment_barcode\", nullable = false, updatable = false, length = 128)\n+        var fulfillmentBarcode: String,\n+    ) : CompositeId<DbShippingProductOptionFulfillmentBarcode> {\n+        override val id: Id<DbShippingProductOptionFulfillmentBarcode>\n+            get() = Id.of(0)\n+    }\n+\n+    @EmbeddedId\n+    override lateinit var cid: ShippingProductOptionFulfillmentBarcodeId\n+        protected set\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @Column(nullable = false)\n+    var ordering: Int = 0\n+        protected set\n+\n+    val productOptionToken: Token<PRODUCT_OPTION>\n+        get() = cid.productOptionToken\n+\n+    val fulfillmentBarcode: String\n+        get() = cid.fulfillmentBarcode\n+}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 76,
+      "deletions": 0,
+      "changes": 76,
+      "sha": "0f07d83c3d7a2734c15e56d34da0cfe2c03736a3",
+      "patch": "@@ -0,0 +1,76 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.event.DbReplicatedEntity\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Entity\n+import javax.persistence.FetchType\n+import javax.persistence.JoinColumn\n+import javax.persistence.OneToMany\n+import javax.persistence.OrderBy\n+import javax.persistence.Table\n+import javax.persistence.Transient\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_fulfillment_preferences\")\n+@Table(name = \"product_option_fulfillment_preferences\")\n+class DbShippingProductOptionFulfillmentPreferences internal constructor() :\n+    DbTimestampedEntity(),\n+    DbReplicatedEntity<ProductOptionFulfillmentPreferencesEvent> {\n+\n+    @Transient\n+    override val id: Id<DbShippingProductOptionFulfillmentPreferences> = Id.of(0)\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column\n+    override var sourceVersion: Long = 0\n+\n+    @javax.persistence.Id\n+    @Column(name = \"product_option_token\", nullable = false, updatable = false, unique = true, length = 32)\n+    lateinit var productOptionToken: Token<PRODUCT_OPTION>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @OneToMany(fetch = FetchType.LAZY, targetEntity = DbShippingProductOptionFulfillmentBarcode::class)\n+    @JoinColumn(\n+        name = \"product_option_token\",\n+        referencedColumnName = \"product_option_token\",\n+        insertable = false,\n+        updatable = false,\n+        nullable = false,\n+    )\n+    @OrderBy(\"ordering ASC\")\n+    var barcodes: MutableList<DbShippingProductOptionFulfillmentBarcode> = mutableListOf()\n+        protected set\n+\n+    override fun sync(event: ProductOptionFulfillmentPreferencesEvent) {\n+        productOptionToken = event.productOptionToken\n+        brandToken = event.brandToken\n+        productToken = event.productToken\n+    }\n+\n+    override fun initialize(session: WriteSession, event: ProductOptionFulfillmentPreferencesEvent) = Unit\n+}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2,
+      "sha": "38c88a72dec3c05842db2c2bc1099f35bdc240e1",
+      "patch": "@@ -13,6 +13,8 @@ object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {\n     override val entities: Set<KClass<out DbEntity>> = setOf(\n         DbShippingProduct::class,\n         DbShippingProductOption::class,\n+        DbShippingProductOptionFulfillmentBarcode::class,\n+        DbShippingProductOptionFulfillmentPreferences::class,\n         DbShippingProductOptionPrice::class,\n         DbShippingProductOptionVariation::class,\n     )",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 0,
+      "changes": 4,
+      "sha": "ed968bdde8aef351eb760a531272a948fcba5d20",
+      "patch": "@@ -5,6 +5,8 @@ import com.faire.persistence.DbEntity\n import com.faire.persistence.PersistenceInternal\n import com.faire.shipping.persistence.DbShippingProduct\n import com.faire.shipping.persistence.DbShippingProductOption\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentBarcode\n+import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferences\n import com.faire.shipping.persistence.DbShippingProductOptionPrice\n import com.faire.shipping.persistence.DbShippingProductOptionVariation\n import com.faire.shipping.persistence.entities.DbShippingInventoryLocation\n@@ -16,6 +18,8 @@ internal object ShippingCatalogsEntitiesModule : AbstractCrdbDefaultCustomEntiti\n         DbShippingInventoryLocation::class,\n         DbShippingProduct::class,\n         DbShippingProductOption::class,\n+        DbShippingProductOptionFulfillmentBarcode::class,\n+        DbShippingProductOptionFulfillmentPreferences::class,\n         DbShippingProductOptionPrice::class,\n         DbShippingProductOptionVariation::class,\n     )",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

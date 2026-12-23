@@ -1,0 +1,73 @@
+{
+  "oid": "cbe076b6288b8332fea09dcf0767a521e14312ac",
+  "roles": [
+    "review_commit",
+    "force_push_after",
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/cbe076b6288b8332fea09dcf0767a521e14312ac",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T22:44:01Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T22:44:01Z"
+    },
+    "message": "[FBF-345538] Re-add DbShippingProduct.hasRelevantChanges and cover invalid/blank wholesale currency\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-aac9e6fb-05bc-5b71-9b6e-366f2d5f98a7",
+    "tree": {
+      "sha": "54775460675ec7b44030046894a53f1ea39fc124",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/54775460675ec7b44030046894a53f1ea39fc124"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/cbe076b6288b8332fea09dcf0767a521e14312ac",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQPsQ4DhewWNoPjkNXffTdaWIT9VLZQRHDNYt8ZVf9f3RNnO+tbDxs975CjgqMlLFlF\nc9V6xk3b76zozvZFLliwk=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 54775460675ec7b44030046894a53f1ea39fc124\nparent 6db74fa1558be0ce579f01e7cc173251e7e6391a\nauthor Cursor Agent <cursoragent@cursor.com> 1797461041 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797461041 +0000\n\n[FBF-345538] Re-add DbShippingProduct.hasRelevantChanges and cover invalid/blank wholesale currency\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-aac9e6fb-05bc-5b71-9b6e-366f2d5f98a7\n",
+      "verified_at": "2026-12-16T22:46:11Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "6db74fa1558be0ce579f01e7cc173251e7e6391a"
+  ],
+  "stats": {
+    "total": 40,
+    "additions": 33,
+    "deletions": 7
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 25,
+      "deletions": 7,
+      "changes": 32,
+      "sha": "face1a7111019f0371cbad2af5e930e9922a03a1",
+      "patch": "@@ -356,11 +356,12 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n     }\n \n     @Test\n-    fun `persists null currency when wholesalePrice currency is missing without falling back to retailPrice currency`() {\n+    fun `persists null currency for missing, blank, or invalid wholesalePrice currency without failing the batch`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n         val retailPresentOptionToken = Token.generate<PRODUCT_OPTION>()\n-        val nullCurrencyOptionToken = Token.generate<PRODUCT_OPTION>()\n+        val blankCurrencyOptionToken = Token.generate<PRODUCT_OPTION>()\n+        val invalidCurrencyOptionToken = Token.generate<PRODUCT_OPTION>()\n         val normalOptionToken = Token.generate<PRODUCT_OPTION>()\n         seedFulfillmentCredentials(brandToken)\n \n@@ -380,14 +381,27 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n                     ),\n                 ),\n                 buildProductOptionEvent(\n-                    optionToken = nullCurrencyOptionToken,\n+                    optionToken = blankCurrencyOptionToken,\n                     productToken = productToken,\n                     brandToken = brandToken,\n                     version = 1L,\n                     prices = listOf(\n                         ProductOption.Price(\n                             geoConstraint = GeoConstraint(country = ISO3166Alpha3.USA),\n-                            wholesalePrice = FaireMoney(amountCents = 1500L, currency = null),\n+                            wholesalePrice = FaireMoney(amountCents = 1500L, currency = \"   \"),\n+                            retailPrice = null,\n+                        ),\n+                    ),\n+                ),\n+                buildProductOptionEvent(\n+                    optionToken = invalidCurrencyOptionToken,\n+                    productToken = productToken,\n+                    brandToken = brandToken,\n+                    version = 1L,\n+                    prices = listOf(\n+                        ProductOption.Price(\n+                            geoConstraint = GeoConstraint(country = ISO3166Alpha3.USA),\n+                            wholesalePrice = FaireMoney(amountCents = 1800L, currency = \"INVALID\"),\n                             retailPrice = null,\n                         ),\n                     ),\n@@ -406,9 +420,13 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n             assertThat(retailPresentPrice.wholesalePriceCents).isEqualTo(1200L)\n             assertThat(retailPresentPrice.currency).isNull()\n \n-            val nullCurrencyPrice = findProductOptionOrNull(session, nullCurrencyOptionToken)!!.prices.single()\n-            assertThat(nullCurrencyPrice.wholesalePriceCents).isEqualTo(1500L)\n-            assertThat(nullCurrencyPrice.currency).isNull()\n+            val blankCurrencyPrice = findProductOptionOrNull(session, blankCurrencyOptionToken)!!.prices.single()\n+            assertThat(blankCurrencyPrice.wholesalePriceCents).isEqualTo(1500L)\n+            assertThat(blankCurrencyPrice.currency).isNull()\n+\n+            val invalidCurrencyPrice = findProductOptionOrNull(session, invalidCurrencyOptionToken)!!.prices.single()\n+            assertThat(invalidCurrencyPrice.wholesalePriceCents).isEqualTo(1800L)\n+            assertThat(invalidCurrencyPrice.currency).isNull()\n \n             assertThat(findProductOptionOrNull(session, normalOptionToken)).isNotNull()\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 8,
+      "deletions": 0,
+      "changes": 8,
+      "sha": "6a595e690099b6724c1757cd3e91457b92d86f81",
+      "patch": "@@ -89,4 +89,12 @@ class DbShippingProduct internal constructor() :\n     }\n \n     override fun initialize(session: WriteSession, event: ProductEvent) = Unit\n+\n+    internal fun hasRelevantChanges(event: ProductEvent): Boolean =\n+        name != event.name ||\n+            description != event.description ||\n+            unitMultiplier != event.unitMultiplier ||\n+            madeInCountry != event.madeInCountry ||\n+            lifecycleState != event.lifecycleState ||\n+            allowSalesWhenOutOfStock != event.allowSalesWhenOutOfStock\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "collectedAt": "2026-12-23T19:21:27.910Z",
+  "prNumber": 302675,
+  "graphqlTotalCount": 7,
+  "graphqlFetchedCount": 7,
+  "graphqlPagesFetched": 1,
+  "graphqlPaginationComplete": true,
+  "restFetchedCount": 7,
+  "countsMatch": true,
+  "comments": [
+    {
+      "id": "IC_kwDOCNBgts8AAAABWrOF_w",
+      "databaseId": 5816681983,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5816681983",
+      "body": "😎 Merged successfully - [details](https://app.trunk.io/faire/merge-queue/4b67ddfa-13b7-4338-9cc2-e831f9b3ff5d/302675).",
+      "createdAt": "2026-09-24T15:04:08Z",
+      "updatedAt": "2026-09-28T15:21:42Z",
+      "publishedAt": "2026-09-24T15:04:08Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "trunk-io",
+        "url": "https://github.com/apps/trunk-io"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAABWrOTGw",
+      "databaseId": 5816685339,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5816685339",
+      "body": "* **#302675** <a href=\"https://app.graphite.com/github/pr/Faire/backend/302675?utm_source=stack-comment-icon\" target=\"_blank\"><img src=\"https://static.graphite.dev/graphite-32x32-black.png\" alt=\"Graphite\" width=\"10px\" height=\"10px\"/></a> 👈 <a href=\"https://app.graphite.com/github/pr/Faire/backend/302675?utm_source=stack-comment-view-in-graphite\" target=\"_blank\">(View in Graphite)</a>\n* `main`\n\n\n<h2></h2>\n\nThis stack of pull requests is managed by <a href=\"https://graphite.dev?utm-source=stack-comment\"><b>Graphite</b></a>. Learn more about <a href=\"https://stacking.dev/?utm_source=stack-comment\">stacking</a>.\n<!-- Current dependencies on/for this PR: -->",
+      "createdAt": "2026-09-24T15:04:20Z",
+      "updatedAt": "2026-09-24T15:04:20Z",
+      "publishedAt": "2026-09-24T15:04:20Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "User",
+        "login": "hanyuy-faire",
+        "url": "https://github.com/hanyuy-faire"
+      },
+      "authorType": "human",
+      "restUserType": "User"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAABWrPLKw",
+      "databaseId": 5816699691,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5816699691",
+      "body": "## 🟡 PR Risk: MEDIUM — 3.6 / 10\n\n> [!WARNING]\n> This PR blocks retailers from manually unlinking a payoff instrument selected by a pending, non-terminal Faire Pay application while the account awaits full enrollment.\n>\n> The new guard silently fails to block when `dbFairePay` is `null` — `dbFairePay?.enrolmentState in FairePay.PRE_ENROLLED_STATES` evaluates to `false` on a null receiver, so a retailer with a pending application but no `DbFairePay` record can still unlink their payoff instrument. The integration test does not cover this path.\n\n<details>\n<summary>Expand to see risk score calculations</summary>\n\n| Category | Score | Weight | Weighted | Rationale |\n|---|---:|---:|---:|---|\n| **Code review findings** | 5.8 | 62% | 3.57 | • 3 recommended action items (see section below) |\n| **Lineage blast radius** | 0.0 | 23% | 0.00 | — |\n| **Schema & contract changes** | 0.0 | 15% | 0.00 | — |\n| **Asset criticality** | N/A | — | — | • No existing touched assets. Newly-added tables don't yet have an importance score from MC. |\n| **Monitoring gap** | N/A | — | — | • No directly-impacted assets to evaluate for MC monitor coverage.<br>• No effective upstream tables to evaluate for monitor coverage.<br>• No downstream tables to evaluate for monitor coverage. |\n| **Open alerts** | N/A | — | — | • No directly-impacted assets with alert history.<br>• No effective upstream assets resolved. |\n| **Total** | **3.6** | **100%** | **3.57** | |\n\n</details>\n\n---\n\n### 🟡 Code review findings\n\n- [ ] **1. Payoff instrument unblocked when `dbFairePay` record is absent**\n  The new guard in `getUnlinkBlockingReasonForRetailer` requires `dbFairePay?.enrolmentState in FairePay.PRE_ENROLLED_STATES`; when `dbFairePay` is `null`, the Elvis-safe call yields `null`, which is not in the set, so the entire condition is `false` and the block is silently skipped.<br>**▶ Recommendation:** Remove the `dbFairePay?.enrolmentState in FairePay.PRE_ENROLLED_STATES` clause, or replace it with an explicit null-safe check such as `(dbFairePay == null || dbFairePay.enrolmentState in FairePay.PRE_ENROLLED_STATES)` so the block fires regardless of whether the `DbFairePay` record exists yet.\n\n- [ ] **2. Test does not cover the `dbFairePay == null` case, leaving the guard gap undetected in CI**\n  The integration test always calls `fairePayTestUtils.preEnroll` before seeding the application, so `dbFairePay` is non-null in every test path; the scenario where `dbFairePay` is absent (the silent bypass) has no coverage.<br>**▶ Recommendation:** Add a test variant in `FairePayTest.kt` that seeds a `DbFairePayApplication` with a `payoffInstrumentToken` without calling `preEnroll` (leaving `dbFairePay` null), and assert that `unlinkInstrument` still throws `InstrumentServiceException.Type.USED_IN_FAIRE_PAY`.\n\n<details>\n<summary>View 1 more finding</summary>\n\n- [ ] **3. PR description is an unfilled template — intent and design rationale are undocumented**\n  The PR body retains the boilerplate `### Why` template with no author-supplied content, leaving reviewers with no documented rationale, Jira link, or design reference for the behavioral change.<br>**▶ Recommendation:** Fill in the `### Why` section with the motivation, Jira ticket reference, and any relevant design doc links before requesting review, so the intended scope (e.g. whether blocking on `APPROVED` `decisionStatus` is intentional) can be verified.\n</details>\n\n---\n_Was this review helpful? React with 👍 or 👎 to let us know._\n",
+      "createdAt": "2026-09-24T15:05:11Z",
+      "updatedAt": "2026-09-24T15:05:11Z",
+      "publishedAt": "2026-09-24T15:05:11Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "monte-carlo-data-observability",
+        "url": "https://github.com/apps/monte-carlo-data-observability"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAABWrWChQ",
+      "databaseId": 5816812165,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5816812165",
+      "body": "<!-- linear-linkback -->\n<details>\n<summary><a href=\"https://linear.app/faire/issue/PAY-305/be-block-deleting-payoff-instrument-when-pending-faire-pay-application\">PAY-305 [BE] Block Deleting Payoff Instrument When Pending Faire Pay Application Exists</a></summary>\n<p>\n\nJira: FD-320290 — [view in Jira](<https://fairewholesale.atlassian.net/browse/FD-320290>)\n\nWe currently only check if the retailer has a payoff instrument on their `DbFairePay` but while their application is pending that will still be null. So we need to be able to block the deletion of the instrument when a pending `DbFairePayApplication` exists for the retailer as well; might need different copy in this case.\n\nI view this as a non-launch blocker. @harshayeddanapudy to confirm.\n</p>\n</details>\n<!-- linear-review-link -->\n<p><a href=\"https://linear.app/faire/review/pay-305-block-unlinking-payoff-instruments-for-pending-faire-pay-5c3a016647c9\">Review in Linear</a></p>\n",
+      "createdAt": "2026-09-24T15:11:57Z",
+      "updatedAt": "2026-09-24T15:11:58Z",
+      "publishedAt": "2026-09-24T15:11:57Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "linear-code",
+        "url": "https://github.com/apps/linear-code"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAABW7HAXQ",
+      "databaseId": 5833343069,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5833343069",
+      "body": "Your PR is 978 commits behind `main` (threshold: 500).\n\nThe `rebase-needed` label was applied automatically because of the commit lag. Please rebase or merge `main` into your branch to bring it current, then remove the label.",
+      "createdAt": "2026-09-25T13:38:17Z",
+      "updatedAt": "2026-09-25T13:38:17Z",
+      "publishedAt": "2026-09-25T13:38:17Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-pr-bot-backend-app-2",
+        "url": "https://github.com/apps/faire-pr-bot-backend-app-2"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAABXfngkg",
+      "databaseId": 5871624338,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5871624338",
+      "body": "Dismissed 2 approval(s), kept 0 for commits in chain.\n\nNew commits pushed to PR require re-review per SOX compliance.\n\nCommits requiring re-review: 2a7b5610\n\n<details>\n<summary>Dismissal context (files, services, signatures)</summary>\n\n**Files changed (1 file(s), +4 / -4)**\n\n- `backend/backend-payments/src/main/kotlin/com/faire/instruments/RealInstrumentService.kt` (+4 / -4)\n\n**Impacted top-level directories (1)**\n\n- `backend`\n\n**Signature validation failures (1)**\n\n- `2a7b5610`: non_exempt_services_affected: ads-server, ai-tools, api-dumper, backend, brands, carts, catalogs, comms-planner, core, crm, developers, email-relayer, email-sender, events, experiments, external-api, flare-host, inalytics, inference, knowledge-graph, messenger, misk-core, orders, payments, protos, retailers, salesforce-sync, samurai-sandman, search, sessions, shipping, shop-integration, switchboard, translator, web-proxy | commit_not_signed\n\n</details>\n\n[View changes requiring re-review](https://github.com/Faire/backend/compare/17edb847cfd479677397b5420f3c16a9f78589f9...2a7b5610c036e0a60e36a08b2d7eb873b4ed9190)",
+      "createdAt": "2026-09-28T14:09:11Z",
+      "updatedAt": "2026-09-28T14:09:11Z",
+      "publishedAt": "2026-09-28T14:09:11Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-buildkite-pipelines",
+        "url": "https://github.com/apps/faire-buildkite-pipelines"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAABXfrgFA",
+      "databaseId": 5871689748,
+      "url": "https://github.com/Faire/backend/pull/302675#issuecomment-5871689748",
+      "body": "🤖 *Faire Review (AI)* — no new findings of my own as of `0189c38c6300`, but I'm not approving yet: there are existing review comments on this PR that still need to be addressed:\n\n- [general comment](https://github.com/Faire/backend/pull/302675#issuecomment-5816699691) — The guard still requires a non-null DbFairePay row so a pending application can bypass blocking when no Faire Pay record exists, and tests still only cover the preEnroll path.\n\nI'll approve on a later run once they're resolved and the diff is clean.\n\n\n[//]: # (faire-review-bot)\n[//]: # (faire-review-blocked-external)\n[//]: # (faire-review-reviewed-sha: 0189c38c630098ad3c89b74e7318aade7e637ba2)\n\n[//]: # (faire-review-sig:v1:08326f146018b1010aa7044ca2a35814ed58bdb9c5e6820cb5b11597ba506179)\n",
+      "createdAt": "2026-09-28T14:12:18Z",
+      "updatedAt": "2026-09-28T14:46:54Z",
+      "publishedAt": "2026-09-28T14:12:18Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-review",
+        "url": "https://github.com/apps/faire-review"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "oid": "5222ea3d31679dd6c95dbcdd508e92472f6cb460",
+  "roles": [
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/5222ea3d31679dd6c95dbcdd508e92472f6cb460",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-09-25T13:34:46Z"
+    },
+    "committer": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-09-25T13:37:44Z"
+    },
+    "message": "Block unlinking payoff instruments for pending Faire Pay applications\n\nAdd a dedicated unlink reason for submitted applications awaiting full enrollment: `USED_IN_FAIRE_PAY_APPLICATION`.\n\nAllow unlinking after Faire Pay closure and application selection replacement.\n\nAdd coverage for the new blocking and unblocking cases.\n\nCo-authored-by: Cursor <cursoragent@cursor.com>",
+    "tree": {
+      "sha": "9b4dfaeab13d535365271b378fdfc294acf8eb07",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/9b4dfaeab13d535365271b378fdfc294acf8eb07"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/5222ea3d31679dd6c95dbcdd508e92472f6cb460",
+    "comment_count": 0,
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "8d26b833a704514a466d89a708e078ff583455b0"
+  ],
+  "stats": {
+    "total": 97,
+    "additions": 82,
+    "deletions": 15
+  },
+  "files": [
+    {
+      "filename": "backend/backend-payments/.agents/skills/faire-pay/SKILL.md",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 3,
+      "changes": 6,
+      "sha": "dcd2f5d5f45010bf1d5a5073bc23510d097ee97a",
+      "patch": "@@ -150,9 +150,9 @@ The rules most easily broken:\n   `PENDING_DECISION` — _not_ `APPROVED`. The retailer must still accept the required ToS\n   documents and hit `FINALIZE_APPLICATION` before `DecisionStatus` becomes `APPROVED`. Reading\n   `MANUALLY_APPROVED` as \"done\" is wrong.\n-- Once a submitted, non-terminal application selects a pay-off instrument, it MUST NOT be\n-  manually unlinked while the account awaits full enrollment; changing the application\n-  selection remains allowed.\n+- Once a submitted, non-terminal application selects a pay-off instrument, that pay-off\n+  instrument should be blocked from being manually unlinked by the retailer while the account\n+  awaits full enrollment; changing the application selection remains allowed.\n - Non-Lead-Bank retailers are **auto-approved synchronously** unless the manual-review setting\n   is on. Only Lead Bank rejections send an Adverse Action Notice.\n - Every address token submitted MUST belong to the requesting retailer, and every instrument",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/backend-payments-api/src/main/kotlin/com/faire/instruments/InstrumentServiceException.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "81662ade0f8c8d0711dd7adf44a05ac7b25c759d",
+      "patch": "@@ -44,6 +44,7 @@ class InstrumentServiceException(\n         INSTRUMENT_ACH_DISABLED(\"PlaidServiceException.INSTRUMENT_ACH_DISABLED\"),\n         BRAND_CANNOT_MANUALLY_UNLINK_PAYOUT_INSTRUMENT,\n         USED_IN_FAIRE_PAY,\n+        USED_IN_FAIRE_PAY_APPLICATION,\n         UNSUPPORTED_COUNTRY,\n         CONFLICTING_INSTRUMENT,\n         GENERIC_UNLINK_FAILURE,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/src/integrationTest/kotlin/com/faire/instruments/FairePayTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 61,
+      "deletions": 5,
+      "changes": 66,
+      "sha": "41670303dcd6033a98df4e8506fa3fe3229b2819",
+      "patch": "@@ -29,6 +29,7 @@ import com.faire.payments.FairePaySetting\n import com.faire.payments.FakeFairePayServiceClient\n import com.faire.payments.FakePaymentServiceClient\n import com.faire.payments.faire_pay.FairePayApplicationDbSeeder\n+import com.faire.payments.faire_pay.FairePayApplicationQueries\n import com.faire.payments.faire_pay.FairePayEvent\n import com.faire.payments.faire_pay.FairePayTestUtils\n import com.faire.payments.faire_pay.getFairePayInfoV2\n@@ -37,6 +38,7 @@ import com.faire.payments.payInvoice\n import com.faire.persistence.Transactor\n import com.faire.proto.data.FairePay\n import com.faire.proto.data.FairePay.EnrolmentState\n+import com.faire.proto.data.FairePayApplication\n import com.faire.proto.data.FairePayVerificationState\n import com.faire.proto.data.InstrumentLimitContext\n import com.faire.proto.data.InstrumentTypeEnum.InstrumentType\n@@ -267,10 +269,10 @@ internal class FairePayTest {\n     @Test\n     @RunJobs\n     fun `block unlinking instrument used by pending Faire Pay application`() {\n+        val unrelatedInstrument = retailerUser.defaultLinkedCard\n         val payoffInstrument = retailerUser.linkAchViaPlaid(setAsDefault = false)\n-        val unrelatedInstrument = retailerUser.linkCard()\n         val fairePayEvent = fairePayTestUtils.preEnroll(retailerUser)\n-        fairePayApplicationDbSeeder.seed(\n+        val applicationToken = fairePayApplicationDbSeeder.seed(\n             retailerToken = retailerUser.retailerToken.toToken(),\n             fairePayToken = fairePayEvent.token,\n             workflowStatus = FairePayVerificationState.WorkflowStatus.IN_PROGRESS,\n@@ -279,14 +281,68 @@ internal class FairePayTest {\n \n         with(retailerUser.listRetailerInstruments()) {\n             assertThat(options.single { it.instrument!!.token == payoffInstrument.token }.unlinkBlockedReason)\n-                .isEqualTo(UnlinkBlockingReason.USED_IN_FAIRE_PAY)\n+                .isEqualTo(UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION)\n+            assertThat(options.single { it.instrument!!.token == payoffInstrument.token }.unlinkBlockedReasonMessage)\n+                .isEqualTo(\n+                    \"This payment method is linked to your Faire Pay application and cannot be removed until your account setup is complete.\",\n+                )\n             assertThat(options.single { it.instrument!!.token == unrelatedInstrument.token }.unlinkBlockedReason)\n-                .isNotEqualTo(UnlinkBlockingReason.USED_IN_FAIRE_PAY)\n+                .isNotEqualTo(UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION)\n         }\n \n         assertThatThrownBy {\n             retailerUser.unlinkInstrument(payoffInstrument.token!!.toToken())\n-        }.isServiceException(InstrumentServiceException.Type.USED_IN_FAIRE_PAY)\n+        }.isServiceException(InstrumentServiceException.Type.USED_IN_FAIRE_PAY_APPLICATION)\n+\n+        transactor.callPrimary { session ->\n+            val application = FairePayApplicationQueries.findByToken(session, applicationToken)\n+            application.recordAccountSetupDetails(\n+                FairePayApplication.AccountSetupDetails(\n+                    payoffInstrumentToken = unrelatedInstrument.token,\n+                ),\n+            )\n+            session.update(application)\n+        }\n+\n+        retailerUser.unlinkInstrument(payoffInstrument.token!!.toToken())\n+        assertThat(retailerUser.listRetailerInstruments().options.map { it.instrument!!.token })\n+            .doesNotContain(payoffInstrument.token)\n+    }\n+\n+    @Test\n+    @RunJobs\n+    fun `allow unlinking approved application instrument after Faire Pay closes`() {\n+        val payoffInstrument = retailerUser.linkAchViaPlaid(setAsDefault = false)\n+        val fairePayEvent = fairePayTestUtils.preEnroll(retailerUser)\n+        fairePayApplicationDbSeeder.seed(\n+            retailerToken = retailerUser.retailerToken.toToken(),\n+            fairePayToken = fairePayEvent.token,\n+            workflowStatus = FairePayVerificationState.WorkflowStatus.IN_PROGRESS,\n+            decisionStatus = FairePayVerificationState.DecisionStatus.APPROVED,\n+            payoffInstrumentToken = payoffInstrument.token!!.toToken(),\n+        )\n+\n+        assertThat(\n+            retailerUser.listRetailerInstruments().options\n+                .single { it.instrument!!.token == payoffInstrument.token }\n+                .unlinkBlockedReason,\n+        ).isEqualTo(UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION)\n+\n+        fairePayTestUtils.simulateUpdateEvent(\n+            fairePayServiceClient\n+                .getFairePayEvent(retailerUser.getRetailerToken())!!\n+                .copy(state = FairePay.State.CLOSED),\n+        )\n+\n+        assertThat(\n+            retailerUser.listRetailerInstruments().options\n+                .single { it.instrument!!.token == payoffInstrument.token }\n+                .unlinkBlockedReason,\n+        ).isNotEqualTo(UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION)\n+\n+        retailerUser.unlinkInstrument(payoffInstrument.token!!.toToken())\n+        assertThat(retailerUser.listRetailerInstruments().options.map { it.instrument!!.token })\n+            .doesNotContain(payoffInstrument.token)\n     }\n \n     @Test",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/src/main/kotlin/com/faire/instruments/RealInstrumentService.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 9,
+      "deletions": 6,
+      "changes": 15,
+      "sha": "0c7ed38165adeaa23219d229f8fb922998285a54",
+      "patch": "@@ -197,7 +197,7 @@ internal class RealInstrumentService @Inject constructor(\n                 || retailerTeamInstrumentsService.isOwnerSharingInstruments(session, dbRetailer)\n \n             val dbFairePay = FairePayQueries.findForRetailer(session, retailerToken)\n-            val dbFairePayApplication = FairePayApplicationQueries.findForRetailer(session, retailerToken)\n+            val dbFairePayApplication = dbFairePay?.let { FairePayApplicationQueries.findForRetailer(session, retailerToken) }\n             val fairePayBlockedByLimit = dbFairePay != null\n                 && fairePayLimitValidator.validateCharge(\n                     session,\n@@ -612,9 +612,7 @@ internal class RealInstrumentService @Inject constructor(\n                     )\n                 } else {\n                     val dbFairePay = dbInstrumentLink.retailerToken?.let { FairePayQueries.findForRetailer(session, it) }\n-                    val dbFairePayApplication = dbInstrumentLink.retailerToken?.let {\n-                        FairePayApplicationQueries.findForRetailer(session, it)\n-                    }\n+                    val dbFairePayApplication = dbFairePay?.let { FairePayApplicationQueries.findForRetailer(session, it.retailerToken) }\n                     getUnlinkBlockingReasonForRetailer(\n                         session = session,\n                         dbCurrentUser = dbUser,\n@@ -966,9 +964,9 @@ internal class RealInstrumentService @Inject constructor(\n             dbFairePayApplication?.payoffInstrumentToken == dbInstrumentLink.token &&\n             dbFairePayApplication?.submittedAt != null &&\n             dbFairePayApplication?.decisionStatus in ACTIVE_FAIRE_PAY_APPLICATION_DECISION_STATUSES &&\n-            dbFairePay?.enrolmentState in FairePay.PRE_ENROLLED_STATES\n+            dbFairePay?.enrolmentState in FairePay.PRE_ENROLLED_STATES && dbFairePay?.state != FairePay.State.CLOSED\n         ) {\n-            return UnlinkBlockingReason.USED_IN_FAIRE_PAY\n+            return UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION\n         }\n \n         if (dbFairePay?.state != FairePay.State.CLOSED && dbFairePay?.payoffInstrumentToken == dbInstrumentLink.token) {\n@@ -1252,6 +1250,8 @@ internal class RealInstrumentService @Inject constructor(\n                 stringTranslator.get(\"instrument.unblock_reason.default_instrument\")\n             UnlinkBlockingReason.USED_IN_FAIRE_PAY ->\n                 stringTranslator.get(\"instrument.unblock_reason.used_in_faire_pay\")\n+            UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION ->\n+                stringTranslator.get(\"instrument.unblock_reason.used_in_faire_pay_application\")\n             UnlinkBlockingReason.IS_FAIRE_PAY_TRIAL_FALLBACK_INSTRUMENT ->\n                 stringTranslator.get(\"instrument.unblock_reason.is_faire_pay_trial_fallback_instrument\")\n             UnlinkBlockingReason.NON_ZERO_FAIRE_PAY_BALANCE ->\n@@ -1303,6 +1303,9 @@ private fun UnlinkBlockingReason.toServiceExceptionType(): InstrumentServiceExce\n         UnlinkBlockingReason.USED_IN_FAIRE_PAY ->\n             InstrumentServiceException.Type.USED_IN_FAIRE_PAY\n \n+        UnlinkBlockingReason.USED_IN_FAIRE_PAY_APPLICATION ->\n+            InstrumentServiceException.Type.USED_IN_FAIRE_PAY_APPLICATION\n+\n         UnlinkBlockingReason.NON_ZERO_FAIRE_PAY_BALANCE ->\n             InstrumentServiceException.Type.NON_ZERO_FAIRE_PAY_BALANCE\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/src/main/resources/backend_payments/strings_en.properties",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2,
+      "sha": "c70eef1e714352559e0b94f962f7f566af4c84c6",
+      "patch": "@@ -618,6 +618,8 @@ instrument.unblock_reason.no_plaid_ach_fallback=You need at least one card on fi\n instrument.unblock_reason.not_owner=Only the account owner can remove payment methods. Please reach out to them to make this change.\n # {\"description\": \"message explaining why they can't unlink instrument.\"}\n instrument.unblock_reason.used_in_faire_pay=This payment method is linked to Faire Pay and cannot be removed until your balance is settled.\n+# {\"description\": \"message explaining that a payment method selected by an active Faire Pay application cannot be unlinked while account setup is incomplete.\"}\n+instrument.unblock_reason.used_in_faire_pay_application=This payment method is linked to your Faire Pay application and cannot be removed until your account setup is complete.\n # {\"description\": \"A prefix added before a card instrument such as a debt card or credit card.\"}\n instrument_details.card=Card\n # {\"description\": \"Explains that this payment instrument can not be used because the instrument (SEPA) limit is exceeded {0} - amount, {1} name of the instrument (can be 'SEPA', 'BACS', 'IDEAL', 'SEPA/IDEAL')\", \"placeholders\": [\"money\", \"fully translated sentence\"]}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-payments/src/testFixtures/kotlin/com/faire/payments/faire_pay/FairePayApplicationDbSeeder.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 1,
+      "changes": 4,
+      "sha": "c06f56b9ea7e68988b5dd89e973ffea043901d17",
+      "patch": "@@ -23,6 +23,8 @@ class FairePayApplicationDbSeeder @Inject internal constructor(\n         fairePayToken: Token<FAIRE_PAY>,\n         workflowStatus: FairePayVerificationState.WorkflowStatus =\n             FairePayVerificationState.WorkflowStatus.NOT_READY_FOR_SUBMISSION,\n+        decisionStatus: FairePayVerificationState.DecisionStatus =\n+            FairePayVerificationState.DecisionStatus.PENDING_DECISION,\n         payoffInstrumentToken: Token<INSTRUMENT_LINK>? = null,\n         state: FairePayApplication.ApplicationStatus = FairePayApplication.ApplicationStatus.DRAFT_KYB,\n         paymentPreference: FairePay.PaymentPreference = FairePay.PaymentPreference.STATEMENT_BALANCE,\n@@ -37,7 +39,7 @@ class FairePayApplicationDbSeeder @Inject internal constructor(\n         application.syncVerificationState(\n             verificationState = FairePayVerificationState(\n                 workflowStatus = workflowStatus,\n-                decisionStatus = FairePayVerificationState.DecisionStatus.PENDING_DECISION,\n+                decisionStatus = decisionStatus,\n             ),\n             at = clock.currentDateTime(),\n         )",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "protos/protos-indigofair/src/main/proto/indigofair/data_core.proto",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 0,
+      "changes": 3,
+      "sha": "f8777c922c1fcdaf89cc51167acf207b8026b555",
+      "patch": "@@ -88,6 +88,7 @@ message ListRetailerInstrumentsResponse {\n       BRAND_CANNOT_MANUALLY_UNLINK_PAYOUT_INSTRUMENT = 3;\n       CANNOT_UNLINK_DEFAULT_INSTRUMENT = 4;\n       NO_DEFAULT_CANDIDATE = 5;\n+      // The instrument is the payoff instrument on an existing, non-closed Faire Pay account.\n       USED_IN_FAIRE_PAY = 6;\n       NON_ZERO_FAIRE_PAY_BALANCE = 7 [deprecated = true]; // use XXX_FAIRE_PAY_BALANCE instead\n       NO_FAIRE_PAY_FALLBACK = 8;\n@@ -96,6 +97,8 @@ message ListRetailerInstrumentsResponse {\n       POSITIVE_FAIRE_PAY_BALANCE = 11;\n       NEGATIVE_FAIRE_PAY_BALANCE = 12;\n       IS_FAIRE_PAY_TRIAL_FALLBACK_INSTRUMENT = 13;\n+      // The instrument is selected by a submitted, active Faire Pay application awaiting full enrollment.\n+      USED_IN_FAIRE_PAY_APPLICATION = 14;\n     }\n \n     // Reasons the instrument is invalid (not available for usage) in the context.",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

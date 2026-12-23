@@ -1,0 +1,580 @@
+{
+  "collectedAt": "2026-12-23T19:26:53.561Z",
+  "prNumber": 338540,
+  "threadsTotalCount": 5,
+  "threadsFetchedCount": 5,
+  "threadsPagesFetched": 1,
+  "nestedCommentExtraPagesFetched": 0,
+  "threadsPaginationComplete": true,
+  "resolvedThreadsCount": 3,
+  "unresolvedThreadsCount": 2,
+  "outdatedThreadsCount": 4,
+  "graphqlInlineCommentsCount": 10,
+  "restInlineCommentsCount": 10,
+  "inlineCommentCountsMatch": true,
+  "threads": [
+    {
+      "id": "PRRT_kwDOCNBgts7DD21_",
+      "isResolved": true,
+      "isOutdated": true,
+      "isCollapsed": true,
+      "path": "shipping/src/componentTest/kotlin/com/faire/shipping/persistence/DbShippingProductReplicaPersistenceTest.kt",
+      "line": null,
+      "originalLine": 59,
+      "startLine": null,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": {
+        "__typename": "User",
+        "login": "faire-review[bot]",
+        "url": "https://github.com/faire-review%5Bbot%5D"
+      },
+      "comments": {
+        "totalCount": 1,
+        "fetchedCount": 1,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABI6YSLA",
+            "databaseId": 4893053484,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4893053484",
+            "body": "<a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#priority-and-type\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/P3-Test%20coverage-1b4b91?style=flat&amp;labelColor=6e7681\"><img alt=\"P3: Test coverage\" src=\"https://img.shields.io/badge/P3-Test%20coverage-ddf4ff?style=flat&amp;labelColor=57606a\"></picture></a> <a href=\"https://github.com/Faire/backend/blob/HEAD/.agents/skills/create-component-test/SKILL.md\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/create--component--test-83%25%20acted%20on-2e9935?style=flat&amp;labelColor=6e7681\"><img alt=\"create-component-test: 83% acted on (63 of 76 over the last 28 days)\" src=\"https://img.shields.io/badge/create--component--test-83%25%20acted%20on-1d9d2c?style=flat&amp;labelColor=57606a\"></picture></a>\n\n**Problem:** **The test module is an anonymous `KAbstractModule` and the target lacks `misk_reuse_injector`, so every test method rebuilds the injector and CRDB schema.**\n\n<details>\n<summary><b>Description</b></summary>\n\nThe sibling `PalletShippingBrandEligibilityQueriesTest` uses a `ReusableTestModule` (`TestPalletShippingBrandEligibilityModule.kt`) and its BUILD target sets `misk_reuse_injector = True`. Here the module is a non-reusable anonymous object, and the `shipping_persistence_component_test` target in `BUILD.bazel` does not set `misk_reuse_injector`. Each of the four tests therefore boots Misk and replays the CRDB migrations from scratch, which adds avoidable CI time.\n\n</details>\n\n**Suggested action:** Move the module body into a `ReusableTestModule` (for example `TestShippingProductReplicaModule`, modeled on `TestPalletShippingBrandEligibilityModule`), use it as `@MiskTestModule val module = TestShippingProductReplicaModule()`, and add `misk_reuse_injector = True` to `shipping_persistence_component_test` in `shipping/src/componentTest/kotlin/com/faire/shipping/persistence/BUILD.bazel`.\n\n<sub>[Feedback? #ai-code-review](https://faire.enterprise.slack.com/archives/C08RBQEQQ5U)</sub>\n\n[//]: # (faire-review-finding-id: f0e8aa40-8565-4486-a4e7-c7c6ac93f848)\n[//]: # (faire-review-skill-id: create-component-test)\n[//]: # (faire-review-product-area: AI_TOOLS)\n[//]: # (faire-review-bot)\n\n[//]: # (faire-review-sig:v1:deb439bc9857e7fb5933194d024f4753146b1a57f33e5a87836792425acb0cb9)\n",
+            "createdAt": "2026-12-11T19:50:22Z",
+            "updatedAt": "2026-12-14T17:37:36Z",
+            "publishedAt": "2026-12-11T19:50:22Z",
+            "isMinimized": true,
+            "minimizedReason": "outdated",
+            "outdated": true,
+            "path": "shipping/src/componentTest/kotlin/com/faire/shipping/persistence/DbShippingProductReplicaPersistenceTest.kt",
+            "position": 1,
+            "originalPosition": 59,
+            "line": null,
+            "originalLine": 59,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,678 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.address.Country\n+import com.faire.catalogs.products.ProductEvent\n+import com.faire.catalogs.products.ProductOptionEvent\n+import com.faire.catalogs.products.ProductOptionEvent.ProductVariation\n+import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.IMAGE\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.inject.typeLiteral\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.misk.inject.KAbstractModule\n+import com.faire.misk.common.BaseFaireMiskTestModule\n+import com.faire.persistence.CrdbDefaultCustom\n+import com.faire.persistence.CrdbReadWrite\n+import com.faire.persistence.DbDisplayableEntity\n+import com.faire.persistence.DbImageEntity\n+import com.faire.persistence.DisplayableEntityFinder\n+import com.faire.persistence.ReadSession\n+import com.faire.persistence.TestCockroachDbModule\n+import com.faire.persistence.TestCrdbDefaultCustomModuleAddOn\n+import com.faire.persistence.Transactor\n+import com.faire.persistence.createYawnCriteria\n+import com.faire.product.GlobalTradeItemNumber\n+import com.faire.proto.data.CountryGroup\n+import com.faire.proto.data.FaireMoney\n+import com.faire.proto.data.Image\n+import com.faire.proto.data.Product\n+import com.faire.proto.data.ProductOption\n+import com.faire.proto.data.ProductVariationType\n+import com.faire.proto.geo.GeoConstraint\n+import com.faire.proto.iso3166.ISO3166Alpha3\n+import com.faire.proto.products.fulfillment.FulfillmentPreferences.FulfilledByFaireOutOfStockBehavior\n+import com.faire.shipments.ShippingAppName.SHIPPING_APP_NAME\n+import com.faire.shipments.ShippingAppName.SHIPPING_CRDB_MIGRATION_PATH\n+import com.faire.shipments.ShippingCrdbSchemaSuppressionsModule\n+import com.faire.shipping.ShippingAppConfig\n+import com.faire.shipping.persistence.crdb.ShippingCatalogsEntitiesModule\n+import com.google.inject.multibindings.Multibinder\n+import jakarta.inject.Inject\n+import misk.config.ConfigModule\n+import misk.config.MiskConfig\n+import misk.testing.MiskTest\n+import misk.testing.MiskTestModule\n+import org.assertj.core.api.Assertions.assertThat\n+import org.joda.money.CurrencyUnit\n+import org.joda.time.DateTime\n+import org.junit.jupiter.api.Test\n+import wisp.deployment.TESTING\n+\n+@MiskTest(startService = true)\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class DbShippingProductReplicaPersistenceTest {\n+    @MiskTestModule\n+    val module = object : KAbstractModule() {",
+            "author": {
+              "__typename": "Bot",
+              "login": "faire-review",
+              "url": "https://github.com/apps/faire-review"
+            },
+            "commit": {
+              "oid": "7a714a31a42f0d288db67ae6687955bbfb2e1c64"
+            },
+            "originalCommit": {
+              "oid": "7a714a31a42f0d288db67ae6687955bbfb2e1c64"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABd9TVPw",
+              "databaseId": 6305404223,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "PRRT_kwDOCNBgts7DD22M",
+      "isResolved": true,
+      "isOutdated": true,
+      "isCollapsed": true,
+      "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "line": null,
+      "originalLine": 142,
+      "startLine": null,
+      "originalStartLine": 141,
+      "diffSide": "RIGHT",
+      "startDiffSide": "RIGHT",
+      "resolvedBy": {
+        "__typename": "User",
+        "login": "faire-review[bot]",
+        "url": "https://github.com/faire-review%5Bbot%5D"
+      },
+      "comments": {
+        "totalCount": 1,
+        "fetchedCount": 1,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABI6YSQA",
+            "databaseId": 4893053504,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4893053504",
+            "body": "<a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#priority-and-type\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/P3-Edge%20case-1b4b91?style=flat&amp;labelColor=6e7681\"><img alt=\"P3: Edge case\" src=\"https://img.shields.io/badge/P3-Edge%20case-ddf4ff?style=flat&amp;labelColor=57606a\"></picture></a> <a href=\"https://github.com/Faire/shared-eng/blob/main/skills/review-logic-correctness/SKILL.md\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/review--logic--correctness-77%25%20acted%20on-36952e?style=flat&amp;labelColor=6e7681\"><img alt=\"review-logic-correctness: 77% acted on (2805 of 3651 over the last 28 days)\" src=\"https://img.shields.io/badge/review--logic--correctness-77%25%20acted%20on-23b81f?style=flat&amp;labelColor=57606a\"></picture></a> <a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#low-confidence\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/low--confidence-e3b341?style=flat\"><img alt=\"low-confidence\" src=\"https://img.shields.io/badge/low--confidence-eac54f?style=flat\"></picture></a>\n\n**Problem:** **A malformed currency code in one price makes `CurrencyUnit.of` throw and fails the whole option event.**\n\n**Description:** `normalize` calls `CurrencyUnit.of(it)` on the raw currency string from the event. Joda throws on an unknown or blank code, and nothing here catches it. One bad price on an option would abort the whole replication of that option, including its valid prices and variations.\n\n**Suggested action:** Parse the currency defensively, for example with `runCatching { CurrencyUnit.of(it) }.getOrNull()`. Or reject a blank or unknown code explicitly. Then one bad price is skipped or stored with a null currency instead of failing the event.\n\n<sub>[Feedback? #ai-code-review](https://faire.enterprise.slack.com/archives/C08RBQEQQ5U)</sub>\n\n[//]: # (faire-review-finding-id: f04f7854-0792-4dc1-8655-acc7e706db0e)\n[//]: # (faire-review-skill-id: review-logic-correctness)\n[//]: # (faire-review-product-area: AI_TOOLS)\n[//]: # (faire-review-bot)\n\n[//]: # (faire-review-sig:v1:eea2419f96ab02af87e7d47f5ce3c8554448c9841ababc8fdd6f0e512ceb250d)\n",
+            "createdAt": "2026-12-11T19:50:22Z",
+            "updatedAt": "2026-12-14T17:37:36Z",
+            "publishedAt": "2026-12-11T19:50:22Z",
+            "isMinimized": true,
+            "minimizedReason": "outdated",
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+            "position": 1,
+            "originalPosition": 142,
+            "line": null,
+            "originalLine": 142,
+            "startLine": null,
+            "originalStartLine": 141,
+            "diffHunk": "@@ -0,0 +1,161 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.address.Country\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.protos.getCountry\n+import com.faire.persistence.CompositeId\n+import com.faire.persistence.DbCompositeKeyEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.product.PricingGeoKey\n+import com.faire.proto.data.CountryGroup\n+import com.faire.proto.data.ProductOption.Price\n+import com.faire.yawn.YawnEntity\n+import org.joda.money.CurrencyUnit\n+import javax.persistence.Column\n+import javax.persistence.Embeddable\n+import javax.persistence.EmbeddedId\n+import javax.persistence.Entity\n+import javax.persistence.EnumType\n+import javax.persistence.Enumerated\n+import javax.persistence.Table\n+import javax.persistence.Version\n+\n+@Embeddable\n+data class ShippingProductOptionPriceId(\n+    @Column(name = \"product_option_token\", nullable = false, updatable = false, length = 32)\n+    var productOptionToken: Token<PRODUCT_OPTION>,\n+\n+    @Column(name = \"geo_key\", nullable = false, updatable = false, length = 64)\n+    var geoKey: String,\n+) : CompositeId<DbShippingProductOptionPrice> {\n+    override val id: Id<DbShippingProductOptionPrice>\n+        get() = Id.of(0)\n+}\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_prices\")\n+@Table(name = \"product_option_prices\")\n+class DbShippingProductOptionPrice internal constructor() :\n+    DbTimestampedEntity(),\n+    DbCompositeKeyEntity<ShippingProductOptionPriceId, DbShippingProductOptionPrice> {\n+\n+    @EmbeddedId\n+    override lateinit var cid: ShippingProductOptionPriceId\n+        protected set\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @Column(nullable = true, length = 3)\n+    @Enumerated(EnumType.STRING)\n+    var country: Country? = null\n+        protected set\n+\n+    @Column(nullable = true, length = 255)\n+    @Enumerated(EnumType.STRING)\n+    var countryGroup: CountryGroup? = null\n+        protected set\n+\n+    @Column(nullable = true)\n+    var wholesalePriceCents: Long? = null\n+        protected set\n+\n+    @Column(nullable = true, length = 3)\n+    var currency: CurrencyUnit? = null\n+        protected set\n+\n+    val productOptionToken: Token<PRODUCT_OPTION>\n+        get() = cid.productOptionToken\n+\n+    val geoKey: String\n+        get() = cid.geoKey\n+\n+    internal constructor(\n+        productOptionToken: Token<PRODUCT_OPTION>,\n+        brandToken: Token<BRAND>,\n+        productToken: Token<PRODUCT>,\n+        spec: NormalizedPrice,\n+    ) : this() {\n+        cid = ShippingProductOptionPriceId(\n+            productOptionToken = productOptionToken,\n+            geoKey = spec.geoKey,\n+        )\n+        this.brandToken = brandToken\n+        this.productToken = productToken\n+        sync(spec)\n+    }\n+\n+    internal fun sync(spec: NormalizedPrice) {\n+        country = spec.country\n+        countryGroup = spec.countryGroup\n+        wholesalePriceCents = spec.wholesalePriceCents\n+        currency = spec.currency\n+    }\n+\n+    internal fun hasRelevantChanges(spec: NormalizedPrice): Boolean =\n+        country != spec.country ||\n+            countryGroup != spec.countryGroup ||\n+            wholesalePriceCents != spec.wholesalePriceCents ||\n+            currency != spec.currency\n+\n+    internal data class NormalizedPrice(\n+        val geoKey: String,\n+        val country: Country?,\n+        val countryGroup: CountryGroup?,\n+        val wholesalePriceCents: Long?,\n+        val currency: CurrencyUnit?,\n+    )\n+\n+    internal object Factory {\n+        fun normalize(prices: List<Price>): List<NormalizedPrice> =\n+            prices.mapNotNull { price ->\n+                val geoConstraint = price.geoConstraint ?: return@mapNotNull null\n+                val country = geoConstraint.getCountry()\n+                val countryGroup = geoConstraint.countryGroup\n+                if (country == null && countryGroup == null) {\n+                    return@mapNotNull null\n+                }\n+                NormalizedPrice(\n+                    geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup),\n+                    country = country,\n+                    countryGroup = countryGroup,\n+                    wholesalePriceCents = price.wholesalePrice?.amountCents,\n+                    currency = price.wholesalePrice?.currency?.let { CurrencyUnit.of(it) }\n+                        ?: price.retailPrice?.currency?.let { CurrencyUnit.of(it) },",
+            "author": {
+              "__typename": "Bot",
+              "login": "faire-review",
+              "url": "https://github.com/apps/faire-review"
+            },
+            "commit": {
+              "oid": "7a714a31a42f0d288db67ae6687955bbfb2e1c64"
+            },
+            "originalCommit": {
+              "oid": "7a714a31a42f0d288db67ae6687955bbfb2e1c64"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABd9TVPw",
+              "databaseId": 6305404223,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": "RIGHT"
+          }
+        ]
+      }
+    },
+    {
+      "id": "PRRT_kwDOCNBgts7D89t7",
+      "isResolved": true,
+      "isOutdated": true,
+      "isCollapsed": true,
+      "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "line": null,
+      "originalLine": 142,
+      "startLine": null,
+      "originalStartLine": 141,
+      "diffSide": "RIGHT",
+      "startDiffSide": "RIGHT",
+      "resolvedBy": {
+        "__typename": "User",
+        "login": "faire-review[bot]",
+        "url": "https://github.com/faire-review%5Bbot%5D"
+      },
+      "comments": {
+        "totalCount": 1,
+        "fetchedCount": 1,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABJRllXw",
+            "databaseId": 4917388639,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4917388639",
+            "body": "<a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#priority-and-type\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/P1-Edge%20case-1b4b91?style=flat&amp;labelColor=da3633\"><img alt=\"P1: Edge case\" src=\"https://img.shields.io/badge/P1-Edge%20case-ddf4ff?style=flat&amp;labelColor=cf222e\"></picture></a> <a href=\"https://github.com/Faire/shared-eng/blob/main/skills/review-logic-correctness/SKILL.md\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/review--logic--correctness-77%25%20acted%20on-34952e?style=flat&amp;labelColor=6e7681\"><img alt=\"review-logic-correctness: 77% acted on (2655 of 3429 over the last 28 days)\" src=\"https://img.shields.io/badge/review--logic--correctness-77%25%20acted%20on-21b51f?style=flat&amp;labelColor=57606a\"></picture></a> <a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#experiments\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/experiment-pi-1b4b91?style=flat&amp;labelColor=d1d9e0\"><img alt=\"experiment: pi\" src=\"https://img.shields.io/badge/experiment-pi-ddf4ff?style=flat&amp;labelColor=eaeef2\"></picture></a>\n\n> [!CAUTION]\n> **Problem:** A missing or invalid wholesale currency falls back to the retail currency, so wholesale cents can be stored under the wrong currency.\n\n<details>\n<summary><b>Description</b></summary>\n\n`wholesalePriceCents` always comes from `wholesalePrice`, but `currency` falls back to `retailPrice.currency` when the wholesale code is blank or unparseable. If wholesale and retail use different currencies, or the wholesale code is malformed, the row stores wholesale cents with the retail currency. The same fallback also sets a currency when `wholesalePrice` is null and `wholesalePriceCents` is null.\n\n</details>\n\n**Suggested action:** Only use the retail currency as a fallback if wholesale and retail are known to share a currency. Otherwise store a null currency when the wholesale code cannot be parsed, so the row never pairs wholesale cents with a retail currency.\n\n<sub>[Feedback? #ai-code-review](https://faire.enterprise.slack.com/archives/C08RBQEQQ5U) · Reviewed by the pi engine (experiment).</sub>\n\n[//]: # (faire-review-finding-id: 0ad3baa1-2f07-4f4e-b28a-513eaca57b54)\n[//]: # (faire-review-skill-id: review-logic-correctness)\n[//]: # (faire-review-product-area: AI_TOOLS)\n[//]: # (faire-review-engine-trace: run_id=01a2759f-5f6d-4369-961c-de41adac834f lens=review-logic-correctness model=anthropic/claude-sonnet-5-5 prompt_hash=sha256:7a81f245fd1201e9c09afbd58d52061d206e558de555bea594cd4333060d67b9)\n[//]: # (faire-review-bot)\n\n[//]: # (faire-review-sig:v1:9ca9000234d462a9900112d6ebe922bf454f700bcda3b71d3fd0beae91bb62d5)\n",
+            "createdAt": "2026-12-14T17:37:31Z",
+            "updatedAt": "2026-12-16T17:41:41Z",
+            "publishedAt": "2026-12-14T17:37:31Z",
+            "isMinimized": true,
+            "minimizedReason": "outdated",
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+            "position": 1,
+            "originalPosition": 142,
+            "line": null,
+            "originalLine": 142,
+            "startLine": null,
+            "originalStartLine": 141,
+            "diffHunk": "@@ -0,0 +1,164 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.address.Country\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.protos.getCountry\n+import com.faire.persistence.CompositeId\n+import com.faire.persistence.DbCompositeKeyEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.product.PricingGeoKey\n+import com.faire.proto.data.CountryGroup\n+import com.faire.proto.data.ProductOption.Price\n+import com.faire.yawn.YawnEntity\n+import org.joda.money.CurrencyUnit\n+import javax.persistence.Column\n+import javax.persistence.Embeddable\n+import javax.persistence.EmbeddedId\n+import javax.persistence.Entity\n+import javax.persistence.EnumType\n+import javax.persistence.Enumerated\n+import javax.persistence.Table\n+import javax.persistence.Version\n+\n+@Embeddable\n+data class ShippingProductOptionPriceId(\n+    @Column(name = \"product_option_token\", nullable = false, updatable = false, length = 32)\n+    var productOptionToken: Token<PRODUCT_OPTION>,\n+\n+    @Column(name = \"geo_key\", nullable = false, updatable = false, length = 64)\n+    var geoKey: String,\n+) : CompositeId<DbShippingProductOptionPrice> {\n+    override val id: Id<DbShippingProductOptionPrice>\n+        get() = Id.of(0)\n+}\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_prices\")\n+@Table(name = \"product_option_prices\")\n+class DbShippingProductOptionPrice internal constructor() :\n+    DbTimestampedEntity(),\n+    DbCompositeKeyEntity<ShippingProductOptionPriceId, DbShippingProductOptionPrice> {\n+\n+    @EmbeddedId\n+    override lateinit var cid: ShippingProductOptionPriceId\n+        protected set\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @Column(nullable = true, length = 3)\n+    @Enumerated(EnumType.STRING)\n+    var country: Country? = null\n+        protected set\n+\n+    @Column(nullable = true, length = 255)\n+    @Enumerated(EnumType.STRING)\n+    var countryGroup: CountryGroup? = null\n+        protected set\n+\n+    @Column(nullable = true)\n+    var wholesalePriceCents: Long? = null\n+        protected set\n+\n+    @Column(nullable = true, length = 3)\n+    var currency: CurrencyUnit? = null\n+        protected set\n+\n+    val productOptionToken: Token<PRODUCT_OPTION>\n+        get() = cid.productOptionToken\n+\n+    val geoKey: String\n+        get() = cid.geoKey\n+\n+    internal constructor(\n+        productOptionToken: Token<PRODUCT_OPTION>,\n+        brandToken: Token<BRAND>,\n+        productToken: Token<PRODUCT>,\n+        spec: NormalizedPrice,\n+    ) : this() {\n+        cid = ShippingProductOptionPriceId(\n+            productOptionToken = productOptionToken,\n+            geoKey = spec.geoKey,\n+        )\n+        this.brandToken = brandToken\n+        this.productToken = productToken\n+        sync(spec)\n+    }\n+\n+    internal fun sync(spec: NormalizedPrice) {\n+        country = spec.country\n+        countryGroup = spec.countryGroup\n+        wholesalePriceCents = spec.wholesalePriceCents\n+        currency = spec.currency\n+    }\n+\n+    internal fun hasRelevantChanges(spec: NormalizedPrice): Boolean =\n+        country != spec.country ||\n+            countryGroup != spec.countryGroup ||\n+            wholesalePriceCents != spec.wholesalePriceCents ||\n+            currency != spec.currency\n+\n+    internal data class NormalizedPrice(\n+        val geoKey: String,\n+        val country: Country?,\n+        val countryGroup: CountryGroup?,\n+        val wholesalePriceCents: Long?,\n+        val currency: CurrencyUnit?,\n+    )\n+\n+    internal object Factory {\n+        fun normalize(prices: List<Price>): List<NormalizedPrice> =\n+            prices.mapNotNull { price ->\n+                val geoConstraint = price.geoConstraint ?: return@mapNotNull null\n+                val country = geoConstraint.getCountry()\n+                val countryGroup = geoConstraint.countryGroup\n+                if (country == null && countryGroup == null) {\n+                    return@mapNotNull null\n+                }\n+                NormalizedPrice(\n+                    geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup),\n+                    country = country,\n+                    countryGroup = countryGroup,\n+                    wholesalePriceCents = price.wholesalePrice?.amountCents,\n+                    currency = parseCurrency(price.wholesalePrice?.currency)\n+                        ?: parseCurrency(price.retailPrice?.currency),",
+            "author": {
+              "__typename": "Bot",
+              "login": "faire-review",
+              "url": "https://github.com/apps/faire-review"
+            },
+            "commit": {
+              "oid": "624f7cf571ce1eb54a12e0b40ee584cee5f14e2d"
+            },
+            "originalCommit": {
+              "oid": "60f43d5ae067e4c6b7da1ffcb9306b97c1aaf4a2"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABeamcIw",
+              "databaseId": 6336125987,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": "RIGHT"
+          }
+        ]
+      }
+    },
+    {
+      "id": "PRRT_kwDOCNBgts7FP31P",
+      "isResolved": false,
+      "isOutdated": true,
+      "isCollapsed": false,
+      "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt",
+      "line": null,
+      "originalLine": 93,
+      "startLine": null,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": null,
+      "comments": {
+        "totalCount": 3,
+        "fetchedCount": 3,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABJz-wKA",
+            "databaseId": 4953452584,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4953452584",
+            "body": "probably unneeded in this PR? also, if you add in the later PR, maybe rename to \"shouldSync\"?",
+            "createdAt": "2026-12-16T21:23:39Z",
+            "updatedAt": "2026-12-16T21:24:56Z",
+            "publishedAt": "2026-12-16T21:23:39Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt",
+            "position": 1,
+            "originalPosition": 93,
+            "line": null,
+            "originalLine": 93,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,100 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.address.Country\n+import com.faire.catalogs.products.ProductEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.core.event.DbReplicatedEntity\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbExposedEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.proto.data.Product\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Entity\n+import javax.persistence.EnumType\n+import javax.persistence.Enumerated\n+import javax.persistence.Table\n+import javax.persistence.Transient\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_products\")\n+@Table(name = \"products\")\n+class DbShippingProduct internal constructor() :\n+    DbTimestampedEntity(),\n+    DbExposedEntity<PRODUCT>,\n+    DbReplicatedEntity<ProductEvent> {\n+\n+    @Transient\n+    override val id: Id<DbShippingProduct> = Id.of(0)\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column\n+    override var sourceVersion: Long = 0\n+\n+    @javax.persistence.Id\n+    @Column(nullable = false, updatable = false, unique = true, length = 32)\n+    override lateinit var token: Token<PRODUCT>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, length = 255)\n+    lateinit var name: String\n+        protected set\n+\n+    @Column(nullable = true)\n+    var description: String? = null\n+        protected set\n+\n+    @Column(nullable = false)\n+    var unitMultiplier: Long = 1\n+        protected set\n+\n+    @Column(nullable = true, length = 4)\n+    @Enumerated(EnumType.STRING)\n+    var madeInCountry: Country? = null\n+        protected set\n+\n+    @Column(nullable = false, length = 100)\n+    @Enumerated(EnumType.STRING)\n+    lateinit var lifecycleState: Product.LifecycleState\n+        protected set\n+\n+    @Column(nullable = false)\n+    var allowSalesWhenOutOfStock: Boolean = false\n+        protected set\n+\n+    override fun sync(event: ProductEvent) {\n+        token = event.token\n+        brandToken = event.brandToken\n+        name = event.name\n+        description = event.description\n+        unitMultiplier = event.unitMultiplier\n+        madeInCountry = event.madeInCountry\n+        lifecycleState = event.lifecycleState\n+        allowSalesWhenOutOfStock = event.allowSalesWhenOutOfStock\n+    }\n+\n+    override fun initialize(session: WriteSession, event: ProductEvent) = Unit\n+\n+    internal fun hasRelevantChanges(event: ProductEvent): Boolean =",
+            "author": {
+              "__typename": "User",
+              "login": "ttzhou",
+              "url": "https://github.com/ttzhou"
+            },
+            "commit": {
+              "oid": "014c94716534f63fd67aa6f1e97e758e8ddeed5b"
+            },
+            "originalCommit": {
+              "oid": "014c94716534f63fd67aa6f1e97e758e8ddeed5b"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfFFGEw",
+              "databaseId": 6380668435,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABJ0RnQw",
+            "databaseId": 4953761603,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4953761603",
+            "body": "I think all existing DbReplicatedEntity classes across layout and catalogs use hasRelevantChanges as the name tho",
+            "createdAt": "2026-12-16T21:49:42Z",
+            "updatedAt": "2026-12-16T21:49:43Z",
+            "publishedAt": "2026-12-16T21:49:43Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt",
+            "position": 1,
+            "originalPosition": 93,
+            "line": null,
+            "originalLine": 93,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,100 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.address.Country\n+import com.faire.catalogs.products.ProductEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.core.event.DbReplicatedEntity\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbExposedEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.proto.data.Product\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Entity\n+import javax.persistence.EnumType\n+import javax.persistence.Enumerated\n+import javax.persistence.Table\n+import javax.persistence.Transient\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_products\")\n+@Table(name = \"products\")\n+class DbShippingProduct internal constructor() :\n+    DbTimestampedEntity(),\n+    DbExposedEntity<PRODUCT>,\n+    DbReplicatedEntity<ProductEvent> {\n+\n+    @Transient\n+    override val id: Id<DbShippingProduct> = Id.of(0)\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column\n+    override var sourceVersion: Long = 0\n+\n+    @javax.persistence.Id\n+    @Column(nullable = false, updatable = false, unique = true, length = 32)\n+    override lateinit var token: Token<PRODUCT>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, length = 255)\n+    lateinit var name: String\n+        protected set\n+\n+    @Column(nullable = true)\n+    var description: String? = null\n+        protected set\n+\n+    @Column(nullable = false)\n+    var unitMultiplier: Long = 1\n+        protected set\n+\n+    @Column(nullable = true, length = 4)\n+    @Enumerated(EnumType.STRING)\n+    var madeInCountry: Country? = null\n+        protected set\n+\n+    @Column(nullable = false, length = 100)\n+    @Enumerated(EnumType.STRING)\n+    lateinit var lifecycleState: Product.LifecycleState\n+        protected set\n+\n+    @Column(nullable = false)\n+    var allowSalesWhenOutOfStock: Boolean = false\n+        protected set\n+\n+    override fun sync(event: ProductEvent) {\n+        token = event.token\n+        brandToken = event.brandToken\n+        name = event.name\n+        description = event.description\n+        unitMultiplier = event.unitMultiplier\n+        madeInCountry = event.madeInCountry\n+        lifecycleState = event.lifecycleState\n+        allowSalesWhenOutOfStock = event.allowSalesWhenOutOfStock\n+    }\n+\n+    override fun initialize(session: WriteSession, event: ProductEvent) = Unit\n+\n+    internal fun hasRelevantChanges(event: ProductEvent): Boolean =",
+            "author": {
+              "__typename": "User",
+              "login": "hanyuy-faire",
+              "url": "https://github.com/hanyuy-faire"
+            },
+            "commit": {
+              "oid": "014c94716534f63fd67aa6f1e97e758e8ddeed5b"
+            },
+            "originalCommit": {
+              "oid": "014c94716534f63fd67aa6f1e97e758e8ddeed5b"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABJz-wKA",
+              "databaseId": 4953452584
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfFbe-Q",
+              "databaseId": 6381035257,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 4953452584,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABJ0SZqw",
+            "databaseId": 4953774507,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4953774507",
+            "body": "💀 lol fair enough. but maybe makes sense to add this to the replication PR instead",
+            "createdAt": "2026-12-16T21:50:49Z",
+            "updatedAt": "2026-12-16T21:50:49Z",
+            "publishedAt": "2026-12-16T21:50:49Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt",
+            "position": 1,
+            "originalPosition": 93,
+            "line": null,
+            "originalLine": 93,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,100 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.address.Country\n+import com.faire.catalogs.products.ProductEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.core.event.DbReplicatedEntity\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbExposedEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.proto.data.Product\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Entity\n+import javax.persistence.EnumType\n+import javax.persistence.Enumerated\n+import javax.persistence.Table\n+import javax.persistence.Transient\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_products\")\n+@Table(name = \"products\")\n+class DbShippingProduct internal constructor() :\n+    DbTimestampedEntity(),\n+    DbExposedEntity<PRODUCT>,\n+    DbReplicatedEntity<ProductEvent> {\n+\n+    @Transient\n+    override val id: Id<DbShippingProduct> = Id.of(0)\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column\n+    override var sourceVersion: Long = 0\n+\n+    @javax.persistence.Id\n+    @Column(nullable = false, updatable = false, unique = true, length = 32)\n+    override lateinit var token: Token<PRODUCT>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, length = 255)\n+    lateinit var name: String\n+        protected set\n+\n+    @Column(nullable = true)\n+    var description: String? = null\n+        protected set\n+\n+    @Column(nullable = false)\n+    var unitMultiplier: Long = 1\n+        protected set\n+\n+    @Column(nullable = true, length = 4)\n+    @Enumerated(EnumType.STRING)\n+    var madeInCountry: Country? = null\n+        protected set\n+\n+    @Column(nullable = false, length = 100)\n+    @Enumerated(EnumType.STRING)\n+    lateinit var lifecycleState: Product.LifecycleState\n+        protected set\n+\n+    @Column(nullable = false)\n+    var allowSalesWhenOutOfStock: Boolean = false\n+        protected set\n+\n+    override fun sync(event: ProductEvent) {\n+        token = event.token\n+        brandToken = event.brandToken\n+        name = event.name\n+        description = event.description\n+        unitMultiplier = event.unitMultiplier\n+        madeInCountry = event.madeInCountry\n+        lifecycleState = event.lifecycleState\n+        allowSalesWhenOutOfStock = event.allowSalesWhenOutOfStock\n+    }\n+\n+    override fun initialize(session: WriteSession, event: ProductEvent) = Unit\n+\n+    internal fun hasRelevantChanges(event: ProductEvent): Boolean =",
+            "author": {
+              "__typename": "User",
+              "login": "ttzhou",
+              "url": "https://github.com/ttzhou"
+            },
+            "commit": {
+              "oid": "014c94716534f63fd67aa6f1e97e758e8ddeed5b"
+            },
+            "originalCommit": {
+              "oid": "014c94716534f63fd67aa6f1e97e758e8ddeed5b"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABJz-wKA",
+              "databaseId": 4953452584
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfFccGg",
+              "databaseId": 6381050906,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 4953452584,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "PRRT_kwDOCNBgts7GQ58r",
+      "isResolved": false,
+      "isOutdated": false,
+      "isCollapsed": false,
+      "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+      "line": 12,
+      "originalLine": 12,
+      "startLine": 12,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": null,
+      "comments": {
+        "totalCount": 4,
+        "fetchedCount": 4,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKO7rxg",
+            "databaseId": 4981713862,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4981713862",
+            "body": "Should you not always be installing the CRDB module? The product table should be getting read from CRDB only",
+            "createdAt": "2026-12-18T18:36:00Z",
+            "updatedAt": "2026-12-18T18:36:02Z",
+            "publishedAt": "2026-12-18T18:36:02Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": false,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+            "position": 12,
+            "originalPosition": 12,
+            "line": 12,
+            "originalLine": 12,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,16 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.persistence.DbEntity\n+import com.faire.persistence.inject.AbstractEntitiesModule\n+import kotlin.reflect.KClass\n+\n+/**\n+ * CRDB-only entities replicating FBF brands' catalog products, options, and fulfillment preferences\n+ * into shipping's CockroachDB store. Kept outside [ShippingReplicatedTable] because shipping never\n+ * reads these tables from the monolith MySQL database and has no MySQL schema twins for them.\n+ */\n+object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {",
+            "author": {
+              "__typename": "User",
+              "login": "B-Klassen",
+              "url": "https://github.com/B-Klassen"
+            },
+            "commit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "originalCommit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfm3ntA",
+              "databaseId": 6416099252,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKPhNnQ",
+            "databaseId": 4982328733,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4982328733",
+            "body": "DbShippingProduct is actually registered in both CRDB entity sets bc the write and read paths live on two separate CRDB `SessionFactory`:\n\nwe have 1. FBF read path (@CrdbDefaultCustom): which has already registered in `ShippingCatalogsEntitiesModule` and it is always installed via `ShippingCommonCrdbModule`.\n2. consumer write path: `CrdbBatchReplicatedExposedEntityEventConsumer` hardcodes @CrdbReadWrite, whose SessionFactory only reads the unqualified entity set from AbstractEntitiesModule -> so we need this ShippingProductReplicationEntitiesModule\n\nthe existing ref in the codebase:\nDbShippingInventoryLocation uses the exact same way to register (ShippingReplicatedTable -> ShippingCrdbReplicationEntitiesModule for @CrdbReadWrite writes + ShippingCatalogsEntitiesModule for @CrdbDefaultCustom read)",
+            "createdAt": "2026-12-18T19:31:03Z",
+            "updatedAt": "2026-12-18T19:31:03Z",
+            "publishedAt": "2026-12-18T19:31:03Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": false,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+            "position": 12,
+            "originalPosition": 12,
+            "line": 12,
+            "originalLine": 12,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,16 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.persistence.DbEntity\n+import com.faire.persistence.inject.AbstractEntitiesModule\n+import kotlin.reflect.KClass\n+\n+/**\n+ * CRDB-only entities replicating FBF brands' catalog products, options, and fulfillment preferences\n+ * into shipping's CockroachDB store. Kept outside [ShippingReplicatedTable] because shipping never\n+ * reads these tables from the monolith MySQL database and has no MySQL schema twins for them.\n+ */\n+object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {",
+            "author": {
+              "__typename": "User",
+              "login": "hanyuy-faire",
+              "url": "https://github.com/hanyuy-faire"
+            },
+            "commit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "originalCommit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABKO7rxg",
+              "databaseId": 4981713862
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfnnTfw",
+              "databaseId": 6416880511,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 4981713862,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKPppAA",
+            "databaseId": 4982466816,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4982466816",
+            "body": "Ok, I'll put up a PR that swaps the `@CrdbReadWrite` over to `@CrdbDefaultCustom`",
+            "createdAt": "2026-12-18T19:44:13Z",
+            "updatedAt": "2026-12-18T19:44:13Z",
+            "publishedAt": "2026-12-18T19:44:13Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": false,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+            "position": 12,
+            "originalPosition": 12,
+            "line": 12,
+            "originalLine": 12,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,16 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.persistence.DbEntity\n+import com.faire.persistence.inject.AbstractEntitiesModule\n+import kotlin.reflect.KClass\n+\n+/**\n+ * CRDB-only entities replicating FBF brands' catalog products, options, and fulfillment preferences\n+ * into shipping's CockroachDB store. Kept outside [ShippingReplicatedTable] because shipping never\n+ * reads these tables from the monolith MySQL database and has no MySQL schema twins for them.\n+ */\n+object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {",
+            "author": {
+              "__typename": "User",
+              "login": "B-Klassen",
+              "url": "https://github.com/B-Klassen"
+            },
+            "commit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "originalCommit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABKO7rxg",
+              "databaseId": 4981713862
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfnzLQg",
+              "databaseId": 6417075010,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 4981713862,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKPpvnA",
+            "databaseId": 4982468508,
+            "url": "https://github.com/Faire/backend/pull/338540#discussion_r4982468508",
+            "body": "As a follow-up to this",
+            "createdAt": "2026-12-18T19:44:22Z",
+            "updatedAt": "2026-12-18T19:44:22Z",
+            "publishedAt": "2026-12-18T19:44:22Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": false,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+            "position": 12,
+            "originalPosition": 12,
+            "line": 12,
+            "originalLine": 12,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,16 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.persistence.DbEntity\n+import com.faire.persistence.inject.AbstractEntitiesModule\n+import kotlin.reflect.KClass\n+\n+/**\n+ * CRDB-only entities replicating FBF brands' catalog products, options, and fulfillment preferences\n+ * into shipping's CockroachDB store. Kept outside [ShippingReplicatedTable] because shipping never\n+ * reads these tables from the monolith MySQL database and has no MySQL schema twins for them.\n+ */\n+object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {",
+            "author": {
+              "__typename": "User",
+              "login": "B-Klassen",
+              "url": "https://github.com/B-Klassen"
+            },
+            "commit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "originalCommit": {
+              "oid": "6416185fb967202da615307383af52afbb80c063"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABKO7rxg",
+              "databaseId": 4981713862
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfnzUHQ",
+              "databaseId": 6417077277,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 4981713862,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    }
+  ],
+  "restInlineCommentsFallback": []
+}

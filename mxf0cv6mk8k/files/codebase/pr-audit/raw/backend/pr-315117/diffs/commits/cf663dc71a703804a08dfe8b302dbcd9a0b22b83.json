@@ -1,0 +1,236 @@
+{
+  "oid": "cf663dc71a703804a08dfe8b302dbcd9a0b22b83",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/cf663dc71a703804a08dfe8b302dbcd9a0b22b83",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-28T19:46:36Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-10-29T16:27:10Z"
+    },
+    "message": "Inline FBF continue-selling copy key selection",
+    "tree": {
+      "sha": "5f4f2f40b90179ba44431eaf872fd32c1df5b9dd",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/5f4f2f40b90179ba44431eaf872fd32c1df5b9dd"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/cf663dc71a703804a08dfe8b302dbcd9a0b22b83",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQCWwwIKTlIteSkVnWwuIvYTa0T1TBW7B6fwzBQL7H1NnUVL4G5VYTde+SAlHQkupFa\nf0IcubuuJqGDjaEeooqg0=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 5f4f2f40b90179ba44431eaf872fd32c1df5b9dd\nparent 0a77f453fcb850b72de23ecadcc4ba572fb24ccf\nauthor Hanyu Yao <hanyu.yao@faire.com> 1793216796 -0400\ncommitter Cursor Agent <cursoragent@cursor.com> 1793291230 +0000\n\nInline FBF continue-selling copy key selection\n",
+      "verified_at": "2026-10-29T16:31:02Z"
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "0a77f453fcb850b72de23ecadcc4ba572fb24ccf"
+  ],
+  "stats": {
+    "total": 376,
+    "additions": 99,
+    "deletions": 277
+  },
+  "files": [
+    {
+      "filename": "backend/backend-brand-bulk-products/src/componentTest/kotlin/com/faire/brand/product_xlsx/ProductSheetParserTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 3,
+      "changes": 4,
+      "sha": "db329ff8fa0c1a8bce984f6b1a6967a12625c345",
+      "patch": "@@ -489,9 +489,7 @@ internal object BulkImportSheetTestSupport {\n             postActivationColumnDefinitionBuilders = postActivationColumnDefinitionBuilders,\n             defaultColumnsExportTemplate = mockk<DefaultColumnsExportTemplate>(relaxed = true),\n             weightsAndDimsExportTemplate = mockk<WeightsAndDimsExportTemplate>(relaxed = true),\n-            continueSellingCopyResolver = mockk(relaxed = true) {\n-                every { headerKey(any()) } returns \"xlsx_bulk_uploader.continue_selling_header\"\n-            },\n+            fulfilledByFaireOutOfStockPreferencesResolver = mockk(relaxed = true),\n         )\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/BrandBulkProductsColumnSetGenerator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 14,
+      "deletions": 6,
+      "changes": 20,
+      "sha": "5cbc46df59201a2973c2b7be3f0e72033db84ca4",
+      "patch": "@@ -181,15 +181,12 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n     private val columnDefinitionBuilderMap: Map<ProductColumnIdentifier, ColumnDefinitionBuilder<ProductOrOptionData>>,\n     private val exportColumnTemplate: ExportColumnTemplate,\n     private val weightsAndDimsExportTemplate: WeightsAndDimsExportTemplate,\n-    private val continueSellingCopyResolver: ContinueSellingCopyResolver,\n+    private val fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver,\n ) : ColumnSetGenerator<ProductOrOptionData> {\n \n     @Inject\n     private lateinit var vatUtils: VatUtils\n \n-    @Inject\n-    private lateinit var fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver\n-\n     @Inject\n     private lateinit var improvedCustomizationColumnsGate: ImprovedCustomizationColumnsGate\n \n@@ -1097,7 +1094,14 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n             CONTINUE_SELLING_OUT_OF_STOCK -> EditableBooleanColumn(\n                 columnIndex = columnIndex,\n                 displayName = stringTranslator.get(\n-                    continueSellingCopyResolver.headerKey(brandTokenProvider.getIfInScope()?.getOrNull()),\n+                    if (\n+                        brandTokenProvider.getIfInScope()?.getOrNull()\n+                            ?.let { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(it) } == true\n+                    ) {\n+                        \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"\n+                    } else {\n+                        \"xlsx_bulk_uploader.continue_selling_header\"\n+                    },\n                 ),\n                 identifier = CONTINUE_SELLING_OUT_OF_STOCK,\n                 overrideHeaderColor = getColumnColor(\"INVENTORY_GROUP_COLOR\"),\n@@ -1897,7 +1901,11 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n                         stringTranslator.get(\"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire\")\n                     } else {\n                         stringTranslator.get(\n-                            continueSellingCopyResolver.descriptionKey(brandToken),\n+                            if (fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(brandToken)) {\n+                                \"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire_v2\"\n+                            } else {\n+                                \"xlsx_bulk_uploader.continue_selling_description\"\n+                            },\n                             bulkUploaderLocalizedStrings.getFalse(),\n                         )\n                     },",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/BulkProductsColumnSetGenerator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 2,
+      "changes": 4,
+      "sha": "d9d73f65215b34edf7e2946f8ce74e06c7ba6bbf",
+      "patch": "@@ -35,7 +35,7 @@ internal open class BulkProductsColumnSetGenerator @Inject constructor(\n     postActivationColumnDefinitionBuilders: Map<ProductColumnIdentifier, ColumnDefinitionBuilder<ProductOrOptionData>>,\n     defaultColumnsExportTemplate: DefaultColumnsExportTemplate,\n     weightsAndDimsExportTemplate: WeightsAndDimsExportTemplate,\n-    continueSellingCopyResolver: ContinueSellingCopyResolver,\n+    fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver,\n ) : BrandBulkProductsColumnSetGenerator(\n     stringTranslator,\n     productOrOptionStatusTranslationProvider,\n@@ -52,5 +52,5 @@ internal open class BulkProductsColumnSetGenerator @Inject constructor(\n     postActivationColumnDefinitionBuilders,\n     defaultColumnsExportTemplate,\n     weightsAndDimsExportTemplate,\n-    continueSellingCopyResolver,\n+    fulfilledByFaireOutOfStockPreferencesResolver,\n )",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/BulkProductsValidationOnlyColumnSetGeneratorV2.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 2,
+      "changes": 4,
+      "sha": "7869167b8ccd35dbdaa43ab76e74eb681d92081f",
+      "patch": "@@ -107,7 +107,7 @@ internal class BulkProductsValidationOnlyColumnSetGeneratorV2 @Inject constructo\n     onboardingColumnDefinitionBuilders: Map<ProductColumnIdentifier, ColumnDefinitionBuilder<ProductOrOptionData>>,\n     validationOnlyColumnExportTemplate: ValidationOnlyColumnExportTemplate,\n     weightsAndDimsExportTemplate: WeightsAndDimsExportTemplate,\n-    continueSellingCopyResolver: ContinueSellingCopyResolver,\n+    fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver,\n ) : BrandBulkProductsColumnSetGenerator(\n     stringTranslator,\n     productOrOptionStatusTranslationProvider,\n@@ -124,7 +124,7 @@ internal class BulkProductsValidationOnlyColumnSetGeneratorV2 @Inject constructo\n     onboardingColumnDefinitionBuilders,\n     validationOnlyColumnExportTemplate,\n     weightsAndDimsExportTemplate,\n-    continueSellingCopyResolver,\n+    fulfilledByFaireOutOfStockPreferencesResolver,\n ) {\n     @Suppress(\"LongMethod\")\n     override fun getColumnDefinitionForColumnIdentifier(",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/ContinueSellingCopyResolver.kt",
+      "previous_filename": null,
+      "status": "removed",
+      "additions": 0,
+      "deletions": 43,
+      "changes": 43,
+      "sha": "ab8fcd97e6c84913c0bc3b8207c97bca2f80ba5d",
+      "patch": "@@ -1,43 +0,0 @@\n-package com.faire.brand.product_xlsx\n-\n-import com.faire.brand.BrandQueries\n-import com.faire.common.Token\n-import com.faire.common.TokenType.BRAND\n-import com.faire.fbf.FaireFulfillmentEligibilityChecker\n-import com.faire.persistence.Transactor\n-import jakarta.inject.Inject\n-import jakarta.inject.Singleton\n-\n-/**\n- * Picks the string keys for the \"Continue selling when out of stock\" bulk upload column.\n- *\n- * Fulfilled by Faire brands see copy saying they fulfill orders themselves once Faire's stock runs out.\n- * Everyone else, and callers without a brand, keep the default copy.\n- */\n-@Singleton\n-internal class ContinueSellingCopyResolver @Inject constructor(\n-    private val transactor: Transactor,\n-    private val faireFulfillmentEligibilityChecker: FaireFulfillmentEligibilityChecker,\n-) {\n-    fun headerKey(brandToken: Token<BRAND>?): String = if (isFulfilledByFaireBrand(brandToken)) {\n-        \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"\n-    } else {\n-        \"xlsx_bulk_uploader.continue_selling_header\"\n-    }\n-\n-    fun descriptionKey(brandToken: Token<BRAND>?): String = if (isFulfilledByFaireBrand(brandToken)) {\n-        \"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire_v2\"\n-    } else {\n-        \"xlsx_bulk_uploader.continue_selling_description\"\n-    }\n-\n-    private fun isFulfilledByFaireBrand(brandToken: Token<BRAND>?): Boolean {\n-        if (brandToken == null) return false\n-\n-        return transactor.callReplicaReadOnly { session ->\n-            faireFulfillmentEligibilityChecker.isFbfBrandStatusType(\n-                BrandQueries.getFulfilledByFaireStatusByToken(session, brandToken),\n-            )\n-        }\n-    }\n-}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/FulfilledByFaireOutOfStockPreferencesResolver.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 0,
+      "changes": 4,
+      "sha": "4cd340bb78b5ba5efffd77cf38f8388fd87cd3a6",
+      "patch": "@@ -19,6 +19,10 @@ internal class FulfilledByFaireOutOfStockPreferencesResolver @Inject constructor\n     fun isEnabledForBrand(brandToken: Token<BRAND>): Boolean {\n         if (!settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611)) return false\n \n+        return isFulfilledByFaireBrand(brandToken)\n+    }\n+\n+    fun isFulfilledByFaireBrand(brandToken: Token<BRAND>): Boolean {\n         return transactor.callReplicaReadOnly { session ->\n             faireFulfillmentEligibilityChecker.isFbfBrandStatusType(\n                 BrandQueries.getFulfilledByFaireStatusByToken(session, brandToken),",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/validators/DataConsistencyValidator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 9,
+      "deletions": 3,
+      "changes": 12,
+      "sha": "b53c65e7d091f579b8e0b6f2573cc5674cb825a4",
+      "patch": "@@ -1,14 +1,14 @@\n package com.faire.brand.product_xlsx.validators\n \n import com.faire.brand.product_xlsx.ColumnSetGeneratorProvider\n-import com.faire.brand.product_xlsx.ContinueSellingCopyResolver\n import com.faire.brand.product_xlsx.CustomizationColumnLabels\n import com.faire.brand.product_xlsx.CustomizationGroupData\n import com.faire.brand.product_xlsx.CustomizationGroupField\n import com.faire.brand.product_xlsx.CustomizationGroupField.CHAR_LIMIT\n import com.faire.brand.product_xlsx.CustomizationGroupField.NAME\n import com.faire.brand.product_xlsx.CustomizationGroupField.OPTIONS\n import com.faire.brand.product_xlsx.CustomizationGroupField.TYPE\n+import com.faire.brand.product_xlsx.FulfilledByFaireOutOfStockPreferencesResolver\n import com.faire.brand.product_xlsx.ImportLogger\n import com.faire.brand.product_xlsx.ProductColumnIdentifier\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.PRODUCT_DESCRIPTION\n@@ -40,7 +40,7 @@ internal class DataConsistencyValidator @Inject constructor(\n     private val columnSetGeneratorProvider: ColumnSetGeneratorProvider,\n     private val settings: Settings,\n     private val customizationColumnLabels: CustomizationColumnLabels,\n-    private val continueSellingCopyResolver: ContinueSellingCopyResolver,\n+    private val fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver,\n ) : ProductOrOptionDataValidator {\n     override fun validate(productOrOptionDataRow: ProductOrOptionDataRow, logger: ImportLogger): Boolean = true\n \n@@ -180,7 +180,13 @@ internal class DataConsistencyValidator @Inject constructor(\n             } else {\n                 validateFieldSameAcrossAllRows(\n                     rows,\n-                    stringTranslator.get(continueSellingCopyResolver.headerKey(brandToken)),\n+                    stringTranslator.get(\n+                        if (fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(brandToken)) {\n+                            \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"\n+                        } else {\n+                            \"xlsx_bulk_uploader.continue_selling_header\"\n+                        },\n+                    ),\n                 ) { it.continueSellingWhenOutOfStock }\n             },\n         ) + validateCustomizationGroupsConsistentAcrossAllRows(rows)",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/BulkProductsColumnSetGeneratorTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 2,
+      "changes": 5,
+      "sha": "de135769e826a0b712a8b0c84ad2fc9ac99975da",
+      "patch": "@@ -67,7 +67,8 @@ internal class BulkProductsColumnSetGeneratorTest {\n         mapOf()\n     private val defaultColumnsExportTemplate: DefaultColumnsExportTemplate = mockk(relaxed = true)\n     private val weightsAndDimsExportTemplate: WeightsAndDimsExportTemplate = mockk(relaxed = true)\n-    private val continueSellingCopyResolver: ContinueSellingCopyResolver = mockk(relaxed = true)\n+    private val fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver =\n+        mockk(relaxed = true)\n \n     init {\n         every { stringTranslator.get(any<String>()) } returns \"translated\"\n@@ -105,7 +106,7 @@ internal class BulkProductsColumnSetGeneratorTest {\n             postActivationColumnDefinitionBuilders = postActivationColumnDefinitionBuilders,\n             defaultColumnsExportTemplate = defaultColumnsExportTemplate,\n             weightsAndDimsExportTemplate = weightsAndDimsExportTemplate,\n-            continueSellingCopyResolver = continueSellingCopyResolver,\n+            fulfilledByFaireOutOfStockPreferencesResolver = fulfilledByFaireOutOfStockPreferencesResolver,\n         )\n     }\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/BulkProductsValidationOnlyColumnSetGeneratorV2Test.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 2,
+      "changes": 5,
+      "sha": "bad5de332ad6b7a59139ec23b2d703e7c8dcb6e8",
+      "patch": "@@ -71,7 +71,8 @@ internal class BulkProductsValidationOnlyColumnSetGeneratorV2Test {\n         mapOf()\n     private val validationOnlyColumnExportTemplate: ValidationOnlyColumnExportTemplate = mockk(relaxed = true)\n     private val weightsAndDimsExportTemplate: WeightsAndDimsExportTemplate = mockk(relaxed = true)\n-    private val continueSellingCopyResolver: ContinueSellingCopyResolver = mockk(relaxed = true)\n+    private val fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver =\n+        mockk(relaxed = true)\n     private val brandToken = Token.generate<BRAND>()\n \n     @BeforeEach\n@@ -104,7 +105,7 @@ internal class BulkProductsValidationOnlyColumnSetGeneratorV2Test {\n             onboardingColumnDefinitionBuilders = onboardingColumnDefinitionBuilders,\n             validationOnlyColumnExportTemplate = validationOnlyColumnExportTemplate,\n             weightsAndDimsExportTemplate = weightsAndDimsExportTemplate,\n-            continueSellingCopyResolver = continueSellingCopyResolver,\n+            fulfilledByFaireOutOfStockPreferencesResolver = fulfilledByFaireOutOfStockPreferencesResolver,\n         )\n     }\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/ContinueSellingCopyResolverTest.kt",
+      "previous_filename": null,
+      "status": "removed",
+      "additions": 0,
+      "deletions": 79,
+      "changes": 79,
+      "sha": "2a9099b9d1ee4926be0edecad6896ea5c229256e",
+      "patch": "@@ -1,79 +0,0 @@\n-package com.faire.brand.product_xlsx\n-\n-import com.faire.brand.BrandQueries\n-import com.faire.common.TokenType.BRAND\n-import com.faire.common.toToken\n-import com.faire.core.logging.TagProductArea\n-import com.faire.core.logging.proto.ProductArea\n-import com.faire.fbf.FaireFulfillmentEligibilityChecker\n-import com.faire.persistence.KReadOnlySessionCall\n-import com.faire.persistence.ReadSession\n-import com.faire.persistence.Transactor\n-import com.faire.proto.data.FulfilledByFaireStatusType\n-import io.mockk.every\n-import io.mockk.mockk\n-import io.mockk.mockkObject\n-import io.mockk.unmockkObject\n-import io.mockk.verify\n-import org.assertj.core.api.Assertions.assertThat\n-import org.junit.jupiter.api.AfterEach\n-import org.junit.jupiter.api.BeforeEach\n-import org.junit.jupiter.api.Test\n-\n-@TagProductArea(ProductArea.BULK_PRODUCT_UPLOAD)\n-internal class ContinueSellingCopyResolverTest {\n-    private val transactor = mockk<Transactor>()\n-    private val session = mockk<ReadSession>()\n-    private val faireFulfillmentEligibilityChecker = mockk<FaireFulfillmentEligibilityChecker>()\n-    private val brandToken = \"b_test\".toToken<BRAND>()\n-\n-    private val resolver = ContinueSellingCopyResolver(\n-        transactor = transactor,\n-        faireFulfillmentEligibilityChecker = faireFulfillmentEligibilityChecker,\n-    )\n-\n-    @BeforeEach\n-    fun setUp() {\n-        mockkObject(BrandQueries)\n-        every { faireFulfillmentEligibilityChecker.isFbfBrandStatusType(any()) } answers {\n-            FaireFulfillmentEligibilityChecker.isFbfBrandStatusType(firstArg())\n-        }\n-        every { transactor.callReplicaReadOnly(any<KReadOnlySessionCall<Any?>>()) } answers {\n-            firstArg<KReadOnlySessionCall<Any?>>().invoke(session)\n-        }\n-    }\n-\n-    @AfterEach\n-    fun tearDown() {\n-        unmockkObject(BrandQueries)\n-    }\n-\n-    @Test\n-    fun `uses the fulfill yourself copy for fulfilled by faire brands`() {\n-        givenBrandStatus(FulfilledByFaireStatusType.ENROLLED_WITHOUT_BENEFITS_US)\n-\n-        assertThat(resolver.headerKey(brandToken))\n-            .isEqualTo(\"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\")\n-        assertThat(resolver.descriptionKey(brandToken))\n-            .isEqualTo(\"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire_v2\")\n-    }\n-\n-    @Test\n-    fun `uses the default copy for brands not enrolled in fulfilled by faire`() {\n-        givenBrandStatus(FulfilledByFaireStatusType.NOT_ENROLLED)\n-\n-        assertThat(resolver.headerKey(brandToken)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_header\")\n-        assertThat(resolver.descriptionKey(brandToken)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_description\")\n-    }\n-\n-    @Test\n-    fun `uses the default copy without looking up enrollment when there is no brand`() {\n-        assertThat(resolver.headerKey(null)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_header\")\n-        assertThat(resolver.descriptionKey(null)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_description\")\n-        verify(exactly = 0) { transactor.callReplicaReadOnly(any<KReadOnlySessionCall<Any?>>()) }\n-    }\n-\n-    private fun givenBrandStatus(status: FulfilledByFaireStatusType) {\n-        every { BrandQueries.getFulfilledByFaireStatusByToken(session, brandToken) } returns status\n-    }\n-}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/DataConsistencyValidatorTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 5,
+      "changes": 9,
+      "sha": "b8b2122a74c1caaa0198d2cda722675de8384a8b",
+      "patch": "@@ -47,7 +47,6 @@ private const val INCONSISTENT_DESCRIPTION_ERROR = \"All rows for a product must\n private const val CUSTOMIZATION_CHARGE_HEADER_CURRENCY_KEY = \"xlsx_bulk_uploader.customization_charge_header_currency\"\n private const val CUSTOM_LEAD_TIME_HEADER_KEY = \"xlsx_bulk_uploader.custom_lead_time_header\"\n private const val CUSTOM_LEAD_TIME_HEADER = \"Custom Lead Time\"\n-private const val CONTINUE_SELLING_HEADER_KEY = \"xlsx_bulk_uploader.continue_selling_header\"\n private const val CONTINUE_SELLING_FBF_HEADER_KEY = \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"\n private const val CONTINUE_SELLING_FBF_HEADER = \"Continue selling and fulfill yourself\"\n private const val ENGRAVING = \"Engraving\"\n@@ -89,20 +88,20 @@ internal class DataConsistencyValidatorTest {\n \n     private val settings = mockk<Settings>()\n     private val customizationColumnLabels = mockk<CustomizationColumnLabels>()\n-    private val continueSellingCopyResolver = mockk<ContinueSellingCopyResolver>()\n+    private val fulfilledByFaireOutOfStockPreferencesResolver = mockk<FulfilledByFaireOutOfStockPreferencesResolver>()\n \n     private val validator = DataConsistencyValidator(\n         stringTranslator = stringTranslator,\n         productVariationOptionNamesProvider = productVariationOptionNamesProvider,\n         columnSetGeneratorProvider = columnSetGeneratorProvider,\n         settings = settings,\n         customizationColumnLabels = customizationColumnLabels,\n-        continueSellingCopyResolver = continueSellingCopyResolver,\n+        fulfilledByFaireOutOfStockPreferencesResolver = fulfilledByFaireOutOfStockPreferencesResolver,\n     )\n \n     @BeforeEach\n     fun setUp() {\n-        every { continueSellingCopyResolver.headerKey(any()) } returns CONTINUE_SELLING_HEADER_KEY\n+        every { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(any()) } returns false\n         every { columnSetGeneratorProvider.get(any()) } returns columnSetGenerator\n         every { settings.get(brandToken, ENABLE_BULK_UPLOAD_CORE_IMPROVEMENTS_261008) } returns false\n         every { customizationColumnLabels.header(any(), any()) } answers {\n@@ -225,7 +224,7 @@ internal class DataConsistencyValidatorTest {\n \n     @Test\n     fun `validateChunk names the continue selling column with the brand's header copy`() {\n-        every { continueSellingCopyResolver.headerKey(brandToken) } returns CONTINUE_SELLING_FBF_HEADER_KEY\n+        every { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(brandToken) } returns true\n         every { stringTranslator.get(CONTINUE_SELLING_FBF_HEADER_KEY) } returns CONTINUE_SELLING_FBF_HEADER\n         val inconsistentColumns = mutableListOf<String>()\n         every { stringTranslator.concatenateListWithAnd(any()) } answers {",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/FulfilledByFaireOutOfStockPreferencesResolverTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 20,
+      "deletions": 0,
+      "changes": 20,
+      "sha": "3706bbf3ddde2673631b5cb0fa57d090d9be4038",
+      "patch": "@@ -16,6 +16,7 @@ import io.mockk.every\n import io.mockk.mockk\n import io.mockk.mockkObject\n import io.mockk.unmockkObject\n+import io.mockk.verify\n import org.assertj.core.api.Assertions.assertThat\n import org.junit.jupiter.api.AfterEach\n import org.junit.jupiter.api.BeforeEach\n@@ -69,8 +70,27 @@ internal class FulfilledByFaireOutOfStockPreferencesResolverTest {\n         assertThat(resolver.isEnabledForBrand(brandToken)).isTrue()\n     }\n \n+    @Test\n+    fun `identifies fulfilled by faire brands without checking the setting`() {\n+        givenBrandStatus(FulfilledByFaireStatusType.ENROLLED_WITHOUT_BENEFITS_US)\n+\n+        assertThat(resolver.isFulfilledByFaireBrand(brandToken)).isTrue()\n+        verify(exactly = 0) { settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611) }\n+    }\n+\n+    @Test\n+    fun `does not identify brands not enrolled in fulfilled by faire`() {\n+        givenBrandStatus(FulfilledByFaireStatusType.NOT_ENROLLED)\n+\n+        assertThat(resolver.isFulfilledByFaireBrand(brandToken)).isFalse()\n+    }\n+\n     private fun givenSettingEnabledAndBrandStatus(status: FulfilledByFaireStatusType) {\n         every { settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611) } returns true\n+        givenBrandStatus(status)\n+    }\n+\n+    private fun givenBrandStatus(status: FulfilledByFaireStatusType) {\n         every { transactor.callReplicaReadOnly(any<KReadOnlySessionCall<Any?>>()) } answers {\n             firstArg<KReadOnlySessionCall<Any?>>().invoke(session)\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/main/kotlin/com/faire/catalogs/bulk_products/BrandBulkProductsColumnSetGenerator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 13,
+      "deletions": 5,
+      "changes": 18,
+      "sha": "2fc8c3b0c506bd492c88b0de5017600daa424cd4",
+      "patch": "@@ -188,9 +188,6 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n     @Inject\n     private lateinit var fulfilledByFaireOutOfStockPreferencesResolver: FulfilledByFaireOutOfStockPreferencesResolver\n \n-    @Inject\n-    private lateinit var continueSellingCopyResolver: ContinueSellingCopyResolver\n-\n     @Inject\n     private lateinit var improvedCustomizationColumnsGate: ImprovedCustomizationColumnsGate\n \n@@ -1098,7 +1095,14 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n             CONTINUE_SELLING_OUT_OF_STOCK -> EditableBooleanColumn(\n                 columnIndex = columnIndex,\n                 displayName = stringTranslator.get(\n-                    continueSellingCopyResolver.headerKey(brandTokenProvider.getIfInScope()?.getOrNull()),\n+                    if (\n+                        brandTokenProvider.getIfInScope()?.getOrNull()\n+                            ?.let { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(it) } == true\n+                    ) {\n+                        \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"\n+                    } else {\n+                        \"xlsx_bulk_uploader.continue_selling_header\"\n+                    },\n                 ),\n                 identifier = CONTINUE_SELLING_OUT_OF_STOCK,\n                 overrideHeaderColor = getColumnColor(\"INVENTORY_GROUP_COLOR\"),\n@@ -1898,7 +1902,11 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n                         stringTranslator.get(\"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire\")\n                     } else {\n                         stringTranslator.get(\n-                            continueSellingCopyResolver.descriptionKey(brandToken),\n+                            if (fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(brandToken)) {\n+                                \"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire_v2\"\n+                            } else {\n+                                \"xlsx_bulk_uploader.continue_selling_description\"\n+                            },\n                             bulkUploaderLocalizedStrings.getFalse(),\n                         )\n                     },",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/main/kotlin/com/faire/catalogs/bulk_products/ContinueSellingCopyResolver.kt",
+      "previous_filename": null,
+      "status": "removed",
+      "additions": 0,
+      "deletions": 43,
+      "changes": 43,
+      "sha": "875c42f3a819f5259bcee80115ac828430f1e948",
+      "patch": "@@ -1,43 +0,0 @@\n-package com.faire.catalogs.bulk_products\n-\n-import com.faire.catalogs.persistence.BrandQueries\n-import com.faire.common.Token\n-import com.faire.common.TokenType.BRAND\n-import com.faire.fbf.FaireFulfillmentEligibilityChecker\n-import com.faire.persistence.Transactor\n-import jakarta.inject.Inject\n-import jakarta.inject.Singleton\n-\n-/**\n- * Picks the string keys for the \"Continue selling when out of stock\" bulk upload column.\n- *\n- * Fulfilled by Faire brands see copy saying they fulfill orders themselves once Faire's stock runs out.\n- * Everyone else, and callers without a brand, keep the default copy.\n- */\n-@Singleton\n-internal class ContinueSellingCopyResolver @Inject constructor(\n-    private val transactor: Transactor,\n-    private val faireFulfillmentEligibilityChecker: FaireFulfillmentEligibilityChecker,\n-) {\n-    fun headerKey(brandToken: Token<BRAND>?): String = if (isFulfilledByFaireBrand(brandToken)) {\n-        \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"\n-    } else {\n-        \"xlsx_bulk_uploader.continue_selling_header\"\n-    }\n-\n-    fun descriptionKey(brandToken: Token<BRAND>?): String = if (isFulfilledByFaireBrand(brandToken)) {\n-        \"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire_v2\"\n-    } else {\n-        \"xlsx_bulk_uploader.continue_selling_description\"\n-    }\n-\n-    private fun isFulfilledByFaireBrand(brandToken: Token<BRAND>?): Boolean {\n-        if (brandToken == null) return false\n-\n-        return transactor.callReplicaReadOnly { session ->\n-            faireFulfillmentEligibilityChecker.isFbfBrandStatusType(\n-                BrandQueries.findByToken(session, brandToken).fulfilledByFaireStatus,\n-            )\n-        }\n-    }\n-}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/main/kotlin/com/faire/catalogs/bulk_products/FulfilledByFaireOutOfStockPreferencesResolver.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 0,
+      "changes": 4,
+      "sha": "224bc3ae76dd2f8bc3fc904de8080b78c17eeae0",
+      "patch": "@@ -19,6 +19,10 @@ internal class FulfilledByFaireOutOfStockPreferencesResolver @Inject constructor\n     fun isEnabledForBrand(brandToken: Token<BRAND>): Boolean {\n         if (!settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611)) return false\n \n+        return isFulfilledByFaireBrand(brandToken)\n+    }\n+\n+    fun isFulfilledByFaireBrand(brandToken: Token<BRAND>): Boolean {\n         return transactor.callReplicaReadOnly { session ->\n             faireFulfillmentEligibilityChecker.isFbfBrandStatusType(\n                 BrandQueries.findByToken(session, brandToken).fulfilledByFaireStatus,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/test/kotlin/com/faire/catalogs/bulk_products/ContinueSellingCopyResolverTest.kt",
+      "previous_filename": null,
+      "status": "removed",
+      "additions": 0,
+      "deletions": 82,
+      "changes": 82,
+      "sha": "79e9c4ce5f08d866ba57da5b32d919aabc70e3d7",
+      "patch": "@@ -1,82 +0,0 @@\n-package com.faire.catalogs.bulk_products\n-\n-import com.faire.catalogs.persistence.BrandQueries\n-import com.faire.catalogs.persistence.replicated.DbCatalogBrand\n-import com.faire.common.TokenType.BRAND\n-import com.faire.common.toToken\n-import com.faire.core.logging.TagProductArea\n-import com.faire.core.logging.proto.ProductArea\n-import com.faire.fbf.FaireFulfillmentEligibilityChecker\n-import com.faire.persistence.KReadOnlySessionCall\n-import com.faire.persistence.ReadSession\n-import com.faire.persistence.Transactor\n-import com.faire.proto.data.FulfilledByFaireStatusType\n-import io.mockk.every\n-import io.mockk.mockk\n-import io.mockk.mockkObject\n-import io.mockk.unmockkObject\n-import io.mockk.verify\n-import org.assertj.core.api.Assertions.assertThat\n-import org.junit.jupiter.api.AfterEach\n-import org.junit.jupiter.api.BeforeEach\n-import org.junit.jupiter.api.Test\n-\n-@TagProductArea(ProductArea.BULK_PRODUCT_UPLOAD)\n-internal class ContinueSellingCopyResolverTest {\n-    private val transactor = mockk<Transactor>()\n-    private val session = mockk<ReadSession>()\n-    private val faireFulfillmentEligibilityChecker = mockk<FaireFulfillmentEligibilityChecker>()\n-    private val brandToken = \"b_test\".toToken<BRAND>()\n-\n-    private val resolver = ContinueSellingCopyResolver(\n-        transactor = transactor,\n-        faireFulfillmentEligibilityChecker = faireFulfillmentEligibilityChecker,\n-    )\n-\n-    @BeforeEach\n-    fun setUp() {\n-        mockkObject(BrandQueries)\n-        every { faireFulfillmentEligibilityChecker.isFbfBrandStatusType(any()) } answers {\n-            FaireFulfillmentEligibilityChecker.isFbfBrandStatusType(firstArg())\n-        }\n-        every { transactor.callReplicaReadOnly(any<KReadOnlySessionCall<Any?>>()) } answers {\n-            firstArg<KReadOnlySessionCall<Any?>>().invoke(session)\n-        }\n-    }\n-\n-    @AfterEach\n-    fun tearDown() {\n-        unmockkObject(BrandQueries)\n-    }\n-\n-    @Test\n-    fun `uses the fulfill yourself copy for fulfilled by faire brands`() {\n-        givenBrandStatus(FulfilledByFaireStatusType.ENROLLED_WITHOUT_BENEFITS_US)\n-\n-        assertThat(resolver.headerKey(brandToken))\n-            .isEqualTo(\"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\")\n-        assertThat(resolver.descriptionKey(brandToken))\n-            .isEqualTo(\"xlsx_bulk_uploader.continue_selling_description_fulfilled_by_faire_v2\")\n-    }\n-\n-    @Test\n-    fun `uses the default copy for brands not enrolled in fulfilled by faire`() {\n-        givenBrandStatus(FulfilledByFaireStatusType.NOT_ENROLLED)\n-\n-        assertThat(resolver.headerKey(brandToken)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_header\")\n-        assertThat(resolver.descriptionKey(brandToken)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_description\")\n-    }\n-\n-    @Test\n-    fun `uses the default copy without looking up enrollment when there is no brand`() {\n-        assertThat(resolver.headerKey(null)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_header\")\n-        assertThat(resolver.descriptionKey(null)).isEqualTo(\"xlsx_bulk_uploader.continue_selling_description\")\n-        verify(exactly = 0) { transactor.callReplicaReadOnly(any<KReadOnlySessionCall<Any?>>()) }\n-    }\n-\n-    private fun givenBrandStatus(status: FulfilledByFaireStatusType) {\n-        every { BrandQueries.findByToken(session, brandToken) } returns mockk<DbCatalogBrand> {\n-            every { fulfilledByFaireStatus } returns status\n-        }\n-    }\n-}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/test/kotlin/com/faire/catalogs/bulk_products/FulfilledByFaireOutOfStockPreferencesResolverTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 20,
+      "deletions": 0,
+      "changes": 20,
+      "sha": "d87a265cd8a8272aa20a927aaf6ebfd3a6e86000",
+      "patch": "@@ -17,6 +17,7 @@ import io.mockk.every\n import io.mockk.mockk\n import io.mockk.mockkObject\n import io.mockk.unmockkObject\n+import io.mockk.verify\n import org.assertj.core.api.Assertions.assertThat\n import org.junit.jupiter.api.AfterEach\n import org.junit.jupiter.api.BeforeEach\n@@ -70,8 +71,27 @@ internal class FulfilledByFaireOutOfStockPreferencesResolverTest {\n         assertThat(resolver.isEnabledForBrand(brandToken)).isTrue()\n     }\n \n+    @Test\n+    fun `identifies fulfilled by faire brands without checking the setting`() {\n+        givenBrandStatus(FulfilledByFaireStatusType.ENROLLED_WITHOUT_BENEFITS_US)\n+\n+        assertThat(resolver.isFulfilledByFaireBrand(brandToken)).isTrue()\n+        verify(exactly = 0) { settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611) }\n+    }\n+\n+    @Test\n+    fun `does not identify brands not enrolled in fulfilled by faire`() {\n+        givenBrandStatus(FulfilledByFaireStatusType.NOT_ENROLLED)\n+\n+        assertThat(resolver.isFulfilledByFaireBrand(brandToken)).isFalse()\n+    }\n+\n     private fun givenSettingEnabledAndBrandStatus(status: FulfilledByFaireStatusType) {\n         every { settings.get(brandToken, ENABLE_FBF_OOS_PREFERENCES_260611) } returns true\n+        givenBrandStatus(status)\n+    }\n+\n+    private fun givenBrandStatus(status: FulfilledByFaireStatusType) {\n         every { transactor.callReplicaReadOnly(any<KReadOnlySessionCall<Any?>>()) } answers {\n             firstArg<KReadOnlySessionCall<Any?>>().invoke(session)\n         }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "oid": "7f846c790072b485e6ade04e2c63415c7c7dad57",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/7f846c790072b485e6ade04e2c63415c7c7dad57",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T23:06:38Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T23:06:38Z"
+    },
+    "message": "Merge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-replica-consumers' into hanyu.yao/fbf-345538-product-option-parent-consumer\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-b845da3a-4371-57f9-a3e2-2c548e9288b1",
+    "tree": {
+      "sha": "c867f3e4d7774dd5c6578f84960df60c2d98a833",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/c867f3e4d7774dd5c6578f84960df60c2d98a833"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/7f846c790072b485e6ade04e2c63415c7c7dad57",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQLsq8FP/3c7Zuz08UUdNpkMNBPJYop0dYRCGA11zN4HRSMgJsNXeNVYaG3QgB/naY+\nSlGzE2VY+oH7alijvjXgI=\n-----END SSH SIGNATURE-----",
+      "payload": "tree c867f3e4d7774dd5c6578f84960df60c2d98a833\nparent 70f43594ecc7227e49c80b72c7d11b728dc63fe4\nparent 3a0fafcd2eb38e06d2b7ccab570d5b6488d82417\nauthor Cursor Agent <cursoragent@cursor.com> 1797894398 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797894398 +0000\n\nMerge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-replica-consumers' into hanyu.yao/fbf-345538-product-option-parent-consumer\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-b845da3a-4371-57f9-a3e2-2c548e9288b1\n",
+      "verified_at": "2026-12-21T23:11:44Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "70f43594ecc7227e49c80b72c7d11b728dc63fe4",
+    "3a0fafcd2eb38e06d2b7ccab570d5b6488d82417"
+  ],
+  "stats": {
+    "total": 102,
+    "additions": 32,
+    "deletions": 70
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 31,
+      "deletions": 42,
+      "changes": 73,
+      "sha": "de0e0fb85ec7e668a5ad609665c96054fc66a841",
+      "patch": "@@ -128,7 +128,7 @@ internal class ShippingProductBatchReplicatedEntityEventConsumerTest {\n     }\n \n     @Test\n-    fun `inserts, skips irrelevant updates, updates relevant changes, transitions to SOFT_DELETED, and ignores stale versions`() {\n+    fun `inserts, advances sourceVersion on unchanged updates, updates changes, transitions to SOFT_DELETED, and ignores stale versions`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n         seedFulfillmentCredentials(brandToken)\n@@ -152,35 +152,25 @@ internal class ShippingProductBatchReplicatedEntityEventConsumerTest {\n             inserted.version\n         }\n \n-        consumer.consumeBatch(listOf(initial.copy(version = 1L, score = 999L)))\n+        val sameVersionBackfill = initial.copy(version = 1L, name = BACKFILL_PRODUCT_NAME)\n+        consumer.consumeBatch(listOf(sameVersionBackfill))\n         crdbTransactor.callPrimaryReadOnly { session ->\n             with(findProductOrNull(session, productToken)!!) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(insertedDbVersion)\n-            }\n-        }\n-\n-        val sameVersionRelevant = initial.copy(version = 1L, name = BACKFILL_PRODUCT_NAME)\n-        consumer.consumeBatch(listOf(sameVersionRelevant))\n-        val backfilledDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n-            val afterSameVersionRelevant = findProductOrNull(session, productToken)!!\n-            with(afterSameVersionRelevant) {\n                 assertThat(sourceVersion).isEqualTo(1L)\n                 assertThat(name).isEqualTo(BACKFILL_PRODUCT_NAME)\n                 assertThat(version).isGreaterThan(insertedDbVersion)\n             }\n-            afterSameVersionRelevant.version\n         }\n \n-        consumer.consumeBatch(listOf(sameVersionRelevant.copy(version = 2L, score = 500L, preorderable = true)))\n+        consumer.consumeBatch(listOf(sameVersionBackfill.copy(version = 2L, score = 500L, preorderable = true)))\n         crdbTransactor.callPrimaryReadOnly { session ->\n             with(findProductOrNull(session, productToken)!!) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(backfilledDbVersion)\n+                assertThat(sourceVersion).isEqualTo(2L)\n+                assertThat(name).isEqualTo(BACKFILL_PRODUCT_NAME)\n             }\n         }\n \n-        val relevantUpdate = sameVersionRelevant.copy(\n+        val relevantUpdate = sameVersionBackfill.copy(\n             version = 3L,\n             name = UPDATED_PRODUCT_NAME,\n             madeInCountry = Country.CAN,\n@@ -219,31 +209,30 @@ internal class ShippingProductBatchReplicatedEntityEventConsumerTest {\n     }\n \n     @Test\n-    fun `hasRelevantChanges detects each relevant field individually and ignores non-relevant fields`() {\n-        val baseEvent = buildProductEvent(Token.generate<PRODUCT>(), Token.generate<BRAND>())\n-        val dbProduct = DbShippingProduct().apply { sync(baseEvent) }\n-\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent)).isFalse()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(name = UPDATED_PRODUCT_NAME))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(description = \"Updated\"))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(description = null))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(unitMultiplier = 6L))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(madeInCountry = Country.CAN))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(madeInCountry = null))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(lifecycleState = Product.LifecycleState.SOFT_DELETED))).isTrue()\n-        assertThat(dbProduct.hasRelevantChanges(baseEvent.copy(allowSalesWhenOutOfStock = false))).isTrue()\n-\n-        assertThat(\n-            dbProduct.hasRelevantChanges(\n-                baseEvent.copy(\n-                    version = 99L,\n-                    score = 999L,\n-                    preorderable = true,\n-                    state = Product.State.SALES_PAUSED,\n-                    machineTranslatedEnglishName = \"Translated\",\n-                ),\n-            ),\n-        ).isFalse()\n+    fun `advances sourceVersion on unchanged higher-version event and rejects delayed older version`() {\n+        val brandToken = Token.generate<BRAND>()\n+        val productToken = Token.generate<PRODUCT>()\n+        seedFulfillmentCredentials(brandToken)\n+\n+        val v1 = buildProductEvent(productToken, brandToken, version = 1L, name = PRODUCT_NAME)\n+        consumer.consumeBatch(listOf(v1))\n+        consumer.consumeBatch(listOf(v1.copy(version = 3L, score = 500L)))\n+\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            with(findProductOrNull(session, productToken)!!) {\n+                assertThat(sourceVersion).isEqualTo(3L)\n+                assertThat(name).isEqualTo(PRODUCT_NAME)\n+            }\n+        }\n+\n+        consumer.consumeBatch(listOf(v1.copy(version = 2L, name = \"Stale Name\")))\n+\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            with(findProductOrNull(session, productToken)!!) {\n+                assertThat(sourceVersion).isEqualTo(3L)\n+                assertThat(name).isEqualTo(PRODUCT_NAME)\n+            }\n+        }\n     }\n \n     private fun createPersistenceRule(): FaireTestRule {",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 19,
+      "changes": 20,
+      "sha": "6e5f50d01d186cde72662a1707de5b8e86db2974",
+      "patch": "@@ -6,7 +6,6 @@ import com.faire.common.mapToSet\n import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n-import com.faire.persistence.WriteSession\n import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n import com.faire.settings.Settings\n import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n@@ -16,7 +15,7 @@ import jakarta.inject.Singleton\n \n /**\n  * Replicates FBF brands' `ProductEvent` stream into shipping's CRDB `products` table, gated by a\n- * default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ * default-off kill switch and cached FBF brand membership.\n  */\n @Singleton\n @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n@@ -50,21 +49,4 @@ internal class ShippingProductBatchReplicatedEntityEventConsumer @Inject constru\n     }\n \n     override fun shouldUpdateAfterSyncingChildEntities(): Boolean = false\n-\n-    override fun createOrUpdateExistingIfRelevant(\n-        session: WriteSession,\n-        dbExistingEntity: DbShippingProduct?,\n-        event: ProductEvent,\n-    ): DbShippingProduct? {\n-        if (dbExistingEntity == null) {\n-            return super.createOrUpdateExistingIfRelevant(session, null, event)\n-        }\n-        if (event.version < dbExistingEntity.sourceVersion) {\n-            return null\n-        }\n-        if (!dbExistingEntity.hasRelevantChanges(event)) {\n-            return null\n-        }\n-        return doCreateOrUpdateEntity(session, dbExistingEntity, event)\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 9,
+      "changes": 9,
+      "sha": "351b0c697ac131f9c5e10d11c3f476e309c08ff5",
+      "patch": "@@ -89,13 +89,4 @@ internal class DbShippingProduct internal constructor() :\n     }\n \n     override fun initialize(session: WriteSession, event: ProductEvent) = Unit\n-\n-    internal fun hasRelevantChanges(event: ProductEvent): Boolean {\n-        return name != event.name ||\n-            description != event.description ||\n-            unitMultiplier != event.unitMultiplier ||\n-            madeInCountry != event.madeInCountry ||\n-            lifecycleState != event.lifecycleState ||\n-            allowSalesWhenOutOfStock != event.allowSalesWhenOutOfStock\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

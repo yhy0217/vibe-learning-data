@@ -1,0 +1,93 @@
+{
+  "oid": "92c53ea5865cc926e93bfe16ab9160c6e26195e4",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/92c53ea5865cc926e93bfe16ab9160c6e26195e4",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-28T21:23:12Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-10-29T16:27:10Z"
+    },
+    "message": "Fall back to either continue-selling header when the column ID is blank",
+    "tree": {
+      "sha": "328cddb1ccb92405cf2125c733a11bdec3483e8f",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/328cddb1ccb92405cf2125c733a11bdec3483e8f"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/92c53ea5865cc926e93bfe16ab9160c6e26195e4",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQJ3CSX7X0VBYblBcEnbPMp94ntEsmg9pVdyz5ry4QTTlw39kblM74MR8TZvr5dYEd+\n1CIu3nyzCYA6ywmTx0xAk=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 328cddb1ccb92405cf2125c733a11bdec3483e8f\nparent 2346929bbf6a5fc039181d2c3993e3275b0d425a\nauthor Hanyu Yao <hanyu.yao@faire.com> 1793222592 -0400\ncommitter Cursor Agent <cursoragent@cursor.com> 1793291230 +0000\n\nFall back to either continue-selling header when the column ID is blank\n",
+      "verified_at": "2026-10-29T16:31:02Z"
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "2346929bbf6a5fc039181d2c3993e3275b0d425a"
+  ],
+  "stats": {
+    "total": 146,
+    "additions": 144,
+    "deletions": 2
+  },
+  "files": [
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/BlankColumnIdentifierFiller.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 17,
+      "deletions": 1,
+      "changes": 18,
+      "sha": "33d53104fd0cc087d8c31dda832262a11ea05989",
+      "patch": "@@ -1,17 +1,25 @@\n package com.faire.brand.product_xlsx\n \n import com.faire.api.NotFoundException\n+import com.faire.brand.product_xlsx.ProductColumnIdentifier.CONTINUE_SELLING_OUT_OF_STOCK\n import com.faire.brand.product_xlsx.attributes.AttributeColumnIdentifierToAttributeTokenLookupProvider\n+import com.faire.localization.StringTranslator\n import com.faire.proto.data.BulkProductImportRun.ImportType\n import com.faire.xlsx.cells.UnvalidatedCell\n import com.faire.xlsx.rows.UnvalidatedRow\n import jakarta.inject.Inject\n import jakarta.inject.Singleton\n \n+private val CONTINUE_SELLING_HEADER_KEYS = listOf(\n+    \"xlsx_bulk_uploader.continue_selling_header\",\n+    \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\",\n+)\n+\n @Singleton\n internal class BlankColumnIdentifierFiller @Inject constructor(\n     private val columnSetGeneratorProvider: ColumnSetGeneratorProvider,\n     private val attributeTokenLookupProvider: AttributeColumnIdentifierToAttributeTokenLookupProvider,\n+    private val stringTranslator: StringTranslator,\n ) {\n     fun fillFromHeaders(\n         importType: ImportType,\n@@ -51,7 +59,7 @@ internal class BlankColumnIdentifierFiller @Inject constructor(\n         val columnSetGenerator = columnSetGeneratorProvider.get(importType)\n         val unmappedTaxonomyAttributeColumns = TaxonomyAttributeColumns.IDENTIFIERS_BUILT_FROM_TAXONOMY_MAPPING -\n             attributeTokenLookupProvider.getMapping().keys\n-        return ProductColumnIdentifier.entries\n+        val identifiersByHeader = ProductColumnIdentifier.entries\n             .filterNot { it in unmappedTaxonomyAttributeColumns }\n             .flatMap { identifier ->\n                 try {\n@@ -65,6 +73,14 @@ internal class BlankColumnIdentifierFiller @Inject constructor(\n                 }\n             }\n             .groupBy(keySelector = { it.displayName.trim() }, valueTransform = { it.identifier.value })\n+\n+        // A template downloaded before the brand's FBF status changed still carries the other header.\n+        val continueSellingHeaders = CONTINUE_SELLING_HEADER_KEYS\n+            .map { stringTranslator.get(it).trim() }\n+            .filterNot { it in identifiersByHeader }\n+            .associateWith { listOf(CONTINUE_SELLING_OUT_OF_STOCK.value) }\n+\n+        return (identifiersByHeader + continueSellingHeaders)\n             .filterValues { it.size == 1 }\n             .mapValues { (_, identifiers) -> identifiers.single() }\n     }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/BlankColumnIdentifierFillerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 55,
+      "deletions": 0,
+      "changes": 55,
+      "sha": "e45458dcd11c0156d6422e08a3a2954ac66cd0b3",
+      "patch": "@@ -5,13 +5,15 @@ import com.faire.brand.product_xlsx.ProductColumnIdentifier.ALCOHOL_BY_VOLUME_V2\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.CARE_INSTRUCTIONS\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.CLEAN_PRODUCT_TYPE\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.COLOR\n+import com.faire.brand.product_xlsx.ProductColumnIdentifier.CONTINUE_SELLING_OUT_OF_STOCK\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.GTIN\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.MATERIAL\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.PRODUCT_NAME\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.PRODUCT_TYPE\n import com.faire.common.Token\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.localization.StringTranslator\n import com.faire.proto.data.BulkProductImportRun.ImportType.BULK_UPLOADER\n import com.faire.xlsx.cells.CellType\n import com.faire.xlsx.cells.UnvalidatedCell\n@@ -23,6 +25,9 @@ import io.mockk.verify\n import org.assertj.core.api.Assertions.assertThat\n import org.junit.jupiter.api.Test\n \n+private const val CONTINUE_SELLING_HEADER = \"Continue selling when out of stock\"\n+private const val CONTINUE_SELLING_FBF_HEADER = \"Continue selling when out of stock and fulfill yourself\"\n+\n @TagProductArea(ProductArea.BULK_PRODUCT_UPLOAD)\n internal class BlankColumnIdentifierFillerTest {\n     private val headerTextByIdentifier = mapOf(\n@@ -32,6 +37,7 @@ internal class BlankColumnIdentifierFillerTest {\n         CLEAN_PRODUCT_TYPE to \"Product Type\",\n         COLOR to \"Color\",\n         MATERIAL to \"Material\",\n+        CONTINUE_SELLING_OUT_OF_STOCK to CONTINUE_SELLING_FBF_HEADER,\n     )\n \n     private val columnSetGenerator = mockk<BrandBulkProductsColumnSetGenerator> {\n@@ -46,6 +52,13 @@ internal class BlankColumnIdentifierFillerTest {\n             ApiException.notFound(message = \"Could not load taxonomy attributes\")\n     }\n \n+    private val stringTranslator = mockk<StringTranslator>().also {\n+        every { it.get(\"xlsx_bulk_uploader.continue_selling_header\") } returns CONTINUE_SELLING_HEADER\n+        every {\n+            it.get(\"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\")\n+        } returns CONTINUE_SELLING_FBF_HEADER\n+    }\n+\n     private val filler = BlankColumnIdentifierFiller(\n         columnSetGeneratorProvider = mockk { every { get(BULK_UPLOADER) } returns columnSetGenerator },\n         attributeTokenLookupProvider = mockk {\n@@ -55,6 +68,7 @@ internal class BlankColumnIdentifierFillerTest {\n                 CARE_INSTRUCTIONS to Token.generate(),\n             )\n         },\n+        stringTranslator = stringTranslator,\n     )\n \n     @Test\n@@ -118,6 +132,47 @@ internal class BlankColumnIdentifierFillerTest {\n         assertThat(filledRow.cells.map { it.value }).containsExactly(PRODUCT_NAME.value, \"\", \"\")\n     }\n \n+    @Test\n+    fun `blank identifier under the old continue selling header is filled for a fulfilled by faire brand`() {\n+        val filledRow = filler.fillFromHeaders(\n+            importType = BULK_UPLOADER,\n+            rowsAboveIdentifierRow = listOf(row(1, \"Product Name (English)\", CONTINUE_SELLING_HEADER)),\n+            identifierRow = row(3, PRODUCT_NAME.value, \"\"),\n+        )\n+\n+        assertThat(filledRow.cells.map { it.value })\n+            .containsExactly(PRODUCT_NAME.value, CONTINUE_SELLING_OUT_OF_STOCK.value)\n+    }\n+\n+    @Test\n+    fun `blank identifier under the fulfilled by faire continue selling header is filled for other brands`() {\n+        every { columnSetGenerator.generateForImporting(listOf(CONTINUE_SELLING_OUT_OF_STOCK.value)) } returns\n+            listOf(columnDefinition(CONTINUE_SELLING_OUT_OF_STOCK, CONTINUE_SELLING_HEADER))\n+\n+        val filledRow = filler.fillFromHeaders(\n+            importType = BULK_UPLOADER,\n+            rowsAboveIdentifierRow = listOf(row(1, \"Product Name (English)\", CONTINUE_SELLING_FBF_HEADER)),\n+            identifierRow = row(3, PRODUCT_NAME.value, \"\"),\n+        )\n+\n+        assertThat(filledRow.cells.map { it.value })\n+            .containsExactly(PRODUCT_NAME.value, CONTINUE_SELLING_OUT_OF_STOCK.value)\n+    }\n+\n+    @Test\n+    fun `identifiers under an old continue selling header are kept without matching headers`() {\n+        val identifierRow = row(3, PRODUCT_NAME.value, CONTINUE_SELLING_OUT_OF_STOCK.value)\n+\n+        val filledRow = filler.fillFromHeaders(\n+            importType = BULK_UPLOADER,\n+            rowsAboveIdentifierRow = listOf(row(1, \"Product Name (English)\", CONTINUE_SELLING_HEADER)),\n+            identifierRow = identifierRow,\n+        )\n+\n+        assertThat(filledRow).isSameAs(identifierRow)\n+        verify(exactly = 0) { columnSetGenerator.generateForImporting(any()) }\n+    }\n+\n     private fun columnDefinition(\n         identifier: ProductColumnIdentifier,\n         headerText: String,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/main/kotlin/com/faire/catalogs/bulk_products/BlankColumnIdentifierFiller.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 17,
+      "deletions": 1,
+      "changes": 18,
+      "sha": "ae1d364e4326afcf92b41edae36d27285f430590",
+      "patch": "@@ -1,17 +1,25 @@\n package com.faire.catalogs.bulk_products\n \n import com.faire.api.NotFoundException\n+import com.faire.catalogs.bulk_products.ProductColumnIdentifier.CONTINUE_SELLING_OUT_OF_STOCK\n import com.faire.catalogs.bulk_products.attributes.AttributeColumnIdentifierToAttributeTokenLookupProvider\n+import com.faire.localization.StringTranslator\n import com.faire.proto.data.BulkProductImportRun.ImportType\n import com.faire.xlsx.cells.UnvalidatedCell\n import com.faire.xlsx.rows.UnvalidatedRow\n import jakarta.inject.Inject\n import jakarta.inject.Singleton\n \n+private val CONTINUE_SELLING_HEADER_KEYS = listOf(\n+    \"xlsx_bulk_uploader.continue_selling_header\",\n+    \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\",\n+)\n+\n @Singleton\n internal class BlankColumnIdentifierFiller @Inject constructor(\n     private val columnSetGeneratorProvider: ColumnSetGeneratorProvider,\n     private val attributeTokenLookupProvider: AttributeColumnIdentifierToAttributeTokenLookupProvider,\n+    private val stringTranslator: StringTranslator,\n ) {\n     fun fillFromHeaders(\n         importType: ImportType,\n@@ -51,7 +59,7 @@ internal class BlankColumnIdentifierFiller @Inject constructor(\n         val columnSetGenerator = columnSetGeneratorProvider.get(importType)\n         val unmappedTaxonomyAttributeColumns = TaxonomyAttributeColumns.IDENTIFIERS_BUILT_FROM_TAXONOMY_MAPPING -\n             attributeTokenLookupProvider.getMapping().keys\n-        return ProductColumnIdentifier.entries\n+        val identifiersByHeader = ProductColumnIdentifier.entries\n             .filterNot { it in unmappedTaxonomyAttributeColumns }\n             .flatMap { identifier ->\n                 try {\n@@ -65,6 +73,14 @@ internal class BlankColumnIdentifierFiller @Inject constructor(\n                 }\n             }\n             .groupBy(keySelector = { it.displayName.trim() }, valueTransform = { it.identifier.value })\n+\n+        // A template downloaded before the brand's FBF status changed still carries the other header.\n+        val continueSellingHeaders = CONTINUE_SELLING_HEADER_KEYS\n+            .map { stringTranslator.get(it).trim() }\n+            .filterNot { it in identifiersByHeader }\n+            .associateWith { listOf(CONTINUE_SELLING_OUT_OF_STOCK.value) }\n+\n+        return (identifiersByHeader + continueSellingHeaders)\n             .filterValues { it.size == 1 }\n             .mapValues { (_, identifiers) -> identifiers.single() }\n     }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/test/kotlin/com/faire/catalogs/bulk_products/BlankColumnIdentifierFillerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 55,
+      "deletions": 0,
+      "changes": 55,
+      "sha": "70a85f4640ecaf09d1369f6d11ddc5ddacf39803",
+      "patch": "@@ -5,13 +5,15 @@ import com.faire.catalogs.bulk_products.ProductColumnIdentifier.ALCOHOL_BY_VOLUM\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.CARE_INSTRUCTIONS\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.CLEAN_PRODUCT_TYPE\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.COLOR\n+import com.faire.catalogs.bulk_products.ProductColumnIdentifier.CONTINUE_SELLING_OUT_OF_STOCK\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.GTIN\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.MATERIAL\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.PRODUCT_NAME\n import com.faire.catalogs.bulk_products.ProductColumnIdentifier.PRODUCT_TYPE\n import com.faire.common.Token\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.localization.StringTranslator\n import com.faire.proto.data.BulkProductImportRun.ImportType.BULK_UPLOADER\n import com.faire.xlsx.cells.CellType\n import com.faire.xlsx.cells.UnvalidatedCell\n@@ -23,6 +25,9 @@ import io.mockk.verify\n import org.assertj.core.api.Assertions.assertThat\n import org.junit.jupiter.api.Test\n \n+private const val CONTINUE_SELLING_HEADER = \"Continue selling when out of stock\"\n+private const val CONTINUE_SELLING_FBF_HEADER = \"Continue selling when out of stock and fulfill yourself\"\n+\n @TagProductArea(ProductArea.BULK_PRODUCT_UPLOAD)\n internal class BlankColumnIdentifierFillerTest {\n     private val headerTextByIdentifier = mapOf(\n@@ -32,6 +37,7 @@ internal class BlankColumnIdentifierFillerTest {\n         CLEAN_PRODUCT_TYPE to \"Product Type\",\n         COLOR to \"Color\",\n         MATERIAL to \"Material\",\n+        CONTINUE_SELLING_OUT_OF_STOCK to CONTINUE_SELLING_FBF_HEADER,\n     )\n \n     private val columnSetGenerator = mockk<BrandBulkProductsColumnSetGenerator> {\n@@ -46,6 +52,13 @@ internal class BlankColumnIdentifierFillerTest {\n             ApiException.notFound(message = \"Could not load taxonomy attributes\")\n     }\n \n+    private val stringTranslator = mockk<StringTranslator>().also {\n+        every { it.get(\"xlsx_bulk_uploader.continue_selling_header\") } returns CONTINUE_SELLING_HEADER\n+        every {\n+            it.get(\"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\")\n+        } returns CONTINUE_SELLING_FBF_HEADER\n+    }\n+\n     private val filler = BlankColumnIdentifierFiller(\n         columnSetGeneratorProvider = mockk { every { get(BULK_UPLOADER) } returns columnSetGenerator },\n         attributeTokenLookupProvider = mockk {\n@@ -55,6 +68,7 @@ internal class BlankColumnIdentifierFillerTest {\n                 CARE_INSTRUCTIONS to Token.generate(),\n             )\n         },\n+        stringTranslator = stringTranslator,\n     )\n \n     @Test\n@@ -118,6 +132,47 @@ internal class BlankColumnIdentifierFillerTest {\n         assertThat(filledRow.cells.map { it.value }).containsExactly(PRODUCT_NAME.value, \"\", \"\")\n     }\n \n+    @Test\n+    fun `blank identifier under the old continue selling header is filled for a fulfilled by faire brand`() {\n+        val filledRow = filler.fillFromHeaders(\n+            importType = BULK_UPLOADER,\n+            rowsAboveIdentifierRow = listOf(row(1, \"Product Name (English)\", CONTINUE_SELLING_HEADER)),\n+            identifierRow = row(3, PRODUCT_NAME.value, \"\"),\n+        )\n+\n+        assertThat(filledRow.cells.map { it.value })\n+            .containsExactly(PRODUCT_NAME.value, CONTINUE_SELLING_OUT_OF_STOCK.value)\n+    }\n+\n+    @Test\n+    fun `blank identifier under the fulfilled by faire continue selling header is filled for other brands`() {\n+        every { columnSetGenerator.generateForImporting(listOf(CONTINUE_SELLING_OUT_OF_STOCK.value)) } returns\n+            listOf(columnDefinition(CONTINUE_SELLING_OUT_OF_STOCK, CONTINUE_SELLING_HEADER))\n+\n+        val filledRow = filler.fillFromHeaders(\n+            importType = BULK_UPLOADER,\n+            rowsAboveIdentifierRow = listOf(row(1, \"Product Name (English)\", CONTINUE_SELLING_FBF_HEADER)),\n+            identifierRow = row(3, PRODUCT_NAME.value, \"\"),\n+        )\n+\n+        assertThat(filledRow.cells.map { it.value })\n+            .containsExactly(PRODUCT_NAME.value, CONTINUE_SELLING_OUT_OF_STOCK.value)\n+    }\n+\n+    @Test\n+    fun `identifiers under an old continue selling header are kept without matching headers`() {\n+        val identifierRow = row(3, PRODUCT_NAME.value, CONTINUE_SELLING_OUT_OF_STOCK.value)\n+\n+        val filledRow = filler.fillFromHeaders(\n+            importType = BULK_UPLOADER,\n+            rowsAboveIdentifierRow = listOf(row(1, \"Product Name (English)\", CONTINUE_SELLING_HEADER)),\n+            identifierRow = identifierRow,\n+        )\n+\n+        assertThat(filledRow).isSameAs(identifierRow)\n+        verify(exactly = 0) { columnSetGenerator.generateForImporting(any()) }\n+    }\n+\n     private fun columnDefinition(\n         identifier: ProductColumnIdentifier,\n         headerText: String,",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "oid": "0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c",
+  "roles": [
+    "pr_commit",
+    "review_commit",
+    "comment_original_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T19:50:12Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T19:50:12Z"
+    },
+    "message": "Simplify fulfillment preferences consumer getEntities, inherit child-update default, and add BatchSize on barcodes\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "d29d9d753c7084270b1747c32e7872bee2b33c0a",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/d29d9d753c7084270b1747c32e7872bee2b33c0a"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/0e10eb2ff36d9596c9f4998692ef4d1d95e37a1c",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQC4PNeH/rMnOulhNOogytJsNY7kJOIOJ+bBxylMhL6AVB4HNFTjfMh68ZVunfRB3+E\nYjKqf/aO4BZZD7iLdnXQc=\n-----END SSH SIGNATURE-----",
+      "payload": "tree d29d9d753c7084270b1747c32e7872bee2b33c0a\nparent 6c35f7a31bea064ecc928a6f49559d9059c90112\nauthor Cursor Agent <cursoragent@cursor.com> 1797882612 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797882612 +0000\n\nSimplify fulfillment preferences consumer getEntities, inherit child-update default, and add BatchSize on barcodes\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-21T19:51:56Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "6c35f7a31bea064ecc928a6f49559d9059c90112"
+  ],
+  "stats": {
+    "total": 29,
+    "additions": 8,
+    "deletions": 21
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 15,
+      "changes": 19,
+      "sha": "61a7980cd35ee36e5c6672ca3b22b4bc386b4e3a",
+      "patch": "@@ -20,7 +20,7 @@ import com.faire.shipping.persistence.DbShippingProductOptionFulfillmentPreferen\n import jakarta.inject.Inject\n import jakarta.inject.Singleton\n \n-private const val IN_CLAUSE_CHUNK_SIZE = 250\n+private const val FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE = 25\n \n /**\n  * Replicates FBF brands' `ProductOptionFulfillmentPreferencesEvent` stream into shipping's CRDB\n@@ -84,18 +84,11 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n     ): Map<Token<PRODUCT_OPTION>, DbShippingProductOptionFulfillmentPreferences> {\n         if (entityKeys.isEmpty()) return mapOf()\n \n-        return entityKeys.asSequence()\n-            .chunked(IN_CLAUSE_CHUNK_SIZE)\n-            .flatMap { chunk ->\n-                session.createYawnCriteria(DbShippingProductOptionFulfillmentPreferencesTable) { prefs ->\n-                    addIn(prefs.productOptionToken, chunk)\n-                }.list()\n-            }\n-            .associateBy { it.productOptionToken }\n+        return session.createYawnCriteria(DbShippingProductOptionFulfillmentPreferencesTable) { prefs ->\n+            addIn(prefs.productOptionToken, entityKeys)\n+        }.list().associateBy { it.productOptionToken }\n     }\n \n-    override fun shouldUpdateAfterSyncingChildEntities(): Boolean = false\n-\n     override fun createOrUpdateExistingIfRelevant(\n         session: WriteSession,\n         dbExistingEntity: DbShippingProductOptionFulfillmentPreferences?,\n@@ -112,8 +105,4 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n         }\n         return doCreateOrUpdateEntity(session, dbExistingEntity, event)\n     }\n-\n-    companion object {\n-        internal const val FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE = 25\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 6,
+      "changes": 10,
+      "sha": "ce60e48b3d1edc0a1b19fe910f747c7cfd47d8b1",
+      "patch": "@@ -13,6 +13,7 @@ import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n import com.faire.persistence.WriteSession\n import com.faire.yawn.YawnEntity\n+import org.hibernate.annotations.BatchSize\n import javax.persistence.Column\n import javax.persistence.Entity\n import javax.persistence.FetchType\n@@ -64,6 +65,7 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n         nullable = false,\n     )\n     @OrderBy(\"ordering ASC\")\n+    @BatchSize(size = 100)\n     var barcodes: MutableList<DbShippingProductOptionFulfillmentBarcode> = mutableListOf()\n         protected set\n \n@@ -106,16 +108,12 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n     }\n \n     internal fun hasRelevantChanges(event: ProductOptionFulfillmentPreferencesEvent): Boolean {\n-        return hasBarcodeChanges(event.fulfillmentBarcodes.distinct())\n-    }\n-\n-    private fun hasBarcodeChanges(desiredBarcodes: List<String>): Boolean {\n+        val desiredBarcodes = event.fulfillmentBarcodes.distinct()\n         if (barcodes.size != desiredBarcodes.size) return true\n \n         val existingByKey = barcodes.associateBy { it.fulfillmentBarcode }\n         return desiredBarcodes.withIndex().any { (ordering, fulfillmentBarcode) ->\n-            val dbCurrent = existingByKey[fulfillmentBarcode] ?: return@any true\n-            dbCurrent.hasRelevantChanges(ordering)\n+            existingByKey[fulfillmentBarcode]?.hasRelevantChanges(ordering) ?: true\n         }\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

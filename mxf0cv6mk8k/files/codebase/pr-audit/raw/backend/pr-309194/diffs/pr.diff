@@ -1,0 +1,470 @@
+diff --git a/backend/backend-payments/.agents/skills/faire-pay/SKILL.md b/backend/backend-payments/.agents/skills/faire-pay/SKILL.md
+index 40ac36508b0b6..01a59be804019 100644
+--- a/backend/backend-payments/.agents/skills/faire-pay/SKILL.md
++++ b/backend/backend-payments/.agents/skills/faire-pay/SKILL.md
+@@ -271,8 +271,9 @@ The row decides the path; nothing is scheduled per retailer:
+   ramping `FAIRE_PAY_SAVINGS_COMMS_260928`.
+ 
+ The recap email (`R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP`) compiler never recomputes savings: it
+-renders the row's recorded recap type, savings amount, and available credit, and skips when the
+-account is no longer `ACTIVE` + `FULLY_ENROLLED` or the row has no recorded send.
++renders the row's recorded recap type and savings amount, the account's current total credit
++limit, and up to six home-feed product recommendations. It skips when the account is no longer
++`ACTIVE` + `FULLY_ENROLLED` or the row has no recorded send.
+ 
+ Every send also enrolls the retailer in the savings recap modal through
+ `Conductor.refreshOrEnrollByRetailerAndTrigger` with the `FAIRE_PAY_SAVINGS_RECAP` trigger. Its
+diff --git a/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/BUILD.bazel b/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/BUILD.bazel
+index 2c0657152e1d8..e445464425092 100644
+--- a/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/BUILD.bazel
++++ b/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/BUILD.bazel
+@@ -10,6 +10,8 @@ kt_jvm_backend_h2_component_test_faire(
+         "//backend/backend-address/backend-address-persistence/src/main/kotlin:backend_address_persistence",
+         "//backend/backend-component-test-infrastructure/src/testFixtures/kotlin:backend_component_test_infrastructure",
+         "//backend/backend-emails/src/testFixtures/kotlin:backend_emails",
++        "//backend/backend-marketing-emails/backend-marketing-emails-api/src/main/kotlin:backend_marketing_emails_api",
++        "//backend/backend-marketing-emails/backend-marketing-emails-api/src/testFixtures/kotlin:backend_marketing_emails_api",
+         "//backend/backend-payments/backend-payments-persistence/src/main/kotlin:backend_payments_persistence",
+         "//backend/backend-payments/src/testFixtures/kotlin:backend_payments",
+         "//backend/backend-persistence/src/main/kotlin:backend_persistence_legacy_core",
+@@ -21,7 +23,12 @@ kt_jvm_backend_h2_component_test_faire(
+         "//core/core-email/src/main/kotlin:core_email",
+         "//core/core-email/src/testFixtures/kotlin:core_email",
+         "//core/core-events/src/testFixtures/kotlin:core_events",
++        "//core/core-geography/core-geography-api/src/main/kotlin:core_geography_api",
+         "//core/core-ids/src/main/kotlin:core_ids",
++        "//core/core-impressions/core-impressions-api/src/main/kotlin:core_impressions_api",
++        "//core/core-impressions/core-impressions-api/src/testFixtures/kotlin:core_impressions_api",
++        "//core/core-impressions/src/main/kotlin:core_impressions",
++        "//core/core-impressions/src/testFixtures/kotlin:core_impressions",
+         "//core/core-inject/src/main/kotlin:core_inject",
+         "//core/core-jobs/src/testFixtures/kotlin:core_jobs",
+         "//core/core-localization/src/main/kotlin:core_localization",
+@@ -29,16 +36,24 @@ kt_jvm_backend_h2_component_test_faire(
+         "//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api",
+         "//core/core-money/core-money-api/src/main/kotlin:core_money_api",
+         "//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api",
++        "//core/core-products/src/main/kotlin:core_products",
+         "//core/core-test-infrastructure/core-test-infrastructure-junit4/src/testFixtures/kotlin:core_test_infrastructure_junit4",
+         "//core/core-test-infrastructure/src/main/kotlin:core_test_infrastructure",
++        "//core/core-urls/src/main/kotlin:core_urls",
++        "//core/vendor/amazon/kinesis-firehose/src/testFixtures/kotlin:kinesis_firehose",
+         "//email-sender/email-sender-shared/src/testFixtures/kotlin:email_sender_shared",
+         "//protos/protos-backend-logging/src/main/proto:faire_logging_product_area_jar",
+         "//protos/protos-backend-settings/src/main/proto:indigofair_settings_jar",
+         "//protos/protos-core-money/src/main/proto:faire_money_money_jar",
++        "//protos/protos-core-payments/src/main/proto:faire_payments_jar",
++        "//protos/protos-core-products:faire_products_products_core_jar",
++        "//protos/protos-email-renderer/protos-email-renderer-common/src/main/proto:faire_email_renderer_common_common_jar",
+         "//protos/protos-email-renderer/src/main/proto:faire_email_renderer_templates_render_r_t_usa_2609_faire_pay_savings_recap_request_jar",
+         "//protos/protos-indigofair/src/main/proto:indigofair_data_jar",
+         "@maven//:com_google_inject_guice",
+         "@maven//:com_squareup_misk_misk_inject",
++        "@maven//:io_mockk_mockk_dsl_jvm",
++        "@maven//:io_mockk_mockk_jvm",
+         "@maven//:jakarta_inject_jakarta_inject_api",
+         "@maven//:joda_time_joda_time",
+         "@maven//:junit_junit",
+diff --git a/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt b/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt
+index 9e373483edda4..4b3f86c8f259f 100644
+--- a/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt
++++ b/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt
+@@ -17,8 +17,14 @@ import com.faire.email.EmailSender
+ import com.faire.email.EmailTemplate
+ import com.faire.email.TestBackendEmailSendingModule
+ import com.faire.email.TestOutgoingEmailService
++import com.faire.email.marketing.EmailProductTileProvider
++import com.faire.email.marketing.providers.product.EmailProductProviderCaller
++import com.faire.email.marketing.providers.product.FakeEmailProductProviderCaller
+ import com.faire.email_renderer.TestEmailRendererClientModule
+ import com.faire.email_renderer.templates.RenderRTUsa2609FairePaySavingsRecapRequest
++import com.faire.email_renderer.templates.RetailerPromotionProductTile
++import com.faire.events.ImpressionTester
++import com.faire.events.ImpressionsRecorderModule
+ import com.faire.faire_pay.DbFairePay
+ import com.faire.faire_pay.FairePayDbSeeder
+ import com.faire.jobqueue.TestJobPublisher
+@@ -28,6 +34,7 @@ import com.faire.payments.faire_pay.DbFairePaySavingsCommsState.RecapType
+ import com.faire.persistence.Transactor
+ import com.faire.proto.data.FaireMoney
+ import com.faire.proto.data.FairePay
++import com.faire.proto.data.Product
+ import com.faire.proto.settings.AudienceCriteria
+ import com.faire.proto.settings.AudienceProfile
+ import com.faire.retailers.DbRetailer
+@@ -43,6 +50,9 @@ import com.faire.users.DbUser
+ import com.faire.users.DbUserRole
+ import com.faire.users.RetailerDbSeeder
+ import com.faire.users.retailerToken
++import com.faire.vendor.amazon.TestAmazonKinesisModule
++import io.mockk.every
++import io.mockk.mockk
+ import jakarta.inject.Inject
+ import org.assertj.core.api.Assertions.assertThat
+ import org.joda.money.CurrencyUnit.USD
+@@ -51,6 +61,8 @@ import org.junit.Rule
+ import org.junit.Test
+ 
+ private const val IDEMPOTENCE_TOKEN = "savings-recap"
++private const val UNRENDERABLE_PRODUCT_TOKEN = "p_unrenderable"
++private val RECOMMENDATION_PRODUCT_TOKENS = listOf("p_one", "p_two", "p_three")
+ 
+ @TagProductArea(ProductArea.FAIRE_PAY)
+ internal class FairePaySavingsRecapEmailCompilerTest {
+@@ -69,9 +81,32 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+             DbUserRole::class,
+         )
+         .addModules(BackendDbInfraTestModule, TestFairePayEventConsumerModule)
++        .addModules(ImpressionsRecorderModule(bindDefaultImpressionFilters = false), TestAmazonKinesisModule)
+         .addModules(
+             object : KAbstractModule() {
+                 override fun configure() {
++                    bind<EmailProductProviderCaller>().to<FakeEmailProductProviderCaller>()
++                    bind<EmailProductTileProvider>().toInstance(
++                        mockk {
++                            every {
++                                getRetailerPromotionProductTile(
++                                    product = any(),
++                                    urlFactory = any(),
++                                    retailerCountry = any(),
++                                    retailerCurrency = any(),
++                                    emailLinkedName = any(),
++                                    productOptionPriceSortByType = any(),
++                                )
++                            } answers {
++                                val product = firstArg<Product>()
++                                if (product.token == UNRENDERABLE_PRODUCT_TOKEN) {
++                                    null
++                                } else {
++                                    RetailerPromotionProductTile(token = product.token)
++                                }
++                            }
++                        },
++                    )
+                     install(NoopEventPublisherModule)
+                     install(TestBackendEmailSendingModule)
+                     install(TestEmailRendererClientModule)
+@@ -116,6 +151,12 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+     @Inject
+     private lateinit var audienceProfileLookup: FakeAudienceProfileLookup
+ 
++    @Inject
++    private lateinit var emailProductProviderCaller: FakeEmailProductProviderCaller
++
++    @Inject
++    private lateinit var impressionTester: ImpressionTester
++
+     private lateinit var retailerToken: Token<RETAILER>
+ 
+     @Before
+@@ -130,11 +171,12 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+             retailerToken = retailerToken,
+             state = FairePay.State.ACTIVE,
+             enrolmentState = FairePay.EnrolmentState.FULLY_ENROLLED,
++            limitCents = 12_000_00L,
+         )
+     }
+ 
+     @Test
+-    fun `lifetime recap renders the recorded savings and available credit`() {
++    fun `lifetime recap renders the recorded savings and total credit limit`() {
+         recordSavingsRecap(
+             recapType = RecapType.LIFETIME,
+             savingsAmount = moneyOf(1_234_56L, USD),
+@@ -149,12 +191,13 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+                 assertThat(recapType).isEqualTo(RenderRTUsa2609FairePaySavingsRecapRequest.RecapType.LIFETIME)
+                 assertThat(savingsAmount).isEqualTo(moneyOf(1_234_56L, USD))
+                 assertThat(availableCredit).isEqualTo(moneyOf(8_000_00L, USD))
++                assertThat(totalCreditLimit).isEqualTo(moneyOf(12_000_00L, USD))
+                 assertThat(ctaLink).contains("/faire-pay")
+             }
+     }
+ 
+     @Test
+-    fun `trailing three months recap renders the recorded savings and available credit`() {
++    fun `trailing three months recap renders the recorded savings and total credit limit`() {
+         recordSavingsRecap(
+             recapType = RecapType.TRAILING_THREE_MONTHS,
+             savingsAmount = moneyOf(150_00L, USD),
+@@ -170,9 +213,73 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+                     .isEqualTo(RenderRTUsa2609FairePaySavingsRecapRequest.RecapType.TRAILING_THREE_MONTHS)
+                 assertThat(savingsAmount).isEqualTo(moneyOf(150_00L, USD))
+                 assertThat(availableCredit).isEqualTo(moneyOf(2_500_00L, USD))
++                assertThat(totalCreditLimit).isEqualTo(moneyOf(12_000_00L, USD))
+             }
+     }
+ 
++    @Test
++    fun `renders all recommendations returned by the provider`() {
++        recordSavingsRecap(
++            recapType = RecapType.LIFETIME,
++            savingsAmount = moneyOf(500_00L, USD),
++            availableCredit = moneyOf(1_000_00L, USD),
++        )
++        setRecommendationProducts(RECOMMENDATION_PRODUCT_TOKENS)
++
++        sendSavingsRecap()
++
++        outgoingEmailService.assertLastEmail(EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP)
++            .withJson<RenderRTUsa2609FairePaySavingsRecapRequest> {
++                assertThat(recommendedProducts.map { it.token }).containsExactlyElementsOf(RECOMMENDATION_PRODUCT_TOKENS)
++            }
++    }
++
++    @Test
++    fun `records one product impression per rendered recommendation`() {
++        recordSavingsRecap(
++            recapType = RecapType.LIFETIME,
++            savingsAmount = moneyOf(500_00L, USD),
++            availableCredit = moneyOf(1_000_00L, USD),
++        )
++        setRecommendationProducts(RECOMMENDATION_PRODUCT_TOKENS)
++
++        sendSavingsRecap()
++
++        val outgoingEmailToken = outgoingEmailService
++            .getLastSent(template = EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP)!!
++            .outgoingEmailToken!!
++        val productEmailImpressions = impressionTester.getProductEmailImpressions()
++        assertThat(productEmailImpressions).hasSize(RECOMMENDATION_PRODUCT_TOKENS.size)
++        impressionTester.verifyProductEmailImpressions(
++            productEmailImpressions = productEmailImpressions,
++            emailTemplate = EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP,
++            productTokens = RECOMMENDATION_PRODUCT_TOKENS,
++            retailerToken = retailerToken.id,
++        )
++        assertThat(productEmailImpressions.map { it.requestId }).containsOnly(outgoingEmailToken.id)
++        assertThat(productEmailImpressions.map { it.productToken })
++            .containsExactlyElementsOf(RECOMMENDATION_PRODUCT_TOKENS)
++        assertThat(productEmailImpressions.map { it.position }).containsExactly(1, 2, 3)
++    }
++
++    @Test
++    fun `renders no recommendations or impressions when fewer than two product tiles can be built`() {
++        recordSavingsRecap(
++            recapType = RecapType.LIFETIME,
++            savingsAmount = moneyOf(500_00L, USD),
++            availableCredit = moneyOf(1_000_00L, USD),
++        )
++        setRecommendationProducts(listOf(RECOMMENDATION_PRODUCT_TOKENS.first(), UNRENDERABLE_PRODUCT_TOKEN))
++
++        sendSavingsRecap()
++
++        outgoingEmailService.assertLastEmail(EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP)
++            .withJson<RenderRTUsa2609FairePaySavingsRecapRequest> {
++                assertThat(recommendedProducts).isEmpty()
++            }
++        assertThat(impressionTester.getProductEmailImpressions()).isEmpty()
++    }
++
+     @Test
+     fun `skips when faire pay is not active`() {
+         recordSavingsRecap(
+@@ -238,6 +345,10 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+         }
+     }
+ 
++    private fun setRecommendationProducts(productTokens: List<String>) {
++        emailProductProviderCaller.products = productTokens.map { Product(token = it, name = it) }
++    }
++
+     private fun sendSavingsRecap() {
+         emailSender.sendNow(
+             template = EmailTemplate.R_T_USA_2609_FAIRE_PAY_SAVINGS_RECAP,
+diff --git a/backend/backend-payments/src/main/kotlin/BUILD.bazel b/backend/backend-payments/src/main/kotlin/BUILD.bazel
+index 3208c384d1581..ae2f01fe72f7b 100644
+--- a/backend/backend-payments/src/main/kotlin/BUILD.bazel
++++ b/backend/backend-payments/src/main/kotlin/BUILD.bazel
+@@ -77,6 +77,7 @@ kt_jvm_library_with_faire_plugins(
+         "//core/core-csv/src/main/kotlin:core_csv_jaxrs",
+         "//core/core-dataprovider/src/main/kotlin:core_dataprovider",
+         "//core/core-datetime/src/main/kotlin:core_datetime",
++        "//core/core-email-address/src/main/kotlin:core_email_address",
+         "//core/core-email/src/main/kotlin:core_email",
+         "//core/core-endpoints/src/main/kotlin:core_endpoints",
+         "//core/core-env/src/main/kotlin:core_env",
+@@ -89,6 +90,7 @@ kt_jvm_library_with_faire_plugins(
+         "//core/core-ids/src/main/kotlin:core_ids",
+         "//core/core-inject/src/main/kotlin:core_inject",
+         "//core/core-insider/core-insider-settings/src/main/kotlin:core_insider_settings",
++        "//core/core-impressions/core-impressions-api/src/main/kotlin:core_impressions_api",
+         "//core/core-jobs/core-jobs-api/src/main/kotlin:core_jobs_api",
+         "//core/core-jobs/src/main/kotlin:core_jobs",
+         "//core/core-localization/core-localization-api/src/main/kotlin:core_localization_api",
+diff --git a/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt b/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt
+index 10e717a2af863..4ddd08e314f01 100644
+--- a/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt
++++ b/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt
+@@ -1,6 +1,10 @@
+ package com.faire.email.faire_pay
+ 
++import com.faire.address.Country
++import com.faire.common.UrlFactory
++import com.faire.common.toToken
+ import com.faire.core.email.Email
++import com.faire.core.email.EmailAddress
+ import com.faire.core.email.EmailContact
+ import com.faire.core.logging.TagProductArea
+ import com.faire.core.logging.proto.ProductArea
+@@ -12,18 +16,29 @@ import com.faire.email.MultistageOutgoingEmailCompiler
+ import com.faire.email.OutgoingEmailCompileData
+ import com.faire.email.OutgoingEmailHibernateDataFetcher
+ import com.faire.email.OutgoingEmailStandardRequestBuilder
++import com.faire.email.emailType
++import com.faire.email.marketing.EmailProductTileProvider
++import com.faire.email.marketing.providers.product.EmailProductProviderCaller
++import com.faire.email.marketing.providers.product.EmailProductProviderName.HOME_FEED_PRODUCTS
++import com.faire.email.marketing.providers.product.filters.HomeFeedEmailProductsProviderFilter
+ import com.faire.email_renderer.EmailRendererResponse
+ import com.faire.email_renderer.templates.RenderRTUsa2609FairePaySavingsRecapRequest
++import com.faire.events.ImpressionsRecorder
+ import com.faire.faire_pay.FairePayQueries
+ import com.faire.localization.MoneyFormatter.ShowCents.NONZERO
+ import com.faire.payments.faire_pay.DbFairePaySavingsCommsState.RecapType
+ import com.faire.payments.faire_pay.FairePaySavingsCommsStateQueries
+ import com.faire.proto.data.FaireMoney
+ import com.faire.proto.data.FairePay
++import com.faire.proto.data.Product
+ import com.faire.retailers.RetailerQueries
+ import com.squareup.wire.GrpcCall
+ import jakarta.inject.Inject
+ import jakarta.inject.Singleton
++import org.joda.money.CurrencyUnit
++
++private const val MIN_PRODUCT_RECOMMENDATIONS_COUNT = 2
++private const val MAX_PRODUCT_RECOMMENDATIONS_COUNT = 6
+ 
+ @Singleton
+ @TagProductArea(ProductArea.FAIRE_PAY)
+@@ -51,10 +66,12 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+     }
+ 
+     @Singleton
+-    internal class DataFetcher @Inject constructor() : OutgoingEmailHibernateDataFetcher<EmailData>() {
++    internal class DataFetcher @Inject constructor(
++        private val emailProductProviderCaller: EmailProductProviderCaller,
++    ) : OutgoingEmailHibernateDataFetcher<EmailData>() {
+         override fun dataFetch(outgoingEmailCompileData: OutgoingEmailCompileData): EmailDataFetch<EmailData> {
+             val retailerToken = outgoingEmailCompileData.retailerToken!!
+-            return transactor.callPrimaryReadOnly { session ->
++            val dataFetch = transactor.callPrimaryReadOnly { session ->
+                 val dbFairePay = FairePayQueries.findForRetailer(session, retailerToken)
+                     ?: return@callPrimaryReadOnly EmailDataFetch
+                         .Skip(EmailCompilationEvent.MISSING_DATA, "Missing FairePay")
+@@ -74,21 +91,46 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+                     return@callPrimaryReadOnly EmailDataFetch
+                         .Skip(EmailCompilationEvent.MISSING_DATA, "Missing recorded savings recap")
+                 }
++                val dbRetailer = RetailerQueries.findByToken(session, retailerToken)
+ 
+                 EmailDataFetch.Success(
+                     EmailData(
+-                        emailContact = RetailerQueries.findByToken(session, retailerToken).bestAccountingEmailContact()!!,
++                        emailContact = dbRetailer.bestAccountingEmailContact()!!,
++                        retailerCountry = dbRetailer.country,
++                        retailerCurrency = dbRetailer.currency,
+                         recapType = recapType,
+                         savingsAmount = savingsAmount,
+                         availableCredit = availableCredit,
++                        totalCreditLimit = dbFairePay.limit,
+                     ),
+                 )
+             }
++            if (dataFetch !is EmailDataFetch.Success) {
++                return dataFetch
++            }
++
++            val recommendedProducts = emailProductProviderCaller.getProductsFromProvider(
++                providerName = HOME_FEED_PRODUCTS,
++                retailerToken = retailerToken,
++                numberOfProductsRange = MIN_PRODUCT_RECOMMENDATIONS_COUNT..MAX_PRODUCT_RECOMMENDATIONS_COUNT,
++                filter = HomeFeedEmailProductsProviderFilter(
++                    requestId = outgoingEmailCompileData.idempotenceToken.toString(),
++                ),
++                sourceName = outgoingEmailCompileData.emailTemplate.name,
++                emailType = outgoingEmailCompileData.emailTemplate.emailType(),
++            )?.toList() ?: listOf()
++
++            return EmailDataFetch.Success(
++                dataFetch.dataFetchResult.copy(recommendedProducts = recommendedProducts),
++            )
+         }
+     }
+ 
+     @Singleton
+-    internal class RequestBuilder @Inject constructor() :
++    internal class RequestBuilder @Inject constructor(
++        private val emailProductTileProvider: EmailProductTileProvider,
++        private val impressionsRecorder: ImpressionsRecorder,
++    ) :
+         OutgoingEmailStandardRequestBuilder<EmailData, RenderRTUsa2609FairePaySavingsRecapRequest>() {
+ 
+         override fun buildRequest(
+@@ -99,6 +141,26 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+             val urlFactory = urlFactoryBuilder.get()
+                 .forOutgoingEmail(outgoingEmailCompileData.outgoingEmailToken)
+                 .build(viewOnTheWeb)
++            val renderableProductTiles = dataFetchResult.recommendedProducts.mapNotNull { product ->
++                val productToken = product.token ?: return@mapNotNull null
++                val productUrlFactory = createUtmUrlFactory(
++                    outgoingEmailCompileData = outgoingEmailCompileData,
++                    emailAddress = EmailAddress.parse(dataFetchResult.emailContact.email),
++                    utmTerm = UrlFactory.UtmTerm.PRODUCT_REC,
++                    utmContent = productToken,
++                    viewOnTheWeb = viewOnTheWeb,
++                )
++                emailProductTileProvider.getRetailerPromotionProductTile(
++                    product = product,
++                    retailerCountry = dataFetchResult.retailerCountry,
++                    retailerCurrency = dataFetchResult.retailerCurrency,
++                    urlFactory = productUrlFactory,
++                    emailLinkedName = "home_feed_products",
++                )
++            }
++            val productTiles = renderableProductTiles.takeIf {
++                it.size >= MIN_PRODUCT_RECOMMENDATIONS_COUNT
++            } ?: listOf()
+ 
+             val renderRequest = RenderRTUsa2609FairePaySavingsRecapRequest(
+                 headerAndFooter = standardRetailerHeaderAndFooter(urlFactory),
+@@ -110,15 +172,29 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+                 },
+                 savingsAmount = dataFetchResult.savingsAmount,
+                 availableCredit = dataFetchResult.availableCredit,
++                totalCreditLimit = dataFetchResult.totalCreditLimit,
++                recommendedProducts = productTiles,
+             )
++            if (productTiles.isNotEmpty()) {
++                impressionsRecorder.recordProductEmailImpression(
++                    outgoingEmailToken = outgoingEmailCompileData.outgoingEmailToken,
++                    emailTemplate = outgoingEmailCompileData.emailTemplate,
++                    productTokens = productTiles.mapNotNull { it.token?.toToken() },
++                    retailerToken = outgoingEmailCompileData.retailerToken,
++                )
++            }
+             return EmailRenderRequest.Success(renderRequest)
+         }
+     }
+ 
+     data class EmailData(
+         val emailContact: EmailContact,
++        val retailerCountry: Country?,
++        val retailerCurrency: CurrencyUnit,
+         val recapType: RecapType,
+         val savingsAmount: FaireMoney,
+         val availableCredit: FaireMoney,
++        val totalCreditLimit: FaireMoney,
++        val recommendedProducts: List<Product> = listOf(),
+     )
+ }
+diff --git a/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto b/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto
+index d532926360871..e09e8cfed7890 100644
+--- a/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto
++++ b/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto
+@@ -18,4 +18,6 @@ message RenderRTUsa2609FairePaySavingsRecapRequest {
+   optional RecapType recapType = 3;
+   optional indigofair.data.FaireMoney savingsAmount = 4;
+   optional indigofair.data.FaireMoney availableCredit = 5;
++  optional indigofair.data.FaireMoney totalCreditLimit = 6;
++  repeated RetailerPromotionProductTile recommendedProducts = 7;
+ }

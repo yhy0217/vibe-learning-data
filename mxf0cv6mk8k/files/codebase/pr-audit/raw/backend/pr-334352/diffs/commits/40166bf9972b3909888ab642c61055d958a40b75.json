@@ -1,0 +1,94 @@
+{
+  "oid": "40166bf9972b3909888ab642c61055d958a40b75",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/40166bf9972b3909888ab642c61055d958a40b75",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-22T17:05:06Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-22T17:05:06Z"
+    },
+    "message": "Merge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-variation-consumer-sync' into hanyu.yao/fbf-345538-shipping-product-replica-consumers\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "94fb40b74600b062cb959ab921f5858223b169df",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/94fb40b74600b062cb959ab921f5858223b169df"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/40166bf9972b3909888ab642c61055d958a40b75",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQPbtxwTaOMKYBK1wLuzhnAqgx50dXIHJKy5CRts3vVm0i1k65WDTxVqjiFdBOzyxpN\nfJkWj3QsIt7oGSeSETvgE=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 94fb40b74600b062cb959ab921f5858223b169df\nparent 1cbe99b589a299bbe3fe4c00eabd9ce54830bc18\nparent 3ced090660c00ae0390cc8b18907e81340dfcbda\nauthor Cursor Agent <cursoragent@cursor.com> 1797959106 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797959106 +0000\n\nMerge remote-tracking branch 'origin/hanyu.yao/fbf-345538-product-option-variation-consumer-sync' into hanyu.yao/fbf-345538-shipping-product-replica-consumers\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\n\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-22T17:10:45Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "1cbe99b589a299bbe3fe4c00eabd9ce54830bc18",
+    "3ced090660c00ae0390cc8b18907e81340dfcbda"
+  ],
+  "stats": {
+    "total": 36,
+    "additions": 4,
+    "deletions": 32
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 15,
+      "changes": 15,
+      "sha": "2a436f8ef0756c6869d24fff2c9ad181717829ab",
+      "patch": "@@ -1,7 +1,6 @@\n package com.faire.shipments.event_consumers\n \n import com.faire.catalogs.products.ProductOptionEvent\n-import com.faire.common.Token\n import com.faire.common.TokenType.PRODUCT_OPTION\n import com.faire.common.mapToSet\n import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer\n@@ -48,18 +47,4 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumer @Inject c\n \n         return events.filter { it.brandToken in fbfBrands }\n     }\n-\n-    override fun groupBatches(\n-        events: Map<Token<PRODUCT_OPTION>, ProductOptionEvent>,\n-    ): Iterable<Map<Token<PRODUCT_OPTION>, ProductOptionEvent>> {\n-        return events.values\n-            .sortedBy { it.token.id }\n-            .chunked(PRODUCT_OPTION_TXN_CHUNK_SIZE) { chunk ->\n-                chunk.associateBy { it.token }\n-            }\n-    }\n-\n-    companion object {\n-        internal const val PRODUCT_OPTION_TXN_CHUNK_SIZE = 25\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 8,
+      "changes": 12,
+      "sha": "b4324705ba9855ef3abee110224593eac78d2b66",
+      "patch": "@@ -150,10 +150,8 @@ internal class DbShippingProductOption internal constructor() :\n                 )\n             },\n             updateDbEntity = { dbPrice, (_, price) ->\n-                if (dbPrice.hasRelevantChanges(price)) {\n-                    dbPrice.sync(price)\n-                    session.update(dbPrice)\n-                }\n+                dbPrice.sync(price)\n+                session.update(dbPrice)\n             },\n             deleteDbEntity = { dbPrice ->\n                 session.delete(dbPrice)\n@@ -177,10 +175,8 @@ internal class DbShippingProductOption internal constructor() :\n                 )\n             },\n             updateDbEntity = { dbVariation, (ordering, variation) ->\n-                if (dbVariation.hasRelevantChanges(variation, ordering)) {\n-                    dbVariation.sync(variation, ordering)\n-                    session.update(dbVariation)\n-                }\n+                dbVariation.sync(variation, ordering)\n+                session.update(dbVariation)\n             },\n             deleteDbEntity = { dbVariation ->\n                 session.delete(dbVariation)",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 5,
+      "changes": 5,
+      "sha": "9d979c4507af4195128c7a85b43fd2ce02f123e0",
+      "patch": "@@ -111,11 +111,6 @@ internal class DbShippingProductOptionPrice :\n         currency = price.wholesalePrice?.currency?.toCurrencyUnit()\n     }\n \n-    internal fun hasRelevantChanges(price: Price): Boolean {\n-        return wholesalePriceCents != price.wholesalePrice?.amountCents ||\n-            currency != price.wholesalePrice?.currency?.toCurrencyUnit()\n-    }\n-\n     internal object Factory {\n         fun create(\n             session: WriteSession,",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 4,
+      "changes": 4,
+      "sha": "1427d4bf2cd628ac2aa759d6c4011e7010bdd7a3",
+      "patch": "@@ -102,10 +102,6 @@ internal class DbShippingProductOptionVariation :\n         this.ordering = ordering\n     }\n \n-    internal fun hasRelevantChanges(variation: ProductVariation, ordering: Int): Boolean {\n-        return variationType != variation.type || this.ordering != ordering\n-    }\n-\n     internal object Factory {\n         fun create(\n             session: WriteSession,",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

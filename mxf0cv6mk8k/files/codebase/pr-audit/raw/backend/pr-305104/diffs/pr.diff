@@ -1,0 +1,177 @@
+diff --git a/backend/backend-home/src/componentTest/kotlin/com/faire/promomodal/FairePayKybManuallyApprovedPromoModalTest.kt b/backend/backend-home/src/componentTest/kotlin/com/faire/promomodal/FairePayKybManuallyApprovedPromoModalTest.kt
+index 115e4750fc60b..0c65944834a32 100644
+--- a/backend/backend-home/src/componentTest/kotlin/com/faire/promomodal/FairePayKybManuallyApprovedPromoModalTest.kt
++++ b/backend/backend-home/src/componentTest/kotlin/com/faire/promomodal/FairePayKybManuallyApprovedPromoModalTest.kt
+@@ -17,12 +17,15 @@ import com.faire.proto.data.FairePayVerificationState
+ import com.faire.proto.data.PromoModalType
+ import com.faire.proto.data.PromoModalType.FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL
+ import com.faire.proto.data.Retailer
++import com.faire.proto.data.UserMilestone
++import com.faire.proto.data.UserMilestone.RetailerMilestone.FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_SEEN
+ import com.faire.retailers.DbRetailerMarketingSetting
+ import com.faire.test.BackendComponentTestRule
+ import com.faire.test.BackendDbInfraTestModule
+ import com.faire.test.FaireTestRule
+ import com.faire.users.RetailerDbSeeder
+ import com.faire.users.RetailerSeed
++import com.faire.users.UserMilestonesService
+ import com.faire.users.ownerToken
+ import com.faire.users.retailerToken
+ import jakarta.inject.Inject
+@@ -30,6 +33,7 @@ import org.assertj.core.api.Assertions.assertThat
+ import org.junit.Before
+ import org.junit.Rule
+ import org.junit.Test
++import java.util.concurrent.TimeUnit.DAYS
+ 
+ @TagProductArea(ProductArea.FAIRE_PAY)
+ internal class FairePayKybManuallyApprovedPromoModalTest {
+@@ -63,6 +67,9 @@ internal class FairePayKybManuallyApprovedPromoModalTest {
+     @Inject
+     private lateinit var fairePayApplicationDbSeeder: FairePayApplicationDbSeeder
+ 
++    @Inject
++    private lateinit var userMilestonesService: UserMilestonesService
++
+     private lateinit var retailer: Retailer
+     private lateinit var fairePayToken: Token<FAIRE_PAY>
+     private lateinit var achInstrumentToken: Token<INSTRUMENT_LINK>
+@@ -90,6 +97,49 @@ internal class FairePayKybManuallyApprovedPromoModalTest {
+         assertThat(determineModalType(retailer)).isEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
+     }
+ 
++    @Test
++    fun `modal shown without seen milestone regardless of approval age`() {
++        seedManuallyApprovedApplication()
++
++        clock.advance(14, DAYS)
++
++        assertThat(determineModalType(retailer)).isEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
++    }
++
++    @Test
++    fun `modal shown for less than 14 days after first impression`() {
++        seedManuallyApprovedApplication()
++        recordSeenMilestone()
++
++        clock.advance(13, DAYS)
++
++        assertThat(determineModalType(retailer)).isEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
++    }
++
++    @Test
++    fun `modal not shown fourteen days or more after first impression`() {
++        seedManuallyApprovedApplication()
++        recordSeenMilestone()
++
++        clock.advance(14, DAYS)
++        assertThat(determineModalType(retailer)).isNotEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
++
++        clock.advance(1, DAYS)
++        assertThat(determineModalType(retailer)).isNotEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
++    }
++
++    @Test
++    fun `recording seen milestone again does not restart 14 day window`() {
++        seedManuallyApprovedApplication()
++        recordSeenMilestone()
++        clock.advance(13, DAYS)
++        recordSeenMilestone()
++
++        clock.advance(1, DAYS)
++
++        assertThat(determineModalType(retailer)).isNotEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
++    }
++
+     @Test
+     fun `modal not shown when application is in progress`() {
+         fairePayApplicationDbSeeder.seed(
+@@ -163,6 +213,22 @@ internal class FairePayKybManuallyApprovedPromoModalTest {
+         assertThat(determineModalType(retailer)).isNotEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)
+     }
+ 
++    private fun seedManuallyApprovedApplication() {
++        fairePayApplicationDbSeeder.seed(
++            retailerToken = retailer.retailerToken(),
++            fairePayToken = fairePayToken,
++            workflowStatus = FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED,
++            payoffInstrumentToken = achInstrumentToken,
++        )
++    }
++
++    private fun recordSeenMilestone() {
++        userMilestonesService.setMilestone(
++            retailer.ownerToken(),
++            UserMilestone(retailerMilestone = FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_SEEN),
++        )
++    }
++
+     private fun determineModalType(retailer: Retailer): PromoModalType = promoModalCalculator.determinePromoModalType(
+         FakeRetailerSessionData(
+             retailerToken = retailer.retailerToken(),
+diff --git a/backend/backend-home/src/main/kotlin/com/faire/promomodal/PromoModalCalculator.kt b/backend/backend-home/src/main/kotlin/com/faire/promomodal/PromoModalCalculator.kt
+index 7983d171ab582..b69dd92ebcf23 100644
+--- a/backend/backend-home/src/main/kotlin/com/faire/promomodal/PromoModalCalculator.kt
++++ b/backend/backend-home/src/main/kotlin/com/faire/promomodal/PromoModalCalculator.kt
+@@ -93,6 +93,7 @@ import com.faire.proto.data.Retailer.InsiderMembershipState.ACTIVE
+ import com.faire.proto.data.Retailer.InsiderMembershipState.PAUSED
+ import com.faire.proto.data.RetailerLaunchWithFaire
+ import com.faire.proto.data.UserMilestone
++import com.faire.proto.data.UserMilestone.RetailerMilestone.FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_SEEN
+ import com.faire.proto.data.UserMilestone.RetailerMilestone.FD_MARKETPLACE_DISCOUNT_MODAL_DISMISSED
+ import com.faire.proto.data.UserMilestone.RetailerMilestone.FIRST_ORDER_INCENTIVE_AUTO_EXTEND_MODAL_DISMISS
+ import com.faire.proto.data.UserMilestone.RetailerMilestone.FIRST_ORDER_INCENTIVE_MODAL_DISMISS
+@@ -149,6 +150,7 @@ import org.joda.time.Days
+ import org.joda.time.Hours
+ 
+ private const val IDV_REQUEST_PENDING_NOTIFICATION_MODAL_MINIMUM_DAYS = 14
++private const val FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_DISPLAY_WINDOW_DAYS = 14
+ 
+ private val NEW_RETAILER_ALLOWED_MODALS = setOf(
+     SHOPIFY_NEW_RETAILER_BENEFITS_MODAL,
+@@ -681,6 +683,7 @@ internal class PromoModalCalculator @Inject constructor(
+         session: ReadSession,
+         context: PromoCalculatorContext,
+     ): Boolean {
++        val userToken = context.sessionData.userToken ?: return false
+         val retailerToken = context.sessionData.retailerToken ?: return false
+         val dbFairePay = FairePayQueries.findForRetailer(session, retailerToken) ?: return false
+         val application = FairePayApplicationQueries.findForRetailer(session, retailerToken)
+@@ -695,7 +698,20 @@ internal class PromoModalCalculator @Inject constructor(
+             return false
+         }
+ 
+-        return application.workflowStatus == FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED
++        if (application.workflowStatus != FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED) {
++            return false
++        }
++
++        val seenMilestone = getRetailerMilestone(
++            session,
++            userToken,
++            FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_SEEN,
++        )
++        val seenAt = seenMilestone?.createdAt ?: return true
++
++        return seenAt.isAfter(
++            clock.currentDateTime().minusDays(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_DISPLAY_WINDOW_DAYS),
++        )
+     }
+ 
+     private fun shouldShowOneOffLimitIncreaseModal(
+diff --git a/backend/backend-payments/.agents/skills/faire-pay/SKILL.md b/backend/backend-payments/.agents/skills/faire-pay/SKILL.md
+index 3842894e8ea20..2c599ec542dc8 100644
+--- a/backend/backend-payments/.agents/skills/faire-pay/SKILL.md
++++ b/backend/backend-payments/.agents/skills/faire-pay/SKILL.md
+@@ -234,6 +234,11 @@ The soft-credit-check nudge is capped at **4 lifetime sends with a 60-day cooldo
+ targets retailers with less than $2,000 of available credit. Its handler reads the milestone
+ from the **primary** session, not a replica, specifically to avoid a replica-lag double-send.
+ 
++The manually approved KYB promo modal MUST retain its application-state eligibility until FE
++records `FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_SEEN` for the user. It MAY remain eligible for
++less than 14 days from that milestone's `createdAt`, and MUST be suppressed at 14 days or later.
++Recording the milestone again MUST NOT extend the window; a missing milestone MUST NOT suppress the modal.
++
+ The savings recap comms run from one daily `FairePaySendSavingsCommsTask`, which fans out a job
+ per `ACTIVE` + `FULLY_ENROLLED` account, gated per retailer by `FAIRE_PAY_SAVINGS_COMMS_260928`.
+ Each retailer's `DbFairePaySavingsCommsState` row (one per retailer, read from **primary**)

@@ -1,0 +1,72 @@
+{
+  "oid": "8c1212f400c2238159270de4c23ad42fc59139b6",
+  "roles": [
+    "pr_commit",
+    "force_push_after"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/8c1212f400c2238159270de4c23ad42fc59139b6",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T03:58:38Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-11T03:58:38Z"
+    },
+    "message": "[FBF-345606] Strip -web and -worker suffixes from caller service in StartNamedEntityBackfillAction\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-6e556e01-171c-592c-898f-aad64c8ce24d",
+    "tree": {
+      "sha": "9dc4d852f073a3f956dfa542c3dae23e21e691a3",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/9dc4d852f073a3f956dfa542c3dae23e21e691a3"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/8c1212f400c2238159270de4c23ad42fc59139b6",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQK+43xKdHlVjRfJHjyKlDKg6hbd/vhTBuAOzK+zs0WpuJuqn8z3LzUJMqYmy6MGWJR\nVj1y6dTfsRdVF0yx7eBA8=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 9dc4d852f073a3f956dfa542c3dae23e21e691a3\nparent bf0b5f6ec59dcaa8a04b1a8a86e0fdf166272cd3\nauthor Cursor Agent <cursoragent@cursor.com> 1796961518 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1796961518 +0000\n\n[FBF-345606] Strip -web and -worker suffixes from caller service in StartNamedEntityBackfillAction\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-6e556e01-171c-592c-898f-aad64c8ce24d\n",
+      "verified_at": "2026-12-11T04:02:25Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "bf0b5f6ec59dcaa8a04b1a8a86e0fdf166272cd3"
+  ],
+  "stats": {
+    "total": 43,
+    "additions": 40,
+    "deletions": 3
+  },
+  "files": [
+    {
+      "filename": "misk-core/src/integrationTest/kotlin/com/faire/misk/event/StartNamedEntityBackfillActionTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 36,
+      "deletions": 2,
+      "changes": 38,
+      "sha": "50a87122b0cc9edcada5e976477d9a218a5c9065",
+      "patch": "@@ -101,7 +101,7 @@ internal class StartNamedEntityBackfillActionTest {\n     }\n \n     @Test\n-    fun `starts backfill with default filter tuning and null excluded consumers when list is empty`() {\n+    fun `starts backfill with default tuning, strips worker suffix, and handles empty excluded consumers`() {\n         val response = inCallerScope(MiskCaller(service = \"shipping-worker\")) {\n             startNamedEntityBackfillAction.StartNamedEntityBackfill(\n                 StartNamedEntityBackfillRequest(\n@@ -123,13 +123,35 @@ internal class StartNamedEntityBackfillActionTest {\n                 parameters = TokenNamedPublishableEntityBackfillParameters(\n                     filterName = DEFAULT_TUNED_FILTER,\n                     filterParamsJson = \"\"\"{\"eventStreamName\":\"catalogs-products\"}\"\"\",\n-                    targetServiceName = \"shipping-worker\",\n+                    targetServiceName = \"shipping\",\n                     excludedConsumerNames = null,\n                 ),\n             ),\n         )\n     }\n \n+    @Test\n+    fun `strips web container suffix from caller service`() {\n+        val response = inCallerScope(MiskCaller(service = \"shipping-web\")) {\n+            startNamedEntityBackfillAction.StartNamedEntityBackfill(\n+                StartNamedEntityBackfillRequest(\n+                    filterName = DEFAULT_TUNED_FILTER,\n+                    filterParamsJson = \"\"\"{\"eventStreamName\":\"catalogs-products\"}\"\"\",\n+                ),\n+            )\n+        }\n+\n+        assertThat(response.backfillRunId).isEqualTo(1L)\n+        assertThat(backfilaManagementClient.calls.single().parameters).isEqualTo(\n+            TokenNamedPublishableEntityBackfillParameters(\n+                filterName = DEFAULT_TUNED_FILTER,\n+                filterParamsJson = \"\"\"{\"eventStreamName\":\"catalogs-products\"}\"\"\",\n+                targetServiceName = \"shipping\",\n+                excludedConsumerNames = null,\n+            ),\n+        )\n+    }\n+\n     @Test\n     fun `rejects missing or blank caller service without calling backfila`() {\n         val request = StartNamedEntityBackfillRequest(\n@@ -155,6 +177,18 @@ internal class StartNamedEntityBackfillActionTest {\n             }\n         }.isInstanceOf(ForbiddenException::class.java)\n \n+        assertThatThrownBy {\n+            inCallerScope(MiskCaller(service = \"-web\")) {\n+                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)\n+            }\n+        }.isInstanceOf(ForbiddenException::class.java)\n+\n+        assertThatThrownBy {\n+            inCallerScope(MiskCaller(service = \"-worker\")) {\n+                startNamedEntityBackfillAction.StartNamedEntityBackfill(request)\n+            }\n+        }.isInstanceOf(ForbiddenException::class.java)\n+\n         assertThat(backfilaManagementClient.calls).isEmpty()\n     }\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "misk-core/src/main/kotlin/com/faire/misk/event/StartNamedEntityBackfillAction.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 1,
+      "changes": 5,
+      "sha": "cef3894f831683c6f9589cd5d1cc2fe47014d454",
+      "patch": "@@ -40,7 +40,10 @@ internal class StartNamedEntityBackfillAction @Inject constructor(\n     override fun StartNamedEntityBackfill(\n         request: StartNamedEntityBackfillRequest,\n     ): StartNamedEntityBackfillResponse {\n-        val callerService = miskCaller.get()?.service?.takeIf { it.isNotBlank() }\n+        val callerService = miskCaller.get()?.service\n+            ?.removeSuffix(\"-web\")\n+            ?.removeSuffix(\"-worker\")\n+            ?.takeIf { it.isNotBlank() }\n             ?: throw ApiException.forbidden(\"no calling service provided\")\n \n         val filterName = request.filterName?.takeIf { it.isNotBlank() }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+{
+  "collectedAt": "2026-12-23T19:29:51.821Z",
+  "prNumber": 343539,
+  "graphqlTotalCount": 9,
+  "graphqlFetchedCount": 9,
+  "graphqlPagesFetched": 1,
+  "graphqlPaginationComplete": true,
+  "restFetchedCount": 9,
+  "countsMatch": true,
+  "comments": [
+    {
+      "id": "IC_kwDOCNBgts8AAAAB0iPtrQ",
+      "databaseId": 7820537261,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7820537261",
+      "body": "<!-- linear-linkback -->\n<details>\n<summary><a href=\"https://linear.app/faire/issue/FBF-345538/m13-shipping-add-dbshippingproduct-replicated-entities-fbf-brand\">FBF-345538 M1.3: [shipping] Add DbShippingProduct* replicated entities, FBF brand filter &amp; event consumers</a></summary>\n<p>\n\n**Design doc:** [Product Replication to Shipping Eng Design Doc (Sec 3.1, 3.2 & 5)](<https://app.notion.com/p/41b2efb5c25a80488abde1cd324b012c>)\n**Role in M1:** M1 stack PR 2 (blocked by `FBF-345537`, prerequisite for `M1.4`).\n\n### Context\n\nImplement the replicated Hibernate entities and Kafka batch consumers in `shipping` with two-stage filtering so only FBF brands (\\~240 brands out of \\~100k+) with material field changes trigger CRDB writes.\n\n### Scope\n\n* Add `DbShippingProduct`, `DbShippingProductOption`, and `DbShippingProductOptionFulfillmentPreferences` (`DbReplicatedEntity`) and register them in `ShippingReplicatedTable`.\n* Wire `BatchReplicatedEntityEventConsumer`s for all 3 entities with two-stage filtering:\n  * **Gate 1 (**`shouldConsume`**):** Cached FBF brand check admitting any brand with a ShipBob credential row (following `shop-integration`'s `ProductEventConsumer` / `FaireBrandProductOptionEventConsumer`, with cache invalidation on credential creation and `@EndpointPriority(Priority.CRITICAL)`).\n  * **Gate 2 (**`createOrUpdateExistingIfRelevant` **+** `hasRelevantChanges(event)`**):** Field-level material-change check (following `layout`'s `ProductEventConsumer` / `ProductOptionEventConsumer`) to skip CRDB writes on irrelevant edits (e.g., images, pricing).\n* Add unit/component tests verifying brand filtering, cache invalidation, material-change gating, and idempotent upserts.\n</p>\n</details>\n<!-- linear-review-link -->\n<p><a href=\"https://linear.app/faire/review/fbf-345538-add-shipping-product-option-replica-event-consumer-bfabc1fdd3d2?openGuide=true\">Review in Linear</a></p>\n",
+      "createdAt": "2026-12-17T20:50:17Z",
+      "updatedAt": "2026-12-17T20:50:18Z",
+      "publishedAt": "2026-12-17T20:50:17Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "linear-code",
+        "url": "https://github.com/apps/linear-code"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB04N-og",
+      "databaseId": 7843577506,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7843577506",
+      "body": "<!-- faire-header-check -->\n### New `FAIRE-*` header detected\n\nThis PR adds the following header(s) starting with `FAIRE-`:\n\n- `FAIRE-KUNDENSERVICE` (`backend/backend-users/backend-users-settings/src/main/kotlin/com/faire/settings/UserSetting.kt:54`)\n- `FAIRE-SUPPORT` (`backend/backend-users/backend-users-settings/src/main/kotlin/com/faire/settings/UserSetting.kt:55`)\n- `FAIRE-SUPPORTEN` (`backend/backend-users/backend-users-settings/src/main/kotlin/com/faire/settings/UserSetting.kt:65`)\n\n`FAIRE-*` headers are treated as internal, so they must be **stripped from external requests at the ingress**.\nThe gateway uses an explicit list, not a prefix match. If any of these headers is used for internal trust, add it\n(lowercase) to `earlyRequestHeaderModifier.remove` in\n[`infra/terraform/modules/faire_ingress/gateway.tf`](https://github.com/Faire/platform-configs/blob/main/infra/terraform/modules/faire_ingress/gateway.tf)\nin `Faire/platform-configs`, if it doesn't already exist there (this check doesn't verify that), and deploy that\nchange before this one.\n\nIf the header is only ever set by the ingress itself, or is never trusted, you can ignore this warning.\n",
+      "createdAt": "2026-12-18T14:36:04Z",
+      "updatedAt": "2026-12-18T14:36:04Z",
+      "publishedAt": "2026-12-18T14:36:04Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "github-actions",
+        "url": "https://github.com/apps/github-actions"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB07rkkw",
+      "databaseId": 7847208083,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7847208083",
+      "body": "Dismissed 1 approval(s), kept 0 for commits in chain.\n\nNew commits pushed to PR require re-review per SOX compliance.\n\n<details>\n<summary>Dismissal context (files, services, signatures)</summary>\n\n**Files changed (7 file(s), +489 / -0)**\n\n- `shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel` (+3 / -0)\n- `shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt` (+277 / -0)\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt` (+63 / -0)\n- `shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt` (+10 / -0)\n- `shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt` (+8 / -0)\n- `shipping/src/test/kotlin/com/faire/shipping/persistence/BUILD.bazel` (+9 / -0)\n- `shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductOptionTest.kt` (+119 / -0)\n\n**Impacted services from Bazel (1)**\n\n- `shipping` (not exempt)\n\n</details>",
+      "createdAt": "2026-12-18T16:51:13Z",
+      "updatedAt": "2026-12-18T16:51:13Z",
+      "publishedAt": "2026-12-18T16:51:13Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-buildkite-pipelines",
+        "url": "https://github.com/apps/faire-buildkite-pipelines"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB2AoJYw",
+      "databaseId": 7919503715,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7919503715",
+      "body": "Dismissed 1 approval(s), kept 0 for commits in chain.\n\nNew commits pushed to PR require re-review per SOX compliance.\n\n<details>\n<summary>Dismissal context (files, services, signatures)</summary>\n\n**Files changed (7 file(s), +552 / -0)**\n\n- `shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/BUILD.bazel` (+3 / -0)\n- `shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt` (+318 / -0)\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt` (+85 / -0)\n- `shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt` (+10 / -0)\n- `shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationModule.kt` (+8 / -0)\n- `shipping/src/test/kotlin/com/faire/shipping/persistence/BUILD.bazel` (+9 / -0)\n- `shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductOptionTest.kt` (+119 / -0)\n\n**Impacted services from Bazel (1)**\n\n- `shipping` (not exempt)\n\n</details>",
+      "createdAt": "2026-12-21T16:44:23Z",
+      "updatedAt": "2026-12-21T16:44:23Z",
+      "publishedAt": "2026-12-21T16:44:23Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-buildkite-pipelines",
+        "url": "https://github.com/apps/faire-buildkite-pipelines"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB2Avl7A",
+      "databaseId": 7919625708,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7919625708",
+      "body": "🤖 *Faire Review (AI)*: No new issues found! There’s 1 open thread left before I can approve:\n\n- [DbShippingProductOptionTest.kt:40](https://github.com/Faire/backend/pull/343539#discussion_r5004719378 \"shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductOptionTest.kt\")\n\n\n<sub>Reviewed `c353ea7c5082`</sub>\n\n[//]: # (faire-review-bot)\n[//]: # (faire-review-blocked-external)\n[//]: # (faire-review-reviewed-sha: c353ea7c508233835ffca5cbef1fa9bcb8dfd3ec)\n[//]: # (faire-review-reviewed-base-sha: 898f45a3fa7ed4fb61453d5c86dcf9391a288fff)\n[//]: # (faire-review-blocking: review:5004719378)\n\n[//]: # (faire-review-sig:v1:e8f4b0916df9067b672f3654831c004b88cbfb0867d90bc3a4d1a88855092f04)\n",
+      "createdAt": "2026-12-21T16:48:49Z",
+      "updatedAt": "2026-12-21T18:49:25Z",
+      "publishedAt": "2026-12-21T16:48:49Z",
+      "isMinimized": true,
+      "minimizedReason": "outdated",
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-review",
+        "url": "https://github.com/apps/faire-review"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB2KijYg",
+      "databaseId": 7929897826,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7929897826",
+      "body": "Dismissed 1 approval(s), kept 0 for commits in chain.\n\nNew commits pushed to PR require re-review per SOX compliance.\n\nCommits requiring re-review: d6efac94, 7f846c79\n\n<details>\n<summary>Dismissal context (files, services, signatures)</summary>\n\n**Files changed (6 file(s), +82 / -135)**\n\n- `shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt` (+31 / -42)\n- `shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt` (+49 / -36)\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt` (+1 / -19)\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt` (+1 / -19)\n- `shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt` (+0 / -9)\n- `shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt` (+0 / -10)\n\n**Impacted services from Bazel (1)**\n\n- `shipping` (not exempt)\n\n**Signature validation failures (2)**\n\n- `d6efac94`: non_exempt_services_affected: shipping | commit_not_signed\n- `7f846c79`: non_exempt_services_affected: shipping | commit_not_signed\n\n</details>\n\n[View changes requiring re-review](https://github.com/Faire/backend/compare/70f43594ecc7227e49c80b72c7d11b728dc63fe4...d6efac942c673f3cffd89a34cfe8a85699f25eeb)",
+      "createdAt": "2026-12-21T23:13:32Z",
+      "updatedAt": "2026-12-21T23:13:32Z",
+      "publishedAt": "2026-12-21T23:13:32Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-buildkite-pipelines",
+        "url": "https://github.com/apps/faire-buildkite-pipelines"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB2jE78A",
+      "databaseId": 7955626992,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7955626992",
+      "body": "Dismissed 2 approval(s), kept 1 for commits in chain.\n\nNew commits pushed to PR require re-review per SOX compliance.\n\nCommits requiring re-review: 3b84bb9b, 414fb64b\n\n<details>\n<summary>Dismissal context (files, services, signatures)</summary>\n\n**Files changed (2 file(s), +0 / -4)**\n\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt` (+0 / -2)\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt` (+0 / -2)\n\n**Impacted services from Bazel (1)**\n\n- `shipping` (not exempt)\n\n**Signature validation failures (2)**\n\n- `3b84bb9b`: non_exempt_services_affected: shipping | commit_not_signed\n- `414fb64b`: non_exempt_services_affected: shipping | commit_not_signed\n\n</details>\n\n[View changes requiring re-review](https://github.com/Faire/backend/compare/d6efac942c673f3cffd89a34cfe8a85699f25eeb...3b84bb9bac487d348d809eb0595cf9dc9c892208)",
+      "createdAt": "2026-12-22T14:55:33Z",
+      "updatedAt": "2026-12-22T14:55:33Z",
+      "publishedAt": "2026-12-22T14:55:33Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-buildkite-pipelines",
+        "url": "https://github.com/apps/faire-buildkite-pipelines"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB2jFEOQ",
+      "databaseId": 7955629113,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7955629113",
+      "body": "/request-review ttzhou when the build passes",
+      "createdAt": "2026-12-22T14:55:37Z",
+      "updatedAt": "2026-12-22T14:55:37Z",
+      "publishedAt": "2026-12-22T14:55:37Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-pr-bot-backend-app",
+        "url": "https://github.com/apps/faire-pr-bot-backend-app"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    },
+    {
+      "id": "IC_kwDOCNBgts8AAAAB2m40BQ",
+      "databaseId": 7959622661,
+      "url": "https://github.com/Faire/backend/pull/343539#issuecomment-7959622661",
+      "body": "Dismissed 1 approval(s), kept 1 for commits in chain.\n\nNew commits pushed to PR require re-review per SOX compliance.\n\nCommits requiring re-review: 4ed0c14b\n\n<details>\n<summary>Dismissal context (files, services, signatures)</summary>\n\n**Files changed (1 file(s), +0 / -15)**\n\n- `shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumer.kt` (+0 / -15)\n\n**Impacted services from Bazel (1)**\n\n- `shipping` (not exempt)\n\n**Signature validation failures (1)**\n\n- `4ed0c14b`: non_exempt_services_affected: shipping | commit_not_signed\n\n</details>\n\n[View changes requiring re-review](https://github.com/Faire/backend/compare/3b84bb9bac487d348d809eb0595cf9dc9c892208...4ed0c14b8dede084e7fa637d6a8c93dc6bf0fbae)",
+      "createdAt": "2026-12-22T16:53:18Z",
+      "updatedAt": "2026-12-22T16:53:18Z",
+      "publishedAt": "2026-12-22T16:53:18Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "author": {
+        "__typename": "Bot",
+        "login": "faire-buildkite-pipelines",
+        "url": "https://github.com/apps/faire-buildkite-pipelines"
+      },
+      "authorType": "bot",
+      "restUserType": "Bot"
+    }
+  ]
+}

@@ -1,0 +1,147 @@
+diff --git a/shipping/src/main/kotlin/BUILD.bazel b/shipping/src/main/kotlin/BUILD.bazel
+index 18bc109792caf..929570dd1f2fa 100644
+--- a/shipping/src/main/kotlin/BUILD.bazel
++++ b/shipping/src/main/kotlin/BUILD.bazel
+@@ -30,6 +30,7 @@ _SHIP_WITH_FAIRE_RATE_SORTER_SRCS = [
+ 
+ _SHIPPING_PERSISTENCE_APP_SRCS = [
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProduct.kt",
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionPrice.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentDocumentOwnerRouter.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentOwnerRouter.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentTrackingOwnerBucketRouter.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+index f4d11b3de052c..f11c209b2f12a 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+@@ -4,6 +4,7 @@ load("//shipping:detekt.bzl", "shipping_detekt_main")
+ exports_files(
+     [
+         "DbShippingProduct.kt",
++        "DbShippingProductOptionPrice.kt",
+         "ShipmentDocumentOwnerRouter.kt",
+         "ShipmentOwnerRouter.kt",
+         "ShipmentTrackingOwnerBucketRouter.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt
+new file mode 100644
+index 0000000000000..0c8503f851b85
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt
+@@ -0,0 +1,87 @@
++package com.faire.shipping.persistence
++
++import com.faire.address.Country
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.common.TokenType.PRODUCT_OPTION
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.CompositeId
++import com.faire.persistence.DbCompositeKeyEntity
++import com.faire.persistence.DbTimestampedEntity
++import com.faire.persistence.Id
++import com.faire.proto.data.CountryGroup
++import com.faire.shipping.persistence.DbShippingProductOptionPrice.ShippingProductOptionPriceId
++import com.faire.yawn.YawnEntity
++import org.joda.money.CurrencyUnit
++import javax.persistence.Column
++import javax.persistence.Embeddable
++import javax.persistence.EmbeddedId
++import javax.persistence.Entity
++import javax.persistence.EnumType
++import javax.persistence.Enumerated
++import javax.persistence.Table
++import javax.persistence.Version
++
++@YawnEntity
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@Entity(name = "shipping_product_option_prices")
++@Table(name = "product_option_prices")
++internal class DbShippingProductOptionPrice internal constructor() :
++    DbTimestampedEntity(),
++    DbCompositeKeyEntity<ShippingProductOptionPriceId, DbShippingProductOptionPrice> {
++
++    @Embeddable
++    internal data class ShippingProductOptionPriceId(
++        @Column(name = "product_option_token", nullable = false, updatable = false, length = 32)
++        var productOptionToken: Token<PRODUCT_OPTION>,
++
++        @Column(name = "geo_key", nullable = false, updatable = false, length = 64)
++        var geoKey: String,
++    ) : CompositeId<DbShippingProductOptionPrice> {
++        override val id: Id<DbShippingProductOptionPrice>
++            get() = Id.of(0)
++    }
++
++    @EmbeddedId
++    override lateinit var cid: ShippingProductOptionPriceId
++        protected set
++
++    @Column
++    @Version
++    var version: Long = 0
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var brandToken: Token<BRAND>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var productToken: Token<PRODUCT>
++        protected set
++
++    @Column(nullable = true, length = 3)
++    @Enumerated(EnumType.STRING)
++    var country: Country? = null
++        protected set
++
++    @Column(nullable = true, length = 255)
++    @Enumerated(EnumType.STRING)
++    var countryGroup: CountryGroup? = null
++        protected set
++
++    @Column(nullable = true)
++    var wholesalePriceCents: Long? = null
++        protected set
++
++    @Column(nullable = true, length = 3)
++    var currency: CurrencyUnit? = null
++        protected set
++
++    val productOptionToken: Token<PRODUCT_OPTION>
++        get() = cid.productOptionToken
++
++    val geoKey: String
++        get() = cid.geoKey
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+index 801280bdd88f9..886e603957d77 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+@@ -12,5 +12,6 @@ import kotlin.reflect.KClass
+ object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {
+     override val entities: Set<KClass<out DbEntity>> = setOf(
+         DbShippingProduct::class,
++        DbShippingProductOptionPrice::class,
+     )
+ }
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+index af78109ae0928..f632e13823964 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+@@ -4,6 +4,7 @@ import com.faire.persistence.AbstractCrdbDefaultCustomEntitiesModule
+ import com.faire.persistence.DbEntity
+ import com.faire.persistence.PersistenceInternal
+ import com.faire.shipping.persistence.DbShippingProduct
++import com.faire.shipping.persistence.DbShippingProductOptionPrice
+ import com.faire.shipping.persistence.entities.DbShippingInventoryLocation
+ import kotlin.reflect.KClass
+ 
+@@ -12,5 +13,6 @@ internal object ShippingCatalogsEntitiesModule : AbstractCrdbDefaultCustomEntiti
+     override val entities: Set<KClass<out DbEntity>> = setOf(
+         DbShippingInventoryLocation::class,
+         DbShippingProduct::class,
++        DbShippingProductOptionPrice::class,
+     )
+ }

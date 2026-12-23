@@ -1,0 +1,58 @@
+diff --git a/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt b/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt
+index 4b3f86c8f259f..854c75c7b73f5 100644
+--- a/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt
++++ b/backend/backend-payments/src/componentTest/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompilerTest.kt
+@@ -192,6 +192,7 @@ internal class FairePaySavingsRecapEmailCompilerTest {
+                 assertThat(savingsAmount).isEqualTo(moneyOf(1_234_56L, USD))
+                 assertThat(availableCredit).isEqualTo(moneyOf(8_000_00L, USD))
+                 assertThat(totalCreditLimit).isEqualTo(moneyOf(12_000_00L, USD))
++                assertThat(rewardBps).isEqualTo(300L)
+                 assertThat(ctaLink).contains("/faire-pay")
+             }
+     }
+diff --git a/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt b/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt
+index 4ddd08e314f01..351d8f017c4af 100644
+--- a/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt
++++ b/backend/backend-payments/src/main/kotlin/com/faire/email/faire_pay/FairePaySavingsRecapEmailCompiler.kt
+@@ -26,6 +26,7 @@ import com.faire.email_renderer.templates.RenderRTUsa2609FairePaySavingsRecapReq
+ import com.faire.events.ImpressionsRecorder
+ import com.faire.faire_pay.FairePayQueries
+ import com.faire.localization.MoneyFormatter.ShowCents.NONZERO
++import com.faire.payments.FairePaySetting
+ import com.faire.payments.faire_pay.DbFairePaySavingsCommsState.RecapType
+ import com.faire.payments.faire_pay.FairePaySavingsCommsStateQueries
+ import com.faire.proto.data.FaireMoney
+@@ -102,6 +103,7 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+                         savingsAmount = savingsAmount,
+                         availableCredit = availableCredit,
+                         totalCreditLimit = dbFairePay.limit,
++                        rewardBps = settings.get(retailerToken, FairePaySetting.FAIRE_PAY_DEFAULT_REWARD_BPS),
+                     ),
+                 )
+             }
+@@ -174,6 +176,7 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+                 availableCredit = dataFetchResult.availableCredit,
+                 totalCreditLimit = dataFetchResult.totalCreditLimit,
+                 recommendedProducts = productTiles,
++                rewardBps = dataFetchResult.rewardBps,
+             )
+             if (productTiles.isNotEmpty()) {
+                 impressionsRecorder.recordProductEmailImpression(
+@@ -195,6 +198,7 @@ internal class FairePaySavingsRecapEmailCompiler @Inject constructor(
+         val savingsAmount: FaireMoney,
+         val availableCredit: FaireMoney,
+         val totalCreditLimit: FaireMoney,
++        val rewardBps: Long,
+         val recommendedProducts: List<Product> = listOf(),
+     )
+ }
+diff --git a/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto b/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto
+index e09e8cfed7890..53943f7149502 100644
+--- a/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto
++++ b/protos/protos-email-renderer/src/main/proto/faire/email_renderer/templates/render_r_t_usa_2609_faire_pay_savings_recap_request.proto
+@@ -20,4 +20,5 @@ message RenderRTUsa2609FairePaySavingsRecapRequest {
+   optional indigofair.data.FaireMoney availableCredit = 5;
+   optional indigofair.data.FaireMoney totalCreditLimit = 6;
+   repeated RetailerPromotionProductTile recommendedProducts = 7;
++  optional int64 rewardBps = 8;
+ }

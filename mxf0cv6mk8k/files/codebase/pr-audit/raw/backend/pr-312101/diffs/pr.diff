@@ -1,0 +1,58 @@
+diff --git a/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt b/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt
+index 54b13ca3eddc3..48d30a730515d 100644
+--- a/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt
++++ b/backend/backend-conductor/src/integrationTest/kotlin/com/faire/conductor/renderers/FairePaySavingsRecapModalConfigTest.kt
+@@ -17,6 +17,7 @@ import com.faire.proto.data.ConductorCampaignIdentifier
+ import com.faire.proto.data.ConductorSurface.SITE_WIDE_MODAL
+ import com.faire.proto.data.ConductorTrigger
+ import com.faire.proto.data.ConductorTrigger.Type.FAIRE_PAY_SAVINGS_RECAP
++import com.faire.proto.data.TextDecorator
+ import com.faire.proto.data.UserData
+ import com.faire.proto.data.UserData.FairePaySavingsRecapType
+ import com.faire.proto.data.UserData.FairePaySavingsRecapType.LIFETIME
+@@ -97,6 +98,21 @@ internal class FairePaySavingsRecapModalConfigTest {
+                 "Your Faire Pay credit limit is $12,345.",
+             ),
+         )
++
++        val creditLimitSegments = retailerUser.getConductorInterstitialModal(SITE_WIDE_MODAL)
++            .marketingModalComponent!!
++            .bodyTexts[1]
++            .slateTextSegments
++        assertThat(creditLimitSegments.map { it.content }).containsExactly(
++            "Your Faire Pay credit limit is ",
++            "$12,345",
++            ".",
++        )
++        assertThat(creditLimitSegments.map { it.decorators }).containsExactly(
++            listOf(),
++            listOf(TextDecorator.EMPHASIS),
++            listOf(),
++        )
+     }
+ 
+     @Test
+@@ -148,7 +164,7 @@ internal class FairePaySavingsRecapModalConfigTest {
+         assertThat(siteWideModal.interstitialModalComponent).isNull()
+         with(siteWideModal.marketingModalComponent!!) {
+             assertThat(title).isEqualTo(expectedTitle)
+-            assertThat(bodyTexts.map { it.slateTextSegments.single().content })
++            assertThat(bodyTexts.map { text -> text.slateTextSegments.joinToString("") { it.content.orEmpty() } })
+                 .containsExactlyElementsOf(expectedBodyTexts)
+             assertThat(primaryButton!!.button!!.label).isEqualTo(EXPECTED_BUTTON_TEXT)
+         }
+diff --git a/core/core-conductor/src/main/resources/core_conductor/strings_en.properties b/core/core-conductor/src/main/resources/core_conductor/strings_en.properties
+index b7fcde3485970..4a566647a4324 100644
+--- a/core/core-conductor/src/main/resources/core_conductor/strings_en.properties
++++ b/core/core-conductor/src/main/resources/core_conductor/strings_en.properties
+@@ -14,8 +14,8 @@ faire_pay.savings_recap.modal.available_credit=You have {0} in Faire Pay credit
+ faire_pay.savings_recap.modal.cta=Keep shopping
+ # {"description": "Body text on the Faire Pay savings recap modal, shown below the available-credit line"}
+ faire_pay.savings_recap.modal.description=Pay with Faire Pay at checkout to keep saving on every order.
+-# {"description": "Credit-limit line on the first (lifetime) Faire Pay savings recap modal. {0} is the retailer's current Faire Pay credit limit.", "placeholders": ["money"]}
+-faire_pay.savings_recap.modal.lifetime.credit_limit=Your Faire Pay credit limit is {0}.
++# {"description": "Credit-limit line on the first (lifetime) Faire Pay savings recap modal. {0} is the retailer's current Faire Pay credit limit and must remain wrapped in <b> tags.", "placeholders": ["money"]}
++faire_pay.savings_recap.modal.lifetime.credit_limit=Your Faire Pay credit limit is <b>{0}</b>.
+ # {"description": "Title on the web marketing-modal version of the first (lifetime) Faire Pay savings recap"}
+ faire_pay.savings_recap.modal.lifetime.marketing_title=Keep saving 3% this holiday season
+ # {"description": "Savings line on the first (lifetime) Faire Pay savings recap modal. {0} is the total amount the retailer has saved with Faire Pay, including the intro credit.", "placeholders": ["money"]}

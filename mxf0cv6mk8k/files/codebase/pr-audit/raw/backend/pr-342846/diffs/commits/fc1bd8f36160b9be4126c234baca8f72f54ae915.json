@@ -1,0 +1,126 @@
+{
+  "oid": "fc1bd8f36160b9be4126c234baca8f72f54ae915",
+  "roles": [
+    "force_push_before"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/fc1bd8f36160b9be4126c234baca8f72f54ae915",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T21:56:38Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-16T21:56:38Z"
+    },
+    "message": "[FBF-345538] Add DbShippingProductOptionVariation CRDB replica entity\n\nCo-authored-by: hanyu.yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-6d888405-a593-5d85-8550-56532b60ad5b",
+    "tree": {
+      "sha": "0bcada684bb19209a338ab16c7d5655ad7155c9c",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/0bcada684bb19209a338ab16c7d5655ad7155c9c"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/fc1bd8f36160b9be4126c234baca8f72f54ae915",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQMsY28o4rbcM/qnLScLCIYrq02x57kP05YfUs9BNLvvdq+LW8e5eiOT4SwM6azipXS\nu093C0zDdmZztLrMGHVAY=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 0bcada684bb19209a338ab16c7d5655ad7155c9c\nparent 6eeb1eb256fb4c4d8a83714921ba880cef6530b0\nauthor Cursor Agent <cursoragent@cursor.com> 1797458198 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797458198 +0000\n\n[FBF-345538] Add DbShippingProductOptionVariation CRDB replica entity\n\nCo-authored-by: hanyu.yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-6d888405-a593-5d85-8550-56532b60ad5b\n",
+      "verified_at": "2026-12-16T22:02:23Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "6eeb1eb256fb4c4d8a83714921ba880cef6530b0"
+  ],
+  "stats": {
+    "total": 182,
+    "additions": 182,
+    "deletions": 0
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "bb42830dc21b694713380d7db564c086f2661241",
+      "patch": "@@ -12,6 +12,7 @@ _SHIP_WITH_FAIRE_RATE_SORTER_SRCS = [\n _SHIPPING_PERSISTENCE_APP_SRCS = [\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProduct.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionPrice.kt\",\n+    \"//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProductOptionVariation.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentDocumentOwnerRouter.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentOwnerRouter.kt\",\n     \"//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentTrackingOwnerBucketRouter.kt\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "dfc10d7768aa26eb178b0ce811c915000beb35f0",
+      "patch": "@@ -5,6 +5,7 @@ exports_files(\n     [\n         \"DbShippingProduct.kt\",\n         \"DbShippingProductOptionPrice.kt\",\n+        \"DbShippingProductOptionVariation.kt\",\n         \"ShipmentDocumentOwnerRouter.kt\",\n         \"ShipmentOwnerRouter.kt\",\n         \"ShipmentTrackingOwnerBucketRouter.kt\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 146,
+      "deletions": 0,
+      "changes": 146,
+      "sha": "321a5a28443fb728bf3873148ba56f89255b2ff4",
+      "patch": "@@ -0,0 +1,146 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.catalogs.products.ProductOptionEvent.ProductVariation\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.CompositeId\n+import com.faire.persistence.DbCompositeKeyEntity\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.proto.data.ProductVariationType\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Embeddable\n+import javax.persistence.EmbeddedId\n+import javax.persistence.Entity\n+import javax.persistence.EnumType\n+import javax.persistence.Enumerated\n+import javax.persistence.Table\n+import javax.persistence.Version\n+\n+@Embeddable\n+data class ShippingProductOptionVariationId(\n+    @Column(name = \"product_option_token\", nullable = false, updatable = false, length = 32)\n+    var productOptionToken: Token<PRODUCT_OPTION>,\n+\n+    @Column(name = \"name\", nullable = false, updatable = false, length = 255)\n+    var name: String,\n+\n+    @Column(name = \"value\", nullable = false, updatable = false, length = 255)\n+    var value: String,\n+) : CompositeId<DbShippingProductOptionVariation> {\n+    override val id: Id<DbShippingProductOptionVariation>\n+        get() = Id.of(0)\n+}\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_variations\")\n+@Table(name = \"product_option_variations\")\n+class DbShippingProductOptionVariation internal constructor() :\n+    DbTimestampedEntity(),\n+    DbCompositeKeyEntity<ShippingProductOptionVariationId, DbShippingProductOptionVariation> {\n+\n+    @EmbeddedId\n+    override lateinit var cid: ShippingProductOptionVariationId\n+        protected set\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @Column(name = \"type\", nullable = true, length = 100)\n+    @Enumerated(EnumType.STRING)\n+    var variationType: ProductVariationType? = null\n+        protected set\n+\n+    @Column(nullable = false)\n+    var ordering: Int = 0\n+        protected set\n+\n+    val productOptionToken: Token<PRODUCT_OPTION>\n+        get() = cid.productOptionToken\n+\n+    val name: String\n+        get() = cid.name\n+\n+    val value: String\n+        get() = cid.value\n+\n+    internal constructor(\n+        productOptionToken: Token<PRODUCT_OPTION>,\n+        brandToken: Token<BRAND>,\n+        productToken: Token<PRODUCT>,\n+        spec: NormalizedVariation,\n+    ) : this() {\n+        cid = ShippingProductOptionVariationId(\n+            productOptionToken = productOptionToken,\n+            name = spec.name,\n+            value = spec.value,\n+        )\n+        this.brandToken = brandToken\n+        this.productToken = productToken\n+        sync(spec)\n+    }\n+\n+    internal fun sync(spec: NormalizedVariation) {\n+        variationType = spec.type\n+        ordering = spec.ordering\n+    }\n+\n+    internal fun hasRelevantChanges(spec: NormalizedVariation): Boolean =\n+        variationType != spec.type || ordering != spec.ordering\n+\n+    internal data class NormalizedVariation(\n+        val name: String,\n+        val value: String,\n+        val type: ProductVariationType?,\n+        val ordering: Int,\n+    ) {\n+        val key: Pair<String, String>\n+            get() = name to value\n+    }\n+\n+    internal object Factory {\n+        fun normalize(variations: List<ProductVariation>): List<NormalizedVariation> =\n+            variations\n+                .distinctBy { it.name to it.value }\n+                .mapIndexed { index, variation ->\n+                    NormalizedVariation(\n+                        name = variation.name,\n+                        value = variation.value,\n+                        type = variation.type,\n+                        ordering = index,\n+                    )\n+                }\n+\n+        fun create(\n+            session: WriteSession,\n+            productOptionToken: Token<PRODUCT_OPTION>,\n+            brandToken: Token<BRAND>,\n+            productToken: Token<PRODUCT>,\n+            spec: NormalizedVariation,\n+        ): DbShippingProductOptionVariation = session.save(\n+            DbShippingProductOptionVariation(\n+                productOptionToken = productOptionToken,\n+                brandToken = brandToken,\n+                productToken = productToken,\n+                spec = spec,\n+            ),\n+        )\n+    }\n+}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "68f68dd9134e621ff1e1269ca79babe650a15b34",
+      "patch": "@@ -13,5 +13,6 @@ object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {\n     override val entities: Set<KClass<out DbEntity>> = setOf(\n         DbShippingProduct::class,\n         DbShippingProductOptionPrice::class,\n+        DbShippingProductOptionVariation::class,\n     )\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2,
+      "sha": "53e41fc91682a197d36c26846f3e69022515677a",
+      "patch": "@@ -5,6 +5,7 @@ import com.faire.persistence.DbEntity\n import com.faire.persistence.PersistenceInternal\n import com.faire.shipping.persistence.DbShippingProduct\n import com.faire.shipping.persistence.DbShippingProductOptionPrice\n+import com.faire.shipping.persistence.DbShippingProductOptionVariation\n import com.faire.shipping.persistence.entities.DbShippingInventoryLocation\n import kotlin.reflect.KClass\n \n@@ -14,5 +15,6 @@ internal object ShippingCatalogsEntitiesModule : AbstractCrdbDefaultCustomEntiti\n         DbShippingInventoryLocation::class,\n         DbShippingProduct::class,\n         DbShippingProductOptionPrice::class,\n+        DbShippingProductOptionVariation::class,\n     )\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/shipping/persistence/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 3,
+      "deletions": 0,
+      "changes": 3,
+      "sha": "1346de17a9abdbd23cd0279dfb41b0a2942924b1",
+      "patch": "@@ -14,6 +14,8 @@ kt_jvm_unit_test_faire(\n         \"--add-opens=java.base/java.util=ALL-UNNAMED\",\n     ],\n     deps = [\n+        \"//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_client_events\",\n+        \"//core/core-address/src/main/kotlin:core_address\",\n         \"//core/core-events/core-events-api/src/main/kotlin:core_events_api\",\n         \"//core/core-events/core-events-api/src/main/kotlin:core_events_base_api\",\n         \"//core/core-events/src/main/kotlin:core_events\",\n@@ -28,6 +30,7 @@ kt_jvm_unit_test_faire(\n         \"//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar\",\n         \"//protos/src/main/proto/faire/money:faire_money_money_jar\",\n         \"//protos/src/main/proto/faire/products:faire_products_products_core_jar\",\n+        \"//protos/src/main/proto/faire/products:faire_products_products_variations_jar\",\n         \"@maven//:javax_persistence_javax_persistence_api\",\n         \"@maven//:org_assertj_assertj_core\",\n         \"@maven//:org_jetbrains_kotlin_kotlin_reflect\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/shipping/persistence/DbShippingProductOptionNormalizationTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 28,
+      "deletions": 0,
+      "changes": 28,
+      "sha": "e877ed4ad45f944f8032ba7388fe884e73e1ac1d",
+      "patch": "@@ -1,11 +1,13 @@\n package com.faire.shipping.persistence\n \n import com.faire.address.Country\n+import com.faire.catalogs.products.ProductOptionEvent.ProductVariation\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n import com.faire.proto.data.CountryGroup\n import com.faire.proto.data.FaireMoney\n import com.faire.proto.data.ProductOption\n+import com.faire.proto.data.ProductVariationType\n import com.faire.proto.geo.GeoConstraint\n import com.faire.proto.iso3166.ISO3166Alpha3\n import org.assertj.core.api.Assertions.assertThat\n@@ -165,4 +167,30 @@ internal class DbShippingProductOptionNormalizationTest {\n             ),\n         )\n     }\n+\n+    @Test\n+    fun `variation normalization deduplicates by name and value and preserves ordering`() {\n+        val normalized = DbShippingProductOptionVariation.Factory.normalize(\n+            listOf(\n+                ProductVariation(name = \"Color\", value = \"Blue\", type = ProductVariationType.COLOR),\n+                ProductVariation(name = \"Color\", value = \"Blue\", type = ProductVariationType.CUSTOM),\n+                ProductVariation(name = \"Size\", value = \"Large\", type = ProductVariationType.SIZE),\n+            ),\n+        )\n+\n+        assertThat(normalized).containsExactly(\n+            DbShippingProductOptionVariation.NormalizedVariation(\n+                name = \"Color\",\n+                value = \"Blue\",\n+                type = ProductVariationType.COLOR,\n+                ordering = 0,\n+            ),\n+            DbShippingProductOptionVariation.NormalizedVariation(\n+                name = \"Size\",\n+                value = \"Large\",\n+                type = ProductVariationType.SIZE,\n+                ordering = 1,\n+            ),\n+        )\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

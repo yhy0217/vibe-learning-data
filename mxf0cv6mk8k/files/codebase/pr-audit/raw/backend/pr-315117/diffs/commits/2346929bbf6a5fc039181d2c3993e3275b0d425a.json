@@ -1,0 +1,82 @@
+{
+  "oid": "2346929bbf6a5fc039181d2c3993e3275b0d425a",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/2346929bbf6a5fc039181d2c3993e3275b0d425a",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-28T20:19:04Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-10-29T16:27:10Z"
+    },
+    "message": "Resolve continue-selling header brand from export filters",
+    "tree": {
+      "sha": "0a75e88bdc5b2cf2ad015bf5c3b5da5324c434a9",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/0a75e88bdc5b2cf2ad015bf5c3b5da5324c434a9"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/2346929bbf6a5fc039181d2c3993e3275b0d425a",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQCu27ZH/mCV6UDnJvsbdng/Tx2vIRDCpSpK8Duj/Pp5XOMqJVKI3hAYFPVIFc3xtv0\nsF0Szz64iLcJA5OnpMigQ=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 0a75e88bdc5b2cf2ad015bf5c3b5da5324c434a9\nparent cf663dc71a703804a08dfe8b302dbcd9a0b22b83\nauthor Hanyu Yao <hanyu.yao@faire.com> 1793218744 -0400\ncommitter Cursor Agent <cursoragent@cursor.com> 1793291230 +0000\n\nResolve continue-selling header brand from export filters\n",
+      "verified_at": "2026-10-29T16:31:02Z"
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "cf663dc71a703804a08dfe8b302dbcd9a0b22b83"
+  ],
+  "stats": {
+    "total": 27,
+    "additions": 25,
+    "deletions": 2
+  },
+  "files": [
+    {
+      "filename": "backend/backend-brand-bulk-products/src/main/kotlin/com/faire/brand/product_xlsx/BrandBulkProductsColumnSetGenerator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2,
+      "sha": "41461a1cf2cf054f5c1a5669abcf26c27f84b5b5",
+      "patch": "@@ -1095,7 +1095,7 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n                 columnIndex = columnIndex,\n                 displayName = stringTranslator.get(\n                     if (\n-                        brandTokenProvider.getIfInScope()?.getOrNull()\n+                        brandTokenForProductNameMaxLength(exportColumnFilters)\n                             ?.let { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(it) } == true\n                     ) {\n                         \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-brand-bulk-products/src/test/kotlin/com/faire/brand/product_xlsx/BulkProductsColumnSetGeneratorTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 23,
+      "deletions": 0,
+      "changes": 23,
+      "sha": "5b1bbed48d46b59fd402a4c60203a5b5e5cb1f3a",
+      "patch": "@@ -5,6 +5,7 @@ import com.faire.brand.BrandReducedTaxRateManager\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.BEST_SELLER\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.CAD_PRICE_RETAIL\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.CAD_PRICE_WHOLESALE\n+import com.faire.brand.product_xlsx.ProductColumnIdentifier.CONTINUE_SELLING_OUT_OF_STOCK\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.EUR_PRICE_RETAIL\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.EUR_PRICE_WHOLESALE\n import com.faire.brand.product_xlsx.ProductColumnIdentifier.GBP_PRICE_RETAIL\n@@ -44,6 +45,7 @@ import java.util.Optional\n \n private const val MANDATORY = \"Mandatory\"\n private const val OPTIONAL = \"Optional\"\n+private const val FBF_CONTINUE_SELLING_HEADER = \"Continue selling when out of stock and fulfill yourself\"\n \n @TagProductArea(ProductArea.BULK_PRODUCT_UPLOAD)\n internal class BulkProductsColumnSetGeneratorTest {\n@@ -219,6 +221,27 @@ internal class BulkProductsColumnSetGeneratorTest {\n         assertThat((columns.single() as EditableStringColumn<*>).maxValueLength).isEqualTo(NAME_MAX_LENGTH)\n     }\n \n+    @Test\n+    fun `CONTINUE_SELLING_OUT_OF_STOCK header uses export brandToken when action scope is empty`() {\n+        every { brandTokenProvider.getIfInScope() } returns Optional.empty()\n+        every { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(brandToken) } returns true\n+        every {\n+            stringTranslator.get(\"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\")\n+        } returns FBF_CONTINUE_SELLING_HEADER\n+        every {\n+            defaultColumnsExportTemplate.getColumns(any(), any())\n+        } returns listOf(CONTINUE_SELLING_OUT_OF_STOCK)\n+        val generator = buildGenerator()\n+\n+        val columns = generator.generateColumnsForExporting(\n+            brandToken = brandToken,\n+            exportColumnFilters = ExportColumnFilters(taxonomyTypes = null),\n+            exportTemplateType = BulkImportTemplateType.DEFAULT,\n+        )\n+\n+        assertThat(columns.single().displayName).isEqualTo(FBF_CONTINUE_SELLING_HEADER)\n+    }\n+\n     @Test\n     fun `PRODUCT_NAME max length uses manually set brand token when action scope and filters have none`() {\n         every { brandTokenProvider.getIfInScope() } returns Optional.empty()",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "catalogs/catalogs-brand-bulk-products/src/main/kotlin/com/faire/catalogs/bulk_products/BrandBulkProductsColumnSetGenerator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2,
+      "sha": "fc637851b026914d1ac643257337421b72484ff2",
+      "patch": "@@ -1096,7 +1096,7 @@ internal abstract class BrandBulkProductsColumnSetGenerator(\n                 columnIndex = columnIndex,\n                 displayName = stringTranslator.get(\n                     if (\n-                        brandTokenProvider.getIfInScope()?.getOrNull()\n+                        brandTokenForProductNameMaxLength(exportColumnFilters)\n                             ?.let { fulfilledByFaireOutOfStockPreferencesResolver.isFulfilledByFaireBrand(it) } == true\n                     ) {\n                         \"xlsx_bulk_uploader.continue_selling_header_fulfilled_by_faire\"",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

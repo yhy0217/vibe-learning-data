@@ -1,0 +1,127 @@
+{
+  "oid": "72a4b7c62790b251f6778de7878de82f8f52ce74",
+  "roles": [
+    "review_commit",
+    "force_push_after"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/72a4b7c62790b251f6778de7878de82f8f52ce74",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T06:28:44Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T06:28:44Z"
+    },
+    "message": "[FBF-345538] Move ProductOption/Price/Variation sync helpers here and apply P1/P2 audit fixes\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-aac9e6fb-05bc-5b71-9b6e-366f2d5f98a7",
+    "tree": {
+      "sha": "e14f8cc30f5507695295c38b089902a5b223bc78",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/e14f8cc30f5507695295c38b089902a5b223bc78"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/72a4b7c62790b251f6778de7878de82f8f52ce74",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQKHjY1LR1LnFxBeuqiMZD6EbpqAsbkjEvBC+y6356G1rs0D08AFbPQ4CW3zdXhNfLC\nj82oEph01otqPI4t9d6QY=\n-----END SSH SIGNATURE-----",
+      "payload": "tree e14f8cc30f5507695295c38b089902a5b223bc78\nparent 491ffc93c473ef4d20a497e6170899f228ee5b18\nauthor Cursor Agent <cursoragent@cursor.com> 1797488924 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797488924 +0000\n\n[FBF-345538] Move ProductOption/Price/Variation sync helpers here and apply P1/P2 audit fixes\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-aac9e6fb-05bc-5b71-9b6e-366f2d5f98a7\n",
+      "verified_at": "2026-12-17T06:31:36Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "491ffc93c473ef4d20a497e6170899f228ee5b18"
+  ],
+  "stats": {
+    "total": 266,
+    "additions": 254,
+    "deletions": 12
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2,
+      "sha": "964e8a8cc4c82ca85f7f30e3a5545e18d4ed4661",
+      "patch": "@@ -53,7 +53,7 @@ internal class ShippingProductBatchReplicatedEntityEventConsumerTest :\n             consumer.consumeBatch(listOf(buildProductEvent(productToken, brandToken)))\n         }\n \n-        counted.assertNoWrites()\n+        assertThat(counted.total).isEqualTo(0)\n         crdbTransactor.callPrimaryReadOnly { session ->\n             assertThat(findProductOrNull(session, productToken)).isNull()\n         }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 5,
+      "deletions": 5,
+      "changes": 10,
+      "sha": "138bbb2e7694af8cac3717ddc288db4d3ca544a8",
+      "patch": "@@ -67,7 +67,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n             consumer.consumeBatch(listOf(buildProductOptionEvent(optionToken, productToken, brandToken)))\n         }\n \n-        counted.assertNoWrites()\n+        assertThat(counted.total).isEqualTo(0)\n         crdbTransactor.callPrimaryReadOnly { session ->\n             assertThat(findProductOptionOrNull(session, optionToken)).isNull()\n         }\n@@ -356,7 +356,7 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n     }\n \n     @Test\n-    fun `persists null currency for missing, blank, or invalid wholesalePrice currency without failing the batch`() {\n+    fun `persists null wholesale price and currency for missing, blank, or invalid wholesalePrice currency without failing the batch`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n         val retailPresentOptionToken = Token.generate<PRODUCT_OPTION>()\n@@ -417,15 +417,15 @@ internal class ShippingProductOptionBatchReplicatedEntityEventConsumerTest :\n \n         crdbTransactor.callPrimaryReadOnly { session ->\n             val retailPresentPrice = findProductOptionOrNull(session, retailPresentOptionToken)!!.prices.single()\n-            assertThat(retailPresentPrice.wholesalePriceCents).isEqualTo(1200L)\n+            assertThat(retailPresentPrice.wholesalePriceCents).isNull()\n             assertThat(retailPresentPrice.currency).isNull()\n \n             val blankCurrencyPrice = findProductOptionOrNull(session, blankCurrencyOptionToken)!!.prices.single()\n-            assertThat(blankCurrencyPrice.wholesalePriceCents).isEqualTo(1500L)\n+            assertThat(blankCurrencyPrice.wholesalePriceCents).isNull()\n             assertThat(blankCurrencyPrice.currency).isNull()\n \n             val invalidCurrencyPrice = findProductOptionOrNull(session, invalidCurrencyOptionToken)!!.prices.single()\n-            assertThat(invalidCurrencyPrice.wholesalePriceCents).isEqualTo(1800L)\n+            assertThat(invalidCurrencyPrice.wholesalePriceCents).isNull()\n             assertThat(invalidCurrencyPrice.currency).isNull()\n \n             assertThat(findProductOptionOrNull(session, normalOptionToken)).isNotNull()",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1,
+      "sha": "5b23b410f1cf44d49990dc5d30ed88a2625c5c63",
+      "patch": "@@ -135,6 +135,7 @@ kt_jvm_library_with_faire_plugins(\n             \"//core/core-phone/src/main/kotlin:core_phone\",\n             \"//core/core-producers/src/main/kotlin:core_producers\",\n             \"//core/core-products/core-products-api/src/main/kotlin:core_products_api\",\n+            \"//core/core-products/src/main/kotlin:core_products\",\n             \"//core/core-risk/src/main/kotlin:core_risk\",\n             \"//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api\",\n             \"//core/core-shipments/core-shipments-settings/src/main/kotlin/com/faire/shipments/ups_dap:ups_dap_shipping_setting\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductReplicationEventFilter.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 6,
+      "deletions": 6,
+      "changes": 12,
+      "sha": "032d71bf0eafb832f4e2ae00afdecd1e55ae8cfe",
+      "patch": "@@ -23,16 +23,16 @@ internal class ShippingProductReplicationEventFilter @Inject constructor(\n         if (brandTokens.isEmpty()) {\n             return listOf()\n         }\n-        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(brandTokens)\n-        if (fbfBrands.isEmpty()) {\n-            return listOf()\n-        }\n-        val enabledBrands = settings.batchRead(fbfBrands, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)\n+        val enabledBrands = settings.batchRead(brandTokens, ENABLE_SHIPPING_PRODUCT_REPLICATION_261202)\n             .filterValues { it }\n             .keys\n         if (enabledBrands.isEmpty()) {\n             return listOf()\n         }\n-        return events.filter { brandTokenOf(it) in enabledBrands }\n+        val fbfBrands = fbfBrandReplicationCache.filterFbfBrands(enabledBrands)\n+        if (fbfBrands.isEmpty()) {\n+            return listOf()\n+        }\n+        return events.filter { brandTokenOf(it) in fbfBrands }\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOption.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 96,
+      "deletions": 0,
+      "changes": 96,
+      "sha": "ead2b413dac6be348f3b0781509ff4f912f550a4",
+      "patch": "@@ -8,6 +8,7 @@ import com.faire.common.TokenType.PRODUCT_OPTION\n import com.faire.core.event.DbReplicatedEntity\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbEntityCollectionPersistor\n import com.faire.persistence.DbExposedEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n@@ -125,4 +126,99 @@ class DbShippingProductOption internal constructor() :\n     }\n \n     override fun initialize(session: WriteSession, event: ProductOptionEvent) = Unit\n+\n+    override fun syncChildEntities(session: WriteSession, event: ProductOptionEvent) {\n+        DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n+            currentDbEntities = prices.toList(),\n+            createsAndUpdates = DbShippingProductOptionPrice.Factory.normalize(event.prices),\n+            getUniqueIdentifierFromInput = { it.geoKey },\n+            getUniqueIdentifierFromDbEntity = { it.geoKey },\n+            createDbEntity = { spec ->\n+                prices.add(\n+                    DbShippingProductOptionPrice.Factory.create(\n+                        session = session,\n+                        productOptionToken = token,\n+                        brandToken = brandToken,\n+                        productToken = productToken,\n+                        spec = spec,\n+                    ),\n+                )\n+            },\n+            updateDbEntity = { db, spec ->\n+                if (db.hasRelevantChanges(spec)) {\n+                    db.sync(spec)\n+                    session.update(db)\n+                }\n+            },\n+            deleteDbEntity = { dbPrice ->\n+                session.delete(dbPrice)\n+                prices.remove(dbPrice)\n+            },\n+        )\n+\n+        DbEntityCollectionPersistor.updateByUniqueIdentifiers(\n+            currentDbEntities = variations.toList(),\n+            createsAndUpdates = DbShippingProductOptionVariation.Factory.normalize(event.productVariations),\n+            getUniqueIdentifierFromInput = { it.key },\n+            getUniqueIdentifierFromDbEntity = { it.name to it.value },\n+            createDbEntity = { spec ->\n+                variations.add(\n+                    DbShippingProductOptionVariation.Factory.create(\n+                        session = session,\n+                        productOptionToken = token,\n+                        brandToken = brandToken,\n+                        productToken = productToken,\n+                        spec = spec,\n+                    ),\n+                )\n+            },\n+            updateDbEntity = { db, spec ->\n+                if (db.hasRelevantChanges(spec)) {\n+                    db.sync(spec)\n+                    session.update(db)\n+                }\n+            },\n+            deleteDbEntity = { dbVariation ->\n+                session.delete(dbVariation)\n+                variations.remove(dbVariation)\n+            },\n+        )\n+        variations.sortBy { it.ordering }\n+    }\n+\n+    private fun hasParentFieldChanges(event: ProductOptionEvent): Boolean =\n+        name != event.name ||\n+            brandCode != event.brandCode ||\n+            globalTradeItemNumber != event.globalTradeItemNumber?.code ||\n+            tariffCode != event.tariffCode ||\n+            predictedTariffCode != event.predictedTariffCode ||\n+            hasTesters != (event.hasTesters == true) ||\n+            lifecycleState != event.lifecycleState\n+\n+    internal fun hasRelevantChanges(event: ProductOptionEvent): Boolean =\n+        hasParentFieldChanges(event) ||\n+            hasPriceChanges(DbShippingProductOptionPrice.Factory.normalize(event.prices)) ||\n+            hasVariationChanges(DbShippingProductOptionVariation.Factory.normalize(event.productVariations))\n+\n+    private fun hasPriceChanges(\n+        desired: List<DbShippingProductOptionPrice.NormalizedPrice>,\n+    ): Boolean {\n+        if (prices.size != desired.size) return true\n+        val existingByKey = prices.associateBy { it.geoKey }\n+        return desired.any { spec ->\n+            val current = existingByKey[spec.geoKey] ?: return@any true\n+            current.hasRelevantChanges(spec)\n+        }\n+    }\n+\n+    private fun hasVariationChanges(\n+        desired: List<DbShippingProductOptionVariation.NormalizedVariation>,\n+    ): Boolean {\n+        if (variations.size != desired.size) return true\n+        val existingByKey = variations.associateBy { it.name to it.value }\n+        return desired.any { spec ->\n+            val current = existingByKey[spec.key] ?: return@any true\n+            current.hasRelevantChanges(spec)\n+        }\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 80,
+      "deletions": 0,
+      "changes": 80,
+      "sha": "2323acb9e4e07025dfe931902a169210954df19e",
+      "patch": "@@ -7,11 +7,15 @@ import com.faire.common.TokenType.PRODUCT\n import com.faire.common.TokenType.PRODUCT_OPTION\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n+import com.faire.core.protos.getCountry\n import com.faire.persistence.CompositeId\n import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.product.PricingGeoKey\n import com.faire.proto.data.CountryGroup\n+import com.faire.proto.data.ProductOption.Price\n import com.faire.yawn.YawnEntity\n import org.joda.money.CurrencyUnit\n import javax.persistence.Column\n@@ -83,4 +87,80 @@ class DbShippingProductOptionPrice internal constructor() :\n \n     val geoKey: String\n         get() = cid.geoKey\n+\n+    internal constructor(\n+        productOptionToken: Token<PRODUCT_OPTION>,\n+        brandToken: Token<BRAND>,\n+        productToken: Token<PRODUCT>,\n+        spec: NormalizedPrice,\n+    ) : this() {\n+        cid = ShippingProductOptionPriceId(\n+            productOptionToken = productOptionToken,\n+            geoKey = spec.geoKey,\n+        )\n+        this.brandToken = brandToken\n+        this.productToken = productToken\n+        sync(spec)\n+    }\n+\n+    internal fun sync(spec: NormalizedPrice) {\n+        country = spec.country\n+        countryGroup = spec.countryGroup\n+        wholesalePriceCents = spec.wholesalePriceCents\n+        currency = spec.currency\n+    }\n+\n+    internal fun hasRelevantChanges(spec: NormalizedPrice): Boolean =\n+        country != spec.country ||\n+            countryGroup != spec.countryGroup ||\n+            wholesalePriceCents != spec.wholesalePriceCents ||\n+            currency != spec.currency\n+\n+    internal data class NormalizedPrice(\n+        val geoKey: String,\n+        val country: Country?,\n+        val countryGroup: CountryGroup?,\n+        val wholesalePriceCents: Long?,\n+        val currency: CurrencyUnit?,\n+    )\n+\n+    internal object Factory {\n+        fun normalize(prices: List<Price>): List<NormalizedPrice> =\n+            prices.mapNotNull { price ->\n+                val geoConstraint = price.geoConstraint ?: return@mapNotNull null\n+                val country = geoConstraint.getCountry()\n+                val countryGroup = geoConstraint.countryGroup\n+                if (country == null && countryGroup == null) {\n+                    return@mapNotNull null\n+                }\n+                val amountCents = price.wholesalePrice?.amountCents\n+                val currency = parseCurrency(price.wholesalePrice?.currency)\n+                val hasValidWholesalePrice = amountCents != null && currency != null\n+                NormalizedPrice(\n+                    geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup),\n+                    country = country,\n+                    countryGroup = countryGroup,\n+                    wholesalePriceCents = if (hasValidWholesalePrice) amountCents else null,\n+                    currency = if (hasValidWholesalePrice) currency else null,\n+                )\n+            }.distinctBy { it.geoKey }\n+\n+        private fun parseCurrency(code: String?): CurrencyUnit? =\n+            code?.takeIf { it.isNotBlank() }?.let { runCatching { CurrencyUnit.of(it) }.getOrNull() }\n+\n+        fun create(\n+            session: WriteSession,\n+            productOptionToken: Token<PRODUCT_OPTION>,\n+            brandToken: Token<BRAND>,\n+            productToken: Token<PRODUCT>,\n+            spec: NormalizedPrice,\n+        ): DbShippingProductOptionPrice = session.save(\n+            DbShippingProductOptionPrice(\n+                productOptionToken = productOptionToken,\n+                brandToken = brandToken,\n+                productToken = productToken,\n+                spec = spec,\n+            ),\n+        )\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionVariation.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 65,
+      "deletions": 0,
+      "changes": 65,
+      "sha": "321a5a28443fb728bf3873148ba56f89255b2ff4",
+      "patch": "@@ -1,5 +1,6 @@\n package com.faire.shipping.persistence\n \n+import com.faire.catalogs.products.ProductOptionEvent.ProductVariation\n import com.faire.common.Token\n import com.faire.common.TokenType.BRAND\n import com.faire.common.TokenType.PRODUCT\n@@ -10,6 +11,7 @@ import com.faire.persistence.CompositeId\n import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n import com.faire.proto.data.ProductVariationType\n import com.faire.yawn.YawnEntity\n import javax.persistence.Column\n@@ -78,4 +80,67 @@ class DbShippingProductOptionVariation internal constructor() :\n \n     val value: String\n         get() = cid.value\n+\n+    internal constructor(\n+        productOptionToken: Token<PRODUCT_OPTION>,\n+        brandToken: Token<BRAND>,\n+        productToken: Token<PRODUCT>,\n+        spec: NormalizedVariation,\n+    ) : this() {\n+        cid = ShippingProductOptionVariationId(\n+            productOptionToken = productOptionToken,\n+            name = spec.name,\n+            value = spec.value,\n+        )\n+        this.brandToken = brandToken\n+        this.productToken = productToken\n+        sync(spec)\n+    }\n+\n+    internal fun sync(spec: NormalizedVariation) {\n+        variationType = spec.type\n+        ordering = spec.ordering\n+    }\n+\n+    internal fun hasRelevantChanges(spec: NormalizedVariation): Boolean =\n+        variationType != spec.type || ordering != spec.ordering\n+\n+    internal data class NormalizedVariation(\n+        val name: String,\n+        val value: String,\n+        val type: ProductVariationType?,\n+        val ordering: Int,\n+    ) {\n+        val key: Pair<String, String>\n+            get() = name to value\n+    }\n+\n+    internal object Factory {\n+        fun normalize(variations: List<ProductVariation>): List<NormalizedVariation> =\n+            variations\n+                .distinctBy { it.name to it.value }\n+                .mapIndexed { index, variation ->\n+                    NormalizedVariation(\n+                        name = variation.name,\n+                        value = variation.value,\n+                        type = variation.type,\n+                        ordering = index,\n+                    )\n+                }\n+\n+        fun create(\n+            session: WriteSession,\n+            productOptionToken: Token<PRODUCT_OPTION>,\n+            brandToken: Token<BRAND>,\n+            productToken: Token<PRODUCT>,\n+            spec: NormalizedVariation,\n+        ): DbShippingProductOptionVariation = session.save(\n+            DbShippingProductOptionVariation(\n+                productOptionToken = productOptionToken,\n+                brandToken = brandToken,\n+                productToken = productToken,\n+                spec = spec,\n+            ),\n+        )\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

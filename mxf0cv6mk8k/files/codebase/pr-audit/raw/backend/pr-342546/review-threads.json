@@ -1,0 +1,128 @@
+{
+  "collectedAt": "2026-12-23T19:29:05.529Z",
+  "prNumber": 342546,
+  "threadsTotalCount": 1,
+  "threadsFetchedCount": 1,
+  "threadsPagesFetched": 1,
+  "nestedCommentExtraPagesFetched": 0,
+  "threadsPaginationComplete": true,
+  "resolvedThreadsCount": 0,
+  "unresolvedThreadsCount": 1,
+  "outdatedThreadsCount": 0,
+  "graphqlInlineCommentsCount": 2,
+  "restInlineCommentsCount": 2,
+  "inlineCommentCountsMatch": true,
+  "threads": [
+    {
+      "id": "PRRT_kwDOCNBgts7Fx3JA",
+      "isResolved": false,
+      "isOutdated": false,
+      "isCollapsed": false,
+      "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "line": 69,
+      "originalLine": 69,
+      "startLine": 69,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": null,
+      "comments": {
+        "totalCount": 2,
+        "fetchedCount": 2,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKCF_mA",
+            "databaseId": 4968251288,
+            "url": "https://github.com/Faire/backend/pull/342546#discussion_r4968251288",
+            "body": "<a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#priority-and-type\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/P0-Mismatch-1b4b91?style=flat&amp;labelColor=da3633\"><img alt=\"P0: Mismatch\" src=\"https://img.shields.io/badge/P0-Mismatch-ddf4ff?style=flat&amp;labelColor=cf222e\"></picture></a> <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/cursor__review-6e7681?style=flat\"><img alt=\"cursor_review\" src=\"https://img.shields.io/badge/cursor__review-57606a?style=flat\"></picture> <a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#experiments\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/experiment-pi-1b4b91?style=flat&amp;labelColor=d1d9e0\"><img alt=\"experiment: pi\" src=\"https://img.shields.io/badge/experiment-pi-ddf4ff?style=flat&amp;labelColor=eaeef2\"></picture></a>\n\n> [!CAUTION]\n> **Problem:** The replica drops the out-of-stock fulfillment preference.\n\n**Description:** `ProductOptionFulfillmentPreferencesEvent.kt:24` carries `fulfilledByFaireOutOfStockBehavior`, but this entity has neither a field nor sync logic for it. Consequently, an event specifying `CONTINUE_SELLING_BRAND_FULFILLED` cannot be represented or read back from the replica; the existing shipping table also lacks the column (`v202612030234__product_option_fulfillment_preferences.sqm:1`).\n\n**Suggested action:** Add the out-of-stock behavior column and entity property, and populate it from the event in `sync`.\n\n<sub>[Feedback? #ai-code-review](https://faire.enterprise.slack.com/archives/C08RBQEQQ5U) · Reviewed by the pi engine (experiment). · Author can 👎🏼 to disable this finding and submit feedback.</sub>\n\n[//]: # (faire-review-finding-id: e91e308c-ff1e-4f63-aaf2-398df995148c)\n[//]: # (faire-review-skill-id: cursor_review)\n[//]: # (faire-review-engine-trace: run_id=01a28590-eddf-46c1-8866-7f522d035244 lens=cursor_review model=openai/gpt-6.1-terra prompt_hash=sha256:8fe0218a99486142fb9d273cc0329b5708af23b1a2c7b0cdbfe2dc874a41b914)\n[//]: # (faire-review-bot)\n\n[//]: # (faire-review-sig:v1:d0ab397febb69a7d422f3cdd0cfc6080512d38324bc0ca28707807f049046920)\n",
+            "createdAt": "2026-12-17T19:56:32Z",
+            "updatedAt": "2026-12-17T19:56:33Z",
+            "publishedAt": "2026-12-17T19:56:32Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": false,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+            "position": 69,
+            "originalPosition": 69,
+            "line": 69,
+            "originalLine": 69,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,76 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.event.DbReplicatedEntity\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Entity\n+import javax.persistence.FetchType\n+import javax.persistence.JoinColumn\n+import javax.persistence.OneToMany\n+import javax.persistence.OrderBy\n+import javax.persistence.Table\n+import javax.persistence.Transient\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_fulfillment_preferences\")\n+@Table(name = \"product_option_fulfillment_preferences\")\n+class DbShippingProductOptionFulfillmentPreferences internal constructor() :\n+    DbTimestampedEntity(),\n+    DbReplicatedEntity<ProductOptionFulfillmentPreferencesEvent> {\n+\n+    @Transient\n+    override val id: Id<DbShippingProductOptionFulfillmentPreferences> = Id.of(0)\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column\n+    override var sourceVersion: Long = 0\n+\n+    @javax.persistence.Id\n+    @Column(name = \"product_option_token\", nullable = false, updatable = false, unique = true, length = 32)\n+    lateinit var productOptionToken: Token<PRODUCT_OPTION>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @OneToMany(fetch = FetchType.LAZY, targetEntity = DbShippingProductOptionFulfillmentBarcode::class)\n+    @JoinColumn(\n+        name = \"product_option_token\",\n+        referencedColumnName = \"product_option_token\",\n+        insertable = false,\n+        updatable = false,\n+        nullable = false,\n+    )\n+    @OrderBy(\"ordering ASC\")\n+    var barcodes: MutableList<DbShippingProductOptionFulfillmentBarcode> = mutableListOf()\n+        protected set\n+\n+    override fun sync(event: ProductOptionFulfillmentPreferencesEvent) {",
+            "author": {
+              "__typename": "Bot",
+              "login": "faire-review",
+              "url": "https://github.com/apps/faire-review"
+            },
+            "commit": {
+              "oid": "224e85cacde2c66eecc18656882ecaddb1edd469"
+            },
+            "originalCommit": {
+              "oid": "e897ba8709dd135c4a4493054f522746fdd65bde"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfWpR9g",
+              "databaseId": 6399087094,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKCdTBQ",
+            "databaseId": 4968633093,
+            "url": "https://github.com/Faire/backend/pull/342546#discussion_r4968633093",
+            "body": "fulfilledByFaireOutOfStockBehavior column was intentional to be omitted due to the selective copy strategy, shipping only needs fulfillmentBarcodes and source_version",
+            "createdAt": "2026-12-17T20:25:24Z",
+            "updatedAt": "2026-12-17T20:25:24Z",
+            "publishedAt": "2026-12-17T20:25:24Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": false,
+            "path": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+            "position": 69,
+            "originalPosition": 69,
+            "line": 69,
+            "originalLine": 69,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,76 @@\n+package com.faire.shipping.persistence\n+\n+import com.faire.catalogs.products.fulfillment.ProductOptionFulfillmentPreferencesEvent\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.common.TokenType.PRODUCT_OPTION\n+import com.faire.core.event.DbReplicatedEntity\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.DbTimestampedEntity\n+import com.faire.persistence.Id\n+import com.faire.persistence.WriteSession\n+import com.faire.yawn.YawnEntity\n+import javax.persistence.Column\n+import javax.persistence.Entity\n+import javax.persistence.FetchType\n+import javax.persistence.JoinColumn\n+import javax.persistence.OneToMany\n+import javax.persistence.OrderBy\n+import javax.persistence.Table\n+import javax.persistence.Transient\n+import javax.persistence.Version\n+\n+@YawnEntity\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+@Entity(name = \"shipping_product_option_fulfillment_preferences\")\n+@Table(name = \"product_option_fulfillment_preferences\")\n+class DbShippingProductOptionFulfillmentPreferences internal constructor() :\n+    DbTimestampedEntity(),\n+    DbReplicatedEntity<ProductOptionFulfillmentPreferencesEvent> {\n+\n+    @Transient\n+    override val id: Id<DbShippingProductOptionFulfillmentPreferences> = Id.of(0)\n+\n+    @Column\n+    @Version\n+    var version: Long = 0\n+        protected set\n+\n+    @Column\n+    override var sourceVersion: Long = 0\n+\n+    @javax.persistence.Id\n+    @Column(name = \"product_option_token\", nullable = false, updatable = false, unique = true, length = 32)\n+    lateinit var productOptionToken: Token<PRODUCT_OPTION>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var brandToken: Token<BRAND>\n+        protected set\n+\n+    @Column(nullable = false, updatable = false, length = 32)\n+    lateinit var productToken: Token<PRODUCT>\n+        protected set\n+\n+    @OneToMany(fetch = FetchType.LAZY, targetEntity = DbShippingProductOptionFulfillmentBarcode::class)\n+    @JoinColumn(\n+        name = \"product_option_token\",\n+        referencedColumnName = \"product_option_token\",\n+        insertable = false,\n+        updatable = false,\n+        nullable = false,\n+    )\n+    @OrderBy(\"ordering ASC\")\n+    var barcodes: MutableList<DbShippingProductOptionFulfillmentBarcode> = mutableListOf()\n+        protected set\n+\n+    override fun sync(event: ProductOptionFulfillmentPreferencesEvent) {",
+            "author": {
+              "__typename": "User",
+              "login": "hanyuy-faire",
+              "url": "https://github.com/hanyuy-faire"
+            },
+            "commit": {
+              "oid": "224e85cacde2c66eecc18656882ecaddb1edd469"
+            },
+            "originalCommit": {
+              "oid": "e897ba8709dd135c4a4493054f522746fdd65bde"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABKCF_mA",
+              "databaseId": 4968251288
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfXF9JQ",
+              "databaseId": 6399556901,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 4968251288,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    }
+  ],
+  "restInlineCommentsFallback": []
+}

@@ -1,0 +1,72 @@
+{
+  "oid": "acd5c1fb0ff1a5efe35560cddbddd0e255952ae6",
+  "roles": [
+    "review_commit",
+    "comment_original_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/acd5c1fb0ff1a5efe35560cddbddd0e255952ae6",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T05:56:43Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-17T05:56:43Z"
+    },
+    "message": "Remove unused normalization and change-detection helpers from DbShippingProductOptionPrice\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-f2bc927d-7366-5f36-b702-59fc27054378",
+    "tree": {
+      "sha": "9d3cb954c9fae6c8ca57a720cf23aa8747aa113b",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/9d3cb954c9fae6c8ca57a720cf23aa8747aa113b"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/acd5c1fb0ff1a5efe35560cddbddd0e255952ae6",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQEH6zlTTY/dmJfv8Bskfckx5LPhml/VHwMyzkI7/SRLzlASF8jnIoPnfq/qv29YaAB\nSV4UbUzA97/zILLwt/owU=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 9d3cb954c9fae6c8ca57a720cf23aa8747aa113b\nparent a4bbaf9dba0d4dc64341ef97812ea1c920c5747b\nauthor Cursor Agent <cursoragent@cursor.com> 1797487003 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797487003 +0000\n\nRemove unused normalization and change-detection helpers from DbShippingProductOptionPrice\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-f2bc927d-7366-5f36-b702-59fc27054378\n",
+      "verified_at": "2026-12-17T05:59:06Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "a4bbaf9dba0d4dc64341ef97812ea1c920c5747b"
+  ],
+  "stats": {
+    "total": 78,
+    "additions": 0,
+    "deletions": 78
+  },
+  "files": [
+    {
+      "filename": "shipping/src/main/kotlin/BUILD.bazel",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 1,
+      "changes": 1,
+      "sha": "128207c5b2830d949d78b879fb51914ffc96e63c",
+      "patch": "@@ -130,7 +130,6 @@ kt_jvm_library_with_faire_plugins(\n             \"//core/core-phone/src/main/kotlin:core_phone\",\n             \"//core/core-producers/src/main/kotlin:core_producers\",\n             \"//core/core-products/core-products-api/src/main/kotlin:core_products_api\",\n-            \"//core/core-products/src/main/kotlin:core_products\",\n             \"//core/core-risk/src/main/kotlin:core_risk\",\n             \"//core/core-shipments/core-shipments-api/src/main/kotlin:core_shipments_api\",\n             \"//core/core-shipments/core-shipments-settings/src/main/kotlin/com/faire/shipments/ups_dap:ups_dap_shipping_setting\",",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionPrice.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 77,
+      "changes": 77,
+      "sha": "2a6db0425246a7c8331fbe03bb7348ef1796b204",
+      "patch": "@@ -7,15 +7,11 @@ import com.faire.common.TokenType.PRODUCT\n import com.faire.common.TokenType.PRODUCT_OPTION\n import com.faire.core.logging.TagProductArea\n import com.faire.core.logging.proto.ProductArea\n-import com.faire.core.protos.getCountry\n import com.faire.persistence.CompositeId\n import com.faire.persistence.DbCompositeKeyEntity\n import com.faire.persistence.DbTimestampedEntity\n import com.faire.persistence.Id\n-import com.faire.persistence.WriteSession\n-import com.faire.product.PricingGeoKey\n import com.faire.proto.data.CountryGroup\n-import com.faire.proto.data.ProductOption.Price\n import com.faire.yawn.YawnEntity\n import org.joda.money.CurrencyUnit\n import javax.persistence.Column\n@@ -87,77 +83,4 @@ class DbShippingProductOptionPrice internal constructor() :\n \n     val geoKey: String\n         get() = cid.geoKey\n-\n-    internal constructor(\n-        productOptionToken: Token<PRODUCT_OPTION>,\n-        brandToken: Token<BRAND>,\n-        productToken: Token<PRODUCT>,\n-        spec: NormalizedPrice,\n-    ) : this() {\n-        cid = ShippingProductOptionPriceId(\n-            productOptionToken = productOptionToken,\n-            geoKey = spec.geoKey,\n-        )\n-        this.brandToken = brandToken\n-        this.productToken = productToken\n-        sync(spec)\n-    }\n-\n-    internal fun sync(spec: NormalizedPrice) {\n-        country = spec.country\n-        countryGroup = spec.countryGroup\n-        wholesalePriceCents = spec.wholesalePriceCents\n-        currency = spec.currency\n-    }\n-\n-    internal fun hasRelevantChanges(spec: NormalizedPrice): Boolean =\n-        country != spec.country ||\n-            countryGroup != spec.countryGroup ||\n-            wholesalePriceCents != spec.wholesalePriceCents ||\n-            currency != spec.currency\n-\n-    internal data class NormalizedPrice(\n-        val geoKey: String,\n-        val country: Country?,\n-        val countryGroup: CountryGroup?,\n-        val wholesalePriceCents: Long?,\n-        val currency: CurrencyUnit?,\n-    )\n-\n-    internal object Factory {\n-        fun normalize(prices: List<Price>): List<NormalizedPrice> =\n-            prices.mapNotNull { price ->\n-                val geoConstraint = price.geoConstraint ?: return@mapNotNull null\n-                val country = geoConstraint.getCountry()\n-                val countryGroup = geoConstraint.countryGroup\n-                if (country == null && countryGroup == null) {\n-                    return@mapNotNull null\n-                }\n-                NormalizedPrice(\n-                    geoKey = PricingGeoKey.of(country = country, countryGroup = countryGroup),\n-                    country = country,\n-                    countryGroup = countryGroup,\n-                    wholesalePriceCents = price.wholesalePrice?.amountCents,\n-                    currency = parseCurrency(price.wholesalePrice?.currency),\n-                )\n-            }.distinctBy { it.geoKey }\n-\n-        private fun parseCurrency(code: String?): CurrencyUnit? =\n-            code?.takeIf { it.isNotBlank() }?.let { runCatching { CurrencyUnit.of(it) }.getOrNull() }\n-\n-        fun create(\n-            session: WriteSession,\n-            productOptionToken: Token<PRODUCT_OPTION>,\n-            brandToken: Token<BRAND>,\n-            productToken: Token<PRODUCT>,\n-            spec: NormalizedPrice,\n-        ): DbShippingProductOptionPrice = session.save(\n-            DbShippingProductOptionPrice(\n-                productOptionToken = productOptionToken,\n-                brandToken = brandToken,\n-                productToken = productToken,\n-                spec = spec,\n-            ),\n-        )\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

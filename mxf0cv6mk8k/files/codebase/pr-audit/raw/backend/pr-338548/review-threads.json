@@ -1,0 +1,246 @@
+{
+  "collectedAt": "2026-12-23T19:27:18.728Z",
+  "prNumber": 338548,
+  "threadsTotalCount": 2,
+  "threadsFetchedCount": 2,
+  "threadsPagesFetched": 1,
+  "nestedCommentExtraPagesFetched": 0,
+  "threadsPaginationComplete": true,
+  "resolvedThreadsCount": 2,
+  "unresolvedThreadsCount": 0,
+  "outdatedThreadsCount": 2,
+  "graphqlInlineCommentsCount": 4,
+  "restInlineCommentsCount": 4,
+  "inlineCommentCountsMatch": true,
+  "threads": [
+    {
+      "id": "PRRT_kwDOCNBgts7D7cpL",
+      "isResolved": true,
+      "isOutdated": true,
+      "isCollapsed": true,
+      "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt",
+      "line": null,
+      "originalLine": 42,
+      "startLine": null,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": {
+        "__typename": "User",
+        "login": "cursor[bot]",
+        "url": "https://github.com/cursor%5Bbot%5D"
+      },
+      "comments": {
+        "totalCount": 2,
+        "fetchedCount": 2,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABJQ9gWA",
+            "databaseId": 4916731992,
+            "url": "https://github.com/Faire/backend/pull/338548#discussion_r4916731992",
+            "body": "<a href=\"https://github.com/Faire/shared-eng/blob/main/faire-agentic-workflows/pr-ops/reviews/BADGES.md#priority-and-type\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/P1-State%20or%20timing-1b4b91?style=flat&amp;labelColor=da3633\"><img alt=\"P1: State or timing\" src=\"https://img.shields.io/badge/P1-State%20or%20timing-ddf4ff?style=flat&amp;labelColor=cf222e\"></picture></a> <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://img.shields.io/badge/cursor__review-6e7681?style=flat\"><img alt=\"cursor_review\" src=\"https://img.shields.io/badge/cursor__review-57606a?style=flat\"></picture>\n\n> [!CAUTION]\n> **Problem:** Skipping no-op events without advancing `sourceVersion` lets a delayed older event overwrite newer product state.\n\n<details>\n<summary><b>Description</b></summary>\n\nWhen `hasRelevantChanges` is false the method returns null, so `sourceVersion` stays at the old value and the stale-version guard on line 39 no longer protects against older events. Source versions v1 (name A), v2 (name B), v3 (name A) arriving as v1, v3, v2 leave the row at v1 after v3 is skipped. The late v2 then passes the `event.version < sourceVersion` check and writes B, which stays wrong until the next relevant change. `ShippingProductOptionBatchReplicatedEntityEventConsumer.kt:52` has the same pattern.\n\n</details>\n\n**Suggested action:** When the event is newer than `sourceVersion` but has no relevant changes, still record the version (set `sourceVersion = event.version` and `session.update`) without rewriting the other columns. Apply the same change in `ShippingProductOptionBatchReplicatedEntityEventConsumer.createOrUpdateExistingIfRelevant`. If the extra write is a concern, document that out-of-order delivery across batches is tolerated and rely on backfill to heal it.\n\n<sub>[Feedback? #ai-code-review](https://faire.enterprise.slack.com/archives/C08RBQEQQ5U)</sub>\n\n[//]: # (faire-review-finding-id: 54480e9d-8844-4aaa-b3cf-fe88a9539b56)\n[//]: # (faire-review-skill-id: cursor_review)\n[//]: # (faire-review-bot)\n\n[//]: # (faire-review-sig:v1:e806d7adcc5de446f6c57337dbfcc8a52a3440ce8ee7eb1dc372123830b4b5cc)\n",
+            "createdAt": "2026-12-14T16:53:40Z",
+            "updatedAt": "2026-12-14T16:53:40Z",
+            "publishedAt": "2026-12-14T16:53:40Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt",
+            "position": 1,
+            "originalPosition": 42,
+            "line": null,
+            "originalLine": 42,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,47 @@\n+package com.faire.shipments.event_consumers\n+\n+import com.faire.catalogs.products.ProductEvent\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.WriteSession\n+import com.faire.shipping.persistence.DbShippingProduct\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+\n+/**\n+ * Replicates FBF brands' `ProductEvent` stream into shipping's CRDB `products` table, gated by a\n+ * default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ */\n+@Singleton\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class ShippingProductBatchReplicatedEntityEventConsumer @Inject constructor(\n+    private val eventFilter: ShippingProductReplicationEventFilter,\n+) : CrdbBatchReplicatedExposedEntityEventConsumer<\n+    DbShippingProduct,\n+    ProductEvent,\n+    PRODUCT,\n+    >() {\n+    override fun preFilter(events: List<ProductEvent>): List<ProductEvent> =\n+        eventFilter.filter(events) { it.brandToken }\n+\n+    override fun shouldUpdateAfterSyncingChildEntities(): Boolean = false\n+\n+    override fun createOrUpdateExistingIfRelevant(\n+        session: WriteSession,\n+        dbExistingEntity: DbShippingProduct?,\n+        event: ProductEvent,\n+    ): DbShippingProduct? {\n+        if (dbExistingEntity == null) {\n+            return super.createOrUpdateExistingIfRelevant(session, null, event)\n+        }\n+        if (event.version < dbExistingEntity.sourceVersion) {\n+            return null\n+        }\n+        if (!dbExistingEntity.hasRelevantChanges(event)) {",
+            "author": {
+              "__typename": "Bot",
+              "login": "faire-review",
+              "url": "https://github.com/apps/faire-review"
+            },
+            "commit": {
+              "oid": "b0256198e22d9662e1f40e43c4a9076a7476c15e"
+            },
+            "originalCommit": {
+              "oid": "b0256198e22d9662e1f40e43c4a9076a7476c15e"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABeZyvbg",
+              "databaseId": 6335278958,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABJxkhEA",
+            "databaseId": 4950925584,
+            "url": "https://github.com/Faire/backend/pull/338548#discussion_r4950925584",
+            "body": "This behavior is intentional:\n\n- Same-batch out-of-order events are already collapsed to the highest `sourceVersion` by `BatchReplicatedEntityUpdater.collapseEvents` before `createOrUpdateExistingIfRelevant` runs.\n- Returning `null` when `hasRelevantChanges` is false avoids issuing full CRDB `UPDATE` writes on every irrelevant upstream field change, matching the existing `layout` product/option consumers (`ProductEventConsumer`, `ProductOptionEventConsumer`).\n- In the rare cross-batch revert race (`v1(A) -> v3(A) -> v2(B)`), the M1.1 brand catalog republish/backfill path heals any stale row.",
+            "createdAt": "2026-12-16T18:17:05Z",
+            "updatedAt": "2026-12-16T18:17:05Z",
+            "publishedAt": "2026-12-16T18:17:05Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductBatchReplicatedEntityEventConsumer.kt",
+            "position": 1,
+            "originalPosition": 42,
+            "line": null,
+            "originalLine": 42,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,47 @@\n+package com.faire.shipments.event_consumers\n+\n+import com.faire.catalogs.products.ProductEvent\n+import com.faire.common.TokenType.PRODUCT\n+import com.faire.core.event.CrdbBatchReplicatedExposedEntityEventConsumer\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.WriteSession\n+import com.faire.shipping.persistence.DbShippingProduct\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+\n+/**\n+ * Replicates FBF brands' `ProductEvent` stream into shipping's CRDB `products` table, gated by a\n+ * default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ */\n+@Singleton\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class ShippingProductBatchReplicatedEntityEventConsumer @Inject constructor(\n+    private val eventFilter: ShippingProductReplicationEventFilter,\n+) : CrdbBatchReplicatedExposedEntityEventConsumer<\n+    DbShippingProduct,\n+    ProductEvent,\n+    PRODUCT,\n+    >() {\n+    override fun preFilter(events: List<ProductEvent>): List<ProductEvent> =\n+        eventFilter.filter(events) { it.brandToken }\n+\n+    override fun shouldUpdateAfterSyncingChildEntities(): Boolean = false\n+\n+    override fun createOrUpdateExistingIfRelevant(\n+        session: WriteSession,\n+        dbExistingEntity: DbShippingProduct?,\n+        event: ProductEvent,\n+    ): DbShippingProduct? {\n+        if (dbExistingEntity == null) {\n+            return super.createOrUpdateExistingIfRelevant(session, null, event)\n+        }\n+        if (event.version < dbExistingEntity.sourceVersion) {\n+            return null\n+        }\n+        if (!dbExistingEntity.hasRelevantChanges(event)) {",
+            "author": {
+              "__typename": "Bot",
+              "login": "cursor",
+              "url": "https://github.com/apps/cursor"
+            },
+            "commit": {
+              "oid": "b0256198e22d9662e1f40e43c4a9076a7476c15e"
+            },
+            "originalCommit": {
+              "oid": "b0256198e22d9662e1f40e43c4a9076a7476c15e"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABJQ9gWA",
+              "databaseId": 4916731992
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABfCBfrg",
+              "databaseId": 6377463726,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "bot",
+            "restUserType": "Bot",
+            "restInReplyToId": 4916731992,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "PRRT_kwDOCNBgts7HDmmI",
+      "isResolved": true,
+      "isOutdated": true,
+      "isCollapsed": true,
+      "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductReplicationEventFilter.kt",
+      "line": null,
+      "originalLine": 17,
+      "startLine": null,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "resolvedBy": {
+        "__typename": "User",
+        "login": "ttzhou",
+        "url": "https://github.com/ttzhou"
+      },
+      "comments": {
+        "totalCount": 2,
+        "fetchedCount": 2,
+        "paginationComplete": true,
+        "nodes": [
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKjhFdQ",
+            "databaseId": 5003298165,
+            "url": "https://github.com/Faire/backend/pull/338548#discussion_r5003298165",
+            "body": "For this and the other PR - I don't think you need a dedicated filter class, just include the filter logic in the event consumer, and wrap the tests into the event consumer",
+            "createdAt": "2026-12-21T15:11:45Z",
+            "updatedAt": "2026-12-21T15:54:15Z",
+            "publishedAt": "2026-12-21T15:54:15Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductReplicationEventFilter.kt",
+            "position": 1,
+            "originalPosition": 17,
+            "line": null,
+            "originalLine": 17,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,38 @@\n+package com.faire.shipments.event_consumers\n+\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.mapToSet\n+import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n+import com.faire.settings.Settings\n+import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+\n+/**\n+ * Filters incoming product-domain replication event batches to FBF brands that have shipping\n+ * product replication enabled via [ENABLE_SHIPPING_PRODUCT_REPLICATION_261202].\n+ */\n+@Singleton\n+internal class ShippingProductReplicationEventFilter @Inject constructor(",
+            "author": {
+              "__typename": "User",
+              "login": "ttzhou",
+              "url": "https://github.com/ttzhou"
+            },
+            "commit": {
+              "oid": "0b808c1dcbc19c1efa44eeff613c37c13b5fde1a"
+            },
+            "originalCommit": {
+              "oid": "0b808c1dcbc19c1efa44eeff613c37c13b5fde1a"
+            },
+            "replyTo": null,
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABgAY08w",
+              "databaseId": 6442857715,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": null,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          },
+          {
+            "id": "PRRC_kwDOCNBgts8AAAABKlb1ng",
+            "databaseId": 5005309342,
+            "url": "https://github.com/Faire/backend/pull/338548#discussion_r5005309342",
+            "body": "thanks - resolved in the newest commit",
+            "createdAt": "2026-12-21T17:33:41Z",
+            "updatedAt": "2026-12-21T17:33:42Z",
+            "publishedAt": "2026-12-21T17:33:42Z",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "outdated": true,
+            "path": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductReplicationEventFilter.kt",
+            "position": 1,
+            "originalPosition": 17,
+            "line": null,
+            "originalLine": 17,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffHunk": "@@ -0,0 +1,38 @@\n+package com.faire.shipments.event_consumers\n+\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.common.mapToSet\n+import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n+import com.faire.settings.Settings\n+import com.faire.shipping.fulfillment.persistence.cache.FbfBrandReplicationCache\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+\n+/**\n+ * Filters incoming product-domain replication event batches to FBF brands that have shipping\n+ * product replication enabled via [ENABLE_SHIPPING_PRODUCT_REPLICATION_261202].\n+ */\n+@Singleton\n+internal class ShippingProductReplicationEventFilter @Inject constructor(",
+            "author": {
+              "__typename": "User",
+              "login": "hanyuy-faire",
+              "url": "https://github.com/hanyuy-faire"
+            },
+            "commit": {
+              "oid": "0b808c1dcbc19c1efa44eeff613c37c13b5fde1a"
+            },
+            "originalCommit": {
+              "oid": "0b808c1dcbc19c1efa44eeff613c37c13b5fde1a"
+            },
+            "replyTo": {
+              "id": "PRRC_kwDOCNBgts8AAAABKjhFdQ",
+              "databaseId": 5003298165
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOCNBgts8AAAABgCxznQ",
+              "databaseId": 6445364125,
+              "state": "COMMENTED"
+            },
+            "reviewerType": "human",
+            "restUserType": "User",
+            "restInReplyToId": 5003298165,
+            "restSubjectType": "line",
+            "restSide": "RIGHT",
+            "restStartSide": null
+          }
+        ]
+      }
+    }
+  ],
+  "restInlineCommentsFallback": []
+}

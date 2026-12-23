@@ -1,0 +1,71 @@
+{
+  "oid": "8074d5399798569e8fa8e30b8036f6a3a9031757",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/8074d5399798569e8fa8e30b8036f6a3a9031757",
+  "commit": {
+    "author": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-01T05:03:42Z"
+    },
+    "committer": {
+      "name": "Hanyu Yao",
+      "email": "hanyu.yao@faire.com",
+      "date": "2026-10-01T17:33:57Z"
+    },
+    "message": "FD-326989 Add 14-day fatigue to Faire Pay KYB approval modal",
+    "tree": {
+      "sha": "d92885284a2af7fe20b64119104d74b4ef17ceec",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/d92885284a2af7fe20b64119104d74b4ef17ceec"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/8074d5399798569e8fa8e30b8036f6a3a9031757",
+    "comment_count": 0,
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    }
+  },
+  "author": {
+    "login": "hanyuy-faire",
+    "type": "User"
+  },
+  "parents": [
+    "c57499837f35bc51be290cc5caf060df3d66c86c"
+  ],
+  "stats": {
+    "total": 37,
+    "additions": 36,
+    "deletions": 1
+  },
+  "files": [
+    {
+      "filename": "backend/backend-home/src/componentTest/kotlin/com/faire/promomodal/FairePayKybManuallyApprovedPromoModalTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 31,
+      "deletions": 0,
+      "changes": 31,
+      "sha": "8fe504b1120cefab59d87b94330414a2e31a3e1b",
+      "patch": "@@ -30,6 +30,7 @@ import org.assertj.core.api.Assertions.assertThat\n import org.junit.Before\n import org.junit.Rule\n import org.junit.Test\n+import java.util.concurrent.TimeUnit.DAYS\n \n @TagProductArea(ProductArea.FAIRE_PAY)\n internal class FairePayKybManuallyApprovedPromoModalTest {\n@@ -90,6 +91,36 @@ internal class FairePayKybManuallyApprovedPromoModalTest {\n         assertThat(determineModalType(retailer)).isEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)\n     }\n \n+    @Test\n+    fun `modal shown for less than 14 days after manual approval`() {\n+        fairePayApplicationDbSeeder.seed(\n+            retailerToken = retailer.retailerToken(),\n+            fairePayToken = fairePayToken,\n+            workflowStatus = FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED,\n+            payoffInstrumentToken = achInstrumentToken,\n+        )\n+\n+        clock.advance(13, DAYS)\n+\n+        assertThat(determineModalType(retailer)).isEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)\n+    }\n+\n+    @Test\n+    fun `modal not shown fourteen days or more after manual approval`() {\n+        fairePayApplicationDbSeeder.seed(\n+            retailerToken = retailer.retailerToken(),\n+            fairePayToken = fairePayToken,\n+            workflowStatus = FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED,\n+            payoffInstrumentToken = achInstrumentToken,\n+        )\n+\n+        clock.advance(14, DAYS)\n+        assertThat(determineModalType(retailer)).isNotEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)\n+\n+        clock.advance(1, DAYS)\n+        assertThat(determineModalType(retailer)).isNotEqualTo(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL)\n+    }\n+\n     @Test\n     fun `modal not shown when application is in progress`() {\n         fairePayApplicationDbSeeder.seed(",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "backend/backend-home/src/main/kotlin/com/faire/promomodal/PromoModalCalculator.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 5,
+      "deletions": 1,
+      "changes": 6,
+      "sha": "f2b504758f7247c5b8881a4e308062ea8f79d7b5",
+      "patch": "@@ -149,6 +149,7 @@ import org.joda.time.Days\n import org.joda.time.Hours\n \n private const val IDV_REQUEST_PENDING_NOTIFICATION_MODAL_MINIMUM_DAYS = 14\n+private const val FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_FATIGUE_DAYS = 14\n \n private val NEW_RETAILER_ALLOWED_MODALS = setOf(\n     SHOPIFY_NEW_RETAILER_BENEFITS_MODAL,\n@@ -695,7 +696,10 @@ internal class PromoModalCalculator @Inject constructor(\n             return false\n         }\n \n-        return application.workflowStatus == FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED\n+        return application.workflowStatus == FairePayVerificationState.WorkflowStatus.MANUALLY_APPROVED &&\n+            application.decisionReachedAt?.isAfter(\n+                clock.currentDateTime().minusDays(FAIRE_PAY_KYB_MANUALLY_APPROVED_MODAL_FATIGUE_DAYS),\n+            ) == true\n     }\n \n     private fun shouldShowOneOffLimitIncreaseModal(",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "oid": "aca5838ceeb3ab90c25c05d2df72582d18145919",
+  "roles": [
+    "pr_commit",
+    "review_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/aca5838ceeb3ab90c25c05d2df72582d18145919",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T23:31:18Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-21T23:31:18Z"
+    },
+    "message": "Use default BatchReplicatedEntityEventConsumer version advancement in fulfillment preferences consumer\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f",
+    "tree": {
+      "sha": "8526f2ad58815a2aa65f7938f5e76035c4385759",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/8526f2ad58815a2aa65f7938f5e76035c4385759"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/aca5838ceeb3ab90c25c05d2df72582d18145919",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQFW/yDxoGMrmXrhW+Hh5Q8ko3kX6Vk1P+AHcEcvXkOUM9RKWwnMzyNBgwF64nY7NMs\n2XGmGW/0TjpMywIdAKuwQ=\n-----END SSH SIGNATURE-----",
+      "payload": "tree 8526f2ad58815a2aa65f7938f5e76035c4385759\nparent 4c3d06e05974938064f2f43f6b304d388d89c4f7\nauthor Cursor Agent <cursoragent@cursor.com> 1797895878 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1797895878 +0000\n\nUse default BatchReplicatedEntityEventConsumer version advancement in fulfillment preferences consumer\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9b6ccdc3-c43f-5f62-b5b1-740f9a8aca1f\n",
+      "verified_at": "2026-12-21T23:33:07Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "4c3d06e05974938064f2f43f6b304d388d89c4f7"
+  ],
+  "stats": {
+    "total": 130,
+    "additions": 64,
+    "deletions": 66
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumerTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 63,
+      "deletions": 37,
+      "changes": 100,
+      "sha": "652957e116990f46312a25a54b9d19a78fc05cdb",
+      "patch": "@@ -135,7 +135,7 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n     }\n \n     @Test\n-    fun `inserts ordered barcodes, skips no-ops, applies backfill, reorders, deletes removed, clears, and ignores stale versions`() {\n+    fun `inserts ordered barcodes, advances sourceVersion on unchanged updates, reorders, deletes removed, clears, and ignores stale versions`() {\n         val brandToken = Token.generate<BRAND>()\n         val productToken = Token.generate<PRODUCT>()\n         val optionToken = Token.generate<PRODUCT_OPTION>()\n@@ -149,7 +149,7 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n             barcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_ZEBRA),\n         )\n         consumer.consumeBatch(listOf(initial))\n-        val insertedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbInserted = findPreferencesOrNull(session, optionToken)!!\n             with(dbInserted) {\n                 assertThat(productOptionToken).isEqualTo(optionToken)\n@@ -160,70 +160,52 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n             assertThat(dbInserted.barcodes)\n                 .extracting({ it.fulfillmentBarcode }, { it.ordering })\n                 .containsExactly(tuple(BARCODE_ZEBRA, 0), tuple(BARCODE_ALPHA, 1))\n-            dbInserted.version\n         }\n \n-        val oosChange = FulfilledByFaireOutOfStockBehavior.CONTINUE_SELLING_BRAND_FULFILLED\n-        consumer.consumeBatch(listOf(initial.copy(version = 1L, fulfilledByFaireOutOfStockBehavior = oosChange)))\n-        crdbTransactor.callPrimaryReadOnly { session ->\n-            val dbAfterSameVersionNoOp = findPreferencesOrNull(session, optionToken)!!\n-            with(dbAfterSameVersionNoOp) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(insertedDbVersion)\n-            }\n+        val backfilled = initial.copy(version = 1L, fulfillmentBarcodes = listOf(BARCODE_ALPHA, BARCODE_ZEBRA))\n+        consumer.consumeBatch(listOf(backfilled))\n+        val backfilledBarcodeVersions = crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterBackfill = findPreferencesOrNull(session, optionToken)!!\n+            assertThat(dbAfterBackfill.sourceVersion).isEqualTo(1L)\n+            assertThat(dbAfterBackfill.barcodes)\n+                .extracting({ it.fulfillmentBarcode }, { it.ordering })\n+                .containsExactly(tuple(BARCODE_ALPHA, 0), tuple(BARCODE_ZEBRA, 1))\n+            dbAfterBackfill.barcodes.map { it.version }\n         }\n \n         consumer.consumeBatch(\n             listOf(\n-                initial.copy(\n+                backfilled.copy(\n                     version = 2L,\n                     fulfilledByFaireOutOfStockBehavior = null,\n-                    fulfillmentBarcodes = listOf(BARCODE_ZEBRA, BARCODE_ALPHA, BARCODE_ALPHA),\n+                    fulfillmentBarcodes = listOf(BARCODE_ALPHA, BARCODE_ZEBRA, BARCODE_ZEBRA),\n                 ),\n             ),\n         )\n         crdbTransactor.callPrimaryReadOnly { session ->\n-            val dbAfterHigherVersionNoOp = findPreferencesOrNull(session, optionToken)!!\n-            with(dbAfterHigherVersionNoOp) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isEqualTo(insertedDbVersion)\n-            }\n-        }\n-\n-        val backfilled = initial.copy(version = 1L, fulfillmentBarcodes = listOf(BARCODE_ALPHA, BARCODE_ZEBRA))\n-        consumer.consumeBatch(listOf(backfilled))\n-        val backfilledDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n-            val dbAfterBackfill = findPreferencesOrNull(session, optionToken)!!\n-            with(dbAfterBackfill) {\n-                assertThat(sourceVersion).isEqualTo(1L)\n-                assertThat(version).isGreaterThan(insertedDbVersion)\n-            }\n-            assertThat(dbAfterBackfill.barcodes)\n+            val dbAfterUnchangedUpdate = findPreferencesOrNull(session, optionToken)!!\n+            assertThat(dbAfterUnchangedUpdate.sourceVersion).isEqualTo(2L)\n+            assertThat(dbAfterUnchangedUpdate.barcodes)\n                 .extracting({ it.fulfillmentBarcode }, { it.ordering })\n                 .containsExactly(tuple(BARCODE_ALPHA, 0), tuple(BARCODE_ZEBRA, 1))\n-            dbAfterBackfill.version\n+            assertThat(dbAfterUnchangedUpdate.barcodes.map { it.version }).isEqualTo(backfilledBarcodeVersions)\n         }\n \n         val updated = backfilled.copy(version = 3L, fulfillmentBarcodes = listOf(BARCODE_MIDDLE, BARCODE_ZEBRA))\n         consumer.consumeBatch(listOf(updated))\n-        val updatedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n+        crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterUpdate = findPreferencesOrNull(session, optionToken)!!\n-            with(dbAfterUpdate) {\n-                assertThat(sourceVersion).isEqualTo(3L)\n-                assertThat(version).isGreaterThan(backfilledDbVersion)\n-            }\n+            assertThat(dbAfterUpdate.sourceVersion).isEqualTo(3L)\n             assertThat(dbAfterUpdate.barcodes)\n                 .extracting({ it.fulfillmentBarcode }, { it.ordering })\n                 .containsExactly(tuple(BARCODE_MIDDLE, 0), tuple(BARCODE_ZEBRA, 1))\n-            dbAfterUpdate.version\n         }\n \n         consumer.consumeBatch(listOf(updated.copy(version = 4L, fulfillmentBarcodes = listOf())))\n         val clearedDbVersion = crdbTransactor.callPrimaryReadOnly { session ->\n             val dbAfterClear = findPreferencesOrNull(session, optionToken)!!\n             with(dbAfterClear) {\n                 assertThat(sourceVersion).isEqualTo(4L)\n-                assertThat(version).isGreaterThan(updatedDbVersion)\n                 assertThat(barcodes).isEmpty()\n             }\n             dbAfterClear.version\n@@ -240,6 +222,50 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n         }\n     }\n \n+    @Test\n+    fun `advances sourceVersion on unchanged higher-version event and rejects delayed older version`() {\n+        val brandToken = Token.generate<BRAND>()\n+        val productToken = Token.generate<PRODUCT>()\n+        val optionToken = Token.generate<PRODUCT_OPTION>()\n+        seedFulfillmentCredentials(brandToken)\n+\n+        val v1 = buildPreferencesEvent(\n+            optionToken = optionToken,\n+            productToken = productToken,\n+            brandToken = brandToken,\n+            version = 1L,\n+            barcodes = listOf(BARCODE_ALPHA),\n+        )\n+        consumer.consumeBatch(listOf(v1))\n+        consumer.consumeBatch(\n+            listOf(\n+                v1.copy(\n+                    version = 3L,\n+                    fulfilledByFaireOutOfStockBehavior =\n+                    FulfilledByFaireOutOfStockBehavior.CONTINUE_SELLING_BRAND_FULFILLED,\n+                ),\n+            ),\n+        )\n+\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterV3 = findPreferencesOrNull(session, optionToken)!!\n+            assertThat(dbAfterV3.sourceVersion).isEqualTo(3L)\n+            assertThat(dbAfterV3.barcodes)\n+                .extracting({ it.fulfillmentBarcode }, { it.ordering })\n+                .containsExactly(tuple(BARCODE_ALPHA, 0))\n+        }\n+\n+        consumer.consumeBatch(listOf(v1.copy(version = 2L, fulfillmentBarcodes = listOf(BARCODE_ZEBRA))))\n+\n+        crdbTransactor.callPrimaryReadOnly { session ->\n+            val dbAfterDelayedV2 = findPreferencesOrNull(session, optionToken)!!\n+            assertThat(dbAfterDelayedV2.sourceVersion).isEqualTo(3L)\n+            assertThat(dbAfterDelayedV2.barcodes)\n+                .extracting({ it.fulfillmentBarcode }, { it.ordering })\n+                .containsExactly(tuple(BARCODE_ALPHA, 0))\n+        }\n+    }\n+\n     @Test\n     fun `batch-fetches child barcodes without N+1 selects`() {\n         val brandToken = Token.generate<BRAND>()",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipments/event_consumers/ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityEventConsumer.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 1,
+      "deletions": 19,
+      "changes": 20,
+      "sha": "46b56f3464334d51d2a48d11eaf01f3ffbcb85db",
+      "patch": "@@ -10,7 +10,6 @@ import com.faire.core.logging.proto.ProductArea\n import com.faire.persistence.CrdbReadWrite\n import com.faire.persistence.ReadSession\n import com.faire.persistence.Transactor\n-import com.faire.persistence.WriteSession\n import com.faire.persistence.createYawnCriteria\n import com.faire.settings.FulfillmentSetting.ENABLE_SHIPPING_PRODUCT_REPLICATION_261202\n import com.faire.settings.Settings\n@@ -25,7 +24,7 @@ private const val FULFILLMENT_PREFERENCES_TXN_CHUNK_SIZE = 25\n /**\n  * Replicates FBF brands' `ProductOptionFulfillmentPreferencesEvent` stream into shipping's CRDB\n  * `product_option_fulfillment_preferences` table, keyed by `productOptionToken` and gated by a\n- * default-off kill switch, cached FBF brand membership, and field-level relevance checks.\n+ * default-off kill switch and cached FBF brand membership.\n  */\n @Singleton\n @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n@@ -88,21 +87,4 @@ internal class ShippingProductOptionFulfillmentPreferencesBatchReplicatedEntityE\n             addIn(prefs.productOptionToken, entityKeys)\n         }.list().associateBy { it.productOptionToken }\n     }\n-\n-    override fun createOrUpdateExistingIfRelevant(\n-        session: WriteSession,\n-        dbExistingEntity: DbShippingProductOptionFulfillmentPreferences?,\n-        event: ProductOptionFulfillmentPreferencesEvent,\n-    ): DbShippingProductOptionFulfillmentPreferences? {\n-        if (dbExistingEntity == null) {\n-            return super.createOrUpdateExistingIfRelevant(session, null, event)\n-        }\n-        if (event.version < dbExistingEntity.sourceVersion) {\n-            return null\n-        }\n-        if (!dbExistingEntity.hasRelevantChanges(event)) {\n-            return null\n-        }\n-        return doCreateOrUpdateEntity(session, dbExistingEntity, event)\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProductOptionFulfillmentPreferences.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 0,
+      "deletions": 10,
+      "changes": 10,
+      "sha": "a1ccb7d48cffa17e1d8e705c59e1f37620ee9aab",
+      "patch": "@@ -106,14 +106,4 @@ internal class DbShippingProductOptionFulfillmentPreferences internal constructo\n         )\n         barcodes.sortBy { it.ordering }\n     }\n-\n-    internal fun hasRelevantChanges(event: ProductOptionFulfillmentPreferencesEvent): Boolean {\n-        val desiredBarcodes = event.fulfillmentBarcodes.distinct()\n-        if (barcodes.size != desiredBarcodes.size) return true\n-\n-        val existingByKey = barcodes.associateBy { it.fulfillmentBarcode }\n-        return desiredBarcodes.withIndex().any { (ordering, fulfillmentBarcode) ->\n-            existingByKey[fulfillmentBarcode]?.hasRelevantChanges(ordering) ?: true\n-        }\n-    }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

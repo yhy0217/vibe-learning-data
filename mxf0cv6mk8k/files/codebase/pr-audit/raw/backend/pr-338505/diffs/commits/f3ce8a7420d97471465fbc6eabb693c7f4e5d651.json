@@ -1,0 +1,104 @@
+{
+  "oid": "f3ce8a7420d97471465fbc6eabb693c7f4e5d651",
+  "roles": [
+    "pr_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/f3ce8a7420d97471465fbc6eabb693c7f4e5d651",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-09T22:36:55Z"
+    },
+    "committer": {
+      "name": "GitHub",
+      "email": "noreply@github.com",
+      "date": "2026-12-10T18:37:54Z"
+    },
+    "message": "[FBF-345538] Add FBF brand replication cache and credentials vendor query\n\nCo-authored-by: hanyu.yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9d9514a7-1f9b-5ee6-a19f-8eb8f42c1606",
+    "tree": {
+      "sha": "5f62d6d56ba18374ce92db3574f10efec17f0513",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/5f62d6d56ba18374ce92db3574f10efec17f0513"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/f3ce8a7420d97471465fbc6eabb693c7f4e5d651",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrGvGCCRC1aQ7uu5UhlAAAnrwQADMxFszjjKMFy7EK0AYZ8S9Y\nM5MO2CwUzq1eJw7GiMYUjjWyH9hBwySIJRCcxiE57CBBQ67Mnd2s9TFP9CL9cMRK\n8fh09Xs+DTg5QKh5MRl+hbXh0cVpeaXw3BNHOB6GPs/zeDkFFE6NI/CI5f8c+8rr\nVDd4m8Awsav7IywrnRPQnmHCYqnfw9YHJmVmtaRrC/6YAr5n38w5K1oDWrIC8AhV\nM2X7L0rCfOKBTSXLES1woIaBLp7Awh9jfi/r+/UFVKHdk4dYQ1bIOANqSFzgNV/O\n50mGLR/DZOCs6AB7ivZF2RoWEsrlHA23/IVIEMw1I4Fw6lfU9XfA8jMnZRKjQ3Z4\nw2McJSsUAOMXGAaY1sBihQBIagUYmvWtU4usGEFGfQcigjROb7fj1u6poS6dMQAZ\nbkP2U+UTXXQ5zrxtI2bMj+QvX5B8NNK9hxCn6W5pd5G2UyyUU4OmEu+D40CXxUDn\nedktWzcfCG72Ra2B8TEUQA8XRaoCHJaxa/atvk9HmcX03Hx8X2xT3lnAyW6iB3e+\ndYdbI2pSMwueXvIjDMrCKH3csFy2e2gorQoJun0GkISbL5XdQKXSsyx0VcGglJGm\nNdPuiDXuGdePtdOG41X6AK0tilIfbZnKBX5bwaMKYz2K4l90kdZ0KpU6gqCEmY/6\n1U3BOJkfwujOyXwcNzVY\n=iLZf\n-----END PGP SIGNATURE-----\n",
+      "payload": "tree 5f62d6d56ba18374ce92db3574f10efec17f0513\nparent 53674df2d38896e5f9ffcb6cd47e47a07a4ef74f\nauthor Cursor Agent <cursoragent@cursor.com> 1796855815 +0000\ncommitter GitHub <noreply@github.com> 1796927874 +0000\n\n[FBF-345538] Add FBF brand replication cache and credentials vendor query\n\nCo-authored-by: hanyu.yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9d9514a7-1f9b-5ee6-a19f-8eb8f42c1606\n",
+      "verified_at": "2026-12-10T18:37:57Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "53674df2d38896e5f9ffcb6cd47e47a07a4ef74f"
+  ],
+  "stats": {
+    "total": 246,
+    "additions": 246,
+    "deletions": 0
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/fulfillment/persistence/DbFulfillmentCredentialsTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 78,
+      "deletions": 0,
+      "changes": 78,
+      "sha": "317ead8f94af45f356768aa4e82e00d73aff38e7",
+      "patch": "@@ -223,6 +223,84 @@ internal class DbFulfillmentCredentialsTest {\n \n         assertThat(result).containsExactly(validRefreshBrand)\n     }\n+\n+    @Test\n+    fun `findBrandTokensByVendor returns active and expired credentials for vendor and excludes unlinked`() {\n+        val now = clock.currentDateTime()\n+        val activeBrand: Token<BRAND> = \"b_active_shipbob\".toToken()\n+        val expiredBrand: Token<BRAND> = \"b_expired_shipbob\".toToken()\n+        val unlinkedBrand: Token<BRAND> = \"b_unlinked_shipbob\".toToken()\n+        val otherVendorBrand: Token<BRAND> = \"b_other_vendor\".toToken()\n+        val notQueriedBrand: Token<BRAND> = \"b_not_queried_shipbob\".toToken()\n+\n+        transactor.callPrimary { session ->\n+            dbFulfillmentCredentialsFactory.create(\n+                session = session,\n+                brandToken = activeBrand,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+                accessToken = SecretString(\"access_token\"),\n+                refreshToken = SecretString(\"refresh_token\"),\n+                accessTokenExpiresAt = now.plusHours(1),\n+                refreshTokenExpiresAt = now.plusDays(29),\n+            )\n+            dbFulfillmentCredentialsFactory.create(\n+                session = session,\n+                brandToken = expiredBrand,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+                accessToken = SecretString(\"access_token\"),\n+                refreshToken = SecretString(\"refresh_token\"),\n+                accessTokenExpiresAt = now.minusHours(1),\n+                refreshTokenExpiresAt = now.minusDays(1),\n+            )\n+            val unlinked = dbFulfillmentCredentialsFactory.create(\n+                session = session,\n+                brandToken = unlinkedBrand,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+                accessToken = SecretString(\"access_token\"),\n+                refreshToken = SecretString(\"refresh_token\"),\n+                accessTokenExpiresAt = now.plusHours(1),\n+                refreshTokenExpiresAt = now.plusDays(29),\n+            )\n+            unlinked.unlink(now)\n+            session.update(unlinked)\n+            dbFulfillmentCredentialsFactory.create(\n+                session = session,\n+                brandToken = otherVendorBrand,\n+                fulfillmentVendor = FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN,\n+                accessToken = SecretString(\"access_token\"),\n+                refreshToken = null,\n+                accessTokenExpiresAt = now.plusHours(1),\n+                refreshTokenExpiresAt = null,\n+            )\n+            dbFulfillmentCredentialsFactory.create(\n+                session = session,\n+                brandToken = notQueriedBrand,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+                accessToken = SecretString(\"access_token\"),\n+                refreshToken = SecretString(\"refresh_token\"),\n+                accessTokenExpiresAt = now.plusHours(1),\n+                refreshTokenExpiresAt = now.plusDays(29),\n+            )\n+        }\n+\n+        val result = transactor.callReplicaReadOnly { session ->\n+            FulfillmentCredentialsQueries.findBrandTokensByVendor(\n+                session = session,\n+                brandTokens = setOf(activeBrand, expiredBrand, unlinkedBrand, otherVendorBrand),\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+            )\n+        }\n+        val emptyResult = transactor.callReplicaReadOnly { session ->\n+            FulfillmentCredentialsQueries.findBrandTokensByVendor(\n+                session = session,\n+                brandTokens = setOf(),\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+            )\n+        }\n+\n+        assertThat(result).containsExactlyInAnyOrder(activeBrand, expiredBrand)\n+        assertThat(emptyResult).isEmpty()\n+    }\n }\n \n private fun singleCredentialInTable(session: ReadSession): DbFulfillmentCredentials {",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/fulfillment/persistence/FulfillmentCredentialsQueries.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 14,
+      "deletions": 0,
+      "changes": 14,
+      "sha": "58a10481879a9d1e79e084dddb7699359f5682ce",
+      "patch": "@@ -136,4 +136,18 @@ object FulfillmentCredentialsQueries :\n             project(fulfillmentCredentials.brandToken)\n         }.list()\n     }\n+\n+    fun findBrandTokensByVendor(\n+        session: ReadSession,\n+        brandTokens: Set<Token<BRAND>>,\n+        fulfillmentVendor: FulfillmentVendor,\n+    ): Set<Token<BRAND>> {\n+        if (brandTokens.isEmpty()) return setOf()\n+        return session.createYawnProjectedCriteria(DbFulfillmentCredentialsTable) { fulfillmentCredentials ->\n+            addEq(fulfillmentCredentials.fulfillmentVendor, fulfillmentVendor)\n+            addIsNull(fulfillmentCredentials.unlinkedAt)\n+            addIn(fulfillmentCredentials.brandToken, brandTokens)\n+            project(fulfillmentCredentials.brandToken)\n+        }.set()\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCache.kt",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 57,
+      "deletions": 0,
+      "changes": 57,
+      "sha": "631a06ea020e98fbfbd75352aec016c4753da105",
+      "patch": "@@ -0,0 +1,57 @@\n+package com.faire.fulfillment.replication\n+\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.core.cache.CacheSerializationPerformance\n+import com.faire.core.cache.RedisOnlyCacheProvider\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.fulfillment.persistence.FulfillmentCredentialsQueries\n+import com.faire.persistence.CrdbDefaultCustom\n+import com.faire.persistence.Transactor\n+import com.faire.shipping.proto.FulfillmentVendor\n+import com.google.inject.TypeLiteral\n+import jakarta.inject.Inject\n+import jakarta.inject.Singleton\n+import java.time.Duration\n+\n+private const val CACHE_NAME = \"FbfBrandReplicationCache.cache\"\n+private val CACHE_TTL: Duration = Duration.ofMinutes(10)\n+\n+/**\n+ * Caches whether a brand has ShipBob fulfillment credentials so shipping's product replica\n+ * consumers can drop non-FBF catalog events before touching CRDB.\n+ */\n+@Singleton\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+class FbfBrandReplicationCache @Inject internal constructor(\n+    redisOnlyCacheProvider: RedisOnlyCacheProvider,\n+    @CrdbDefaultCustom private val transactor: Transactor,\n+) {\n+    private val cache = redisOnlyCacheProvider.getRedisLoadingCache(\n+        cacheName = CACHE_NAME,\n+        expireAfter = CACHE_TTL,\n+        valueTypeLiteral = object : TypeLiteral<Boolean>() {},\n+        loader = ::batchLoad,\n+        cacheSerializationPerformance = CacheSerializationPerformance.STANDARD,\n+        productArea = ProductArea.FULFILLED_BY_FAIRE,\n+    )\n+\n+    fun filterFbfBrands(brandTokens: Collection<Token<BRAND>>): Set<Token<BRAND>> {\n+        if (brandTokens.isEmpty()) return setOf()\n+        return cache.getAll(brandTokens.toSet())\n+            .filterValues { it }\n+            .keys\n+    }\n+\n+    private fun batchLoad(brandTokens: Set<Token<BRAND>>): Map<Token<BRAND>, Boolean> {\n+        val fbfBrandTokens = transactor.callReplicaReadOnly { session ->\n+            FulfillmentCredentialsQueries.findBrandTokensByVendor(\n+                session = session,\n+                brandTokens = brandTokens,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+            )\n+        }\n+        return brandTokens.associateWith { it in fbfBrandTokens }\n+    }\n+}",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/fulfillment/replication/BUILD.bazel",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 31,
+      "deletions": 0,
+      "changes": 31,
+      "sha": "3692ac6a2b51329b0fb9d84bde9d1f747086266b",
+      "patch": "@@ -0,0 +1,31 @@\n+load(\"//bazel/test:kt_jvm_test_faire.bzl\", \"kt_jvm_unit_test_faire\")\n+load(\"//shipping:detekt.bzl\", \"shipping_detekt_test\")\n+\n+kt_jvm_unit_test_faire(\n+    name = \"fulfillment_replication_unit_test\",\n+    srcs = glob([\"*Test.kt\"]),\n+    args = [\"--select-package=com.faire.fulfillment.replication\"],\n+    associates = [\"//shipping/src/main/kotlin:shipping\"],\n+    deps = [\n+        \"//core/core-cache/core-cache-api/src/main/kotlin:core_cache_api\",\n+        \"//core/core-cache/src/testFixtures/kotlin:core_cache\",\n+        \"//core/core-ids/src/main/kotlin:core_ids\",\n+        \"//core/core-logging/src/main/kotlin:core_logging_product_area_tag_api\",\n+        \"//core/core-persistence/core-persistence-api/src/main/kotlin:core_persistence_api\",\n+        \"//protos/src/main/proto/faire/logging/core:faire_logging_product_area_jar\",\n+        \"@maven//:io_mockk_mockk_dsl_jvm\",\n+        \"@maven//:io_mockk_mockk_jvm\",\n+        \"@maven//:org_assertj_assertj_core\",\n+        \"@maven//:org_jetbrains_kotlin_kotlin_stdlib\",\n+        \"@maven//:org_junit_jupiter_junit_jupiter_api\",\n+    ],\n+)\n+\n+shipping_detekt_test(\n+    srcs = glob([\"**/*.kt\"]),\n+    classpath_targets = [\":fulfillment_replication_unit_test\"],\n+    friend_path_targets = [\n+        \"//shipping/src/main/kotlin:shipping\",\n+        \":fulfillment_replication_unit_test\",\n+    ],\n+)",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/test/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCacheTest.kt",
+      "previous_filename": null,
+      "status": "added",
+      "additions": 66,
+      "deletions": 0,
+      "changes": 66,
+      "sha": "e65f813aea42c66875848d8db872144daebdc338",
+      "patch": "@@ -0,0 +1,66 @@\n+package com.faire.fulfillment.replication\n+\n+import com.faire.common.Token\n+import com.faire.common.TokenType.BRAND\n+import com.faire.core.cache.FakeRedisOnlyCacheProvider\n+import com.faire.core.logging.TagProductArea\n+import com.faire.core.logging.proto.ProductArea\n+import com.faire.persistence.ReadSession\n+import com.faire.persistence.Transactor\n+import io.mockk.every\n+import io.mockk.mockk\n+import org.assertj.core.api.Assertions.assertThat\n+import org.junit.jupiter.api.Test\n+\n+@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n+internal class FbfBrandReplicationCacheTest {\n+    private val fbfBrandToken = Token.generate<BRAND>()\n+    private val nonFbfBrandToken = Token.generate<BRAND>()\n+    private val newlyAddedFbfBrandToken = Token.generate<BRAND>()\n+\n+    @Test\n+    fun `filterFbfBrands returns empty set without querying DB when input is empty`() {\n+        var dbLoads = 0\n+        val transactor = mockk<Transactor>()\n+        every { transactor.callReplicaReadOnly(any<((ReadSession) -> Set<Token<BRAND>>)>()) } answers {\n+            dbLoads++\n+            setOf(fbfBrandToken)\n+        }\n+        val cache = FbfBrandReplicationCache(\n+            redisOnlyCacheProvider = FakeRedisOnlyCacheProvider(),\n+            transactor = transactor,\n+        )\n+\n+        assertThat(cache.filterFbfBrands(listOf())).isEmpty()\n+        assertThat(dbLoads).isEqualTo(0)\n+    }\n+\n+    @Test\n+    fun `filterFbfBrands batch-loads and caches positive and negative lookups`() {\n+        val activeBrands = mutableSetOf(fbfBrandToken)\n+        var dbLoads = 0\n+        val transactor = mockk<Transactor>()\n+        every { transactor.callReplicaReadOnly(any<((ReadSession) -> Set<Token<BRAND>>)>()) } answers {\n+            dbLoads++\n+            activeBrands.toSet()\n+        }\n+        val cache = FbfBrandReplicationCache(\n+            redisOnlyCacheProvider = FakeRedisOnlyCacheProvider(),\n+            transactor = transactor,\n+        )\n+\n+        assertThat(cache.filterFbfBrands(listOf(fbfBrandToken, nonFbfBrandToken, fbfBrandToken)))\n+            .containsExactly(fbfBrandToken)\n+        assertThat(dbLoads).isEqualTo(1)\n+\n+        activeBrands.add(nonFbfBrandToken)\n+        assertThat(cache.filterFbfBrands(listOf(fbfBrandToken, nonFbfBrandToken)))\n+            .containsExactly(fbfBrandToken)\n+        assertThat(dbLoads).isEqualTo(1)\n+\n+        activeBrands.add(newlyAddedFbfBrandToken)\n+        assertThat(cache.filterFbfBrands(listOf(fbfBrandToken, nonFbfBrandToken, newlyAddedFbfBrandToken)))\n+            .containsExactlyInAnyOrder(fbfBrandToken, newlyAddedFbfBrandToken)\n+        assertThat(dbLoads).isEqualTo(2)\n+    }\n+}",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

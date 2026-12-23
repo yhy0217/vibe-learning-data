@@ -1,0 +1,106 @@
+{
+  "oid": "7272c39f676967970c14d738d3ed82999594af94",
+  "roles": [
+    "pr_commit",
+    "review_commit",
+    "comment_original_commit"
+  ],
+  "reachable": true,
+  "source": "github_rest_api",
+  "htmlUrl": "https://github.com/Faire/backend/commit/7272c39f676967970c14d738d3ed82999594af94",
+  "commit": {
+    "author": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-10T19:04:05Z"
+    },
+    "committer": {
+      "name": "Cursor Agent",
+      "email": "cursoragent@cursor.com",
+      "date": "2026-12-10T19:04:05Z"
+    },
+    "message": "[FBF-345538] Decouple FBF brand cache from ShipBob and invalidate on delete\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9d9514a7-1f9b-5ee6-a19f-8eb8f42c1606",
+    "tree": {
+      "sha": "b7df456eb579354bf9d3970acc4e395e3ecab3d7",
+      "url": "https://api.github.com/repos/Faire/backend/git/trees/b7df456eb579354bf9d3970acc4e395e3ecab3d7"
+    },
+    "url": "https://api.github.com/repos/Faire/backend/git/commits/7272c39f676967970c14d738d3ed82999594af94",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg+qImwGMCy/grKZ50VxRHz3VfWW\nAL3QNbzIy2Nwcn+nQAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\nAAAAQPbKHYZeo1/kkXOaeN0HclXzoEClATLR+TcQEBm9TaFZ42x8M0ph/T/C0pyxokcRCM\nxePwPvZOzNucYDnYA1JQs=\n-----END SSH SIGNATURE-----",
+      "payload": "tree b7df456eb579354bf9d3970acc4e395e3ecab3d7\nparent 5db5e81e22ac972e9e10b3f22aa88d78a9d8d499\nauthor Cursor Agent <cursoragent@cursor.com> 1796929445 +0000\ncommitter Cursor Agent <cursoragent@cursor.com> 1796929445 +0000\n\n[FBF-345538] Decouple FBF brand cache from ShipBob and invalidate on delete\n\nCo-authored-by: Hanyu Yao <hanyu.yao@faire.com>\nAI-Conversation-Id: cursor bc-9d9514a7-1f9b-5ee6-a19f-8eb8f42c1606\n",
+      "verified_at": "2026-12-10T19:09:22Z"
+    }
+  },
+  "author": {
+    "login": "cursoragent",
+    "type": "User"
+  },
+  "parents": [
+    "5db5e81e22ac972e9e10b3f22aa88d78a9d8d499"
+  ],
+  "stats": {
+    "total": 109,
+    "additions": 74,
+    "deletions": 35
+  },
+  "files": [
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/fulfillment/persistence/DbFulfillmentCredentialsTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 9,
+      "deletions": 12,
+      "changes": 21,
+      "sha": "687290c65341b535d04e713a3d2ff53efed1b99e",
+      "patch": "@@ -225,12 +225,12 @@ internal class DbFulfillmentCredentialsTest {\n     }\n \n     @Test\n-    fun `findLinkedBrandTokensByVendor returns active and expired credentials for vendor and excludes unlinked`() {\n+    fun `findLinkedBrandTokens returns active and expired credentials and excludes unlinked and unknown vendor`() {\n         val now = clock.currentDateTime()\n         val activeBrand = Token.generate<BRAND>()\n         val expiredBrand = Token.generate<BRAND>()\n         val unlinkedBrand = Token.generate<BRAND>()\n-        val otherVendorBrand = Token.generate<BRAND>()\n+        val unknownVendorBrand = Token.generate<BRAND>()\n         val noCredentialsBrand = Token.generate<BRAND>()\n         val notQueriedBrand = Token.generate<BRAND>()\n \n@@ -266,7 +266,7 @@ internal class DbFulfillmentCredentialsTest {\n             session.update(unlinked)\n             dbFulfillmentCredentialsFactory.create(\n                 session = session,\n-                brandToken = otherVendorBrand,\n+                brandToken = unknownVendorBrand,\n                 fulfillmentVendor = FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN,\n                 accessToken = SecretString(\"access_token\"),\n                 refreshToken = null,\n@@ -285,17 +285,15 @@ internal class DbFulfillmentCredentialsTest {\n         }\n \n         val result = transactor.callReplicaReadOnly { session ->\n-            FulfillmentCredentialsQueries.findLinkedBrandTokensByVendor(\n+            FulfillmentCredentialsQueries.findLinkedBrandTokens(\n                 session = session,\n-                brandTokens = setOf(activeBrand, expiredBrand, unlinkedBrand, otherVendorBrand, noCredentialsBrand),\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+                brandTokens = setOf(activeBrand, expiredBrand, unlinkedBrand, unknownVendorBrand, noCredentialsBrand),\n             )\n         }\n         val emptyResult = transactor.callReplicaReadOnly { session ->\n-            FulfillmentCredentialsQueries.findLinkedBrandTokensByVendor(\n+            FulfillmentCredentialsQueries.findLinkedBrandTokens(\n                 session = session,\n                 brandTokens = setOf(),\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n             )\n         }\n \n@@ -304,9 +302,9 @@ internal class DbFulfillmentCredentialsTest {\n     }\n \n     @Test\n-    fun `findLinkedBrandTokensByVendor returns linked brands across multiple IN-clause chunks`() {\n+    fun `findLinkedBrandTokens returns linked brands across multiple IN-clause chunks`() {\n         val now = clock.currentDateTime()\n-        val allBrandTokens = List(260) { Token.generate<BRAND>() }\n+        val allBrandTokens = List(FulfillmentCredentialsQueries.IN_CLAUSE_CHUNK_SIZE + 1) { Token.generate<BRAND>() }\n         val firstChunkBrand = allBrandTokens.first()\n         val secondChunkBrand = allBrandTokens.last()\n \n@@ -325,10 +323,9 @@ internal class DbFulfillmentCredentialsTest {\n         }\n \n         val result = transactor.callReplicaReadOnly { session ->\n-            FulfillmentCredentialsQueries.findLinkedBrandTokensByVendor(\n+            FulfillmentCredentialsQueries.findLinkedBrandTokens(\n                 session = session,\n                 brandTokens = allBrandTokens.toSet(),\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n             )\n         }\n ",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/componentTest/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCacheComponentTest.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 44,
+      "deletions": 9,
+      "changes": 53,
+      "sha": "8f92dfa634062f37e82b512287c3291e4bdfb635",
+      "patch": "@@ -95,12 +95,12 @@ internal class FbfBrandReplicationCacheComponentTest {\n     private lateinit var clock: TestClock\n \n     @Test\n-    fun `filterFbfBrands returns linked ShipBob brands and excludes unlinked, other vendors, and missing credentials`() {\n+    fun `filterFbfBrands returns linked fulfillment brands and excludes unlinked, unknown vendor, and missing credentials`() {\n         val now = clock.currentDateTime()\n         val activeBrand = Token.generate<BRAND>()\n         val expiredBrand = Token.generate<BRAND>()\n         val unlinkedBrand = Token.generate<BRAND>()\n-        val otherVendorBrand = Token.generate<BRAND>()\n+        val unknownVendorBrand = Token.generate<BRAND>()\n         val noCredentialsBrand = Token.generate<BRAND>()\n \n         transactor.callPrimary { session ->\n@@ -135,7 +135,7 @@ internal class FbfBrandReplicationCacheComponentTest {\n             session.update(unlinked)\n             dbFulfillmentCredentialsFactory.create(\n                 session = session,\n-                brandToken = otherVendorBrand,\n+                brandToken = unknownVendorBrand,\n                 fulfillmentVendor = FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN,\n                 accessToken = SecretString(\"access_token\"),\n                 refreshToken = null,\n@@ -145,15 +145,15 @@ internal class FbfBrandReplicationCacheComponentTest {\n         }\n \n         val result = cache.filterFbfBrands(\n-            listOf(activeBrand, expiredBrand, activeBrand, unlinkedBrand, otherVendorBrand, noCredentialsBrand),\n+            listOf(activeBrand, expiredBrand, activeBrand, unlinkedBrand, unknownVendorBrand, noCredentialsBrand),\n         )\n \n         assertThat(result).containsExactlyInAnyOrder(activeBrand, expiredBrand)\n         assertThat(cache.filterFbfBrands(listOf())).isEmpty()\n     }\n \n     @Test\n-    fun `inserting ShipBob credentials invalidates negative cache entry after commit`() {\n+    fun `inserting fulfillment credentials invalidates negative cache entry after commit`() {\n         val now = clock.currentDateTime()\n         val brandToken = Token.generate<BRAND>()\n \n@@ -175,7 +175,7 @@ internal class FbfBrandReplicationCacheComponentTest {\n     }\n \n     @Test\n-    fun `unlinking ShipBob credentials invalidates positive cache entry after commit`() {\n+    fun `unlinking fulfillment credentials invalidates positive cache entry after commit`() {\n         val now = clock.currentDateTime()\n         val brandToken = Token.generate<BRAND>()\n \n@@ -207,7 +207,7 @@ internal class FbfBrandReplicationCacheComponentTest {\n     }\n \n     @Test\n-    fun `re-linking ShipBob credentials invalidates negative cache entry after commit`() {\n+    fun `re-linking fulfillment credentials invalidates negative cache entry after commit`() {\n         val now = clock.currentDateTime()\n         val brandToken = Token.generate<BRAND>()\n \n@@ -320,7 +320,7 @@ internal class FbfBrandReplicationCacheComponentTest {\n     }\n \n     @Test\n-    fun `updating non-unlinkedAt fields on ShipBob credentials does not invalidate cached positive entry`() {\n+    fun `updating non-unlinkedAt fields on fulfillment credentials does not invalidate cached positive entry`() {\n         val now = clock.currentDateTime()\n         val brandToken = Token.generate<BRAND>()\n \n@@ -362,7 +362,7 @@ internal class FbfBrandReplicationCacheComponentTest {\n     }\n \n     @Test\n-    fun `inserting non-ShipBob credentials does not invalidate cached negative entry`() {\n+    fun `inserting unknown vendor credentials does not invalidate cached negative entry`() {\n         val now = clock.currentDateTime()\n         val brandToken = Token.generate<BRAND>()\n \n@@ -386,4 +386,39 @@ internal class FbfBrandReplicationCacheComponentTest {\n         assertThat(afterInsert.result).isEmpty()\n         assertThat(afterInsert.selects).isEqualTo(0)\n     }\n+\n+    @Test\n+    fun `deleting fulfillment credentials invalidates positive cache entry after commit`() {\n+        val now = clock.currentDateTime()\n+        val brandToken = Token.generate<BRAND>()\n+\n+        transactor.callPrimary { session ->\n+            dbFulfillmentCredentialsFactory.create(\n+                session = session,\n+                brandToken = brandToken,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+                accessToken = SecretString(\"access_token\"),\n+                refreshToken = SecretString(\"refresh_token\"),\n+                accessTokenExpiresAt = now.plusHours(1),\n+                refreshTokenExpiresAt = now.plusDays(29),\n+            )\n+        }\n+\n+        assertThat(cache.filterFbfBrands(listOf(brandToken))).containsExactly(brandToken)\n+\n+        transactor.callPrimary { session ->\n+            val credentials = FulfillmentCredentialsQueries.singleOrNullByBrandToken(\n+                session = session,\n+                brandToken = brandToken,\n+                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n+            )!!\n+            session.delete(credentials)\n+        }\n+\n+        val afterDelete = sqlStatementCounter.count {\n+            cache.filterFbfBrands(listOf(brandToken))\n+        }\n+        assertThat(afterDelete.result).isEmpty()\n+        assertThat(afterDelete.selects).isEqualTo(1)\n+    }\n }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/fulfillment/persistence/FulfillmentCredentialsQueries.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 4,
+      "deletions": 5,
+      "changes": 9,
+      "sha": "18a924a596c13d10935aaf2d0948c539098655d4",
+      "patch": "@@ -13,10 +13,10 @@ import com.faire.yawn.project.YawnProjections\n import com.faire.yawn.query.YawnRestrictions\n import org.joda.time.DateTime\n \n-private const val IN_CLAUSE_CHUNK_SIZE = 250\n-\n object FulfillmentCredentialsQueries :\n     EntityWithTokenQueries<DbFulfillmentCredentials, FULFILLMENT_CREDENTIALS>(DbFulfillmentCredentials::class.java) {\n+    internal const val IN_CLAUSE_CHUNK_SIZE = 250\n+\n     fun singleOrNullByBrandToken(\n         session: ReadSession,\n         brandToken: Token<BRAND>,\n@@ -139,17 +139,16 @@ object FulfillmentCredentialsQueries :\n         }.list()\n     }\n \n-    fun findLinkedBrandTokensByVendor(\n+    fun findLinkedBrandTokens(\n         session: ReadSession,\n         brandTokens: Set<Token<BRAND>>,\n-        fulfillmentVendor: FulfillmentVendor,\n     ): Set<Token<BRAND>> {\n         if (brandTokens.isEmpty()) return setOf()\n \n         return brandTokens.chunked(IN_CLAUSE_CHUNK_SIZE).flatMapTo(mutableSetOf()) { batch ->\n             session.createYawnProjectedCriteria(DbFulfillmentCredentialsTable) { fulfillmentCredentials ->\n-                addEq(fulfillmentCredentials.fulfillmentVendor, fulfillmentVendor)\n                 addIsNull(fulfillmentCredentials.unlinkedAt)\n+                addNotEq(fulfillmentCredentials.fulfillmentVendor, FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN)\n                 addIn(fulfillmentCredentials.brandToken, batch)\n                 project(fulfillmentCredentials.brandToken)\n             }.list()",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCache.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 2,
+      "deletions": 4,
+      "changes": 6,
+      "sha": "0f5d4142c42d9661deca7d5739d5d5908b724679",
+      "patch": "@@ -9,7 +9,6 @@ import com.faire.core.logging.proto.ProductArea\n import com.faire.fulfillment.persistence.FulfillmentCredentialsQueries\n import com.faire.persistence.CrdbDefaultCustom\n import com.faire.persistence.Transactor\n-import com.faire.shipping.proto.FulfillmentVendor\n import com.google.inject.TypeLiteral\n import jakarta.inject.Inject\n import jakarta.inject.Singleton\n@@ -19,7 +18,7 @@ private const val CACHE_NAME = \"FbfBrandReplicationCache.cache\"\n private val CACHE_TTL: Duration = Duration.ofMinutes(10)\n \n /**\n- * Caches whether a brand has ShipBob fulfillment credentials so shipping's product replica\n+ * Caches whether a brand has linked fulfillment credentials so shipping's product replica\n  * consumers can drop non-FBF catalog events before touching CRDB.\n  */\n @Singleton\n@@ -49,10 +48,9 @@ class FbfBrandReplicationCache @Inject internal constructor(\n \n     private fun batchLoad(brandTokens: Set<Token<BRAND>>): Map<Token<BRAND>, Boolean> {\n         val fbfBrandTokens = transactor.callPrimaryReadOnly { session ->\n-            FulfillmentCredentialsQueries.findLinkedBrandTokensByVendor(\n+            FulfillmentCredentialsQueries.findLinkedBrandTokens(\n                 session = session,\n                 brandTokens = brandTokens,\n-                fulfillmentVendor = FulfillmentVendor.SHIPBOB,\n             )\n         }\n         return brandTokens.associateWith { it in fbfBrandTokens }",
+      "patchTruncatedOrOmitted": false
+    },
+    {
+      "filename": "shipping/src/main/kotlin/com/faire/fulfillment/replication/FbfBrandReplicationCacheHibernateListener.kt",
+      "previous_filename": null,
+      "status": "modified",
+      "additions": 15,
+      "deletions": 5,
+      "changes": 20,
+      "sha": "d7c5c65f1efabd6b8b2d4922e770c08ebe151a0d",
+      "patch": "@@ -14,37 +14,46 @@ import com.google.inject.Provider\n import jakarta.inject.Inject\n import jakarta.inject.Singleton\n import org.hibernate.event.spi.EventType\n+import org.hibernate.event.spi.PostDeleteEvent\n+import org.hibernate.event.spi.PostDeleteEventListener\n import org.hibernate.event.spi.PostInsertEvent\n import org.hibernate.event.spi.PostInsertEventListener\n import org.hibernate.event.spi.PostUpdateEvent\n import org.hibernate.event.spi.PostUpdateEventListener\n import org.hibernate.persister.entity.EntityPersister\n \n /**\n- * Invalidates [FbfBrandReplicationCache] after commit whenever a brand's ShipBob credentials\n- * are inserted or their `unlinkedAt` timestamp changes.\n+ * Invalidates [FbfBrandReplicationCache] after commit whenever a brand's linked fulfillment\n+ * credentials are inserted, deleted, or have their `unlinkedAt` timestamp changed.\n  */\n @Singleton\n @TagProductArea(ProductArea.FULFILLED_BY_FAIRE)\n class FbfBrandReplicationCacheHibernateListener @Inject internal constructor(\n     private val transactionManager: TransactionManager,\n     private val cacheProvider: Provider<FbfBrandReplicationCache>,\n-) : PostInsertEventListener, PostUpdateEventListener {\n+) : PostInsertEventListener, PostUpdateEventListener, PostDeleteEventListener {\n     override fun onPostInsert(event: PostInsertEvent) {\n         val entity = event.entity as? DbFulfillmentCredentials ?: return\n-        if (entity.fulfillmentVendor != FulfillmentVendor.SHIPBOB) return\n+        if (entity.fulfillmentVendor == FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN) return\n \n         enqueueCacheInvalidation(entity.brandToken)\n     }\n \n     override fun onPostUpdate(event: PostUpdateEvent) {\n         val entity = event.entity as? DbFulfillmentCredentials ?: return\n-        if (entity.fulfillmentVendor != FulfillmentVendor.SHIPBOB) return\n+        if (entity.fulfillmentVendor == FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN) return\n         if (!event.havePropertiesChanged(setOf(DbFulfillmentCredentials::unlinkedAt))) return\n \n         enqueueCacheInvalidation(entity.brandToken)\n     }\n \n+    override fun onPostDelete(event: PostDeleteEvent) {\n+        val entity = event.entity as? DbFulfillmentCredentials ?: return\n+        if (entity.fulfillmentVendor == FulfillmentVendor.FULFILLMENT_VENDOR_UNKNOWN) return\n+\n+        enqueueCacheInvalidation(entity.brandToken)\n+    }\n+\n     private fun enqueueCacheInvalidation(brandToken: Token<BRAND>) {\n         checkNotNull(transactionManager.joinReadOnly()) {\n             \"Hibernate listener is impossible outside of transaction\"\n@@ -62,6 +71,7 @@ internal object FbfBrandReplicationCacheHibernateModule : HibernateModule() {\n         bindListener<FbfBrandReplicationCacheHibernateListener>(\n             EventType.POST_INSERT,\n             EventType.POST_UPDATE,\n+            EventType.POST_DELETE,\n         )\n     }\n }",
+      "patchTruncatedOrOmitted": false
+    }
+  ]
+}

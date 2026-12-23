@@ -1,0 +1,225 @@
+diff --git a/shipping/src/main/kotlin/BUILD.bazel b/shipping/src/main/kotlin/BUILD.bazel
+index ca3cf3a795ed6..7c8de62f01ead 100644
+--- a/shipping/src/main/kotlin/BUILD.bazel
++++ b/shipping/src/main/kotlin/BUILD.bazel
+@@ -10,12 +10,14 @@ _SHIP_WITH_FAIRE_RATE_SORTER_SRCS = [
+ ]
+ 
+ _SHIPPING_PERSISTENCE_APP_SRCS = [
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:DbShippingProduct.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentDocumentOwnerRouter.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentOwnerRouter.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShipmentTrackingOwnerBucketRouter.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingCrdbReplicationEntitiesModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingCrdbReplicationModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingEntitiesModule.kt",
++    "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingProductReplicationEntitiesModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:ShippingReplicatedTable.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:crdb/CoreShippingEntitiesModule.kt",
+     "//shipping/src/main/kotlin/com/faire/shipping/persistence:crdb/EasyPostEntitiesModule.kt",
+@@ -193,6 +195,7 @@ kt_jvm_library_with_faire_plugins(
+         "@maven//:org_hibernate_hibernate_core",
+         "//ai-bridge/ai-bridge-api:ai_bridge_api_runtime",
+         "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_client_events",
++        "//catalogs/src/main/kotlin/com/faire/catalogs/client/events:catalogs_events_client",
+         "//catalogs/src/main/kotlin/com/faire/catalogs/products/inventory:catalogs_inventory_client_events",
+         "//catalogs/src/main/kotlin/com/faire/catalogs/inventory/settings:catalogs_inventory_settings_runtime",
+         "//core/core-address/src/main/kotlin:core_address",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt b/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt
+index 7665c4937985e..a0a920f2af0aa 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/ShippingModule.kt
+@@ -32,6 +32,7 @@ import com.faire.shipping.migrations.infra.ThirdPartyBillingShippingDbMigrationC
+ import com.faire.shipping.pallet_shipping.persistence.brand_eligibility.ShippingPalletBrandEligibilityEntitiesModule
+ import com.faire.shipping.pallet_shipping.persistence.retailer_preferences.ShippingRetailerPalletPreferenceEntitiesModule
+ import com.faire.shipping.persistence.ShippingCrdbReplicationModule
++import com.faire.shipping.persistence.ShippingProductReplicationEntitiesModule
+ import com.faire.shipping.ship_with_faire.ShippingReadOnlyShipWithFaireAvailabilityServicesOverrideWriter
+ import com.faire.vendor.dhl.FakeShippingDhlModule
+ import com.faire.vendor.dhl.ShippingDhlModule
+@@ -113,6 +114,7 @@ internal class ShippingModule(
+         install(CrdbDefaultCustomTransactorModule(registerAsCrdbTransactorForFrameworks = false))
+         install(ShippingDtfInvoiceCostEntitiesModule)
+         install(ShippingPalletBrandEligibilityEntitiesModule)
++        install(ShippingProductReplicationEntitiesModule)
+         install(ShippingRetailerPalletPreferenceEntitiesModule)
+         install(HibernateEncryptionModule)
+         install(ShippingCommonModule())
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+index 52b183e28a622..f4d11b3de052c 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/BUILD.bazel
+@@ -3,12 +3,14 @@ load("//shipping:detekt.bzl", "shipping_detekt_main")
+ 
+ exports_files(
+     [
++        "DbShippingProduct.kt",
+         "ShipmentDocumentOwnerRouter.kt",
+         "ShipmentOwnerRouter.kt",
+         "ShipmentTrackingOwnerBucketRouter.kt",
+         "ShippingCrdbReplicationEntitiesModule.kt",
+         "ShippingCrdbReplicationModule.kt",
+         "ShippingEntitiesModule.kt",
++        "ShippingProductReplicationEntitiesModule.kt",
+         "ShippingReplicatedTable.kt",
+         "crdb/CoreShippingEntitiesModule.kt",
+         "crdb/EasyPostEntitiesModule.kt",
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt
+new file mode 100644
+index 0000000000000..b05a259251133
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/DbShippingProduct.kt
+@@ -0,0 +1,92 @@
++package com.faire.shipping.persistence
++
++import com.faire.address.Country
++import com.faire.catalogs.products.ProductEvent
++import com.faire.common.Token
++import com.faire.common.TokenType.BRAND
++import com.faire.common.TokenType.PRODUCT
++import com.faire.core.event.DbReplicatedEntity
++import com.faire.core.logging.TagProductArea
++import com.faire.core.logging.proto.ProductArea
++import com.faire.persistence.DbExposedEntity
++import com.faire.persistence.DbTimestampedEntity
++import com.faire.persistence.Id
++import com.faire.persistence.WriteSession
++import com.faire.proto.data.Product
++import com.faire.yawn.YawnEntity
++import javax.persistence.Column
++import javax.persistence.Entity
++import javax.persistence.EnumType
++import javax.persistence.Enumerated
++import javax.persistence.Table
++import javax.persistence.Transient
++import javax.persistence.Version
++
++@YawnEntity
++@TagProductArea(ProductArea.FULFILLED_BY_FAIRE)
++@Entity(name = "shipping_products")
++@Table(name = "products")
++class DbShippingProduct internal constructor() :
++    DbTimestampedEntity(),
++    DbExposedEntity<PRODUCT>,
++    DbReplicatedEntity<ProductEvent> {
++
++    @Transient
++    override val id: Id<DbShippingProduct> = Id.of(0)
++
++    @Column
++    @Version
++    var version: Long = 0
++        protected set
++
++    @Column
++    override var sourceVersion: Long = 0
++
++    @javax.persistence.Id
++    @Column(nullable = false, updatable = false, unique = true, length = 32)
++    override lateinit var token: Token<PRODUCT>
++        protected set
++
++    @Column(nullable = false, updatable = false, length = 32)
++    lateinit var brandToken: Token<BRAND>
++        protected set
++
++    @Column(nullable = false, length = 255)
++    lateinit var name: String
++        protected set
++
++    @Column(nullable = true)
++    var description: String? = null
++        protected set
++
++    @Column(nullable = false)
++    var unitMultiplier: Long = 1
++        protected set
++
++    @Column(nullable = true, length = 4)
++    @Enumerated(EnumType.STRING)
++    var madeInCountry: Country? = null
++        protected set
++
++    @Column(nullable = false, length = 100)
++    @Enumerated(EnumType.STRING)
++    lateinit var lifecycleState: Product.LifecycleState
++        protected set
++
++    @Column(nullable = false)
++    var allowSalesWhenOutOfStock: Boolean = false
++        protected set
++
++    override fun sync(event: ProductEvent) {
++        token = event.token
++        brandToken = event.brandToken
++        name = event.name
++        description = event.description
++        unitMultiplier = event.unitMultiplier
++        madeInCountry = event.madeInCountry
++        lifecycleState = event.lifecycleState
++        allowSalesWhenOutOfStock = event.allowSalesWhenOutOfStock
++    }
++
++    override fun initialize(session: WriteSession, event: ProductEvent) = Unit
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+new file mode 100644
+index 0000000000000..801280bdd88f9
+--- /dev/null
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/ShippingProductReplicationEntitiesModule.kt
+@@ -0,0 +1,16 @@
++package com.faire.shipping.persistence
++
++import com.faire.persistence.DbEntity
++import com.faire.persistence.inject.AbstractEntitiesModule
++import kotlin.reflect.KClass
++
++/**
++ * CRDB-only entities replicating FBF brands' catalog products, options, and fulfillment preferences
++ * into shipping's CockroachDB store. Kept outside [ShippingReplicatedTable] because shipping never
++ * reads these tables from the monolith MySQL database and has no MySQL schema twins for them.
++ */
++object ShippingProductReplicationEntitiesModule : AbstractEntitiesModule() {
++    override val entities: Set<KClass<out DbEntity>> = setOf(
++        DbShippingProduct::class,
++    )
++}
+diff --git a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+index ea0188cec9386..af78109ae0928 100644
+--- a/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
++++ b/shipping/src/main/kotlin/com/faire/shipping/persistence/crdb/ShippingCatalogsEntitiesModule.kt
+@@ -3,6 +3,7 @@ package com.faire.shipping.persistence.crdb
+ import com.faire.persistence.AbstractCrdbDefaultCustomEntitiesModule
+ import com.faire.persistence.DbEntity
+ import com.faire.persistence.PersistenceInternal
++import com.faire.shipping.persistence.DbShippingProduct
+ import com.faire.shipping.persistence.entities.DbShippingInventoryLocation
+ import kotlin.reflect.KClass
+ 
+@@ -10,5 +11,6 @@ import kotlin.reflect.KClass
+ internal object ShippingCatalogsEntitiesModule : AbstractCrdbDefaultCustomEntitiesModule() {
+     override val entities: Set<KClass<out DbEntity>> = setOf(
+         DbShippingInventoryLocation::class,
++        DbShippingProduct::class,
+     )
+ }
+diff --git a/shipping/src/testFixtures/kotlin/com/faire/shipping/TestShippingAppModule.kt b/shipping/src/testFixtures/kotlin/com/faire/shipping/TestShippingAppModule.kt
+index 715540dc7e09a..83ab0af77bf3d 100644
+--- a/shipping/src/testFixtures/kotlin/com/faire/shipping/TestShippingAppModule.kt
++++ b/shipping/src/testFixtures/kotlin/com/faire/shipping/TestShippingAppModule.kt
+@@ -35,6 +35,7 @@ import com.faire.shipping.backend_views.TestShippingShipWithFaireAvailabilitySer
+ import com.faire.shipping.dtf_invoices.persistence.entities.ShippingDtfInvoiceCostEntitiesModule
+ import com.faire.shipping.pallet_shipping.persistence.brand_eligibility.ShippingPalletBrandEligibilityEntitiesModule
+ import com.faire.shipping.pallet_shipping.persistence.retailer_preferences.ShippingRetailerPalletPreferenceEntitiesModule
++import com.faire.shipping.persistence.ShippingProductReplicationEntitiesModule
+ import com.faire.shipping.users.ShippingUserTesterModule
+ import com.faire.vendor.dhl.FakeShippingDhlModule
+ import com.faire.vendor.easypost.modules.FakeEasyPostModule
+@@ -226,6 +227,7 @@ private class TestShippingCrdbDatabaseModule(
+         install(ShippingCockroachDbSchemaValidatorSuppressionsModule)
+         install(ShippingDtfInvoiceCostEntitiesModule)
+         install(ShippingPalletBrandEligibilityEntitiesModule)
++        install(ShippingProductReplicationEntitiesModule)
+         install(ShippingRetailerPalletPreferenceEntitiesModule)
+         install(
+             TestTransactorRouterModule(
